@@ -45,6 +45,9 @@ points: the flow rule), and Soft off (the selection is the line itself, nothing 
 deform together, the field is the symmetric one; each pair is written as the exact mirror of its driving member (the
 one on the plane normal's side), a seam vertex is projected onto the plane in every frame.
 
+The **stroke** Pinch (2026-11-29) is `plan_pinch_line`: towards the line of a brush stroke (hit + local direction), not
+a direction of the held gesture; see its docstring and AD-020 "Inflate / Pinch stroke".
+
 Pure apart from reading the mesh: no mutation, no History; the gesture (`controllers.gestures.DeformGesture`) writes
 the positions inside its journal.
 """
@@ -69,6 +72,8 @@ PINCH_LABEL = "Pinch"
 PINCH_RADIAL = "radial"
 PINCH_LOOP = "loop"
 PINCH_RING = "ring"
+#: The stroke's own Pinch (`plan_pinch_line`): towards the line of the stroke; not one of the held gesture's directions.
+PINCH_STROKE = "stroke"
 #: The Pinch directions in cycle order; the first is the default (`PROVISIONAL`).
 PINCH_DIRECTIONS: tuple[str, ...] = (PINCH_RADIAL, PINCH_LOOP, PINCH_RING)
 
@@ -313,6 +318,42 @@ def plan_pinch(
         offsets = _radial_offsets(mesh, region, normals)
     else:
         offsets = _directional_offsets(mesh, region, normals, direction, label)
+    return _plan(region, mesh, label, offsets, weights is not None, PINCH_MIN, PINCH_MAX)
+
+
+def plan_pinch_line(
+    mesh: Mesh, vertex_ids, centre: Position, tangent: Vec3, *, weights=None, mask=None, index=None
+) -> DeformPlan:
+    """The stroke Pinch (2026-11-29, `PROVISIONAL`): towards the *line* through `centre` along `tangent` (the local
+    stroke direction), not towards one point. No topology: each vertex measures in its own tangent plane (its vertex
+    normal): the line direction is `tangent` projected there, the pull is the vertex's offset from `centre`
+    projected there, minus its share along the line - so the move is tangential to the surface and perpendicular to
+    the local stroke direction, nothing slides along the stroke (no bunching at the dabs) and `tangent` / `-tangent`
+    give the same plan. Amount as `plan_pinch` (share of the way to the line, [`PINCH_MIN`, `PINCH_MAX`]). Under
+    symmetry a driver on the other side of the plane than `centre` uses the mirrored line, as the radial centre."""
+    label = pinch_label(PINCH_STROKE)
+    region = _region(mesh, vertex_ids, label, weights, mask, index)
+    normals = _Normals(mesh)
+    lines: dict[int, tuple[Position, Vec3]] = {0: (centre, tangent)}
+    if region.index is not None:
+        point, normal = region.plane
+        side = _side(centre, point, normal)
+        if side:
+            origin = (0.0, 0.0, 0.0)
+            lines = {side: (centre, tangent),
+                     -side: (mirror_position(centre, point, normal), mirror_position(tangent, origin, normal))}
+    offsets: dict[VertexId, Vec3] = {}
+    for v in region.driving:
+        p = mesh.vertex_position(v)
+        c, t = lines.get(_side(p, *region.plane), (centre, tangent)) if region.plane is not None else lines[0]
+        n = normals.vertex(v)
+        along = _unit(_tangential(t, n))
+        if along is None:
+            offsets[v] = (0.0, 0.0, 0.0)  # the stroke runs along this vertex's normal: no tangential line here
+            continue
+        d = _tangential(_sub(p, c), n)
+        perp = _sub(d, _scaled(along, _dot(d, along)))
+        offsets[v] = _scaled(perp, -region.weight[v])
     return _plan(region, mesh, label, offsets, weights is not None, PINCH_MIN, PINCH_MAX)
 
 

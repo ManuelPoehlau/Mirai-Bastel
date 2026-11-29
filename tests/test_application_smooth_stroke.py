@@ -248,15 +248,3 @@ def test_symmetric_stroke_keeps_the_pairs_exact():
             assert mesh.vertex_position(vid) == pytest.approx(expected, abs=1e-12)
     assert_clean(mesh)
     assert camera is app._objects.edit_camera
-
-
-def test_inflate_has_no_stroke_yet():
-    app = _bumpy_app()
-    path = _path(app)
-    app.pointer_motion(*path[0])
-    assert app.key_press(_key("i", "shift")) is True, app.status_message
-    selection = app._services.selection_snapshot()
-    _stroke(app, path)
-    app.key_release(_key("i", "shift"))
-    assert all(c.description != "Smooth stroke" for c in app.history._undo_stack)
-    assert app._services.selection_snapshot() == selection

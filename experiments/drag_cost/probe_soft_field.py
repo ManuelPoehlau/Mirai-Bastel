@@ -1,4 +1,4 @@
-"""Soft field and Smooth-stroke dab cost (Brush research 2026-11-18 §4.1 / §8.4, phases 1 and 2). Headless, no GL.
+"""Soft field and Smooth / Inflate / Pinch-stroke dab cost (Brush research 2026-11-18 §4.1 / §8.4, phases 1-3). Headless, no GL.
 
 Usage (from the repo root):
     python experiments/drag_cost/probe_soft_field.py                       # gollum_20k and the 87.5k fixture
@@ -88,6 +88,10 @@ def run_asset(path: str, radii: list[float], repeats: int) -> None:
         from mirai.topology.smooth_stroke import DAB_AMOUNT, dab
     except ImportError:  # before phase 2 (the baseline run): the field rows only
         dab = None
+    try:
+        from mirai.topology.smooth_stroke import StrokeDirection, inflate_dab, pinch_dab
+    except ImportError:  # before phase 3: no Inflate / Pinch rows
+        inflate_dab = pinch_dab = StrokeDirection = None
 
     for percent in radii:
         radius = bounding * percent / 100.0
@@ -102,6 +106,22 @@ def run_asset(path: str, radii: list[float], repeats: int) -> None:
             finally:
                 mesh.rollback_change(before)
             print(f"  {'':5s}    {'':6s}    dab   {_stats(samples)}  (DAB_AMOUNT {DAB_AMOUNT})")
+            if inflate_dab is not None:
+                centre = mesh.vertex_position(seed)
+                before = mesh.begin_change()
+                try:
+                    inflate = _time(lambda: inflate_dab(mesh, seeds, soft), repeats)
+                    pinch = _time(lambda: pinch_dab(mesh, seeds, soft, centre=centre, tangent=(1.0, 0.0, 0.0)), repeats)
+                finally:
+                    mesh.rollback_change(before)
+                tracker = StrokeDirection(0.5 * radius)
+                steps = [(0.01 * i * radius, 0.0, 0.0) for i in range(repeats * 20)]
+                t0 = time.perf_counter()
+                for point in steps:
+                    tracker.advance(point, (0.0, 0.0, 1.0))
+                per_call = (time.perf_counter() - t0) * 1000.0 / len(steps)
+                print(f"  {'':5s}    {'':6s}    inflate dab {_stats(inflate)}")
+                print(f"  {'':5s}    {'':6s}    pinch dab   {_stats(pinch)}  (stroke line; direction {per_call * 1000:.1f} us)")
 
     t0 = time.perf_counter()
     mesh.symmetry_definition = SymmetryDefinition(plane_point=(0.0, 0.0, 0.0), plane_normal=(1.0, 0.0, 0.0))

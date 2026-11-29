@@ -445,6 +445,18 @@ container figures [`RESULTS_SOFT_FIELD_CONTAINER_2026-11-23.md`](../../experimen
 (field 9-11 → 0.02-2 ms on 20k, 43-51 → 0.07-11 ms on 87.5k; a 5 % dab 0.4 / 1.1 ms). Open: Manu's practical test
 (ATELIER B17), the reference-PC run including the per-dab pick (§11), phase 3 (Inflate / Pinch dabs).
 
+### Nachtrag 2026-11-29: Phase 3 - Inflate / Pinch strokes
+
+Built: Shift+I / Shift+P + LMB = stroke (O-4: Ctrl turns Inflate around, Manu also for Pinch, mid-stroke too). The §6.2
+verdict "Pinch radial is reusable per dab" did not survive Manu's ZBrush reference: pulling towards each stamp centre
+only cancels along a dense straight path. The stroke Pinch pulls towards the **line of the stroke** instead
+(`plan_pinch_line`, no Loop / Ring, no topology): perpendicular to a surface-transported, arc-length-smoothed stroke
+direction (`StrokeDirection`), tangent to the surface, the same for a reversed stroke. Inflate normals per point were
+not the dominating cost (Inflate dab = Smooth dab, 0.3 ms at 5 % on 20k, ~1 ms on 87.5k, container p95). Contract:
+[AD-020 "Inflate / Pinch stroke"](../architecture/AD-020-SOFT-SELECTION-APP-PATH.md); figures:
+[`RESULTS_INFLATE_PINCH_STROKE_CONTAINER_2026-11-29.md`](../../experiments/drag_cost/RESULTS_INFLATE_PINCH_STROKE_CONTAINER_2026-11-29.md).
+Open: Manu's practical test (ATELIER B16 / B17), the reference-PC run, Flatten only on request.
+
 ## Sources (code)
 
 `src/mirai/soft_selection/influence.py`, `settings.py`, `symmetric.py`, `flow.py` · `src/mirai/controllers/gestures.py`,

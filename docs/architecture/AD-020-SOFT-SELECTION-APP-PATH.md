@@ -14,6 +14,7 @@ flipped as listed in AD-SYM-05 §5.3; `scale_formula`/`"power"` left `src`. Non-
 **Smooth / Relax (2026-10-24, see "Soft Smooth / Relax" below):** with Soft on, the held S / Alt+S smooths the whole influence field, each point's step scaled by its weight; same field, display and live wheel as W/E/R. `PROVISIONAL`.
 **Inflate / Pinch (2026-11-15, see "Soft Inflate / Pinch" below):** two deformations in the Smooth family (hold Shift+I / Shift+P): along the press normals, and towards the selection - radial, or across / along the Loop / Ring families of the flow; same field, symmetry, display and live wheel. `PROVISIONAL`, keys and Loop / Ring meaning open for Manu.
 **Smooth / Relax stroke (2026-11-23, see "Smooth / Relax stroke" below):** while S / Alt+S is held, LMB and drag dabs Smooth / Relax at the surface under the cursor with the Soft radius; one History entry per stroke. `PROVISIONAL`, Artist test open (ATELIER B17).
+**Inflate / Pinch stroke (2026-11-29, see "Inflate / Pinch stroke" under the Smooth / Relax stroke):** the same stroke for Shift+I / Shift+P (Ctrl = Deflate / Spread, also mid-stroke); the Pinch stroke pulls towards the *line of the stroke*, no topology. `PROVISIONAL`, Artist test open (ATELIER B16 / B17).
 **Loop / Ring flow (2026-10-22, see "Loop / Ring flow" below):** a topology-oriented anisotropic geodesic field - the reach along the seeds' edge loops vs. across their edge rings is adjustable (Ctrl+Shift+wheel), sticky and live in a running gesture like the radius; neutral = the isotropic field bit for bit. `PROVISIONAL`, Artist test open (ATELIER B15).
 **Finer radius steps and display look (2026-10-22, see "Finer radius steps and display look" below):** about 10-15 % per wheel notch; the influence display has three looks (`mono` default, `tint`, `color`) on Ctrl+Shift+O; `PROVISIONAL`, Artist test open (ATELIER B12).
 **Soft + symmetry runs (2026-10-14, AD-SYM-04 slice SS2, [note](AD-SYM-04-SYMMETRY-IN-PRODUCTION-APP.md#implementation-note-2026-10-14-slice-ss2)):** §8 items 1 and 2 (the `Application` refusal and the op backstop) are superseded; what still refuses is listed there.
@@ -414,7 +415,7 @@ contract is the docstring of `src/mirai/topology/smooth_stroke.py` and of `Smoot
   is skipped and named once in the status line.
 - **Morph (O-5):** with a target dialled in (> 0 %) the stroke is refused ("set it to 0 % (N) or edit the target (Tab)");
   the editing view (Tab) works like every position tool. Pose: refused as every position edit (the key does not arm).
-- **Not in this step:** Inflate / Pinch strokes (research §9 phase 3), strength settings, pressure, lazy mouse.
+- **Not in this step:** strength settings, pressure, lazy mouse. (Inflate / Pinch strokes: next section.)
 - **Phase 1 (field cost, same commit):** the geodesic field reads neighbours from the indexed `Mesh.vertex_edges` instead
   of building a whole-mesh neighbour map per call (bit for bit the same distances, a test against the old algorithm);
   Smooth / Relax / Inflate / Pinch build one pairing per press instead of two to three. Container figures in
@@ -424,6 +425,48 @@ contract is the docstring of `src/mirai/topology/smooth_stroke.py` and of `Smoot
   exact, click, Esc, key up mid-stroke, Alt+S without orbit, dial dropped, mask, morph refusal, symmetric pairs, no
   stroke for Inflate), `test_smooth.py` (handed-in index, accumulating dab), `test_soft_selection_influence.py` (field ==
   whole-mesh reference). **Not Artist-validated:** the strength, the spacing, the ring, the keys.
+
+### Inflate / Pinch stroke (2026-11-29, `PROVISIONAL`)
+
+Research §9 phase 3; Manu 2026-11-23 (O-2..O-8 as proposed, O-4: Ctrl turns Inflate around, also mid-stroke) and 2026-11-29
+("Ctrl auch bei Pinch"; Pinch should follow the *stroke*, ZBrush as the behavioural reference, no Edge Loop / Ring). One
+gesture: `DeformGesture` opens `SmoothGesture`'s stroke part (`grabs`), nothing is copied. The press carries Shift (and
+Ctrl); labels "Inflate stroke" / "Pinch stroke"; History, Esc, key-up, dial drop, mask, symmetry pairing, Morph policy and
+the ring are those of the Smooth stroke above. Ctrl is read at every dab (`services.modifiers`), so it turns the
+rest of the stroke around.
+
+- **Inflate dab** (`smooth_stroke.inflate_dab`): the field of the hit face's points, `plan_inflate` from the current
+  state, `+-INFLATE_DAB_FRACTION` (0.02, `PROVISIONAL`) x the brush radius along the vertex normals. Ctrl = negative.
+- **Pinch dab = towards the line of the stroke** (`inflate_pinch.plan_pinch_line`, `smooth_stroke.pinch_dab`). Each vertex
+  measures in its own tangent plane (its vertex normal): the line direction is the stroke direction projected there,
+  the pull is its offset from the hit minus the share along the line. So the move is tangential to the surface and
+  perpendicular to the local stroke direction, **nothing slides along the stroke** (no clumps at the dabs - the radial
+  dab pulled towards each stamp centre, which only cancels along a dense straight path) and `t` / `-t` give the same
+  plan: reversing a stroke gives the same line. Amount = share of the way to the line, `PINCH_DAB_AMOUNT` 0.05
+  (`PROVISIONAL`, <= `PINCH_MAX`), Ctrl = negative = push apart. The sticky Pinch direction (Alt+P: radial / Loop /
+  Ring) belongs to the held gesture without LMB; the stroke is always the line (no topology traversal, no refusal).
+- **Surface-aware stroke direction** (`smooth_stroke.StrokeDirection`): the step between two dab hits, projected onto the
+  new hit's tangent plane; the running direction is first *transported* to that plane (Rodrigues rotation about
+  `n_old x n_new`: a turn of the surface is not taken for a turn of the stroke) and then blended with the step by arc
+  length, `1 - exp(-distance / (TANGENT_SMOOTHING 0.5 x radius))`. It depends on the path and the dab positions, not on how
+  many pointer events delivered them (dabs sit at a quarter radius along the path); a curve with a radius near the
+  brush radius lags (about 19 degrees on a circle of 0.37 for a 0.3 brush; tested). Never a world-space average.
+  No direction yet at the first hit: that dab waits for the second one and then both dab along the first step; a click
+  (or less than one spacing of travel) is **one radial dab** towards the point.
+- **Morph mix:** unchanged policy (2026-11-25): hit and direction come from the drawn surface, the writes go to the base
+  points of the hit face (same IDs); the hit point is moved into base space by the face's mean base-minus-drawn
+  displacement (0 without a mix), so the line lies where the cursor was on the base, tested with a y-shifted target.
+  The layer values stay (POSITION_ONLY, tested).
+- **Cost** ([`RESULTS_INFLATE_PINCH_STROKE_CONTAINER_2026-11-29.md`](../../experiments/drag_cost/RESULTS_INFLATE_PINCH_STROKE_CONTAINER_2026-11-29.md)):
+  at 5 % a dab is 0.3 ms (20k) / 0.9-1.1 ms (87.5k) p95, the same as a Smooth dab; the direction costs 2.5 us. Bars met.
+- **Tests:** `tests/test_application_deform_stroke.py` - Inflate along the way / off it bit for bit / Undo-Redo exact /
+  click / Esc / key up / mask / dial; Ctrl and Ctrl mid-stroke; Pinch: no slide along the stroke (exactly 0), pull to
+  the line, forward = backward and 7 vs 200 pointer events within 10 %, repeated passes converge without crossing,
+  Spread, click = radial; shown mix; symmetry pairs exact (head_basemesh); pure: `StrokeDirection` on spheres (tangent to
+  the surface, unit, near the circle, independent of the sample count, the other way = the other sense), a 90 degree
+  surface turn, `plan_pinch_line` on a sphere. A whole stroke in one or two pointer events is cut by the 24-dabs-per-event
+  limit (as for Smooth). **Not Artist-validated:** the strengths, the smoothing length, the Ctrl sign, whether the
+  line is what ZBrush's Pinch feels like.
 
 ## Loop / Ring flow (2026-10-22, `PROVISIONAL`)
 

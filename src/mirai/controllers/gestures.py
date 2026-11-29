@@ -83,7 +83,16 @@ from ..topology.inflate_pinch import (
 )
 from ..topology.smooth import PX_PER_STEP as SMOOTH_PX_PER_STEP, TAP_AMOUNT as SMOOTH_TAP_AMOUNT
 from ..topology.smooth import RELAX_LABEL, SMOOTH_LABEL, SmoothPlan, SmoothRefused, plan_smooth
-from ..topology.smooth_stroke import MAX_DABS_PER_EVENT, MIN_SPACING_PX, SPACING as STROKE_SPACING, dab as stroke_dab
+from ..topology.smooth_stroke import (
+    MAX_DABS_PER_EVENT,
+    MIN_SPACING_PX,
+    SPACING as STROKE_SPACING,
+    TANGENT_SMOOTHING,
+    StrokeDirection,
+    dab as stroke_dab,
+    inflate_dab,
+    pinch_dab,
+)
 from ..topology.loop_slide import LOOP_SLIDE_LABEL, LoopSlideRefused, SlidePlan, plan_loop_slide, slide_positions
 from ..topology.vertex_slide import (
     VERTEX_SLIDE_LABEL,
@@ -126,7 +135,13 @@ SMOOTH_COMMANDS = (commands.SMOOTH, commands.RELAX)
 DEFORM_COMMANDS = (commands.INFLATE, commands.PINCH)
 #: The stroke (LMB while S / Alt+S is held; Manu 2026-11-23): the modifiers its press may carry. Alt+S's Relax stroke
 #: takes Alt+LMB, which is Orbit / SelectToggle otherwise - only while Alt+S is held (Manu's choice, 2026-11-23).
-STROKE_PRESS_MODIFIERS = {commands.SMOOTH: frozenset(), commands.RELAX: frozenset({"alt"})}
+#: Inflate / Pinch strokes (2026-11-29) are held with Shift, and Ctrl (the sign) may be down at the press.
+STROKE_PRESS_MODIFIERS = {
+    commands.SMOOTH: frozenset(),
+    commands.RELAX: frozenset({"alt"}),
+    commands.INFLATE: frozenset({"shift", "ctrl"}),
+    commands.PINCH: frozenset({"shift", "ctrl"}),
+}
 #: The transforms the gizmo drag (and the hold-key Tweak) can use (`Application.tweak_command`).
 TWEAK_TRANSFORMS = (commands.MOVE, commands.ROTATE, commands.SCALE)
 
@@ -974,6 +989,9 @@ class _Stroke:
     moved: set = dataclasses.field(default_factory=set)
     dabs: int = 0
     skipped: str | None = None
+    #: Pinch stroke: the direction tracker, and the first hit still waiting for a direction `(face, point)`.
+    direction: StrokeDirection | None = None
+    pending: tuple | None = None
 
 
 class SmoothGesture(GestureSession):
@@ -989,6 +1007,9 @@ class SmoothGesture(GestureSession):
     Radius = the Soft radius (also with Soft off), spacing a quarter of it on screen, a ring at the cursor. An LMB press
     after the dial began drops the dial's writes (the press says "stroke"); after a stroke the motion is no dial and the
     release no tap. The key let go during a stroke: the stroke runs on to the LMB release, then the gesture ends.
+    Inflate / Pinch (`DeformGesture`) use the same stroke (2026-11-29): Shift+I / Shift+P held, Ctrl (read at every dab)
+    reverses the sign; the Pinch stroke runs towards the stroke's line (`smooth_stroke.StrokeDirection`), a click is one
+    radial dab.
     With a morph mix shown (Manu 2026-11-25, lifts O-5) the dab is picked and drawn on the mix but smooths the base,
     like every other base edit under a mix (E2): the ring and the hit sit on the drawn surface, the writes on the rest."""
 
@@ -1141,8 +1162,6 @@ class SmoothGesture(GestureSession):
     # -- the stroke ------------------------------------------------------------------------------------------------
 
     def grabs(self, event) -> bool:
-        if self.command not in SMOOTH_COMMANDS:
-            return False  # Inflate / Pinch: no stroke yet (research §9 phase 3)
         if isinstance(event, Press):
             pressed = event.input
             return (self.stroke is None and pressed.kind == "mouse" and pressed.value == "LEFT"
@@ -1180,7 +1199,8 @@ class SmoothGesture(GestureSession):
         return super().handle(event)
 
     def _stroke_label(self) -> str:
-        return f"{RELAX_LABEL if self.command == commands.RELAX else SMOOTH_LABEL} stroke"
+        label = {commands.RELAX: RELAX_LABEL, commands.INFLATE: INFLATE_LABEL, commands.PINCH: PINCH_LABEL}
+        return f"{label.get(self.command, SMOOTH_LABEL)} stroke"
 
     def _stroke_begin(self, cursor) -> None:
         services = self.services
@@ -1198,7 +1218,7 @@ class SmoothGesture(GestureSession):
         stroke.last = cursor
         hit = self._stroke_hit(*cursor)
         if hit is not None:
-            self._stroke_dab(hit[0])
+            self._stroke_dab(hit)
         self._show_ring(*cursor)
 
     def _stroke_step(self, x: float, y: float) -> None:
@@ -1222,7 +1242,7 @@ class SmoothGesture(GestureSession):
                 sx, sy = lx + (x - lx) * t, ly + (y - ly) * t
                 sample = self._stroke_hit(sx, sy)
                 if sample is not None:
-                    self._stroke_dab(sample[0])
+                    self._stroke_dab(sample)
                 stroke.last = (sx, sy)
             if capped:
                 stroke.last = (x, y)
@@ -1234,6 +1254,7 @@ class SmoothGesture(GestureSession):
         label = self._stroke_label()
         if stroke is not None and stroke.before is not None:
             mesh = services.scene.mesh
+            self._stroke_click(stroke)
             delta = mesh.end_change(stroke.before)
             if delta.empty:
                 services.status(stroke.skipped or f"{label}: no change")
@@ -1264,18 +1285,85 @@ class SmoothGesture(GestureSession):
         point = face_hit_position(services.edit_camera, services.query_mesh, face, x, y, width, height)
         return None if point is None else (face, point)
 
-    def _stroke_dab(self, face) -> None:
+    def _stroke_dab(self, hit) -> None:
+        """One dab at `hit` = `(face, point)`. Ctrl (live, also mid-stroke) turns Inflate / Pinch around."""
         services = self.services
         stroke = self.stroke
         mesh = services.scene.mesh
+        face, point = hit
         seeds = mesh.face_vertices(face)
+        soft = self._stroke_settings()
+        mask = services.mask_values(seeds)
+        sign = -1.0 if services.modifiers[1] else 1.0
+        dabs = 1
         try:
-            moved = stroke_dab(mesh, seeds, self._stroke_settings(), relax=self.command == commands.RELAX,
-                               pairing=self.pairing, mask=services.mask_values(seeds))
-        except (SmoothRefused, SoftSymmetryRefusal) as exc:
+            if self.command in SMOOTH_COMMANDS:
+                moved = stroke_dab(mesh, seeds, soft, relax=self.command == commands.RELAX, pairing=self.pairing,
+                                   mask=mask)
+            elif self.command == commands.INFLATE:
+                moved = inflate_dab(mesh, seeds, soft, sign=sign, pairing=self.pairing, mask=mask)
+            else:
+                moved, dabs = self._pinch_dabs(stroke, face, point, soft, sign)
+        except (SmoothRefused, DeformRefused, SoftSymmetryRefusal) as exc:
             if stroke.skipped is None:
                 stroke.skipped = str(exc)
                 services.status(f"{self._stroke_label()}: dab skipped - {exc}")
+            return
+        stroke.dabs += dabs
+        stroke.moved |= moved
+        services.invalidate_picks()
+        services.notify_vertices_moved(moved)
+
+    def _pinch_dabs(self, stroke: _Stroke, face, point, soft, sign: float):
+        """The Pinch stroke's dab(s) for the hit: the first hit waits for a direction (the path's first step), then
+        both dab along it. -> (moved, dabs)."""
+        services = self.services
+        if stroke.direction is None:
+            stroke.direction = StrokeDirection(TANGENT_SMOOTHING * soft.world_radius)
+        tangent = stroke.direction.advance(point, face_normal(services.query_mesh, face))
+        if tangent is None:
+            if stroke.pending is None:
+                stroke.pending = (face, point)
+            return set(), 0
+        hits = [(face, point)] if stroke.pending is None else [stroke.pending, (face, point)]
+        stroke.pending = None
+        mesh = services.scene.mesh
+        moved: set = set()
+        for f, p in hits:
+            seeds = mesh.face_vertices(f)
+            moved |= pinch_dab(mesh, seeds, soft, centre=self._base_point(f, p), tangent=tangent, sign=sign,
+                               pairing=self.pairing, mask=services.mask_values(seeds))
+        return moved, len(hits)
+
+    def _base_point(self, face, point):
+        """The hit (found on the drawn surface) in the written mesh's space: under a morph mix the face moved by the
+        mean displacement of its points between the drawn and the written geometry (0 without a mix)."""
+        services = self.services
+        base, shown = services.scene.mesh, services.query_mesh
+        if shown is base:
+            return point
+        vertices = base.face_vertices(face)
+        shift = [sum(base.vertex_position(v)[i] - shown.vertex_position(v)[i] for v in vertices) / len(vertices)
+                 for i in range(3)]
+        return (point[0] + shift[0], point[1] + shift[1], point[2] + shift[2])
+
+    def _stroke_click(self, stroke: _Stroke) -> None:
+        """A Pinch stroke that never found a direction (a click, or less than one spacing of travel): one radial dab
+        at its first hit - a pull towards the point."""
+        pending, stroke.pending = stroke.pending, None
+        if self.command != commands.PINCH or pending is None:
+            return
+        services = self.services
+        mesh = services.scene.mesh
+        face, point = pending
+        seeds = mesh.face_vertices(face)
+        sign = -1.0 if services.modifiers[1] else 1.0
+        try:
+            moved = pinch_dab(mesh, seeds, self._stroke_settings(), centre=point, sign=sign, pairing=self.pairing,
+                              mask=services.mask_values(seeds))
+        except (SmoothRefused, DeformRefused, SoftSymmetryRefusal) as exc:
+            if stroke.skipped is None:
+                stroke.skipped = str(exc)
             return
         stroke.dabs += 1
         stroke.moved |= moved
