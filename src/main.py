@@ -584,8 +584,9 @@ def install_handlers(
             target = gui  # the panel layer's own SPACE menu (Add +, textures, example scenes); same gesture guard
         if (
             target is not None
-            # No menu in the middle of a running gesture (W/E/R/T, Knife).
-            and app.interaction_owner is None
+            # No menu in the middle of a running gesture (W/E/R/T, Knife); the Brush Mode's menu row closes the mode,
+            # so SPACE works there between strokes.
+            and (app.interaction_owner is None or (app.brush_mode_open and not app.brush_held))
             and not app.pointer.active
         ):
             fallback = (window.width / 2, window.height / 2)
@@ -644,6 +645,7 @@ def install_handlers(
         app.set_shift_held(False)
         app.set_ctrl_held(False)
         app.set_alt_held(False)
+        app.focus_lost()  # a held brush key's release never arrives: the stroke commits what it has drawn
         # The menu must not outlive the focus (it would stay modal).
         for candidate in (menu, add_menu, mirror_menu):
             if candidate is not None:

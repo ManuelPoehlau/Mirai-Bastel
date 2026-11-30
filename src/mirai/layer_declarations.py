@@ -194,6 +194,9 @@ _LOCKED_COMMANDS = (commands.SPLIT_EDGE, commands.ARTICULATION_RESTORE)
 _KNIFE_SESSION_COMMANDS = (commands.KNIFE_COMMIT, commands.KNIFE_LIFT, commands.KNIFE_MIRROR_VARIANT)
 #: AD-037 Phase 2: the Paint Room's brush settings (view state; the strokes write pixels, no mesh data).
 _PAINT_SESSION_COMMANDS = (commands.PAINT_OPACITY_UP, commands.PAINT_OPACITY_DOWN)
+#: Brush Mode M1: the toggle is view state; the four brush keys are resolved by the mode's session, which arms each stroke
+#: under the gates of the brush's classic command (Smooth / Relax / Inflate / Pinch, position-only, `Application._stroke_refusal`).
+_BRUSH_SESSION_COMMANDS = (commands.BRUSH_MODE_TOGGLE, *commands.BRUSH_COMMANDS)
 
 _MORPH_COMMANDS = (
     commands.MORPH_NEW, commands.MORPH_RENAME, commands.MORPH_DELETE, commands.MORPH_EDIT_TOGGLE,
@@ -214,6 +217,7 @@ COMMAND_CLASSES: Mapping[str, str] = MappingProxyType(
         **{c: POSITION_ONLY for c in _POSITION_ONLY_COMMANDS},
         **{c: NON_MESH for c in _KNIFE_SESSION_COMMANDS},
         **{c: NON_MESH for c in _PAINT_SESSION_COMMANDS},
+        **{c: NON_MESH for c in _BRUSH_SESSION_COMMANDS},
         **{c: LOCKED for c in _LOCKED_COMMANDS},
         **{c: MORPH for c in _MORPH_COMMANDS},
         **{c: RIG for c in commands.RIG_COMMANDS},

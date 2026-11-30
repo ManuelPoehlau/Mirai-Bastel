@@ -1,14 +1,17 @@
 """Smooth / Relax / Inflate / Pinch stroke (Brush research 2026-11-18 §6–§7 and §9 phase 3, Manu 2026-11-23: O-1 = yes,
-O-2..O-8 as proposed; 2026-11-29: Pinch along the stroke line, Ctrl reverses both) - `PROVISIONAL`.
+O-2..O-8 as proposed; 2026-11-29: Pinch along the stroke line, Ctrl reverses both; Brush Mode M1) - `PROVISIONAL`.
 
 Headless: one dab of a stroke (`dab` Smooth / Relax, `inflate_dab`, `pinch_dab`; same arguments, same Soft field) and the
-surface-aware stroke direction of the Pinch stroke (`StrokeDirection`; AD-020 "Inflate / Pinch stroke"). The stroke itself (LMB while S / Alt+S is held, the hit under the cursor, spacing,
-journal, cursor ring) lives in `controllers.gestures.SmoothGesture`. A dab is the existing Smooth / Relax plan
-(`plan_smooth`) at the points of the hit face, with the Soft field around them (radius, curve, metric and flow of the
-Soft settings, also while Soft itself is off: brush radius = Soft radius, O-3), applied a small fixed amount from the
-*current* state - dabs accumulate (a dial computes from the press state instead). Symmetry: the stroke's one pairing
-(`SymmetryPairing`, built at the press), the plan's driver rule writes each partner as its driver's mirror (O-7). The
-mask holds points as in every tool; the selection does not limit a stroke (O-6).
+surface-aware stroke direction of the Pinch stroke (`StrokeDirection`; AD-020 "Inflate / Pinch stroke"). The stroke itself
+(the hit under the cursor, spacing, journal, cursor ring) lives in `controllers.brush_mode.BrushStroke`: a held brush key of
+the Brush Mode, the mouse motion is the path, no mouse button (the LMB stroke of S / Shift+I / Shift+P is gone).
+
+A dab is the existing Smooth / Relax plan (`plan_smooth`) at the points of the hit face, with the Soft field around them
+(curve, metric and flow of the sticky Soft settings, also while Soft itself is off; the radius is the brush's own), applied
+a small amount from the *current* state - dabs accumulate (a dial computes from the press state instead). The amount is the
+constant below times the brush's `strength` (1.0 = the constant). Symmetry: the stroke's one pairing (`SymmetryPairing`, built
+per stroke), the plan's driver rule writes each partner as its driver's mirror (O-7). The mask holds points as in every tool;
+the selection does not limit a stroke (O-6).
 """
 
 from __future__ import annotations
@@ -94,13 +97,15 @@ def inflate_dab(
     sign: float = 1.0,
     pairing: SymmetryPairing | None = None,
     mask: Mapping[VertexId, float] | None = None,
+    strength: float = 1.0,
 ) -> set[VertexId]:
     """One Inflate dab (same contract as `dab`): `plan_inflate` on the Soft field of `seeds` from the current state,
-    `sign` x `INFLATE_DAB_FRACTION` x the brush radius along the normals (`sign` -1 = Deflate, Ctrl; O-4)."""
+    `sign` x `strength` x `INFLATE_DAB_FRACTION` x the brush radius along the normals (`sign` -1 = Deflate, Ctrl; O-4;
+    `strength` 1.0 = the constant, the Brush Mode's per-brush scale)."""
     seeds = set(seeds)
     weights = soft_weights(mesh, seeds, soft, None if pairing is None else pairing.correspondence)
     plan = plan_inflate(mesh, seeds, weights=weights, mask=mask, index=None if pairing is None else pairing.index)
-    return _apply(mesh, plan, sign * INFLATE_DAB_FRACTION * soft.world_radius)
+    return _apply(mesh, plan, sign * strength * INFLATE_DAB_FRACTION * soft.world_radius)
 
 
 def pinch_dab(
@@ -113,10 +118,11 @@ def pinch_dab(
     sign: float = 1.0,
     pairing: SymmetryPairing | None = None,
     mask: Mapping[VertexId, float] | None = None,
+    strength: float = 1.0,
 ) -> set[VertexId]:
     """One Pinch dab (same contract as `dab`): towards the stroke line through `centre` (the hit, in the written
-    mesh's space) along `tangent`; without a `tangent` (a click: no direction) towards the seeds' centre, radially.
-    `sign` -1 = spread apart (Ctrl)."""
+    mesh's space) along `tangent`; without a `tangent` towards the seeds' centre, radially. `sign` -1 = spread apart
+    (Ctrl); `strength` scales `PINCH_DAB_AMOUNT` (the share of the way, never above `PINCH_MAX`)."""
     seeds = set(seeds)
     weights = soft_weights(mesh, seeds, soft, None if pairing is None else pairing.correspondence)
     index = None if pairing is None else pairing.index
@@ -124,7 +130,7 @@ def pinch_dab(
         plan = plan_pinch(mesh, seeds, PINCH_RADIAL, weights=weights, mask=mask, index=index)
     else:
         plan = plan_pinch_line(mesh, seeds, centre, tangent, weights=weights, mask=mask, index=index)
-    return _apply(mesh, plan, sign * min(PINCH_DAB_AMOUNT, PINCH_MAX))
+    return _apply(mesh, plan, sign * min(strength * PINCH_DAB_AMOUNT, PINCH_MAX))
 
 
 def _unit(v):

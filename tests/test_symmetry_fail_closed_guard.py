@@ -108,6 +108,8 @@ def press_through(app: Application, command: str) -> bool:
         app.key_press(ENTER)
     elif app.interaction_owner == "resymmetrize":
         app.key_press(TEST_KEY)  # the second press executes the preview (AD-SYM-04 A3)
+    elif app.interaction_owner == "brush":
+        app.close_brush_mode(status=None)  # the Brush Mode toggle opens a session: it changes no mesh, leave it
     assert app.interaction_owner is None
     return bool(returned)
 

@@ -403,7 +403,7 @@ Never: detail brushes (Draw / Crease / Polish → GoZ), topology strokes, a Scul
 | # | Question | Proposal |
 |---|---|---|
 | **O-1** | Is a positional stroke wanted at all, or are hover-armed hold gestures (exist today) enough? | Decide after phase 0 |
-| **O-2** | Stroke input | Tool key held + LMB drag (§6.3); no keymap change before your "Taste passt" |
+| **O-2** | Stroke input | ~~Tool key held + LMB drag (§6.3)~~ **Superseded 2026-11-29** (Manu: no mouse button during a stroke; the Brush Mode - key held + mouse motion; [AD-020 "Brush Mode M1"](../architecture/AD-020-SOFT-SELECTION-APP-PATH.md#brush-mode-m1-2026-11-29-provisional)); no keymap change before your "Taste passt" |
 | **O-3** | Brush radius | = Soft radius (world, % steps, Shift+wheel); no separate screen-px radius |
 | **O-4** | Strength and sign | Fixed small strength per tool; Inflate: Ctrl inverts during the stroke; Alt+wheel (free) for strength only if a fixed value proves wrong |
 | **O-5** | Stroke at a morph mix > 0 % (base editing) | Refuse with a hint (Tab / N); today's dial tools unchanged |

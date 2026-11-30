@@ -36,6 +36,7 @@ NON_MODAL_FIELDS = {
     "interaction", "_services", "_gestures", "_objects", "_symmetry", "_morph", "_knife", "_pointer_tools", "_skeleton",
     "_paint_room", "_lookdev",  # AD-038: the LookDev room (view configuration, no interaction session)
     "_weight_room",  # AD-041: the Weight Room controller (its session runs in the slot)
+    "_brush",  # Brush Mode M1: the mode's controller (its session runs in the slot; the stroke is the session's)
     "_likeness",  # AD-042: the session's likeness cameras and the camera view (view state, no interaction session)
     "_handlers", "_mode_policies", "tool_manager", "bindings", "keymap_load",
     # view state: camera, display, the viewport and its sinks and caches, picking
@@ -70,6 +71,8 @@ NOT_IN_TABLE = {
     commands.ORBIT: "navigation", commands.PAN: "navigation", commands.ZOOM: "navigation",
     # resolved by the Knife session in its own context (AD-017)
     commands.KNIFE_COMMIT: "knife", commands.KNIFE_LIFT: "knife", commands.KNIFE_MIRROR_VARIANT: "knife",
+    # resolved by the Brush Mode's session in its own context (the key down arms the stroke itself)
+    **{command: "brush" for command in commands.BRUSH_COMMANDS},
     # resolved by the Paint Room's session in its own context (AD-037 §8 Phase 2)
     commands.PAINT_OPACITY_UP: "paint", commands.PAINT_OPACITY_DOWN: "paint",
     # bound or declared, no `Application` handler (a key press returns False, as before)

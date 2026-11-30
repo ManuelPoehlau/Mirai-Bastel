@@ -162,6 +162,11 @@ Knochen und Gewichte (AD-028 §8.3, 2026-11-03; alle Tasten `PROVISIONAL`, nicht
                     Alt+Shift+J löschen, Alt+J / Ctrl+Alt+J nächster / voriger Knochen
 J und Shift+J bleiben frei (Kiefer-Tasten des Morph Lab).
 
+Brush Mode (2026-11-29, Manu, `PROVISIONAL`, nicht in keymap.json; Kontext "brush"): Alt+B schaltet den Modus; solange er
+läuft, ist eine gehaltene Pinsel-Taste ein Strich (keine Maustaste: Maus bewegen = Pfad, loslassen = ein Undo-Schritt):
+- P / I / S / R     -> Pinch / Inflate / Smooth / Relax; Ctrl+P / Ctrl+I starten Pinch / Inflate umgekehrt
+- Shift+Rad / Alt+Rad -> Radius / Stärke des Pinsels (im Modus); Strg+S speichert weiter
+
 Der Kontext "topology" hat seit 2026-10-28 keine Defaults mehr (die toten L/R
 des Topology Lab sind entfernt; kein Host löst ihn auf).
 
@@ -181,7 +186,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import commands as cmd
-from .input import KNIFE_CONTEXT, PAINT_CONTEXT, BindingSet, Input, KeymapConfigError, WINDOW_CONTEXT
+from .input import BRUSH_CONTEXT, KNIFE_CONTEXT, PAINT_CONTEXT, BindingSet, Input, KeymapConfigError, WINDOW_CONTEXT
 
 #: Manus Keymap (AD-013 Addendum 2026-10-28): im Repo, relativ zur Repo-Wurzel (gleich auf Windows und Linux).
 KEYMAP_PATH = Path(__file__).resolve().parents[3] / "config" / "keymap.json"
@@ -343,6 +348,18 @@ def build_default_bindings() -> BindingSet:
     bs.set_default(_key("i", "shift"), cmd.INFLATE)
     bs.set_default(_key("p", "shift"), cmd.PINCH)
     bs.set_default(_key("p", "alt"), cmd.PINCH_DIRECTION_CYCLE)
+    # Brush Mode (2026-11-29, Manu: Alt+B toggles it; every key `PROVISIONAL`, none in config/keymap.json - checked
+    # against it, the defaults, `SUBD_KEYS` and `MORPH_KEYS`). Context "brush": the brush keys are resolved first while
+    # the session runs (bare P Pinch, I Inflate, S Smooth, R Relax; Ctrl+P / Ctrl+I start Pinch / Inflate inverted -
+    # Ctrl itself is read per dab; no Ctrl+S, Save stays). Alt+B sits in this context, not in GLOBAL_CONTEXT: the Morph
+    # Lab owns Alt+B (`LAB_KEYS`: relative <-> absolute) and refuses to start when the app binds it globally;
+    # `Application._resolve_key` takes it from here only where the global, SubD and morph contexts bind nothing.
+    bs.set_default(_key("b", "alt"), cmd.BRUSH_MODE_TOGGLE, context=BRUSH_CONTEXT)
+    for _letter, _command in (("p", cmd.BRUSH_PINCH), ("i", cmd.BRUSH_INFLATE)):
+        bs.set_default(_key(_letter), _command, context=BRUSH_CONTEXT)
+        bs.set_default(_key(_letter, "ctrl"), _command, context=BRUSH_CONTEXT)
+    bs.set_default(_key("s"), cmd.BRUSH_SMOOTH, context=BRUSH_CONTEXT)
+    bs.set_default(_key("r"), cmd.BRUSH_RELAX, context=BRUSH_CONTEXT)
     # Selection steps (WP Toolbox Gaps A1): Shift+arrows = Manu 2026-10-23; Ctrl++ / Ctrl+-
     # (main keys and keypad, both "plus" / "minus") = Blender's Select More / Less, PROVISIONAL.
     bs.set_default(_key("plus", "ctrl"), cmd.SELECT_GROW)

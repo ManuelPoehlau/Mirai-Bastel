@@ -1,0 +1,770 @@
+"""BrushModeController (Brush Mode M1, Manu 2026-11-29; every default `PROVISIONAL`): the Brush Mode's session in the slot,
+the per-brush settings and the button-free stroke.
+
+**The rule (Manu 2026-11-29): no mouse button is held during a brush stroke.** While the mode runs, a held brush key is the
+stroke: key down arms it, the mouse *motion* is the path (absolute positions), the key's release commits one History entry.
+There is no LMB drag, neither as the default nor as a fallback; panel clicks are normal. Smooth / Relax / Inflate / Pinch are
+the four brushes (`BRUSHES`); the dab maths are `topology.smooth_stroke` (unchanged), the Soft field around the hit face is the
+sticky Soft curve / metric / flow with the *brush's own* radius.
+
+- **Session** (`BrushModeSession`, owner "brush", exclusive like the Knife): it resolves the brush context itself (bare P / I /
+  S / R, Ctrl+P / Ctrl+I; Ctrl itself is read per dab, so a chord only starts a stroke the same way), its `allows` alone
+  answers `can_run` (`BRUSH_ALLOWS`: camera, Undo / Redo between strokes, display, symmetry between strokes, the Soft keys,
+  mask, SubD and the morph weight hold; transforms, topology and the mode switches are refused silently). The SubD (V) and
+  morph (N) keys stay reachable: the session resolves only the brush keys, everything else goes the normal key path.
+- **Stroke** (`BrushStroke`, a `GestureSession` held by the session, not in the slot): armed at key down (a change journal,
+  the selection snapshot; the symmetry pairing is built at the first dab, so a tap costs nothing), it dabs once the pointer
+  travelled about one spacing (the first dab sits where the key went down) and then every `SPACING` x the brush radius on
+  screen along the path. A tap without enough travel changes nothing and records nothing. No plan and no selection are
+  needed; the selection is not limited by a stroke.
+- **Interruptions:** the pointer over a panel or outside the window (`Leave`) pauses the stroke and breaks the line; a
+  camera change resets the last dab (`camera_changed`); losing the window's focus commits what is drawn (`focus_lost`); a
+  second brush key while one is held is refused; Undo / Redo / the symmetry cycle are refused while a key is held and run
+  between strokes; **Esc** during a stroke rolls it back exactly and *latches* the key until it is released (the OS repeat
+  of the held key then starts nothing), idle it leaves the mode.
+- **Viewport buttons are inert** (LMB / RMB / MMB without Alt: swallowed with their drag and release); the camera chords
+  (Alt+LMB orbit, Alt+Shift+LMB pan) and the plain wheel (zoom) stay.
+- **Wheel in the mode:** Shift+wheel = the active brush's radius, Alt+wheel = its strength (Paint / Weight Room convention).
+  Outside the mode Shift+wheel still edits the Soft radius.
+- **Settings** (`BrushModeSettings`, frozen, session only, not saved): per brush a radius step (the Soft radius table, percent
+  of the bounding radius) and a strength (`STRENGTH_STEPS_PERCENT`, 100 % = the constants of `topology.smooth_stroke`; the
+  scale is to be finetuned). The *active* brush (`editing`) is the one the panel and the wheel edit; the last key used becomes it.
+- **Display:** the ring on the drawn surface under the cursor, always on while the mode runs (outer = the radius, inner = the
+  radius where the influence is half; dashed while Ctrl turns Inflate / Pinch around; the mirror ring dim under symmetry).
+  The Soft bands and the selection hover are hidden (`Application`).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+from typing import Optional
+
+from core.mesh import MeshChange
+from core.operations import MeshDeltaCommand
+
+from ..interaction import commands
+from ..interaction.input import BRUSH_CONTEXT
+from ..interaction.session import (
+    PASS,
+    SILENT,
+    Drag,
+    Hover,
+    KeyPress,
+    KeyRelease,
+    Leave,
+    Modifiers,
+    Motion,
+    Outcome,
+    Press,
+    Refusal,
+    Release,
+    RunContext,
+    Wheel,
+)
+from ..mesh_geometry import circle_segments, mesh_center_and_radius
+from ..soft_selection import RADIUS_STEPS_PERCENT, SoftSettings, SoftSymmetryRefusal, world_radius_for
+from ..soft_selection.influence import curve_shape
+from ..subdivision import SUBD_COMMANDS
+from ..symmetry import mirror_position
+from ..symmetry_coordination import symmetry_pairing
+from ..topology.inflate_pinch import DeformRefused
+from ..topology.offset_build import face_normal
+from ..topology.smooth import SmoothRefused
+from ..topology.smooth_stroke import (
+    DAB_AMOUNT,
+    MAX_DABS_PER_EVENT,
+    MIN_SPACING_PX,
+    SPACING,
+    TANGENT_SMOOTHING,
+    StrokeDirection,
+    dab as smooth_dab,
+    inflate_dab,
+    pinch_dab,
+)
+from ..viewport.picking import face_hit_position
+from .gestures import GestureSession
+from .services import AppServices
+from viewport.overlay import TOOL_ACTIVE_LAYER, TOOL_MIRROR_DIM_LAYER, TOOL_PREVIEW_LAYER
+
+SESSION_OWNER = "brush"
+
+
+@dataclasses.dataclass(frozen=True)
+class Brush:
+    """One brush of the mode: its key, its command in the `brush` context, the classic command whose label and gates it
+    shares (`stroke_command`), and what Ctrl turns it into (None = nothing)."""
+
+    id: str
+    key: str
+    command: str
+    stroke_command: str
+    label: str
+    inverted_label: Optional[str] = None
+
+    @property
+    def invertible(self) -> bool:
+        return self.inverted_label is not None
+
+
+#: The legend order of the panel (P Pinch, I Inflate, S Smooth, R Relax).
+BRUSHES: tuple[Brush, ...] = (
+    Brush("pinch", "P", commands.BRUSH_PINCH, commands.PINCH, "Pinch", "Spread"),
+    Brush("inflate", "I", commands.BRUSH_INFLATE, commands.INFLATE, "Inflate", "Deflate"),
+    Brush("smooth", "S", commands.BRUSH_SMOOTH, commands.SMOOTH, "Smooth"),
+    Brush("relax", "R", commands.BRUSH_RELAX, commands.RELAX, "Relax"),
+)
+BRUSH_BY_ID = {brush.id: brush for brush in BRUSHES}
+BRUSH_BY_COMMAND = {brush.command: brush for brush in BRUSHES}
+
+#: PROVISIONAL: strength steps in percent of today's constants (`smooth_stroke.DAB_AMOUNT`, `INFLATE_DAB_FRACTION`,
+#: `PINCH_DAB_AMOUNT`); 100 = the constant. Alt+wheel and the panel step along it; the scale gets finetuned later (Manu).
+STRENGTH_STEPS_PERCENT: tuple[int, ...] = (10, 25, 50, 75, 100, 125, 150, 200, 300)
+DEFAULT_STRENGTH_STEP = STRENGTH_STEPS_PERCENT.index(100)
+#: PROVISIONAL: every brush starts at 10 % of the bounding radius (the Soft table's step).
+DEFAULT_RADIUS_STEP = RADIUS_STEPS_PERCENT.index(10)
+
+#: What the mode lets through (module docstring); its keys never ask, the session resolves them itself.
+BRUSH_ALLOWS = frozenset(
+    {
+        commands.CANCEL,
+        commands.UNDO,
+        commands.REDO,
+        commands.BRUSH_MODE_TOGGLE,
+        *commands.BRUSH_COMMANDS,
+        commands.TOGGLE_ORTHO,
+        commands.SYMMETRY_CYCLE,
+        commands.SOFT_TOGGLE,
+        commands.SOFT_CURVE_CYCLE,
+        commands.SOFT_METRIC_CYCLE,
+        commands.SOFT_CURVE_SHAPE_ROUNDER,
+        commands.SOFT_CURVE_SHAPE_SHARPER,
+        commands.SOFT_FLOW_LOOP,
+        commands.SOFT_FLOW_RING,
+        commands.MORPH_WEIGHT_DRAG,
+        *commands.MASK_COMMANDS,
+        *commands.DISPLAY_COMMANDS,
+        *commands.LOOK_COMMANDS,
+        *SUBD_COMMANDS,
+    }
+)
+#: Refused while a brush key is held: History steps (the stroke's journal), the plane the mirrored dab reads, the mask a dab
+#: reads, the shown surface a dab is picked on, and a second hold key's motion.
+_NOT_WHILE_HELD = frozenset(
+    {commands.UNDO, commands.REDO, commands.SYMMETRY_CYCLE, commands.MORPH_WEIGHT_DRAG, *commands.MASK_COMMANDS,
+     *SUBD_COMMANDS}
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class BrushModeSettings:
+    """One brush's settings (`SoftSettings` style: frozen, `with_` copies, clamped). `radius_step` indexes
+    `soft_selection.RADIUS_STEPS_PERCENT` (percent of the bounding radius), `strength_step` `STRENGTH_STEPS_PERCENT`.
+    Session state: not saved, no Undo step. (Not `paint.brush.BrushSettings`, the Paint Room's brush.)"""
+
+    radius_step: int = DEFAULT_RADIUS_STEP
+    strength_step: int = DEFAULT_STRENGTH_STEP
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.radius_step < len(RADIUS_STEPS_PERCENT):
+            raise ValueError(f"radius_step out of range: {self.radius_step!r}")
+        if not 0 <= self.strength_step < len(STRENGTH_STEPS_PERCENT):
+            raise ValueError(f"strength_step out of range: {self.strength_step!r}")
+
+    @property
+    def radius_percent(self) -> int:
+        return RADIUS_STEPS_PERCENT[self.radius_step]
+
+    @property
+    def strength_percent(self) -> int:
+        return STRENGTH_STEPS_PERCENT[self.strength_step]
+
+    @property
+    def strength(self) -> float:
+        """The multiplier of today's constant (1.0 = 100 %)."""
+        return self.strength_percent / 100.0
+
+    def world_radius(self, bounding_radius: float) -> float:
+        return world_radius_for(bounding_radius, self.radius_step)
+
+    def with_(self, **changes) -> "BrushModeSettings":
+        """A copy with `radius_step` / `strength_step` changed (clamped into their lists)."""
+        unknown = set(changes) - {"radius_step", "strength_step"}
+        if unknown:
+            raise ValueError(f"unknown brush setting: {sorted(unknown)}")
+        for name, size in (("radius_step", len(RADIUS_STEPS_PERCENT)), ("strength_step", len(STRENGTH_STEPS_PERCENT))):
+            if name in changes:
+                changes[name] = max(0, min(int(changes[name]), size - 1))
+        return dataclasses.replace(self, **changes)
+
+    def stepped(self, name: str, delta: int) -> "BrushModeSettings":
+        return self.with_(**{name: getattr(self, name) + delta})
+
+
+def inner_fraction(soft: SoftSettings) -> float:
+    """Where the influence of `soft`'s curve is half, as a share of the radius from the centre (the inner ring): the curve
+    maps t = 1 at the centre .. 0 at the radius to the weight, so this is `1 - t` with `curve(t) = 0.5`."""
+    curve = curve_shape(soft.curve, soft.curve_power)
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        if curve(mid) < 0.5:
+            lo = mid
+        else:
+            hi = mid
+    return 1.0 - 0.5 * (lo + hi)
+
+
+class BrushStroke(GestureSession):
+    """One brush stroke: a `GestureSession` the Brush Mode session holds (it never enters the slot - the mode's session is
+    the slot's), armed by the key down and ended by its release, Esc or the focus loss. The part of the old
+    `SmoothGesture` stroke that survives without a mouse button: the same hit, spacing, dab and ring logic, driven by
+    absolute pointer positions (`move`)."""
+
+    def __init__(self, mode: "BrushModeController", brush: Brush, key: str, anchor) -> None:
+        super().__init__(mode.gestures, brush.stroke_command, key, (), (anchor, True))
+        self.mode = mode
+        self.brush = brush
+        self.before: MeshChange | None = None
+        self.selection_before: tuple | None = None
+        #: the last dab's screen point (the line's reference); None = the line is broken (no point to measure from yet)
+        self.last: tuple[float, float] | None = None if anchor is None else (float(anchor[0]), float(anchor[1]))
+        #: the pointer travelled one spacing: the stroke exists (before that: a tap, nothing is written)
+        self.started = False
+        self.moved: set = set()
+        self.dabs = 0
+        self.skipped: str | None = None
+        #: Pinch: the direction tracker, and the first hit still waiting for a direction `(face, point)`
+        self.direction: StrokeDirection | None = None
+        self.pending: tuple | None = None
+        self.pairing = None
+        self._paired = False
+
+    # -- arming and ending ---------------------------------------------------------------------------------------
+
+    def begin(self) -> None:
+        services = self.services
+        self.before = services.scene.mesh.begin_change()
+        self.selection_before = services.selection_snapshot()
+
+    @property
+    def running(self) -> bool:
+        return self.before is not None
+
+    def commit(self) -> bool:
+        """The key went up: one History entry when the stroke wrote something; a tap (no travel) records nothing."""
+        services = self.services
+        before, self.before = self.before, None
+        if before is None:
+            return False
+        mesh = services.scene.mesh
+        if not self.started:
+            mesh.release_change(before)
+            return False
+        label = f"{self.label} stroke"
+        delta = mesh.end_change(before)
+        if delta.empty:
+            services.status(self.skipped or f"{label}: no change")
+            return False
+        services.history.push(MeshDeltaCommand(mesh=mesh, delta=delta, description=label))
+        services.record_selection_history(self.selection_before)
+        note = f" - skipped where {self.skipped}" if self.skipped else ""
+        services.status(f"{label} committed ({self.dabs} dabs){note}")
+        return True
+
+    def cancel(self) -> bool:
+        """Esc: the exact state from before the key went down, no History entry."""
+        services = self.services
+        before, self.before = self.before, None
+        if before is None:
+            return False
+        mesh = services.scene.mesh
+        if not self.started:
+            mesh.release_change(before)
+            return False
+        mesh.rollback_change(before)
+        services.invalidate_picks()
+        services.notify_vertices_moved(self.moved)
+        services.status(f"{self.label} stroke cancelled")
+        return True
+
+    # GestureSession's abstract members: the stroke has no dial, its ends are `commit` / `cancel`.
+    def step(self, dx: float, dy: float) -> bool:
+        return False
+
+    def release(self) -> None:
+        self.commit()
+
+    def abort(self) -> None:
+        self.cancel()
+
+    # -- the path ------------------------------------------------------------------------------------------------
+
+    def break_line(self) -> None:
+        """The pointer left the surface of the window (a panel, the window edge) or the camera moved: the next point
+        starts a new line, nothing is dabbed across the gap."""
+        self.last = None
+
+    def move(self, x: float, y: float) -> None:
+        """The pointer is at (x, y): dab every spacing along the way from the last dab (the Paint Room's Phase 2 rule). Before
+        the first dab one spacing of travel is needed; the first dab sits where the key went down."""
+        if self.before is None:
+            return
+        mode = self.mode
+        if self.last is None:
+            self.last = (x, y)  # a new reference point (the first motion, or after a break)
+            mode.show_ring(x, y, self.brush)
+            return
+        lx, ly = self.last
+        distance = math.hypot(x - lx, y - ly)
+        hit = mode.hit_at(x, y)
+        spacing = max(MIN_SPACING_PX, SPACING * mode.screen_radius(hit[1], self.brush)) if hit else 4.0 * MIN_SPACING_PX
+        if not self.started:
+            if distance < spacing:
+                mode.show_ring(x, y, self.brush)
+                return
+            self.started = True
+            first = mode.hit_at(lx, ly)
+            if first is not None:
+                self._dab(first)
+        count = int(distance // spacing)
+        if count > 0:
+            capped = count > MAX_DABS_PER_EVENT
+            count = min(count, MAX_DABS_PER_EVENT)
+            for i in range(1, count + 1):
+                t = i / count if capped else i * spacing / distance
+                sx, sy = lx + (x - lx) * t, ly + (y - ly) * t
+                sample = mode.hit_at(sx, sy)
+                if sample is not None:
+                    self._dab(sample)
+                self.last = (sx, sy)
+            if capped:
+                self.last = (x, y)
+        mode.show_ring(x, y, self.brush)
+
+    # -- one dab -------------------------------------------------------------------------------------------------
+
+    def _ensure_pairing(self) -> None:
+        if not self._paired:  # per stroke, at the first dab (a tap or a stroke with no hit never pays for it)
+            self._paired = True
+            self.pairing = symmetry_pairing(self.services.scene.mesh)
+
+    def _dab(self, hit) -> None:
+        """One dab at `hit` = `(face, point)`. Ctrl (live, also mid-stroke) turns Inflate / Pinch around."""
+        services = self.services
+        mesh = services.scene.mesh
+        face, point = hit
+        brush = self.brush
+        seeds = mesh.face_vertices(face)
+        soft = self.mode.dab_soft(brush)
+        strength = self.mode.settings[brush.id].strength
+        mask = services.mask_values(seeds)
+        sign = -1.0 if (brush.invertible and services.modifiers[1]) else 1.0
+        dabs = 1
+        try:
+            self._ensure_pairing()
+            if brush.id in ("smooth", "relax"):
+                moved = smooth_dab(mesh, seeds, soft, relax=brush.id == "relax", pairing=self.pairing, mask=mask,
+                                   amount=DAB_AMOUNT * strength)
+            elif brush.id == "inflate":
+                moved = inflate_dab(mesh, seeds, soft, sign=sign, pairing=self.pairing, mask=mask, strength=strength)
+            else:
+                moved, dabs = self._pinch_dabs(face, point, soft, sign, strength)
+        except (SmoothRefused, DeformRefused, SoftSymmetryRefusal) as exc:
+            if self.skipped is None:
+                self.skipped = str(exc)
+                services.status(f"{self.label} stroke: dab skipped - {exc}")
+            return
+        self.dabs += dabs
+        self.moved |= moved
+        services.invalidate_picks()
+        services.notify_vertices_moved(moved)
+
+    def _pinch_dabs(self, face, point, soft, sign: float, strength: float):
+        """The Pinch stroke's dab(s) for the hit: the first hit waits for a direction (the path's first step), then both dab
+        along it. -> (moved, dabs)."""
+        services = self.services
+        if self.direction is None:
+            self.direction = StrokeDirection(TANGENT_SMOOTHING * soft.world_radius)
+        tangent = self.direction.advance(point, face_normal(services.query_mesh, face))
+        if tangent is None:
+            if self.pending is None:
+                self.pending = (face, point)
+            return set(), 0
+        hits = [(face, point)] if self.pending is None else [self.pending, (face, point)]
+        self.pending = None
+        mesh = services.scene.mesh
+        moved: set = set()
+        for f, p in hits:
+            seeds = mesh.face_vertices(f)
+            moved |= pinch_dab(mesh, seeds, soft, centre=self._base_point(f, p), tangent=tangent, sign=sign,
+                               pairing=self.pairing, mask=services.mask_values(seeds), strength=strength)
+        return moved, len(hits)
+
+    def _base_point(self, face, point):
+        """The hit (found on the drawn surface) in the written mesh's space: under a morph mix the face moved by the mean
+        displacement of its points between the drawn and the written geometry (0 without a mix)."""
+        services = self.services
+        base, shown = services.scene.mesh, services.query_mesh
+        if shown is base:
+            return point
+        vertices = base.face_vertices(face)
+        shift = [sum(base.vertex_position(v)[i] - shown.vertex_position(v)[i] for v in vertices) / len(vertices)
+                 for i in range(3)]
+        return (point[0] + shift[0], point[1] + shift[1], point[2] + shift[2])
+
+
+class BrushModeSession:
+    """The mode's session in the slot (module docstring): grabs the brush keys, the viewport buttons and the pointer; holds
+    the running `BrushStroke`. `held_key` is the physical brush key that is down (a latched one - after Esc - included)."""
+
+    owner = SESSION_OWNER
+    label = "Brush Mode"
+    exclusive = True
+
+    def __init__(self, mode: "BrushModeController") -> None:
+        self.mode = mode
+        self.stroke: BrushStroke | None = None
+        #: the brush key's value while it is down (None = none); `latched` = Esc rolled its stroke back, it starts no new one
+        self.held_key: str | None = None
+        self.latched = False
+        #: the mode's own viewport press is down (its drags and release are swallowed with it)
+        self.pressed = False
+
+    # -- the slot protocol ---------------------------------------------------------------------------------------
+
+    def _brush_command(self, input) -> str | None:
+        command = self.mode.services.bindings.command_for(input, BRUSH_CONTEXT)
+        return command if command in commands.BRUSH_COMMANDS else None
+
+    def grabs(self, event) -> bool:
+        if isinstance(event, KeyPress):
+            if self._brush_command(event.input) is not None:
+                return True
+            return self.held_key is not None and self.mode.services.bindings.command_for(event.input) == commands.CANCEL
+        if isinstance(event, Press):
+            return event.input.kind == "mouse" and "alt" not in event.input.modifiers and not self.pressed
+        if isinstance(event, Drag):
+            return event.command is None and self.pressed
+        if isinstance(event, Release):
+            return event.raw and self.pressed
+        if isinstance(event, Wheel):
+            return "alt" in event.input.modifiers or event.command in (commands.SOFT_RADIUS_UP, commands.SOFT_RADIUS_DOWN)
+        if isinstance(event, Motion):
+            return self.stroke is not None
+        return isinstance(event, (Hover, Leave, Modifiers))
+
+    def allows(self, command: str, ctx: RunContext) -> Optional[Refusal]:
+        if command not in BRUSH_ALLOWS:
+            return SILENT
+        if command in _NOT_WHILE_HELD and self.held_key is not None:
+            return SILENT
+        if command == commands.BRUSH_MODE_TOGGLE and self.held_key is not None:
+            return SILENT
+        return None
+
+    def handle(self, event) -> Outcome:
+        if isinstance(event, KeyRelease):  # (the key path calls `handle`, not `grab`, for a release)
+            if self.held_key is None or event.input.value != self.held_key:
+                return PASS
+            return self._release()
+        if not self.grabs(event):
+            return PASS
+        mode = self.mode
+        if isinstance(event, KeyPress):
+            command = self._brush_command(event.input)
+            if command is None:
+                return self.cancel()  # Esc with a key down
+            return self._press(BRUSH_BY_COMMAND[command], event.input)
+        if isinstance(event, Press):
+            self.pressed = True
+            return True
+        if isinstance(event, Drag):
+            return True
+        if isinstance(event, Release):
+            self.pressed = False
+            return True
+        if isinstance(event, Wheel):
+            if "alt" in event.input.modifiers:
+                return mode.step_strength(1 if event.input.value == "UP" else -1)
+            return mode.step_radius(1 if event.command == commands.SOFT_RADIUS_UP else -1)
+        if isinstance(event, Motion):
+            self.stroke.move(event.x, event.y)
+            return True
+        if isinstance(event, Hover):
+            if self.stroke is None:
+                mode.show_ring(event.x, event.y)
+            return True
+        if isinstance(event, Leave):
+            mode.clear_ring()
+            if self.stroke is not None:
+                self.stroke.break_line()
+            return True
+        if isinstance(event, Modifiers):
+            mode.refresh_ring()
+            return False
+        return PASS
+
+    # -- the keys ------------------------------------------------------------------------------------------------
+
+    def _press(self, brush: Brush, input) -> bool:
+        mode = self.mode
+        services = mode.services
+        if self.held_key is not None:
+            return True  # a second brush key, or the OS repeat of the held (maybe latched) one: refused / ignored
+        refusal = services.stroke_refusal(brush.stroke_command)
+        if refusal is not None:
+            if refusal.text is not None:
+                services.status(refusal.text)
+            return True
+        if services.interaction.holds:
+            return True  # a hold key (N: the morph weight) owns the motion
+        self.held_key = input.value
+        self.latched = False
+        mode.editing = brush.id
+        cursor = services.cursor
+        stroke = BrushStroke(mode, brush, input.value, cursor)
+        stroke.begin()
+        self.stroke = stroke
+        settings = mode.settings[brush.id]
+        invert = f"; Ctrl = {brush.inverted_label}" if brush.invertible else ""
+        services.status(
+            f"{brush.label}: radius {settings.radius_percent} %, strength {settings.strength_percent} % - move the mouse"
+            f"{invert}, release {brush.key} to commit"
+        )
+        if cursor is not None:
+            mode.show_ring(cursor[0], cursor[1], brush)
+        return True
+
+    def _release(self) -> bool:
+        stroke, self.stroke = self.stroke, None
+        self.held_key = None
+        self.latched = False
+        if stroke is not None:
+            stroke.commit()
+            self.mode.services.refresh_hover()
+        return True
+
+    def cancel(self) -> bool:
+        """Esc with a brush key down: a running stroke is rolled back exactly and the key latches (its repeat and its
+        later motion start nothing) until it is let go. True = consumed; False = no key is down (the app leaves the mode)."""
+        if self.held_key is None:
+            return False
+        stroke, self.stroke = self.stroke, None
+        self.latched = True
+        if stroke is not None:
+            stroke.cancel()
+        return True
+
+    def commit(self) -> bool:
+        return False
+
+    def interrupted(self) -> None:
+        """The window lost the focus (the key's release will never arrive): what is drawn is committed, nothing stays held."""
+        stroke, self.stroke = self.stroke, None
+        self.held_key = None
+        self.latched = False
+        self.pressed = False
+        if stroke is not None:
+            stroke.commit()
+
+
+class BrushModeController:
+    """Owns the Brush Mode's session, the per-brush settings and what the session and the panel read (module docstring)."""
+
+    def __init__(self, services: AppServices, gestures) -> None:
+        self.services = services
+        #: only to construct `GestureSession` (the stroke's base class); the stroke runs through this controller
+        self.gestures = gestures
+        self.settings: dict[str, BrushModeSettings] = {brush.id: BrushModeSettings() for brush in BRUSHES}
+        #: the brush the panel and the wheel edit; the last key used becomes it
+        self.editing: str = BRUSHES[0].id
+        self.session: BrushModeSession | None = None
+        #: the edit object the mode started on (the mode ends when it changes)
+        self.obj = None
+        self._bounding: tuple | None = None
+        self._ring = False
+
+    # -- the mode ------------------------------------------------------------------------------------------------
+
+    @property
+    def open(self) -> bool:
+        return self.session is not None
+
+    @property
+    def held(self) -> bool:
+        """A brush key is down (a stroke runs, or Esc latched it)."""
+        return self.session is not None and self.session.held_key is not None
+
+    @property
+    def stroking(self) -> bool:
+        return self.session is not None and self.session.stroke is not None
+
+    @property
+    def active_brush(self) -> Brush:
+        return BRUSH_BY_ID[self.editing]
+
+    def start(self) -> BrushModeSession:
+        session = BrushModeSession(self)
+        self.services.interaction.start(session)
+        self.session = session
+        self.obj = self.services.scene.edit_object
+        self._bounding = None
+        cursor = self.services.cursor
+        if cursor is not None:
+            self.show_ring(cursor[0], cursor[1])
+        return session
+
+    def stop(self) -> None:
+        """The mode ends: a running stroke keeps what it wrote (one entry, as every interrupted gesture), the ring goes."""
+        session, self.session = self.session, None
+        if session is None:
+            return
+        session.interrupted()
+        self.clear_ring()
+        self.services.interaction.end(session)
+        self._bounding = None
+
+    def camera_changed(self) -> None:
+        """The view moved: the last dab's screen point means nothing on the new view."""
+        session = self.session
+        if session is not None and session.stroke is not None:
+            session.stroke.break_line()
+
+    def focus_lost(self) -> None:
+        if self.session is not None:
+            self.session.interrupted()
+
+    # -- the settings --------------------------------------------------------------------------------------------
+
+    def set_settings(self, brush_id: str, **changes) -> bool:
+        """The panel's values for one brush (`radius_step`, `strength_step`; clamped). True = something changed."""
+        if brush_id not in self.settings:
+            raise ValueError(f"unknown brush: {brush_id!r}")
+        new = self.settings[brush_id].with_(**changes)
+        if new == self.settings[brush_id]:
+            return False
+        self.settings[brush_id] = new
+        self.refresh_ring()
+        return True
+
+    def set_editing(self, brush_id: str) -> bool:
+        if brush_id not in BRUSH_BY_ID:
+            raise ValueError(f"unknown brush: {brush_id!r}")
+        if brush_id == self.editing:
+            return False
+        self.editing = brush_id
+        self.refresh_ring()
+        return True
+
+    def step_radius(self, delta: int) -> bool:
+        """Shift+wheel: the active brush's radius one step (clamped, no wrap). The status line names the brush."""
+        brush = self.active_brush
+        changed = self.set_settings(brush.id, radius_step=self.settings[brush.id].radius_step + delta)
+        settings = self.settings[brush.id]
+        self.services.status(f"{brush.label}: radius {settings.radius_percent} % of the object")
+        return changed
+
+    def step_strength(self, delta: int) -> bool:
+        """Alt+wheel: the active brush's strength one step (clamped, no wrap)."""
+        brush = self.active_brush
+        changed = self.set_settings(brush.id, strength_step=self.settings[brush.id].strength_step + delta)
+        settings = self.settings[brush.id]
+        self.services.status(f"{brush.label}: strength {settings.strength_percent} %")
+        return changed
+
+    def bounding_radius(self) -> float:
+        """The edit mesh's bounding radius, the unit of the radius steps; computed once per mode and mesh."""
+        mesh = self.services.scene.mesh
+        if self._bounding is None or self._bounding[0] is not mesh:
+            self._bounding = (mesh, mesh_center_and_radius(mesh)[1])
+        return self._bounding[1]
+
+    def dab_soft(self, brush: Brush) -> SoftSettings:
+        """The Soft settings a dab of `brush` uses: the sticky curve / metric / flow, the brush's own radius."""
+        step = self.settings[brush.id].radius_step
+        return dataclasses.replace(
+            self.services.soft_settings, radius_step=step, world_radius=world_radius_for(self.bounding_radius(), step)
+        )
+
+    # -- the surface under the cursor ----------------------------------------------------------------------------
+
+    def hit_at(self, x: float, y: float):
+        """`(face, point)` under the screen point on the drawn surface, or None."""
+        services = self.services
+        face = services.pick_face(x, y)
+        if face is None:
+            return None
+        width, height = services.viewport_size
+        point = face_hit_position(services.edit_camera, services.query_mesh, face, x, y, width, height)
+        return None if point is None else (face, point)
+
+    def screen_radius(self, point, brush: Brush) -> float:
+        """The brush radius in pixels at `point` (object space): the spacing's unit."""
+        services = self.services
+        camera = services.edit_camera
+        width, height = services.viewport_size
+        _, right, _ = camera.basis()
+        radius = self.dab_soft(brush).world_radius
+        a = camera.project_to_screen(tuple(point), width, height)
+        b = camera.project_to_screen(tuple(p + radius * r for p, r in zip(point, right)), width, height)
+        if a is None or b is None:
+            return 8.0
+        return max(1.0, math.hypot(b[0] - a[0], b[1] - a[1]))
+
+    # -- the ring ------------------------------------------------------------------------------------------------
+
+    def show_ring(self, x: float, y: float, brush: Brush | None = None) -> None:
+        """The brush ring on the drawn surface under (x, y) (and its dim mirror under symmetry), else none."""
+        services = self.services
+        viewport = services.viewport
+        if viewport is None:
+            return
+        brush = brush or self.active_brush
+        hit = self.hit_at(x, y)
+        if hit is None:
+            self.clear_ring()
+            return
+        face, point = hit
+        normal = face_normal(services.query_mesh, face)
+        soft = self.dab_soft(brush)
+        outer = soft.world_radius
+        inner = outer * inner_fraction(soft)
+        dashed = brush.invertible and services.modifiers[1]
+
+        def ring(centre, n, radius):
+            segments = circle_segments(centre, n, radius)
+            return segments[::2] if dashed else segments
+
+        segments = {TOOL_PREVIEW_LAYER: ring(point, normal, outer), TOOL_ACTIVE_LAYER: ring(point, normal, inner)}
+        definition = services.scene.mesh.symmetry_definition
+        if definition is not None:
+            mirrored = mirror_position(normal, (0.0, 0.0, 0.0), definition.plane_normal)
+            segments[TOOL_MIRROR_DIM_LAYER] = ring(
+                mirror_position(point, definition.plane_point, definition.plane_normal), mirrored, outer
+            )
+        viewport.set_tool_overlay(segments=segments)
+        self._ring = True
+
+    def refresh_ring(self) -> None:
+        """Draw the ring again at the cursor (a setting or the Ctrl state changed)."""
+        cursor = self.services.cursor
+        if self.session is not None and cursor is not None and not self.services.interaction.holds:
+            self.show_ring(cursor[0], cursor[1])
+
+    def clear_ring(self) -> None:
+        if self._ring:
+            self._ring = False
+            viewport = self.services.viewport
+            if viewport is not None:
+                viewport.set_tool_overlay()
+
+    # -- what the HUD and the panel read -------------------------------------------------------------------------
+
+    def hud_text(self) -> str:
+        brush = self.active_brush
+        settings = self.settings[brush.id]
+        text = f"Brush Mode · {brush.label} · radius {settings.radius_percent} % · strength {settings.strength_percent} %"
+        if brush.invertible and self.services.modifiers[1]:
+            text += f" · Ctrl: {brush.inverted_label}"
+        return text

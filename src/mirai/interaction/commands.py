@@ -339,6 +339,17 @@ INFLATE = "Inflate"
 PINCH = "Pinch"
 PINCH_DIRECTION_CYCLE = "PinchDirectionCycle"
 
+# BRUSH MODE (2026-11-29, Manu: "Brush Mode", M1; `PROVISIONAL`): a session (`controllers.brush_mode`) in which a held brush
+# key is a stroke - no mouse button is held, the mouse motion is the path, the key's release commits one History entry.
+# BRUSH_MODE_TOGGLE (Alt+B) is resolved from the `brush` context also while the mode is off; the four brush commands only
+# while it is on (`BindingSet` context "brush", bare P / I / S / R and Ctrl+P / Ctrl+I).
+BRUSH_MODE_TOGGLE = "BrushModeToggle"
+BRUSH_PINCH = "BrushPinch"
+BRUSH_INFLATE = "BrushInflate"
+BRUSH_SMOOTH = "BrushSmooth"
+BRUSH_RELAX = "BrushRelax"
+BRUSH_COMMANDS = (BRUSH_PINCH, BRUSH_INFLATE, BRUSH_SMOOTH, BRUSH_RELAX)
+
 # INSET / BEVEL (2026-10-29, Manu "Inset (Polygons), Chamfer/Bevel (Edges, Vertices)", Grundfunktion;
 # `PROVISIONAL`): global hold keys like T. Hold + drag right/left = width, release commits, Esc restores
 # (`mirai.topology.inset` / `mirai.topology.bevel`, `Application._offset_*`). INSET has no default binding:
@@ -471,7 +482,7 @@ HOLD_COMMANDS = frozenset(
     {
         MOVE, ROTATE, SCALE, EXTRUDE, LOOP_SLIDE, SURFACE_SLIDE, SMOOTH, RELAX, INFLATE, PINCH, INSET, BEVEL, LASSO_ARM,
         LIGHT_DRAG,
-        MORPH_WEIGHT_DRAG, PIVOT_PLACE, WEIGHTS_FILL, WEIGHT_SET,
+        MORPH_WEIGHT_DRAG, PIVOT_PLACE, WEIGHTS_FILL, WEIGHT_SET, *BRUSH_COMMANDS,
     }
 )
 

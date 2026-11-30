@@ -1,6 +1,6 @@
 # Brush Mode — UX and architecture assessment (2026-11-29)
 
-Status: **assessment plus decisions, no code change.** English with a German summary. Code state: `b1b9a71`
+Status: **assessment plus decisions; M1 built the same day (see "M1 build notes" at the end).** English with a German summary. Code state: `b1b9a71`
 (Inflate / Pinch stroke). Builds on [BRUSH_SYSTEM_FEASIBILITY_AND_ARCHITECTURE_RESEARCH_2026-11-18.md](BRUSH_SYSTEM_FEASIBILITY_AND_ARCHITECTURE_RESEARCH_2026-11-18.md).
 Verified by reading code only; no tests or probes were run. Not read for this assessment: AGENTS.md §1–§8, the GUI
 Bestandsaufnahme (read both before the implementation slice).
@@ -121,3 +121,27 @@ Next step: a fresh session; Sonnet 5.5, high effort (size L: bindings, session, 
 
 Mode key `Alt+B`; separate per-brush radius; tap without motion does nothing; `R` = Relax; no Smooth inversion;
 `Ctrl+P` / `Ctrl+I` chords bound in the mode; LMB strokes removed; viewport LMB inert; strength scale finetuned later.
+
+## M1 build notes (2026-11-29)
+
+M1 is built: [AD-020 "Brush Mode M1"](../architecture/AD-020-SOFT-SELECTION-APP-PATH.md#brush-mode-m1-2026-11-29-provisional) holds
+the contract, `src/mirai/controllers/brush_mode.py` the code. What the build found against the open points of §6:
+
+- **Keys (§6 risk 9):** re-checked against `config/keymap.json`, `build_default_bindings()`, `SUBD_KEYS` and `MORPH_KEYS` (a
+  test pins it): `Ctrl+P`, `Ctrl+I` are free everywhere; bare `P` / `I` / `S` / `R` are bound globally (Pivot, Loop Insert /
+  Inset, Smooth, Scale; Manu's file binds only `R` = Scale) and the `brush` context shadows them only while the session runs.
+  **New:** `Alt+B` is a **Morph Lab key** (`LAB_KEYS`, relative <-> absolute) and the Lab's start-up check refuses a global
+  binding of it. The toggle therefore sits in the `brush` context and `Application._resolve_key` takes it only where the
+  global, SubD and morph contexts bind nothing; inside the Lab the Lab's own `Alt+B` keeps winning (the mode is reachable
+  there through the SPACE row).
+- **Pairing cost (risk 3):** `symmetry_pairing` 118 ms (gollum_20k) / 807 ms (87.5k), container p50, once per stroke
+  ([results](../../experiments/drag_cost/RESULTS_BRUSH_MODE_PAIRING_CONTAINER_2026-11-29.md)). Built at the **first dab**, so a
+  tap or a stroke that never finds the surface pays nothing; reuse across strokes is the lever if it is felt.
+- **Alt (risk 6):** a brush stroke is not a `GestureSession` in the slot, so `_gesture` stays None and neither
+  `_navigate_during_transform` nor the cursor wrap (risk 1: `cursor_wrap_active` is false) applies; the session grabs the motion
+  first. Tested with Alt held during a stroke (no camera change).
+- **Decided on the way (`PROVISIONAL`):** the mode's session is exclusive (owner "brush"), the stroke a `GestureSession` it holds
+  (not a second slot session: the slot holds one); the stroke starts after one spacing of travel with its first dab where the key
+  went down; Pinch's "click = radial dab" is gone with the click; the falloff selector edits the sticky Soft curve (shared); the
+  ring has no per-brush tint (the overlay layers have fixed colours); the panel keeps the mouse over itself during a stroke
+  (the pointer there breaks the line - the gui layer already sends `Leave` once); the SPACE menu opens between strokes.

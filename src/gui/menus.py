@@ -40,7 +40,7 @@ from mirai.detach import LABEL as DETACH_LABEL, LINKED_LABEL
 from mirai.topology.bridge import LABEL as BRIDGE_LABEL
 from mirai.topology.weld import LABEL as WELD_LABEL
 
-from . import likeness_model, lookdev_model, paint_model, weight_model
+from . import brush_model, likeness_model, lookdev_model, paint_model, weight_model
 from .file_browser import FileBrowser
 from .file_browser_model import ALL_FILTER, OBJ_FILTER, SCENE_FILTER, LastDirs, RecentFiles
 
@@ -350,6 +350,8 @@ class Menus:
         room = weight_model.menu_label(app)  # AD-041 W-1: the Weight Room (no key)
         if room is not None and imgui.menu_item(room, "", app.weight_room_open)[0]:
             weight_model.toggle(app)
+        if imgui.menu_item(brush_model.menu_label(app), "", app.brush_mode_open)[0]:  # Brush Mode M1 (key Alt+B)
+            brush_model.toggle(app)
         # AD-038: the LookDev room (no key, D-L9)
         if imgui.menu_item(lookdev_model.menu_label(app), "", app.lookdev_open)[0]:
             lookdev_model.toggle(app)

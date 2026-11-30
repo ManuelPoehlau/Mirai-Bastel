@@ -13,7 +13,8 @@ Rows per asset and radius (percent of the mesh bounding radius, the unit of `Sof
   face's points, `plan_smooth`, the positions at `DAB_AMOUNT`, the writes into an open change journal). Bars (the D3
   bars, research §7): p95 <= 16.7 ms at 5 % on gollum_20k, <= 33 ms on the 87.5k fixture - on the reference PC; a
   container figure x3 is the estimate (2026-11-10 audit).
-- **symmetry setup** (once per press / stroke): `vertex_correspondence` + `SymmetryIndex` with a definition at x = 0.
+- **symmetry setup** (once per press / stroke): `vertex_correspondence` + `SymmetryIndex` with a definition at x = 0, and
+  `symmetry_pairing` = what a Brush Mode stroke builds once at its first dab (Brush Mode M1, 2026-11-29).
 
 Plain ASCII output; prints the commit and working-tree state (`_paths.source_state`).
 """
@@ -72,7 +73,7 @@ def run_asset(path: str, radii: list[float], repeats: int) -> None:
     from mirai.mesh_geometry import mesh_center_and_radius
     from mirai.soft_selection.influence import compute_influence
     from mirai.soft_selection.settings import SoftSettings
-    from mirai.symmetry_coordination import SymmetryIndex
+    from mirai.symmetry_coordination import SymmetryIndex, symmetry_pairing
     from mirai.symmetry import vertex_correspondence
 
     t0 = time.perf_counter()
@@ -133,6 +134,8 @@ def run_asset(path: str, radii: list[float], repeats: int) -> None:
     paired = sum(1 for c in correspondence.values() if c.partner is not None)
     print(f"  symmetry setup: vertex_correspondence {(t2 - t1) * 1000:.0f} ms, SymmetryIndex(mesh) (its own pairing "
           f"included) {(t3 - t2) * 1000:.0f} ms ({paired} paired; set {(t1 - t0) * 1000:.0f} ms)")
+    pairings = _time(lambda: symmetry_pairing(mesh), min(repeats, 5))
+    print(f"  stroke pairing (symmetry_pairing, once per Brush Mode stroke, at its first dab): {_stats(pairings)}")
 
 
 def main(argv: list[str] | None = None) -> int:

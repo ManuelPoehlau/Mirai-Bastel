@@ -74,7 +74,7 @@ from .mask import (
 )
 from .interaction import BindingSet, Input, ToolManager, commands
 from .interaction.bindings import KNIFE_MIRROR_VARIANT_KEY, KeymapLoad, build_default_bindings, load_keymap
-from .interaction.input import MORPH_CONTEXT, SUBD_CONTEXT
+from .interaction.input import BRUSH_CONTEXT, MORPH_CONTEXT, SUBD_CONTEXT
 from .interaction.pointer import Click, DragStep, PointerGestures
 from .interaction.routing import tool_for_command
 from .interaction.tools import resolve_selection_vertices
@@ -160,6 +160,7 @@ from .controllers.gestures import (
     element_vertices,
     hovered_of_mode,
 )
+from .controllers.brush_mode import BrushModeController
 from .controllers.knife import KnifeController
 from .controllers.likeness import NAME_LIMIT as LIKENESS_NAME_LIMIT, LikenessSession
 from .controllers import likeness as likeness_ctl
@@ -644,6 +645,8 @@ class Application:
         self._paint_room = PaintRoomController(self._services)
         # The Weight Room (AD-041 §4): its session, the weight brush, the strokes and the heatmap model.
         self._weight_room = WeightRoomController(self._services, self._skeleton)
+        # The Brush Mode (Manu 2026-11-29, M1): its session in the slot, the per-brush settings and the button-free stroke.
+        self._brush = BrushModeController(self._services, self._gestures)
         # The LookDev room (AD-038 §2): view configuration + session studio and materials; no interaction session.
         self._lookdev = LookdevRoom(self._services)
         self._likeness = LikenessSession()  # AD-042: session likeness cameras and the camera view (view state only)
@@ -782,6 +785,7 @@ class Application:
             self.close_paint_room()
         if self._weight_room.session is not None:  # AD-041: the room ends with its object
             self.close_weight_room()
+        self.close_brush_mode(status=None)  # the mode ends with its object
         if self._lookdev.open:  # AD-038 §2.1: the room closes before the scene is replaced
             self.close_lookdev()
         if self._likeness.view is not None:  # AD-042 §5.5: the new scene frames itself
@@ -1825,6 +1829,125 @@ class Application:
     def paint_brush(self):
         """The Paint Room's brush (`mirai.paint.brush.BrushSettings`; view state, not saved)."""
         return self._paint_room.brush
+
+    # -- the Brush Mode (Manu 2026-11-29, M1; a session in the slot, keys `PROVISIONAL`: Alt+B and the SPACE row) -------
+
+    @property
+    def brush_mode_open(self) -> bool:
+        return self._brush.open
+
+    @property
+    def brush_held(self) -> bool:
+        """A brush key is down (a stroke runs, or Esc latched it): the panel and the SPACE menu keep their hands off."""
+        return self._brush.held
+
+    @property
+    def brush_stroking(self) -> bool:
+        return self._brush.stroking
+
+    @property
+    def brush_hud_text(self) -> str | None:
+        """The HUD's entry while the mode is open ("Brush Mode · Smooth · radius 10 % · strength 100 %"), else None."""
+        return self._brush.hud_text() if self._brush.open else None
+
+    @property
+    def brush_editing(self) -> str:
+        """The brush the panel and the wheel edit (`controllers.brush_mode.BRUSH_BY_ID`); the last key used."""
+        return self._brush.editing
+
+    def brush_settings(self, brush_id: str):
+        """One brush's `BrushModeSettings` (radius step, strength step; session only, not saved)."""
+        return self._brush.settings[brush_id]
+
+    def set_brush_settings(self, brush_id: str, **changes) -> bool:
+        """The panel's values for one brush (`radius_step`, `strength_step`; clamped). True = something changed."""
+        return self._brush.set_settings(brush_id, **changes)
+
+    def set_brush_editing(self, brush_id: str) -> bool:
+        """The panel's legend: this brush becomes the one the panel and the wheel edit."""
+        return self._brush.set_editing(brush_id)
+
+    def set_brush_curve(self, curve: str) -> bool:
+        """The panel's falloff curve: the sticky Soft curve, which the dabs read too (one curve for the Soft field and the
+        brushes; the radius is the brush's own). True = changed."""
+        new = dataclasses.replace(self._soft, curve=curve)  # validates the name
+        if new == self._soft:
+            return False
+        self._soft = new
+        self._brush.refresh_ring()
+        return True
+
+    def brush_mode_refusal(self) -> str | None:
+        """Why the Brush Mode cannot open now (None = it can): another interaction (a held gesture, a room, the Knife ...),
+        a room, object mode (`4` edits objects, not points), no viewport."""
+        session = self.interaction.session
+        if session is not None:
+            return f"Brush Mode: not while the {session.owner or session.label} interaction runs"
+        if self._lookdev.open or self.eye_lab_open:
+            return "Brush Mode: close the LookDev room / Eye Lab first"
+        if self.selection.mode is SelectionMode.OBJECT:
+            return "Brush Mode: open it in 1/2/3 (points, edges, faces) - the brushes edit points"
+        if self.viewport is None:
+            return "Brush Mode: no view to stroke in"
+        return None
+
+    def open_brush_mode(self) -> bool:
+        """Alt+B / the SPACE row / the panel chip: the mode starts (a session in the slot, the ring follows the cursor, the
+        Soft bands and the selection hover are hidden). View state only: no Undo step, nothing saved. True = open."""
+        if self._brush.open:
+            return True
+        refusal = self.brush_mode_refusal()
+        if refusal is not None:
+            self._set_status(refusal)
+            return False
+        self._set_hovered(None)
+        self._brush.start()
+        self._soft_preview_refresh()
+        self._set_status(
+            "Brush Mode: hold P Pinch / I Inflate / S Smooth / R Relax and move the mouse - no button; release = one Undo step;"
+            " Ctrl turns Inflate / Pinch around; Shift+wheel radius, Alt+wheel strength; Esc / Alt+B leaves"
+        )
+        return True
+
+    def close_brush_mode(self, status: str | None = "Brush Mode closed") -> bool:
+        """The mode ends (a running stroke keeps what it wrote). True = it was open."""
+        if not self._brush.open:
+            return False
+        self._brush.stop()
+        self._soft_preview_refresh()
+        if status is not None:
+            self._set_status(status)
+        self._refresh_hover()
+        return True
+
+    def toggle_brush_mode(self) -> bool:
+        return self.close_brush_mode() if self._brush.open else self.open_brush_mode()
+
+    def focus_lost(self) -> None:
+        """The window lost the focus (`src/main.py` `on_deactivate`): a brush key's release will never arrive, so what the
+        stroke has drawn is committed and nothing stays held."""
+        self._brush.focus_lost()
+
+    def _stroke_refusal(self, command: str) -> Refusal | None:
+        """`can_run` for a stroke the exclusive Brush Mode session arms: the stages its allow-list replaced - the host's gate,
+        the layer / morph-view gate, object mode, the mode policies (pose) - asked with the classic command of the brush
+        (Smooth / Relax / Inflate / Pinch), so a stroke is refused exactly where the held key was. Pure."""
+        ctx = RunContext("key")
+        gate = self.command_gate
+        if gate is not None:
+            text = gate.refusal(command)
+            if text is not None:
+                return Refusal(text)
+        text = self._layer_refusal(command)
+        if text is None:
+            text = self._objects.mode_refusal(command)
+        if text is not None:
+            return Refusal(text)
+        for policy in self._mode_policies:
+            refusal = policy(command, ctx)
+            if refusal is not None:
+                return refusal
+        return None
 
     # -- the Weight Room (AD-041 §4, slice 2: a configuration of the same window, like the Paint Room) ---------------
 
@@ -3428,6 +3551,8 @@ class Application:
             owner = None  # AD-037: the Paint Room saves between strokes (its view state is not the document)
         if owner == "weight" and not self._weight_room.stroking:
             owner = None  # AD-041: the Weight Room too
+        if owner == "brush" and not self._brush.held:
+            owner = None  # Brush Mode: between strokes the scene saves (the mode is view state)
         if owner is not None:
             self._set_status(f"Save scene: not while the {owner} interaction runs")
             return False
@@ -3627,6 +3752,7 @@ class Application:
         add((commands.CANCEL,), key_only(lambda command, input: self._cancel()))
         add((commands.TOGGLE_TRANSFORM_SPACE,), plain(lambda command: gestures.toggle_orientation()))
         add((commands.PINCH_DIRECTION_CYCLE,), plain(lambda command: gestures.cycle_pinch_direction()))
+        add((commands.BRUSH_MODE_TOGGLE,), plain(lambda command: self.toggle_brush_mode()))
         add((commands.TOGGLE_ORTHO,), plain(lambda command: self._toggle_ortho()))
         add(_DISPLAY_COMMANDS, plain(self._display_command))
         add(_LOOK_COMMANDS, plain(self._look_command))
@@ -4667,6 +4793,8 @@ class Application:
             owner = None  # AD-037 P-10: the Paint Room paints on whatever is shown, SubD on or off
         if owner == "weight" and not self._weight_room.stroking:
             owner = None  # AD-041: the Weight Room keeps SubD as it is (R-1)
+        if owner == "brush" and not self._brush.held:
+            owner = None  # Brush Mode: V stays reachable between strokes; the stroke's surface is fixed while a key is held
         if owner is not None or self._pointer_tools.drag_select is not None:
             self._set_status(f"SubD: ignoriert — {owner or 'Auswahl'} läuft")
             return False
@@ -4820,8 +4948,9 @@ class Application:
         return self._key_command(command, input)
 
     def _resolve_key(self, input: Input) -> str | None:
-        """A key's command: global, then the SubD keys (context "subd") and the morph keys (context "morph")
-        only where the global context binds nothing; I is Inset in face mode."""
+        """A key's command: global, then the SubD keys (context "subd"), the morph keys (context "morph") and the Brush Mode
+        toggle (context "brush") only where the global context binds nothing; I is Inset in face mode. The brush keys
+        themselves are the Brush Mode session's (it resolves them first, like the Knife its context)."""
         command = self.bindings.command_for(input)
         if command is None:
             subd = self.bindings.command_for(input, SUBD_CONTEXT)
@@ -4831,6 +4960,8 @@ class Application:
                 morph = self.bindings.command_for(input, MORPH_CONTEXT)
                 if morph in MORPH_COMMANDS:
                     command = morph
+                elif self.bindings.command_for(input, BRUSH_CONTEXT) == commands.BRUSH_MODE_TOGGLE:
+                    command = commands.BRUSH_MODE_TOGGLE  # Alt+B: the Brush Mode's own context (the brush keys never)
         if command == commands.LOOP_INSERT and self.selection.mode is SelectionMode.FACE:
             command = commands.INSET  # I: Loop Insert in edge mode, Inset in face mode (2026-10-29, Blender)
         return command
@@ -4928,6 +5059,8 @@ class Application:
         if held == self._ctrl_held:
             return False
         self._ctrl_held = held
+        if self._brush.session is not None:
+            self._brush.refresh_ring()  # the ring is dashed while Ctrl turns Inflate / Pinch around
         return self._gestures.ctrl_changed(held)
 
     # -- Soft Selection settings (WP-SOFT-01 S2a, AD-020, PROVISIONAL) ------------------
@@ -5676,6 +5809,9 @@ class Application:
         if self._weight_room.session is not None:
             self._soft_show(None)  # AD-041 §5: the Weight Room's heatmap owns the display
             return False
+        if self._brush.session is not None:
+            self._soft_show(None)  # Brush Mode: the ring is the display, no Soft bands
+            return False
         if self._weight_view is not None:
             self._soft_show(self._weight_view_share() or None, SHARE_VIEW_MODE)
             return False
@@ -5725,6 +5861,9 @@ class Application:
         weights = self._weight_room.session
         if weights is not None:
             return weights.cancel()  # AD-041: Esc in the Weight Room rolls the running stroke back only
+        brush = self._brush.session
+        if brush is not None:
+            return brush.cancel() or self.close_brush_mode()  # a key down: its stroke goes, the key latches; idle: leave
         drag = self._pointer_tools.drag_select  # (a drag selection and a held pivot never coexist)
         if drag is not None:
             return drag.cancel()
@@ -6972,8 +7111,8 @@ class Application:
         Live radius (AD-020, `PROVISIONAL`): während einer begonnenen Soft-Geste (Move/Rotate/Scale,
         auch per Gizmo/Tweak) ist das Zoom-Rad die Radius-Stufe dieser Geste und zoomt nicht."""
         command = self.bindings.command_for(input)
-        if self.interaction.owner in ("paint", "weight"):
-            grabbed = self.interaction.grab(Wheel(input, command))  # AD-037 / AD-041: the room's radius / opacity wheel
+        if self.interaction.owner in ("paint", "weight", "brush"):
+            grabbed = self.interaction.grab(Wheel(input, command))  # AD-037 / AD-041 / Brush Mode: radius / opacity-strength wheel
             if grabbed is not PASS:
                 return grabbed
         if command is None and "alt" in input.modifiers:
@@ -7931,6 +8070,7 @@ class Application:
         return stepped
 
     def _camera_changed(self) -> None:
+        self._brush.camera_changed()  # a running brush stroke forgets its last dab (screen points mean nothing now)
         if self.viewport is not None:
             self.viewport.on_camera_changed(self.viewport_width / self.viewport_height)
 
@@ -7954,6 +8094,8 @@ class Application:
             self.flush_hover()
             if self._paint_room.session is not None and self._paint_room.obj is not self.scene.edit_object:
                 self.close_paint_room("Paint Room closed: the edit object changed")
+            if self._brush.session is not None and self._brush.obj is not self.scene.edit_object:
+                self.close_brush_mode("Brush Mode closed: the edit object changed")
             if self._weight_room.session is not None:
                 if self._weight_room.obj is not self.scene.edit_object:
                     self.close_weight_room("Weight Room geschlossen: das Edit-Objekt hat gewechselt")
@@ -7980,6 +8122,7 @@ class Application:
             self.close_paint_room()
         if self._weight_room.session is not None:
             self.close_weight_room()
+        self.close_brush_mode(status=None)
         if self._lookdev.open:
             self.close_lookdev()
         if self._likeness.view is not None:

@@ -33,7 +33,9 @@ def modifiers_from_pyglet(bits: int) -> frozenset[str]:
 #: AD-037 Phase 2 (Manu 2026-11-18: „Im Panel lässt sich nichts bedienen“): the Paint Room is a room, not a gesture - its
 #: panel and the SPACE menu work between strokes; a running stroke keeps the mouse (`_gesture_running`).
 #: AD-041 §7: the Weight Room likewise.
-PANEL_USABLE_OWNERS = frozenset({"bonechain", "paint", "weight"})
+#: Brush Mode M1 (Manu 2026-11-29): the same for the mode's session ("brush"); a stroke does *not* keep the mouse - the pointer
+#: over a panel pauses it and breaks the line (no mouse button is held in a stroke, the panel is just in the way).
+PANEL_USABLE_OWNERS = frozenset({"bonechain", "paint", "weight", "brush"})
 
 GL_STATE_NAMES = (
     "depth_test", "blend", "cull_face", "scissor_test", "blend_src", "blend_dst", "program", "vao", "array_buffer",
@@ -112,6 +114,7 @@ class ImguiLayer:
         self.eye_lab = None  # Eye LookDev Phase 2 (I-1): das Eye-Lab-Fenster, offen solange `app.eye_lab_open`
         self.paint = None  # AD-037 Phase 2: das Paint-Room-Panel, offen solange `app.paint_room_open`
         self.weight = None  # AD-041 §7: das Weight-Room-Panel, offen solange `app.weight_room_open`
+        self.brush = None  # Brush Mode M1: das Brush-Mode-Panel, offen solange `app.brush_mode_open` (Knopf „Brush“ schaltet)
         self.lookdev = None  # AD-038: das LookDev-Fenster, offen solange `app.lookdev_open`
         self.popup_open = False  # ein Menü/Dialog des Layers ist offen: ihm gehört die ganze Maus (letzter Frame)
 
@@ -163,6 +166,9 @@ class ImguiLayer:
         from .weight_panel import WeightPanel
 
         self.weight = WeightPanel(imgui, self.app, self)
+        from .brush_panel import BrushPanel
+
+        self.brush = BrushPanel(imgui, self.app, self)
         from .lookdev_panel import LookdevPanel
 
         self.lookdev = LookdevPanel(imgui, self.app, self)
@@ -415,6 +421,12 @@ class ImguiLayer:
             if imgui.small_button("Kamera " + ("[-]" if self.likeness_open else "[+]")):
                 self.likeness_open = not self.likeness_open
             self._remember("toggle", "likeness")
+        if self.brush is not None:
+            imgui.same_line()
+            if imgui.small_button("Brush " + ("[-]" if self.app.brush_mode_open else "[+]")):
+                self.app.toggle_brush_mode()  # the chip is the mode's switch (Alt+B, the SPACE row)
+                self.last_note = self.app.status_message
+            self._remember("toggle", "brush")
         pos, size = imgui.get_window_pos(), imgui.get_window_size()
         rects.append((pos.x, pos.y, size.x, size.y))
         imgui.end()
@@ -512,6 +524,18 @@ class ImguiLayer:
             rects.append((pos.x, pos.y, size.x, size.y))
             if keep is False:
                 self.app.close_weight_room()
+        if self.brush is not None and self.app.brush_mode_open:
+            # rechts oben: die Mitte gehört dem Kopf, auf dem gezogen wird (kein Mausknopf im Strich)
+            w = self.window.get_size()[0]
+            imgui.set_next_window_pos(imgui.ImVec2(max(8.0, w - 350.0), self.PANEL_POS[1]), imgui.Cond_.first_use_ever)
+            _, keep = imgui.begin("Brush Mode", True, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
+                                  | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
+            self.brush.draw()
+            pos, size = imgui.get_window_pos(), imgui.get_window_size()
+            imgui.end()
+            rects.append((pos.x, pos.y, size.x, size.y))
+            if keep is False:
+                self.app.close_brush_mode()
         if self.lookdev is not None and self.app.lookdev_open:
             # links oben (wie der Paint Room): die Mitte gehört dem Kopf, der beurteilt wird
             imgui.set_next_window_pos(imgui.ImVec2(8.0, self.PANEL_POS[1]), imgui.Cond_.first_use_ever)

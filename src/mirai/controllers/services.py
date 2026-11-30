@@ -204,6 +204,12 @@ class AppServices:
     def can_run(self, command: str | None, ctx) -> Any:
         return self._app.can_run(command, ctx)
 
+    def stroke_refusal(self, command: str) -> Any:
+        """The refusal (or None) of a brush stroke armed under the exclusive Brush Mode session, asked with the classic command
+        of the brush: the host's gate, the layer gate, object mode and the mode policies, which the session's allow-list
+        replaces in `can_run`. Reason for the member (Brush Mode M1): the session arms strokes itself, outside the key path."""
+        return self._app._stroke_refusal(command)
+
     def selection_snapshot(self) -> tuple:
         return self._app._selection_snapshot()
 

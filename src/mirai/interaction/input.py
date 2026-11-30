@@ -71,13 +71,18 @@ MORPH_CONTEXT = "morph"
 WINDOW_CONTEXT = "window"
 #: AD-037 §8 Phase 2 (2026-11-18): resolved by the Paint Room's session only (the opacity wheel); nothing else reads it.
 PAINT_CONTEXT = "paint"
+#: 2026-11-29 (Brush Mode M1): the brush keys (bare P / I / S / R, Ctrl+P / Ctrl+I), resolved first while the Brush Mode
+#: session runs (it grabs them like the Knife its context); `Alt+B` (the mode toggle) is resolved from here too, but
+#: only where the global, SubD and morph contexts leave it unbound - so the Morph Lab's own Alt+B still starts.
+BRUSH_CONTEXT = "brush"
 
 KEYMAP_SCHEMA_VERSION = 1
 
 _VALID_KINDS = ("key", "mouse", "drag", "wheel")
 _VALID_MODIFIERS = ("ctrl", "shift", "alt")
 _VALID_CONTEXTS = (
-    GLOBAL_CONTEXT, TOPOLOGY_CONTEXT, KNIFE_CONTEXT, SUBD_CONTEXT, MORPH_CONTEXT, WINDOW_CONTEXT, PAINT_CONTEXT
+    GLOBAL_CONTEXT, TOPOLOGY_CONTEXT, KNIFE_CONTEXT, SUBD_CONTEXT, MORPH_CONTEXT, WINDOW_CONTEXT, PAINT_CONTEXT,
+    BRUSH_CONTEXT,
 )
 
 
