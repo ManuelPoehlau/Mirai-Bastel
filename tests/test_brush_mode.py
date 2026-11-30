@@ -438,3 +438,63 @@ def test_the_left_button_strokes_the_active_brush_and_the_other_buttons_are_iner
     app.set_brush_editing("relax")
     stroke(app, None, _path(app))
     assert [c.description for c in app.history._undo_stack] == ["Relax stroke"]
+
+
+# --- performance structure: picks before dabs, one step per frame when the window coalesces ----------------------------------
+
+
+def test_one_move_picks_every_hit_before_its_first_dab_and_the_ring_shares_the_pick(monkeypatch):
+    """A dab moves the surface, so every pick after it re-renders the GPU ID buffer: a move picks first (spacing, ring and the
+    dabs' samples from the same state), then dabs."""
+    app = _bumpy_app()
+    path = _path(app, steps=2)  # two long events: several dabs each
+    hold(app, S, path[0])
+    sequence = []
+    real_pick = app._services.pick_face
+    monkeypatch.setattr(type(app._services), "pick_face", lambda self, x, y: sequence.append("pick") or real_pick(x, y))
+    stroke_obj = app._brush.session.stroke
+    real_dab = stroke_obj._dab
+    monkeypatch.setattr(stroke_obj, "_dab", lambda hit: sequence.append("dab") or real_dab(hit))
+    drive(app, path[:2])
+    assert "dab" in sequence and sequence.count("dab") >= 2
+    first_dab = sequence.index("dab")
+    assert "pick" not in sequence[first_dab:], sequence  # no pick after the first dab of the move
+    release(app)
+
+
+def test_a_coalescing_window_steps_the_stroke_once_per_frame_and_release_flushes():
+    app = _bumpy_app()
+    app.coalesce_hover = True  # what `src/main.py` sets
+    path = _path(app)
+    hold(app, S, path[0])
+    before = app.scene.mesh.export_state()
+    drive(app, path[:12])  # many mouse events, no frame yet: nothing is dabbed
+    assert app.scene.mesh.export_state() == before
+    app.update_viewport(0.0)  # the frame tick takes the step to the latest position
+    assert app.scene.mesh.export_state() != before
+    mid = app.scene.mesh.export_state()
+    drive(app, path[12:])
+    release(app)  # the way not yet dabbed is flushed, then one entry
+    assert app.scene.mesh.export_state() != mid and len(app.history) == 1
+    assert app._brush.session.goal is None
+
+
+def test_a_frame_budget_trails_the_pointer_and_esc_drops_the_goal(monkeypatch):
+    from mirai.controllers import brush_mode
+
+    app = _bumpy_app()
+    app.coalesce_hover = True
+    monkeypatch.setattr(brush_mode, "FRAME_BUDGET_S", 0.0)  # every frame is over budget after its first dab
+    path = _path(app, steps=40)
+    hold(app, S, path[0])
+    app.pointer_drag(0.0, 0.0, *path[-1])
+    session = app._brush.session
+    assert session.goal is not None
+    counts = []
+    for _ in range(3):
+        app.update_viewport(0.0)
+        counts.append(session.stroke.dabs)
+    assert counts == sorted(counts) and counts[-1] > counts[0] >= 1  # it trails: a few dabs per frame, not all at once
+    assert app.key_press(ESC) is True and session.goal is None
+    assert len(app.history) == 0
+    release(app)

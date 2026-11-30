@@ -504,6 +504,16 @@ for that stroke. The old LMB trigger on S / Shift+I / Shift+P outside the mode s
   focus commits what is drawn (`Application.focus_lost`, `on_deactivate`); brush keys are ignored while the button is down;
   **Esc** during a stroke rolls it back exactly and latches the drag until the button is released, idle it leaves the mode. A
   drag that began in the viewport stays with the viewport over a panel; a press on a panel starts no stroke.
+- **Cost structure (2026-11-30, after Manu's "Performance noch schlecht"):** profiled in the real window (xvfb, GPU picker) and
+  headless. What cost the time was not the dab maths but the picks: each dab moved the surface, so the next pick re-rendered the
+  GPU ID buffer (26 ms per dab on 87.5k in software GL), and a stroke event picked 2-3 times plus once per dab. Now
+  (`BrushStroke.move`): **all hits of an event are picked first**, from the surface as it stood before the event's dabs (one ID
+  render per event; the ring shares the pick of the pointer position), then the dabs run (CPU picker, 49 events: 132 -> 83 picks,
+  1.49 -> 1.04 s). **With a coalescing window (`coalesce_hover`, set by `src/main.py`) the stroke steps once per frame** (`pump` from
+  `update_viewport`, `FRAME_BUDGET_S` = 8 ms, at least one dab per frame; the stroke trails the pointer under load, release
+  flushes the rest): the mouse event itself is 0.1 ms. What stays is the dab (8 ms at 10 % on 20k / 20 ms on 87.5k, ~60 ms at 26 %
+  on 87.5k: the field and `plan_smooth` in Python - the known limit of the cost results); the lever after this is vectorising
+  the dab or a larger spacing (M2 spacing row). The bounding radius is computed when the mode opens, not in the first stroke.
 - **Other buttons inert** in the mode (RMB, MMB, Alt-less chords other than Ctrl / Shift+LMB, with drag and release); Alt+LMB
   orbit, Alt+Shift+LMB pan and the plain wheel (zoom) stay.
 - **Settings** (`BrushModeSettings`, frozen, session only): per brush a **radius** step (the Soft table, percent of the bounding

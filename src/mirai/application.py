@@ -8089,6 +8089,7 @@ class Application:
         """
         self._paint_room.frame()  # AD-037 §12: the stroke's placements within the frame budget (and its finish)
         self._weight_room.frame()  # AD-041 §4: the weight stroke's placements within the frame budget
+        self._brush.frame()  # Brush Mode: a coalesced stroke's step for this frame (time-budgeted dabs)
         if self._likeness.pending_photo is not None:
             self._likeness_photo_step()  # AD-042 §8.1: the decode after the frame that showed the status line
         if self.viewport is not None:

@@ -101,6 +101,12 @@ class AppServices:
         return self._app._press_point
 
     @property
+    def coalesce_input(self) -> bool:
+        """The window coalesces pointer input to the frame tick (`Application.coalesce_hover`, set by `src/main.py`). Reason for
+        the member (Brush Mode): a stroke then takes one step per frame with a time budget instead of one per mouse event."""
+        return self._app.coalesce_hover
+
+    @property
     def viewport_size(self) -> tuple[int, int]:
         return self._app.viewport_width, self._app.viewport_height
 

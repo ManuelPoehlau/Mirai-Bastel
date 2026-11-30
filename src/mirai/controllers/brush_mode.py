@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import time
 from typing import Optional
 
 from core.mesh import MeshChange
@@ -91,6 +92,12 @@ from .services import AppServices
 from viewport.overlay import TOOL_ACTIVE_LAYER, TOOL_MIRROR_DIM_LAYER, TOOL_PREVIEW_LAYER
 
 SESSION_OWNER = "brush"
+
+#: PROVISIONAL: the time one frame may spend on a stroke's dabs when the window coalesces input (`coalesce_input`): at least
+#: one dab per frame always runs, the rest of the way to the pointer is dabbed in the next frames (the stroke trails the
+#: pointer under load instead of the frame rate dropping, as the Paint Room's stamp queue).
+FRAME_BUDGET_S = 0.008
+_UNSET = object()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -307,28 +314,31 @@ class BrushStroke(GestureSession):
         starts a new line, nothing is dabbed across the gap."""
         self.last = None
 
-    def move(self, x: float, y: float) -> None:
+    def move(self, x: float, y: float, deadline: float | None = None) -> bool:
         """The pointer is at (x, y): dab every spacing along the way from the last dab (the Paint Room's Phase 2 rule). Before
-        the first dab one spacing of travel is needed; the first dab sits where the press was."""
+        the first dab one spacing of travel is needed; the first dab sits where the press was. All hits of this call are picked
+        *first*, from the surface as it stood before its dabs (one GPU ID render per call, not one per dab; a dab moves the
+        surface by a fraction of the radius), then the dabs run; with a `deadline` (`time.perf_counter`) they stop after the
+        first dab past it. True = the way to (x, y) is done (the caller drops its goal), False = call again next frame."""
         if self.before is None:
-            return
+            return True
         mode = self.mode
         if self.last is None:
             self.last = (x, y)  # a new reference point (the first motion, or after a break)
             mode.show_ring(x, y, self.brush)
-            return
+            return True
         lx, ly = self.last
         distance = math.hypot(x - lx, y - ly)
         hit = mode.hit_at(x, y)
         spacing = max(MIN_SPACING_PX, SPACING * mode.screen_radius(hit[1], self.brush)) if hit else 4.0 * MIN_SPACING_PX
+        if not self.started and distance < spacing:
+            mode.show_ring(x, y, self.brush, hit)
+            return True
+        first = None
         if not self.started:
-            if distance < spacing:
-                mode.show_ring(x, y, self.brush)
-                return
-            self.started = True
             first = mode.hit_at(lx, ly)
-            if first is not None:
-                self._dab(first)
+        samples = []
+        capped = False
         count = int(distance // spacing)
         if count > 0:
             capped = count > MAX_DABS_PER_EVENT
@@ -336,13 +346,23 @@ class BrushStroke(GestureSession):
             for i in range(1, count + 1):
                 t = i / count if capped else i * spacing / distance
                 sx, sy = lx + (x - lx) * t, ly + (y - ly) * t
-                sample = mode.hit_at(sx, sy)
-                if sample is not None:
-                    self._dab(sample)
-                self.last = (sx, sy)
-            if capped:
-                self.last = (x, y)
-        mode.show_ring(x, y, self.brush)
+                samples.append((sx, sy, mode.hit_at(sx, sy)))
+        mode.show_ring(x, y, self.brush, hit)  # still the same ID buffer: no second render
+        if not self.started:
+            self.started = True
+            if first is not None:
+                self._dab(first)
+        done = True
+        for index, (sx, sy, sample) in enumerate(samples):
+            if sample is not None:
+                self._dab(sample)
+            self.last = (sx, sy)
+            if deadline is not None and index + 1 < len(samples) and time.perf_counter() > deadline:
+                done = False  # the rest of the way waits for the next frame
+                break
+        if done and capped:
+            self.last = (x, y)
+        return done
 
     # -- one dab -------------------------------------------------------------------------------------------------
 
@@ -432,6 +452,8 @@ class BrushModeSession:
         #: rest of the drag draws nothing
         self.button: str | None = None
         self.latched = False
+        #: the pointer's latest position while the window coalesces input: the stroke follows it once per frame (`pump`)
+        self.goal: tuple[float, float] | None = None
 
     @property
     def held(self) -> bool:
@@ -481,7 +503,10 @@ class BrushModeSession:
         if isinstance(event, Drag):
             cursor = mode.services.cursor
             if self.stroke is not None and cursor is not None:
-                self.stroke.move(cursor[0], cursor[1])
+                if mode.services.coalesce_input:
+                    self.goal = (cursor[0], cursor[1])  # one stroke step per frame (`pump`), not one per mouse event
+                else:
+                    self.stroke.move(cursor[0], cursor[1])
             return True
         if isinstance(event, Release):
             return self._release()
@@ -497,6 +522,7 @@ class BrushModeSession:
             mode.clear_ring()
             if self.stroke is not None:
                 self.stroke.break_line()
+            self.goal = None
             return True
         if isinstance(event, Modifiers):
             mode.refresh_ring()
@@ -544,11 +570,20 @@ class BrushModeSession:
             mode.show_ring(cursor[0], cursor[1], brush)
         return True
 
+    def pump(self) -> None:
+        """The frame tick: the stroke follows the pointer's latest position within `FRAME_BUDGET_S` (the first dab always runs)."""
+        if self.stroke is not None and self.goal is not None:
+            if self.stroke.move(self.goal[0], self.goal[1], time.perf_counter() + FRAME_BUDGET_S):
+                self.goal = None
+
     def _release(self) -> bool:
         stroke, self.stroke = self.stroke, None
         self.button = None
         self.latched = False
+        goal, self.goal = self.goal, None
         if stroke is not None:
+            if goal is not None:
+                stroke.move(goal[0], goal[1])  # the way not yet dabbed (at most one event's worth: the dab cap)
             stroke.commit()
             self.mode.services.refresh_hover()
         return True
@@ -560,6 +595,7 @@ class BrushModeSession:
             return False
         stroke, self.stroke = self.stroke, None
         self.latched = True
+        self.goal = None
         if stroke is not None:
             stroke.cancel()
         return True
@@ -572,6 +608,7 @@ class BrushModeSession:
         stroke, self.stroke = self.stroke, None
         self.button = None
         self.latched = False
+        self.goal = None
         if stroke is not None:
             stroke.commit()
 
@@ -622,6 +659,7 @@ class BrushModeController:
         self.session = session
         self.obj = self.services.scene.edit_object
         self._bounding = None
+        self.bounding_radius()  # once now, not in the middle of the first stroke (a Python loop over every vertex)
         cursor = self.services.cursor
         if cursor is not None:
             self.show_ring(cursor[0], cursor[1])
@@ -642,6 +680,12 @@ class BrushModeController:
         session = self.session
         if session is not None and session.stroke is not None:
             session.stroke.break_line()
+            session.goal = None
+
+    def frame(self) -> None:
+        """The window's clock tick (`Application.update_viewport`): a coalesced stroke takes its step for this frame."""
+        if self.session is not None:
+            self.session.pump()
 
     def focus_lost(self) -> None:
         if self.session is not None:
@@ -726,14 +770,16 @@ class BrushModeController:
 
     # -- the ring ------------------------------------------------------------------------------------------------
 
-    def show_ring(self, x: float, y: float, brush: Brush | None = None) -> None:
-        """The brush ring on the drawn surface under (x, y) (and its dim mirror under symmetry), else none."""
+    def show_ring(self, x: float, y: float, brush: Brush | None = None, hit=_UNSET) -> None:
+        """The brush ring on the drawn surface under (x, y) (and its dim mirror under symmetry), else none. `hit` = the
+        `hit_at(x, y)` the caller has already (a pick is the expensive part)."""
         services = self.services
         viewport = services.viewport
         if viewport is None:
             return
         brush = brush or self.effective_brush()
-        hit = self.hit_at(x, y)
+        if hit is _UNSET:
+            hit = self.hit_at(x, y)
         if hit is None:
             self.clear_ring()
             return
