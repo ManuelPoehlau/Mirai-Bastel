@@ -1,34 +1,37 @@
 """BrushModeController (Brush Mode M1, Manu 2026-11-29; every default `PROVISIONAL`): the Brush Mode's session in the slot,
-the per-brush settings and the button-free stroke.
+the per-brush settings and the stroke.
 
-**The rule (Manu 2026-11-29): no mouse button is held during a brush stroke.** While the mode runs, a held brush key is the
-stroke: key down arms it, the mouse *motion* is the path (absolute positions), the key's release commits one History entry.
-There is no LMB drag, neither as the default nor as a fallback; panel clicks are normal. Smooth / Relax / Inflate / Pinch are
-the four brushes (`BRUSHES`); the dab maths are `topology.smooth_stroke` (unchanged), the Soft field around the hit face is the
-sticky Soft curve / metric / flow with the *brush's own* radius.
+**Input (Manu 2026-11-30, reverses the first rule of 2026-11-29 "no mouse button"): LMB drag = the stroke.** In the mode the
+plain LMB (Ctrl and Shift allowed) pressed on the surface and dragged dabs with the *active* brush, the release commits one History
+entry. **P / I / S / R only choose the brush** (a key press, no stroke; Ctrl+P / Ctrl+I choose too); Shift is Smooth (below); Ctrl, read per dab, turns
+Inflate / Pinch around (Deflate / Spread). Smooth / Relax / Inflate / Pinch are the four brushes (`BRUSHES`); the dab maths
+are `topology.smooth_stroke` (unchanged), the Soft field around the hit face is the sticky Soft curve / metric / flow with the
+*brush's own* radius.
 
-- **Session** (`BrushModeSession`, owner "brush", exclusive like the Knife): it resolves the brush context itself (bare P / I /
-  S / R, Ctrl+P / Ctrl+I; Ctrl itself is read per dab, so a chord only starts a stroke the same way), its `allows` alone
-  answers `can_run` (`BRUSH_ALLOWS`: camera, Undo / Redo between strokes, display, symmetry between strokes, the Soft keys,
-  mask, SubD and the morph weight hold; transforms, topology and the mode switches are refused silently). The SubD (V) and
-  morph (N) keys stay reachable: the session resolves only the brush keys, everything else goes the normal key path.
-- **Stroke** (`BrushStroke`, a `GestureSession` held by the session, not in the slot): armed at key down (a change journal,
-  the selection snapshot; the symmetry pairing is built at the first dab, so a tap costs nothing), it dabs once the pointer
-  travelled about one spacing (the first dab sits where the key went down) and then every `SPACING` x the brush radius on
-  screen along the path. A tap without enough travel changes nothing and records nothing. No plan and no selection are
+- **Session** (`BrushModeSession`, owner "brush", exclusive like the Knife): it resolves the brush context itself (the brush
+  keys), its `allows` alone answers `can_run` (`BRUSH_ALLOWS`: camera, Undo / Redo between strokes, display, symmetry, the Soft
+  keys, mask, SubD and the morph weight hold; transforms, topology and the mode switches are refused silently). The SubD (V)
+  and morph (N) keys stay reachable: the session resolves only the brush keys, everything else goes the normal key path.
+- **Stroke** (`BrushStroke`, a `GestureSession` held by the session, not in the slot): armed by the LMB press (a change
+  journal, the selection snapshot; the symmetry pairing is built at the first dab, so a click costs nothing), it dabs once the
+  pointer travelled about one spacing (the first dab sits where the press was) and then every `SPACING` x the brush radius
+  on screen along the drag. A click without enough travel changes nothing and records nothing. No plan and no selection are
   needed; the selection is not limited by a stroke.
-- **Interruptions:** the pointer over a panel or outside the window (`Leave`) pauses the stroke and breaks the line; a
-  camera change resets the last dab (`camera_changed`); losing the window's focus commits what is drawn (`focus_lost`); a
-  second brush key while one is held is refused; Undo / Redo / the symmetry cycle are refused while a key is held and run
-  between strokes; **Esc** during a stroke rolls it back exactly and *latches* the key until it is released (the OS repeat
-  of the held key then starts nothing), idle it leaves the mode.
-- **Viewport buttons are inert** (LMB / RMB / MMB without Alt: swallowed with their drag and release); the camera chords
-  (Alt+LMB orbit, Alt+Shift+LMB pan) and the plain wheel (zoom) stay.
+- **Interruptions:** the pointer leaving the window (`Leave`) breaks the line; a camera change resets the last dab
+  (`camera_changed`); losing the window's focus commits what is drawn (`focus_lost`); brush keys are ignored while the
+  button is down; Undo / Redo / the symmetry cycle are refused while it is down and run between strokes; **Esc** during a stroke
+  rolls it back exactly and *latches* the button until it is released, idle it leaves the mode. A drag that began in the
+  viewport stays with the viewport over a panel (the gui layer's rule), a press on a panel never starts a stroke.
+- **Shift = Smooth** (Manu 2026-11-30): Shift held at the press makes that stroke a Smooth stroke whatever the active brush
+  is (its own radius and strength); the ring shows it while Shift is held.
+- **Viewport buttons without Alt** other than the stroke (RMB, MMB, Shift+LMB ...) are inert, with their drag and release; the
+  camera chords (Alt+LMB orbit, Alt+Shift+LMB pan) and the plain wheel (zoom) stay.
 - **Wheel in the mode:** Shift+wheel = the active brush's radius, Alt+wheel = its strength (Paint / Weight Room convention).
   Outside the mode Shift+wheel still edits the Soft radius.
 - **Settings** (`BrushModeSettings`, frozen, session only, not saved): per brush a radius step (the Soft radius table, percent
   of the bounding radius) and a strength (`STRENGTH_STEPS_PERCENT`, 100 % = the constants of `topology.smooth_stroke`; the
-  scale is to be finetuned). The *active* brush (`editing`) is the one the panel and the wheel edit; the last key used becomes it.
+  scale is to be finetuned). The *active* brush (`editing`) is the one the panel and the wheel edit and the stroke uses; the
+  last key used or the panel legend sets it.
 - **Display:** the ring on the drawn surface under the cursor, always on while the mode runs (outer = the radius, inner = the
   radius where the influence is half; dashed while Ctrl turns Inflate / Pinch around; the mirror ring dim under symmetry).
   The Soft bands and the selection hover are hidden (`Application`).
@@ -148,8 +151,8 @@ BRUSH_ALLOWS = frozenset(
         *SUBD_COMMANDS,
     }
 )
-#: Refused while a brush key is held: History steps (the stroke's journal), the plane the mirrored dab reads, the mask a dab
-#: reads, the shown surface a dab is picked on, and a second hold key's motion.
+#: Refused while the stroke button is down: History steps (the stroke's journal), the plane the mirrored dab reads, the mask a dab
+#: reads, the shown surface a dab is picked on, and a hold key's motion.
 _NOT_WHILE_HELD = frozenset(
     {commands.UNDO, commands.REDO, commands.SYMMETRY_CYCLE, commands.MORPH_WEIGHT_DRAG, *commands.MASK_COMMANDS,
      *SUBD_COMMANDS}
@@ -217,9 +220,8 @@ def inner_fraction(soft: SoftSettings) -> float:
 
 class BrushStroke(GestureSession):
     """One brush stroke: a `GestureSession` the Brush Mode session holds (it never enters the slot - the mode's session is
-    the slot's), armed by the key down and ended by its release, Esc or the focus loss. The part of the old
-    `SmoothGesture` stroke that survives without a mouse button: the same hit, spacing, dab and ring logic, driven by
-    absolute pointer positions (`move`)."""
+    the slot's), armed by the LMB press and ended by its release, Esc or the focus loss. The hit, spacing, dab and ring logic
+    of the former `SmoothGesture` stroke, driven by absolute pointer positions (`move`)."""
 
     def __init__(self, mode: "BrushModeController", brush: Brush, key: str, anchor) -> None:
         super().__init__(mode.gestures, brush.stroke_command, key, (), (anchor, True))
@@ -252,7 +254,7 @@ class BrushStroke(GestureSession):
         return self.before is not None
 
     def commit(self) -> bool:
-        """The key went up: one History entry when the stroke wrote something; a tap (no travel) records nothing."""
+        """The button went up: one History entry when the stroke wrote something; a click (no travel) records nothing."""
         services = self.services
         before, self.before = self.before, None
         if before is None:
@@ -273,7 +275,7 @@ class BrushStroke(GestureSession):
         return True
 
     def cancel(self) -> bool:
-        """Esc: the exact state from before the key went down, no History entry."""
+        """Esc: the exact state from before the press, no History entry."""
         services = self.services
         before, self.before = self.before, None
         if before is None:
@@ -307,7 +309,7 @@ class BrushStroke(GestureSession):
 
     def move(self, x: float, y: float) -> None:
         """The pointer is at (x, y): dab every spacing along the way from the last dab (the Paint Room's Phase 2 rule). Before
-        the first dab one spacing of travel is needed; the first dab sits where the key went down."""
+        the first dab one spacing of travel is needed; the first dab sits where the press was."""
         if self.before is None:
             return
         mode = self.mode
@@ -416,7 +418,8 @@ class BrushStroke(GestureSession):
 
 class BrushModeSession:
     """The mode's session in the slot (module docstring): grabs the brush keys, the viewport buttons and the pointer; holds
-    the running `BrushStroke`. `held_key` is the physical brush key that is down (a latched one - after Esc - included)."""
+    the running `BrushStroke`. `button` is the viewport button that is down (swallowed with its drag and release; a latched
+    one - after Esc - included)."""
 
     owner = SESSION_OWNER
     label = "Brush Mode"
@@ -425,11 +428,14 @@ class BrushModeSession:
     def __init__(self, mode: "BrushModeController") -> None:
         self.mode = mode
         self.stroke: BrushStroke | None = None
-        #: the brush key's value while it is down (None = none); `latched` = Esc rolled its stroke back, it starts no new one
-        self.held_key: str | None = None
+        #: the mode's own viewport press is down: its button name (None = none); `latched` = Esc rolled its stroke back, the
+        #: rest of the drag draws nothing
+        self.button: str | None = None
         self.latched = False
-        #: the mode's own viewport press is down (its drags and release are swallowed with it)
-        self.pressed = False
+
+    @property
+    def held(self) -> bool:
+        return self.button is not None
 
     # -- the slot protocol ---------------------------------------------------------------------------------------
 
@@ -441,56 +447,48 @@ class BrushModeSession:
         if isinstance(event, KeyPress):
             if self._brush_command(event.input) is not None:
                 return True
-            return self.held_key is not None and self.mode.services.bindings.command_for(event.input) == commands.CANCEL
+            return self.held and self.mode.services.bindings.command_for(event.input) == commands.CANCEL
         if isinstance(event, Press):
-            return event.input.kind == "mouse" and "alt" not in event.input.modifiers and not self.pressed
+            return event.input.kind == "mouse" and "alt" not in event.input.modifiers and not self.held
         if isinstance(event, Drag):
-            return event.command is None and self.pressed
+            return event.command is None and self.held
         if isinstance(event, Release):
-            return event.raw and self.pressed
+            return event.raw and self.held and event.button == self.button
         if isinstance(event, Wheel):
             return "alt" in event.input.modifiers or event.command in (commands.SOFT_RADIUS_UP, commands.SOFT_RADIUS_DOWN)
-        if isinstance(event, Motion):
-            return self.stroke is not None
         return isinstance(event, (Hover, Leave, Modifiers))
 
     def allows(self, command: str, ctx: RunContext) -> Optional[Refusal]:
         if command not in BRUSH_ALLOWS:
             return SILENT
-        if command in _NOT_WHILE_HELD and self.held_key is not None:
+        if command in _NOT_WHILE_HELD and self.held:
             return SILENT
-        if command == commands.BRUSH_MODE_TOGGLE and self.held_key is not None:
+        if command == commands.BRUSH_MODE_TOGGLE and self.held:
             return SILENT
         return None
 
     def handle(self, event) -> Outcome:
-        if isinstance(event, KeyRelease):  # (the key path calls `handle`, not `grab`, for a release)
-            if self.held_key is None or event.input.value != self.held_key:
-                return PASS
-            return self._release()
         if not self.grabs(event):
             return PASS
         mode = self.mode
         if isinstance(event, KeyPress):
             command = self._brush_command(event.input)
             if command is None:
-                return self.cancel()  # Esc with a key down
-            return self._press(BRUSH_BY_COMMAND[command], event.input)
+                return self.cancel()  # Esc with the button down
+            return self._choose(BRUSH_BY_COMMAND[command])
         if isinstance(event, Press):
-            self.pressed = True
-            return True
+            return self._press(event)
         if isinstance(event, Drag):
+            cursor = mode.services.cursor
+            if self.stroke is not None and cursor is not None:
+                self.stroke.move(cursor[0], cursor[1])
             return True
         if isinstance(event, Release):
-            self.pressed = False
-            return True
+            return self._release()
         if isinstance(event, Wheel):
             if "alt" in event.input.modifiers:
                 return mode.step_strength(1 if event.input.value == "UP" else -1)
             return mode.step_radius(1 if event.command == commands.SOFT_RADIUS_UP else -1)
-        if isinstance(event, Motion):
-            self.stroke.move(event.x, event.y)
-            return True
         if isinstance(event, Hover):
             if self.stroke is None:
                 mode.show_ring(event.x, event.y)
@@ -505,13 +503,32 @@ class BrushModeSession:
             return False
         return PASS
 
-    # -- the keys ------------------------------------------------------------------------------------------------
+    # -- the keys choose, the LMB strokes ------------------------------------------------------------------------
 
-    def _press(self, brush: Brush, input) -> bool:
+    def _choose(self, brush: Brush) -> bool:
+        """P / I / S / R (also Ctrl+P / Ctrl+I): this brush becomes the active one. Ignored while the button is down."""
+        mode = self.mode
+        if self.held:
+            return True
+        mode.set_editing(brush.id)
+        settings = mode.settings[brush.id]
+        invert = f"; Ctrl = {brush.inverted_label}" if brush.invertible else ""
+        mode.services.status(
+            f"{brush.label}: radius {settings.radius_percent} %, strength {settings.strength_percent} % - drag with the"
+            f" left mouse button{invert}"
+        )
+        mode.refresh_ring()
+        return True
+
+    def _press(self, event) -> bool:
         mode = self.mode
         services = mode.services
-        if self.held_key is not None:
-            return True  # a second brush key, or the OS repeat of the held (maybe latched) one: refused / ignored
+        input = event.input
+        self.button = input.value
+        self.latched = False
+        if input.value != "LEFT" or not input.modifiers <= {"ctrl", "shift"}:
+            return True  # the other buttons and chords are inert (Alt chords never get here: the camera's)
+        brush = mode.effective_brush()  # Shift at the press: Smooth for this stroke
         refusal = services.stroke_refusal(brush.stroke_command)
         if refusal is not None:
             if refusal.text is not None:
@@ -519,26 +536,17 @@ class BrushModeSession:
             return True
         if services.interaction.holds:
             return True  # a hold key (N: the morph weight) owns the motion
-        self.held_key = input.value
-        self.latched = False
-        mode.editing = brush.id
-        cursor = services.cursor
-        stroke = BrushStroke(mode, brush, input.value, cursor)
+        cursor = (event.x, event.y) if event.x is not None else services.cursor
+        stroke = BrushStroke(mode, brush, "LMB", cursor)
         stroke.begin()
         self.stroke = stroke
-        settings = mode.settings[brush.id]
-        invert = f"; Ctrl = {brush.inverted_label}" if brush.invertible else ""
-        services.status(
-            f"{brush.label}: radius {settings.radius_percent} %, strength {settings.strength_percent} % - move the mouse"
-            f"{invert}, release {brush.key} to commit"
-        )
         if cursor is not None:
             mode.show_ring(cursor[0], cursor[1], brush)
         return True
 
     def _release(self) -> bool:
         stroke, self.stroke = self.stroke, None
-        self.held_key = None
+        self.button = None
         self.latched = False
         if stroke is not None:
             stroke.commit()
@@ -546,9 +554,9 @@ class BrushModeSession:
         return True
 
     def cancel(self) -> bool:
-        """Esc with a brush key down: a running stroke is rolled back exactly and the key latches (its repeat and its
-        later motion start nothing) until it is let go. True = consumed; False = no key is down (the app leaves the mode)."""
-        if self.held_key is None:
+        """Esc with the button down: a running stroke is rolled back exactly and the drag latches (it draws nothing more)
+        until the button is let go. True = consumed; False = nothing is down (the app leaves the mode)."""
+        if not self.held:
             return False
         stroke, self.stroke = self.stroke, None
         self.latched = True
@@ -560,11 +568,10 @@ class BrushModeSession:
         return False
 
     def interrupted(self) -> None:
-        """The window lost the focus (the key's release will never arrive): what is drawn is committed, nothing stays held."""
+        """The window lost the focus (the button's release will never arrive): what is drawn is committed, nothing stays down."""
         stroke, self.stroke = self.stroke, None
-        self.held_key = None
+        self.button = None
         self.latched = False
-        self.pressed = False
         if stroke is not None:
             stroke.commit()
 
@@ -593,8 +600,8 @@ class BrushModeController:
 
     @property
     def held(self) -> bool:
-        """A brush key is down (a stroke runs, or Esc latched it)."""
-        return self.session is not None and self.session.held_key is not None
+        """The stroke button is down (a stroke runs, or Esc latched it)."""
+        return self.session is not None and self.session.held
 
     @property
     def stroking(self) -> bool:
@@ -603,6 +610,11 @@ class BrushModeController:
     @property
     def active_brush(self) -> Brush:
         return BRUSH_BY_ID[self.editing]
+
+    def effective_brush(self) -> Brush:
+        """The brush the next stroke (and the ring) uses: the active one, or Smooth while Shift is held (Manu 2026-11-30:
+        "Shift ist Smooth"; read at the press, the stroke keeps it)."""
+        return BRUSH_BY_ID["smooth"] if self.services.modifiers[0] else self.active_brush
 
     def start(self) -> BrushModeSession:
         session = BrushModeSession(self)
@@ -720,7 +732,7 @@ class BrushModeController:
         viewport = services.viewport
         if viewport is None:
             return
-        brush = brush or self.active_brush
+        brush = brush or self.effective_brush()
         hit = self.hit_at(x, y)
         if hit is None:
             self.clear_ring()

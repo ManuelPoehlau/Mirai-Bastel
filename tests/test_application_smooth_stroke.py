@@ -1,9 +1,9 @@
-"""The Smooth / Relax brushes of the Brush Mode (Brush research 2026-11-18 §6-§7, Manu 2026-11-23; Manu 2026-11-29: no mouse
-button during a stroke): in the mode a held S / R and the mouse motion dab Smooth / Relax at the surface under the cursor,
-one History entry per key hold, Esc rolls the running stroke back and latches the key.
+"""The Smooth / Relax brushes of the Brush Mode (Brush research 2026-11-18 §6-§7, Manu 2026-11-23; Manu 2026-11-30: LMB drag
+is the stroke, S / R choose the brush): in the mode an LMB drag dabs Smooth / Relax at the surface under the cursor, one
+History entry per stroke, Esc rolls the running stroke back and latches the drag.
 
-A tap (no travel) does nothing, the first dab sits where the key went down, Undo / Redo wait for the key, the viewport LMB is
-inert, Alt never orbits the stroke. The radius is the brush's own (the Soft radius is not read). Symmetry: pairs stay exact;
+A click (no travel) does nothing, the first dab sits where the press was, Undo / Redo wait for the button, Alt never
+orbits the stroke. The radius is the brush's own (the Soft radius is not read). Symmetry: pairs stay exact;
 a shown morph mix smooths the base (2026-11-25).
 """
 
@@ -20,7 +20,7 @@ from tests.mesh_invariants import assert_mesh_invariants
 from tests.test_application_delete_dissolve import _app, _grid_vertex, _select
 from tests.test_symmetric_ops import assert_clean, make_app
 
-LMB, ALT_LMB = Input("mouse", "LEFT", frozenset()), Input("mouse", "LEFT", frozenset({"alt"}))
+ALT_LMB = Input("mouse", "LEFT", frozenset({"alt"}))
 N = 10
 ON_PATH, OFF_PATH = 5, 2  # grid rows: the stroke runs along row 5; row 2 is three units away
 
@@ -101,10 +101,10 @@ def test_two_key_holds_are_two_entries_and_undo_waits_for_the_key():
     hold(app, S, path[0])
     drive(app, path[:12])
     before = len(app.history)
-    assert app.key_press(UNDO) is False  # refused while a brush key is held
-    assert app.key_press(R) is True  # a second brush key is refused too (nothing starts)
+    assert app.key_press(UNDO) is False  # refused while the button is down
+    assert app.key_press(R) is True  # a brush key does not change the brush mid-stroke
     assert app.history is not None and len(app.history) == before
-    release(app, S)
+    release(app)
     assert len(app.history) == 1
     stroke(app, S, path[12:])
     assert [c.description for c in app.history._undo_stack] == ["Smooth stroke", "Smooth stroke"]
@@ -124,8 +124,8 @@ def test_a_tap_without_travel_does_nothing_and_leaves_the_selection():
     before = mesh.export_state()
     point = _screen(app, mesh.vertex_position(target)[:2] + (0.0,))
     hold(app, S, point)
-    app.pointer_motion(point[0] + 1.0, point[1], 1.0, 0.0)  # less than one spacing
-    release(app, S)
+    drive(app, [point, (point[0] + 1.0, point[1])])  # less than one spacing
+    release(app)
     assert mesh.export_state() == before and len(app.history) == 0
     assert app._services.selection_snapshot() == selection
 
@@ -142,10 +142,10 @@ def test_esc_rolls_the_running_stroke_back_exactly_and_latches_the_key():
     assert mesh.export_state() == before
     assert app.brush_mode_open  # Esc during a stroke does not leave the mode
     drive(app, path[13:])  # the pointer goes on: nothing is drawn (latched)
-    assert app.key_press(S) is True  # the OS repeat of the held key starts nothing
+    assert app.key_press(S) is True  # a key press while the drag is latched starts nothing
     drive(app, list(reversed(path)))
     assert mesh.export_state() == before
-    release(app, S)
+    release(app)
     assert mesh.export_state() == before and len(app.history) == 0
     stroke(app, S, path)  # the latch is gone with the release
     assert len(app.history) == 1
@@ -157,34 +157,29 @@ def test_esc_with_no_key_down_leaves_the_mode():
     assert not app.brush_mode_open and app.interaction_owner is None
 
 
-def test_the_viewport_buttons_are_inert_but_the_camera_chord_stays():
+def test_the_camera_chord_still_orbits_and_does_not_stroke():
     app = _bumpy_app()
-    mesh = app.scene.mesh
-    before = mesh.export_state()
-    selection = app._services.selection_snapshot()
+    before = app.scene.mesh.export_state()
     path = _path(app)
-    app.pointer_press(LMB, *path[0])  # a click and a drag with the plain LMB: no select, no box, no stroke
-    for (px, py), (qx, qy) in zip(path, path[1:]):
-        app.pointer_drag(qx - px, qy - py, qx, qy)
-    app.pointer_release("LEFT", *path[-1])
-    assert mesh.export_state() == before and len(app.history) == 0
-    assert app._services.selection_snapshot() == selection and app.selection_box is None
     yaw = app.camera.yaw
     app.set_alt_held(True)
     app.pointer_press(ALT_LMB, *path[0])
     app.pointer_drag(30.0, 0.0, path[0][0] + 30.0, path[0][1])
     app.pointer_release("LEFT", path[0][0] + 30.0, path[0][1])
     app.set_alt_held(False)
-    assert app.camera.yaw != yaw  # Alt+LMB still orbits
+    assert app.camera.yaw != yaw and app.scene.mesh.export_state() == before and len(app.history) == 0
 
 
-def test_alt_held_during_a_stroke_does_not_orbit_or_navigate():
+def test_alt_pressed_during_a_stroke_does_not_orbit_or_navigate():
     app = _bumpy_app()
     path = _path(app)
     camera = (app.camera.yaw, app.camera.pitch, app.camera.distance)
-    app.set_alt_held(True)
-    stroke(app, S, path)
+    hold(app, S, path[0])
+    drive(app, path[:10])
+    app.set_alt_held(True)  # Alt held mid-drag must not turn the drag into a navigation
+    drive(app, path[9:])
     app.set_alt_held(False)
+    release(app)
     assert (app.camera.yaw, app.camera.pitch, app.camera.distance) == camera
     assert [c.description for c in app.history._undo_stack] == ["Smooth stroke"]
 
@@ -199,7 +194,7 @@ def test_the_pointer_leaving_breaks_the_line_and_a_camera_change_resets_the_last
     app.pointer_motion(*path[20], 0.0, 0.0)  # it comes back far away: no dab across the gap
     assert _row_z(app, ON_PATH) == z
     drive(app, path[20:])  # and the stroke goes on from there
-    release(app, S)
+    release(app)
     assert _row_z(app, ON_PATH) != z
     assert len(app.history) == 1
     app2 = _bumpy_app()
@@ -210,7 +205,7 @@ def test_the_pointer_leaving_breaks_the_line_and_a_camera_change_resets_the_last
     app2._camera_changed()  # (a zoom or an orbit during the hold)
     app2.pointer_motion(*path[20], 0.0, 0.0)
     assert _row_z(app2, ON_PATH) == z2
-    release(app2, S)
+    release(app2)
 
 
 def test_losing_the_focus_commits_what_is_drawn():
@@ -222,7 +217,7 @@ def test_losing_the_focus_commits_what_is_drawn():
     assert len(app.history) == 1 and not app.brush_held
     drive(app, path[14:])
     assert len(app.history) == 1
-    release(app, S)  # the release that never came, if it does come late: harmless
+    release(app)  # the release that never came, if it does come late: harmless
     assert len(app.history) == 1
 
 

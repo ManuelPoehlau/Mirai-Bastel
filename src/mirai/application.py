@@ -1838,7 +1838,7 @@ class Application:
 
     @property
     def brush_held(self) -> bool:
-        """A brush key is down (a stroke runs, or Esc latched it): the panel and the SPACE menu keep their hands off."""
+        """The stroke button is down (a stroke runs, or Esc latched it): the SPACE menu keeps its hands off."""
         return self._brush.held
 
     @property
@@ -1904,8 +1904,9 @@ class Application:
         self._brush.start()
         self._soft_preview_refresh()
         self._set_status(
-            "Brush Mode: hold P Pinch / I Inflate / S Smooth / R Relax and move the mouse - no button; release = one Undo step;"
-            " Ctrl turns Inflate / Pinch around; Shift+wheel radius, Alt+wheel strength; Esc / Alt+B leaves"
+            "Brush Mode: P Pinch / I Inflate / S Smooth / R Relax choose the brush, drag with the left mouse button = stroke"
+            " (one Undo step); Shift = Smooth, Ctrl turns Inflate / Pinch around; Shift+wheel radius, Alt+wheel strength;"
+            " Esc / Alt+B leaves"
         )
         return True
 

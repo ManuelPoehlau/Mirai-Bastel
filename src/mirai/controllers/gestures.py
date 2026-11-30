@@ -961,7 +961,7 @@ class SmoothGesture(GestureSession):
     Soft W/E/R. Esc ends it with "cancelled" also before it began (instead of the tap step).
 
     The LMB stroke this gesture had (2026-11-23) moved to the Brush Mode (2026-11-29, `controllers.brush_mode`): a held brush
-    key there is the stroke, no mouse button is held. S / Alt+S and Shift+I / Shift+P stay the strength dials.
+    LMB drag there is the stroke (P / I / S / R choose the brush). S / Alt+S and Shift+I / Shift+P stay the strength dials.
     """
 
     cancel_unbegun = True

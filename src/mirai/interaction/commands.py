@@ -339,10 +339,10 @@ INFLATE = "Inflate"
 PINCH = "Pinch"
 PINCH_DIRECTION_CYCLE = "PinchDirectionCycle"
 
-# BRUSH MODE (2026-11-29, Manu: "Brush Mode", M1; `PROVISIONAL`): a session (`controllers.brush_mode`) in which a held brush
-# key is a stroke - no mouse button is held, the mouse motion is the path, the key's release commits one History entry.
-# BRUSH_MODE_TOGGLE (Alt+B) is resolved from the `brush` context also while the mode is off; the four brush commands only
-# while it is on (`BindingSet` context "brush", bare P / I / S / R and Ctrl+P / Ctrl+I).
+# BRUSH MODE (2026-11-29, Manu: "Brush Mode", M1; `PROVISIONAL`): a session (`controllers.brush_mode`) in which LMB drag is the stroke
+# of the active brush (Manu 2026-11-30; Shift = Smooth). BRUSH_MODE_TOGGLE (Alt+B) is resolved from the `brush` context also
+# while the mode is off; the four brush commands (they only choose the brush) only while it is on (`BindingSet` context
+# "brush", bare P / I / S / R and Ctrl+P / Ctrl+I).
 BRUSH_MODE_TOGGLE = "BrushModeToggle"
 BRUSH_PINCH = "BrushPinch"
 BRUSH_INFLATE = "BrushInflate"

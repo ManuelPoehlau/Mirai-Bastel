@@ -398,8 +398,8 @@ proposed there (§10). Built as a mode of the held S / Alt+S gesture, not as a b
 contract is the docstring of `src/mirai/topology/smooth_stroke.py` and of `SmoothGesture` (`controllers/gestures.py`).
 
 - **Input (O-2) - superseded 2026-11-29 ([Brush Mode](#brush-mode-m1-2026-11-29-provisional)):** the LMB stroke on S /
-  Alt+S (and on Shift+I / Shift+P, next section) is **removed**; Manu's rule is that no mouse button is held during a
-  stroke. The dials stay (hold S / Alt+S / Shift+I / Shift+P and drag = the strength). What stood here: LMB (Relax: also
+  Alt+S (and on Shift+I / Shift+P, next section) is **removed** from the keys outside the mode (2026-11-29; the stroke is the
+  Brush Mode's, which since 2026-11-30 is again an LMB drag). The dials stay (hold S / Alt+S / Shift+I / Shift+P and drag = the strength). What stood here: LMB (Relax: also
   Alt+LMB) on the surface and drag = a stroke, a click = one dab, the key let go mid-stroke ran on to the LMB release
   (Manu 2026-11-23). No `config/keymap.json` entry before Manu's "Taste passt".
 - **Dab:** the points of the hit face on the drawn surface are the seeds; their Soft field (one function with W/E/R,
@@ -475,37 +475,41 @@ rest of the stroke around.
 ### Brush Mode M1 (2026-11-29, `PROVISIONAL`)
 
 [Assessment and Manu's decisions](../research/BRUSH_MODE_UX_AND_ARCHITECTURE_ASSESSMENT_2026-11-29.md); the contract is the
-docstring of `src/mirai/controllers/brush_mode.py`. **Rule (Manu 2026-11-29): no mouse button is held during a brush
-stroke** - brush key held = stroke, mouse motion = path, key up = one History entry; no LMB drag as default or fallback.
+docstring of `src/mirai/controllers/brush_mode.py`. **Input rule changed 2026-11-30 (Manu: "den Sculpting-Modus machen wir
+doch mit der Maustaste"; "Shift ist Smooth"):** the first build (2026-11-29, brush key held + mouse motion, no button) is
+replaced - **LMB drag = the stroke** of the active brush, **P / I / S / R only choose the brush**, **Shift at the press = Smooth**
+for that stroke. The old LMB trigger on S / Shift+I / Shift+P outside the mode stays removed (the dials stay).
 
 - **Mode:** `Alt+B` (code default in the new binding context `brush`, **not** in `config/keymap.json`), the SPACE row "Brush
-  Mode öffnen" and the panel chip "Brush". `Esc` with no key down leaves it. Opens only in 1/2/3 with no other interaction;
+  Mode öffnen" and the panel chip "Brush". `Esc` with the button up leaves it. Opens only in 1/2/3 with no other interaction;
   ends with the edit object or the scene. **Finding:** the Morph Lab owns `Alt+B` (`LAB_KEYS`) and refuses to start when a
   global binding holds it - so the toggle lives in the `brush` context and `Application._resolve_key` takes it only where the
   global, SubD and morph contexts bind nothing (the SubD / Morph pattern); in the Lab the Lab's key wins.
-- **Session:** `BrushModeSession` (owner "brush", exclusive like the Knife) resolves the `brush` context first: bare `P`
-  Pinch, `I` Inflate, `S` Smooth, `R` Relax, `Ctrl+P` / `Ctrl+I` the same brushes started inverted (Ctrl is read per dab; no
-  Ctrl+S, Save stays; V (SubD) and N (morph weight) stay reachable). Its allow-list (`BRUSH_ALLOWS`) answers `can_run`: camera,
-  Undo / Redo and the symmetry cycle between strokes, display, the Soft keys, mask, SubD and the morph weight hold; transforms,
-  topology and the mode switches are refused silently. The stroke itself is checked with the brush's classic command (Smooth /
-  Relax / Inflate / Pinch) against the host gate, the layer gate, object mode and the pose policy (`Application._stroke_refusal`).
-- **Stroke** (`BrushStroke`, a `GestureSession` the session holds): key down arms (journal, selection snapshot; **no plan or
-  selection needed**), motion with absolute positions dabs once the pointer travelled about one spacing (the first dab sits
-  where the key went down; a **tap does nothing**: no dab, no entry), then every `SPACING` x the radius on screen. The symmetry
-  pairing is built per stroke **at the first dab** (container: 118 ms on gollum_20k, 807 ms on 87.5k -
+- **Session:** `BrushModeSession` (owner "brush", exclusive like the Knife) resolves the `brush` context first: bare `P` Pinch,
+  `I` Inflate, `S` Smooth, `R` Relax (also `Ctrl+P` / `Ctrl+I`) choose the active brush; no Ctrl+S, Save stays; V (SubD) and N
+  (morph weight) stay reachable. Its allow-list (`BRUSH_ALLOWS`) answers `can_run`: camera, Undo / Redo and the symmetry cycle
+  between strokes, display, the Soft keys, mask, SubD and the morph weight hold; transforms, topology and the mode switches are
+  refused silently. The stroke is checked with the brush's classic command (Smooth / Relax / Inflate / Pinch) against the host
+  gate, the layer gate, object mode and the pose policy (`Application._stroke_refusal`).
+- **Stroke** (`BrushStroke`, a `GestureSession` the session holds): the LMB press (Ctrl and Shift allowed) arms it (journal,
+  selection snapshot; **no plan or selection needed**), the drag dabs once the pointer travelled about one spacing (the first
+  dab sits where the press was; a **click does nothing**: no dab, no entry), then every `SPACING` x the radius on screen. Ctrl,
+  read per dab, turns Inflate / Pinch around (Deflate / Spread); Shift is read at the press (Smooth, with Smooth's own radius
+  and strength; the ring shows it while Shift is held). The symmetry pairing is built per stroke **at the first dab** (container:
+  118 ms on gollum_20k, 807 ms on 87.5k -
   [`RESULTS_BRUSH_MODE_PAIRING_CONTAINER_2026-11-29.md`](../../experiments/drag_cost/RESULTS_BRUSH_MODE_PAIRING_CONTAINER_2026-11-29.md);
-  reuse across strokes is the lever if it is felt). The cursor wrap stays off (the stroke is not in the slot, `cursor_wrap_active`
-  is false). Alt never navigates a stroke (`pointer_motion` hands the motion to the session first).
-- **Interruptions:** the pointer over a panel or outside the window (`Leave`) breaks the line (the gui layer already sends it
-  once when the pointer enters a panel; the panel keeps its mouse in the mode); a camera change resets the last dab; losing the
-  focus commits what is drawn (`Application.focus_lost`, `on_deactivate`); a second brush key and the OS repeat of the held key
-  are ignored; **Esc** during a stroke rolls it back exactly and latches the key until it is released, idle it leaves the mode.
-- **Viewport buttons inert** in the mode (LMB / RMB / MMB without Alt, with drag and release); Alt+LMB orbit, Alt+Shift+LMB pan
-  and the plain wheel (zoom) stay.
+  reuse across strokes is the lever if it is felt). The cursor wrap stays off (the stroke is not in the slot). Alt held
+  mid-drag does not navigate (`pointer_drag` hands the drag to the session first).
+- **Interruptions:** the pointer leaving the window (`Leave`) breaks the line; a camera change resets the last dab; losing the
+  focus commits what is drawn (`Application.focus_lost`, `on_deactivate`); brush keys are ignored while the button is down;
+  **Esc** during a stroke rolls it back exactly and latches the drag until the button is released, idle it leaves the mode. A
+  drag that began in the viewport stays with the viewport over a panel; a press on a panel starts no stroke.
+- **Other buttons inert** in the mode (RMB, MMB, Alt-less chords other than Ctrl / Shift+LMB, with drag and release); Alt+LMB
+  orbit, Alt+Shift+LMB pan and the plain wheel (zoom) stay.
 - **Settings** (`BrushModeSettings`, frozen, session only): per brush a **radius** step (the Soft table, percent of the bounding
   radius, default 10 %) and a **strength** step (`STRENGTH_STEPS_PERCENT`, 100 % = the constants of `smooth_stroke`; the scale
   gets finetuned). `Shift+wheel` / `Alt+wheel` edit the active brush's radius / strength in the mode; outside it Shift+wheel is
-  still the Soft radius. The active brush (panel legend click, or the last key used) is the one edited. No file yet.
+  still the Soft radius. The active brush (a key, or the panel legend) is the one edited and stroked. No file yet.
 - **Display:** the ring on the drawn surface under the cursor, always on (outer = the radius on `tool_preview`, inner = where
   the influence is half on `tool_active`, dim mirror ring under symmetry; dashed while Ctrl turns Inflate / Pinch around); the HUD
   names "Brush Mode · <brush> · radius · strength"; the Soft bands and the selection hover are hidden. **Not in M1:** a tint per
@@ -513,10 +517,10 @@ stroke** - brush key held = stroke, mouse motion = path, key up = one History en
 - **Panel** (`gui/brush_model.py` headless + `brush_panel.py`): legend, Radius, Strength, Falloff (the sticky Soft curve), hints,
   "Modus beenden"; drawn only while the mode is on.
 - **Tests:** `tests/test_brush_mode.py` (context, keys against every layer, allow-list, settings, strength / radius, wrap,
-  interruptions, ring, HUD), `test_application_smooth_stroke.py` / `test_application_deform_stroke.py` (the former LMB tests,
-  moved to key / motion events; lifecycle: one entry, tap, Esc rollback + latch, Undo between strokes, Ctrl, viewport buttons,
-  Alt), `test_gui_brush_mode_window.py` (real window, xvfb). **Not Artist-validated:** every key, the feel, spacing, the
-  default radius / strength steps, the ring.
+  interruptions, ring, HUD, Shift = Smooth), `test_application_smooth_stroke.py` / `test_application_deform_stroke.py` (the former
+  LMB tests, now on the mode's LMB drag; lifecycle: one entry, click, Esc rollback + latch, Undo between strokes, Ctrl, Alt),
+  `test_gui_brush_mode_window.py` (real window, xvfb). **Not Artist-validated:** every key, the feel, spacing, the default radius
+  / strength steps, the ring.
 
 ## Loop / Ring flow (2026-10-22, `PROVISIONAL`)
 

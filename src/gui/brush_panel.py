@@ -24,7 +24,7 @@ class BrushPanel:
     def draw(self) -> None:
         imgui, app = self.imgui, self.app
         st = bm.state(app)
-        imgui.text_disabled("Pinsel (Taste halten, Klick = bearbeiten)")
+        imgui.text_disabled("Pinsel (Taste oder Klick wählt)")
         for row in st.rows:
             color = _CURRENT if row.editing else _PLAIN
             imgui.push_style_color(imgui.Col_.text, imgui.ImVec4(*color))

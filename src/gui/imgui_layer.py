@@ -33,8 +33,8 @@ def modifiers_from_pyglet(bits: int) -> frozenset[str]:
 #: AD-037 Phase 2 (Manu 2026-11-18: „Im Panel lässt sich nichts bedienen“): the Paint Room is a room, not a gesture - its
 #: panel and the SPACE menu work between strokes; a running stroke keeps the mouse (`_gesture_running`).
 #: AD-041 §7: the Weight Room likewise.
-#: Brush Mode M1 (Manu 2026-11-29): the same for the mode's session ("brush"); a stroke does *not* keep the mouse - the pointer
-#: over a panel pauses it and breaks the line (no mouse button is held in a stroke, the panel is just in the way).
+#: Brush Mode M1 (Manu 2026-11-29): the same for the mode's session ("brush"); a press on a panel starts no stroke, a drag that
+#: began in the viewport stays with the viewport (the gate's rule).
 PANEL_USABLE_OWNERS = frozenset({"bonechain", "paint", "weight", "brush"})
 
 GL_STATE_NAMES = (

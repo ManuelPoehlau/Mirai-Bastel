@@ -1,6 +1,6 @@
 """Brush Mode M1 in the real pyglet window (xvfb) with the real `install_handlers` and the imgui layer: the chip opens the mode,
-its panel draws and reaches `Application` (legend, sliders), a stroke through the window's own key and motion handlers
-(no mouse button) writes one History entry, and the pointer over the panel keeps the panel's mouse and breaks the line.
+its panel draws and reaches `Application` (legend, sliders), an LMB drag through the window's own handlers writes one History
+entry (a key chooses the brush, Shift makes it Smooth), and a press on the panel starts no stroke.
 
 Needs pyglet, imgui-bundle and a display: `xvfb-run -a python -m pytest tests/test_gui_brush_mode_window.py -q` (own process,
 like the other window tests).
@@ -80,7 +80,7 @@ def test_the_chip_opens_the_mode_the_panel_edits_the_brush_and_the_chip_closes_i
     assert not app.brush_mode_open
 
 
-def test_a_stroke_through_the_window_handlers_needs_no_mouse_button(env):
+def test_an_lmb_drag_through_the_window_handlers_strokes_and_a_key_chooses_the_brush(env):
     window, app, layer = env
     app.open_brush_mode()
     _frame(window, 3)
@@ -88,60 +88,60 @@ def test_a_stroke_through_the_window_handlers_needs_no_mouse_button(env):
     history = len(app.history)
     _send(window, "on_mouse_motion", px, py, 0, 0)
     _frame(window, 1)
-    _send(window, "on_key_press", key.I, 0)
+    _send(window, "on_key_press", key.I, 0)  # chooses Inflate, starts nothing
+    _send(window, "on_key_release", key.I, 0)
+    assert app.brush_editing == "inflate" and not app.brush_held
+    _send(window, "on_mouse_press", px, py, mouse.LEFT, 0)
     assert app.brush_held and app.brush_stroking
     for i in range(1, 12):
-        _send(window, "on_mouse_motion", px - 3 * i, py, -3, 0)
+        _send(window, "on_mouse_drag", px - 3 * i, py, -3, 0, mouse.LEFT, 0)
         _frame(window, 1)
-    _send(window, "on_key_release", key.I, 0)
+    _send(window, "on_mouse_release", px - 33, py, mouse.LEFT, 0)
     _frame(window, 2)
     assert not app.brush_held
     assert len(app.history) == history + 1, app.status_message
     assert app.history._undo_stack[-1].description == "Inflate stroke"
-    assert not app.pointer.active  # no button was ever down
-    app.key_press(__import__("mirai.interaction.input", fromlist=["Input"]).Input("key", "z", frozenset({"ctrl"})))
-    assert len(app.history) == history
+    assert app.selection.vertices == set() and app.selection.faces == set()  # no select click came out of it
+    # Shift at the press: a Smooth stroke whatever the brush
+    _send(window, "on_key_press", key.LSHIFT, key.MOD_SHIFT)
+    _send(window, "on_mouse_press", px, py, mouse.LEFT, key.MOD_SHIFT)
+    assert app.brush_stroking and app._brush.session.stroke.brush.id == "smooth"
+    _send(window, "on_mouse_release", px, py, mouse.LEFT, key.MOD_SHIFT)
+    _send(window, "on_key_release", key.LSHIFT, 0)
 
 
-def test_the_pointer_over_the_panel_keeps_the_panels_mouse_and_breaks_the_line(env):
+def test_a_press_on_the_panel_starts_no_stroke(env):
     window, app, layer = env
     app.open_brush_mode()
     _frame(window, 3)
     assert not layer._gesture_running()  # the mode's session leaves the panels usable
-    rect = layer.panel_rects[-1]
-    inside = _center(rect)
-    px, py = _front_point(window, app)
-    _send(window, "on_mouse_motion", px, py, 0, 0)
+    history = len(app.history)
+    x, y = _to_pyglet(window, _center(layer.panel_rects[-1]))
+    _send(window, "on_mouse_motion", x, y, 0, 0)
     _frame(window, 1)
-    _send(window, "on_key_press", key.S, 0)
-    for i in range(1, 6):
-        _send(window, "on_mouse_motion", px - 2 * i, py, -2, 0)
-    stroke = app._brush.session.stroke
-    assert stroke is not None and stroke.last is not None
-    x, y = _to_pyglet(window, inside)
-    _send(window, "on_mouse_motion", x, y, 40, 0)  # over a panel: the panel takes it, the line breaks
-    _frame(window, 1)
-    assert layer.gate.hovering_panel and stroke.last is None
-    _send(window, "on_key_release", key.S, 0)
+    _send(window, "on_mouse_press", x, y, mouse.LEFT, 0)
     _frame(window, 1)
     assert not app.brush_held
+    _send(window, "on_mouse_release", x, y, mouse.LEFT, 0)
+    _frame(window, 1)
+    assert len(app.history) == history
 
 
 from tests.test_gui_menus import env as menu_env  # noqa: E402,F401  (the fixture: a window with the SPACE menu wired)
 
 
-def test_space_opens_the_menu_between_strokes_but_not_while_a_brush_key_is_held(menu_env):
+def test_space_opens_the_menu_between_strokes_but_not_while_the_stroke_button_is_down(menu_env):
     window, app, layer, files, calls = menu_env
     app.key_press(__import__("mirai.interaction.input", fromlist=["Input"]).Input("key", "3"))
     assert app.open_brush_mode(), app.status_message
     _send(window, "on_mouse_motion", 400, 300, 0, 0)
-    _send(window, "on_key_press", key.I, 0)
+    _send(window, "on_mouse_press", 400, 300, mouse.LEFT, 0)
     assert app.brush_held
     _send(window, "on_key_press", key.SPACE, 0)
     _frame(window, 3)
-    assert not layer.popup_open  # a key is down: no menu in the middle of a stroke
+    assert not layer.popup_open  # the button is down: no menu in the middle of a stroke
     _send(window, "on_key_release", key.SPACE, 0)
-    _send(window, "on_key_release", key.I, 0)
+    _send(window, "on_mouse_release", 400, 300, mouse.LEFT, 0)
     assert not app.brush_held
     _send(window, "on_key_press", key.SPACE, 0)
     _frame(window, 3)

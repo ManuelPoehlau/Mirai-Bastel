@@ -145,3 +145,12 @@ the contract, `src/mirai/controllers/brush_mode.py` the code. What the build fou
   went down; Pinch's "click = radial dab" is gone with the click; the falloff selector edits the sticky Soft curve (shared); the
   ring has no per-brush tint (the overlay layers have fixed colours); the panel keeps the mouse over itself during a stroke
   (the pointer there breaks the line - the gui layer already sends `Leave` once); the SPACE menu opens between strokes.
+
+**2026-11-30 (Manu: "den Sculpting-Modus machen wir doch mit der Maustaste", "Shift ist Smooth"):** the fundamental rule of §3
+(no mouse button during a stroke) is **reversed**. In the mode **LMB drag is the stroke** of the active brush; P / I / S / R only
+choose the brush (Ctrl+P / Ctrl+I too), Shift at the press makes the stroke Smooth, Ctrl still turns Inflate / Pinch around per
+dab; the key-held stroke of the first build is removed. Unchanged: the mode (Alt+B, SPACE row, chip), the `brush` context, tap
+= click without travel does nothing, Esc rollback + latch (now of the drag), the allow-list, per-brush radius / strength, the
+panel and the ring. Superseded wording above (§3 "Lifecycle", "Interruptions", "LMB / RMB inert") reads: only the LMB is the
+stroke, RMB / MMB stay inert. [AD-020 "Brush Mode M1"](../architecture/AD-020-SOFT-SELECTION-APP-PATH.md#brush-mode-m1-2026-11-29-provisional)
+holds the current contract.

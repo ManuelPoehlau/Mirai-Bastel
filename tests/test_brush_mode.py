@@ -1,7 +1,7 @@
-"""Brush Mode M1 (Manu 2026-11-29; every default `PROVISIONAL`): the `brush` binding context and its resolution, the keys
-checked against every other layer, the session's allow-list, the per-brush settings, strength and radius, the cursor wrap,
-the interruptions, the ring and the HUD. The stroke lifecycle itself (one entry, tap, Esc rollback + latch, Undo between
-strokes, Ctrl inversion, the viewport buttons, Alt) is in `test_application_smooth_stroke.py` / `test_application_deform_stroke.py`.
+"""Brush Mode M1 (Manu 2026-11-29; every default `PROVISIONAL`): the `brush` binding context and its resolution (the keys choose the
+brush, the LMB drag strokes, Shift = Smooth), the keys checked against every other layer, the session's allow-list, the
+per-brush settings, strength and radius, the cursor wrap, the interruptions, the ring and the HUD. The stroke lifecycle itself
+(one entry, click, Esc rollback + latch, Undo between strokes, Ctrl inversion, Alt) is in `test_application_smooth_stroke.py` / `test_application_deform_stroke.py`.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from mirai.controllers.brush_mode import BRUSHES, STRENGTH_STEPS_PERCENT, BrushM
 from mirai.interaction import commands as cmd
 from mirai.interaction.bindings import KEYMAP_PATH, build_default_bindings
 from mirai.interaction.input import (
-    BRUSH_CONTEXT, KNIFE_CONTEXT, MORPH_CONTEXT, SUBD_CONTEXT, TOPOLOGY_CONTEXT, WINDOW_CONTEXT, BindingSet,
+    BRUSH_CONTEXT, KNIFE_CONTEXT, MORPH_CONTEXT, SUBD_CONTEXT, TOPOLOGY_CONTEXT, WINDOW_CONTEXT, BindingSet, Input,
 )
 from mirai.interaction.session import RunContext
 from mirai.morph_targets import MORPH_KEYS
@@ -94,20 +94,19 @@ def test_alt_b_is_not_a_global_binding_so_the_morph_lab_still_starts():
 def test_while_the_mode_runs_the_brush_letters_are_brushes_not_their_global_commands():
     app = _bumpy_app()
     app.pointer_motion(*_screen(app, (5.0, 5.0, 0.0)))
-    for input in (P, I, S, R):
+    for input, brush in ((P, "pinch"), (I, "inflate"), (S, "smooth"), (R, "relax")):
         assert app.key_press(input) is True
-        assert app._gesture is None and app.brush_held, input  # no Pivot, no Inset / Loop Insert, no dial, no Scale
-        release(app, input)
-        assert not app.brush_held
+        assert app._gesture is None and not app.brush_held  # no Pivot, no Inset / Loop Insert, no dial, no Scale
+        assert app.brush_editing == brush  # the key only chooses the brush
     assert app.history is not None and len(app.history) == 0
-    assert app.brush_editing == "relax"  # the last key used is the one being edited
+    assert app.key_press(CTRL_P) is True and app.brush_editing == "pinch"  # the chords choose too
 
 
 def test_the_mode_off_the_brush_letters_are_what_they_were():
     app = _app(6)
     app.pointer_motion(*_screen(app, (3.0, 3.0, 0.0)))
     assert app.key_press(S) is True and app._gesture is not None and app._gesture.command == cmd.SMOOTH
-    release(app, S)
+    release(app)
 
 
 def test_v_and_n_stay_reachable_in_the_mode():
@@ -150,7 +149,7 @@ def test_undo_symmetry_and_mask_wait_for_the_key():
         refusal = app.can_run(command, RunContext("key"))
         assert refusal is not None and refusal.text is None, command  # silent
     assert app.can_run(cmd.CYCLE_DISPLAY_MODE, RunContext("key")) is None  # the display stays
-    release(app, S)
+    release(app)
     assert app.can_run(cmd.UNDO, RunContext("key", UNDO)) is None
 
 
@@ -161,7 +160,7 @@ def test_the_scene_saves_between_strokes_but_not_while_a_key_is_held(tmp_path):
     hold(app, S, _path(app)[0])
     assert app.save_scene_file(tmp_path / "held.mirai.json") is False
     assert "brush" in app.status_message
-    release(app, S)
+    release(app)
 
 
 # --- the mode: open, refuse, leave -------------------------------------------------------------------------------------
@@ -217,7 +216,7 @@ def test_alt_b_is_refused_while_a_key_is_held():
     app = _bumpy_app()
     hold(app, S, _path(app)[0])
     assert app.key_press(ALT_B) is False and app.brush_mode_open
-    release(app, S)
+    release(app)
 
 
 # --- hover and display -------------------------------------------------------------------------------------------------
@@ -364,24 +363,23 @@ def test_the_cursor_wrap_stays_off_for_a_stroke():
     assert app.cursor_wrap_active is False and app.brush_stroking
     drive(app, _path(app)[:8])
     assert app.cursor_wrap_active is False
-    release(app, S)
+    release(app)
     classic = _app(6)
     classic.pointer_motion(*_screen(classic, (3.0, 3.0, 0.0)))
     classic.key_press(S)
     assert classic.cursor_wrap_active is True  # the dials still wrap
 
 
-def test_a_second_brush_key_is_refused_and_the_repeat_of_the_held_key_does_not_restart():
+def test_a_brush_key_during_a_stroke_does_not_change_the_brush():
     app = _bumpy_app()
     path = _path(app)
     hold(app, S, path[0])
     drive(app, path[:10])
     first = app._brush.session.stroke
-    assert app.key_press(R) is True and app.key_press(S) is True  # both swallowed
+    assert app.key_press(R) is True and app.key_press(S) is True  # swallowed: no other brush while the button is down
     assert app._brush.session.stroke is first and app.brush_editing == "smooth"
-    release(app, R)  # the refused key's release is not the held key's: the stroke goes on
     assert app.brush_held
-    release(app, S)
+    release(app)
     assert not app.brush_held and len(app.history) == 1
 
 
@@ -396,8 +394,8 @@ def test_the_pairing_is_built_per_stroke_at_the_first_dab(monkeypatch):
     width, height = app._services.viewport_size
     centre = (width / 2.0, height / 2.0)
     hold(app, S, centre)
-    app.pointer_motion(centre[0] + 1.0, centre[1], 1.0, 0.0)
-    release(app, S)  # a tap: nothing built
+    drive(app, [centre, (centre[0] + 1.0, centre[1])])
+    release(app)  # a click: nothing built
     assert calls == []
     path = [(centre[0] - 60.0 + 5.0 * i, centre[1] + 2.0 * i) for i in range(25)]
     stroke(app, S, path)
@@ -408,5 +406,35 @@ def test_the_pairing_is_built_per_stroke_at_the_first_dab(monkeypatch):
 def test_the_morph_weight_hold_is_refused_while_a_brush_key_is_held():
     app = _bumpy_app()
     hold(app, S, _path(app)[0])
-    assert app.can_run(cmd.MORPH_WEIGHT_DRAG, RunContext("key")).text is None  # refused while a brush key is held
-    release(app, S)
+    assert app.can_run(cmd.MORPH_WEIGHT_DRAG, RunContext("key")).text is None  # refused while the stroke button is down
+    release(app)
+
+
+def test_shift_is_smooth_for_the_stroke_whatever_the_brush_and_the_ring_shows_it():
+    """Manu 2026-11-30: "Shift ist Smooth". Shift at the press = the Smooth brush (its own radius and strength) for that stroke."""
+    app = _bumpy_app()
+    app.set_brush_editing("inflate")
+    set_radius(app, "inflate", 3)  # a tiny inflate radius: it would change next to nothing
+    app.set_shift_held(True)
+    assert app._brush.effective_brush().id == "smooth"
+    app.pointer_motion(*_screen(app, (5.0, 5.0, 0.0)))
+    path = _path(app)
+    stroke(app, None, path)
+    assert [c.description for c in app.history._undo_stack] == ["Smooth stroke"]
+    assert app.brush_editing == "inflate"  # the active brush did not change
+    app.set_shift_held(False)
+    assert app._brush.effective_brush().id == "inflate"
+
+
+def test_the_left_button_strokes_the_active_brush_and_the_other_buttons_are_inert():
+    app = _bumpy_app()
+    before = app.scene.mesh.export_state()
+    point = _screen(app, (5.0, 5.0, 0.0))
+    for button in ("RIGHT", "MIDDLE"):
+        app.pointer_press(Input("mouse", button, frozenset()), *point)
+        app.pointer_drag(30.0, 0.0, point[0] + 30.0, point[1])
+        app.pointer_release(button, point[0] + 30.0, point[1])
+    assert app.scene.mesh.export_state() == before and len(app.history) == 0
+    app.set_brush_editing("relax")
+    stroke(app, None, _path(app))
+    assert [c.description for c in app.history._undo_stack] == ["Relax stroke"]

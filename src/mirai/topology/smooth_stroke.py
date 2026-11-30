@@ -3,8 +3,8 @@ O-2..O-8 as proposed; 2026-11-29: Pinch along the stroke line, Ctrl reverses bot
 
 Headless: one dab of a stroke (`dab` Smooth / Relax, `inflate_dab`, `pinch_dab`; same arguments, same Soft field) and the
 surface-aware stroke direction of the Pinch stroke (`StrokeDirection`; AD-020 "Inflate / Pinch stroke"). The stroke itself
-(the hit under the cursor, spacing, journal, cursor ring) lives in `controllers.brush_mode.BrushStroke`: a held brush key of
-the Brush Mode, the mouse motion is the path, no mouse button (the LMB stroke of S / Shift+I / Shift+P is gone).
+(the hit under the cursor, spacing, journal, cursor ring) lives in `controllers.brush_mode.BrushStroke`: an LMB drag of
+the Brush Mode with the brush chosen by P / I / S / R (the LMB stroke on the keys S / Shift+I / Shift+P outside it is gone).
 
 A dab is the existing Smooth / Relax plan (`plan_smooth`) at the points of the hit face, with the Soft field around them
 (curve, metric and flow of the sticky Soft settings, also while Soft itself is off; the radius is the brush's own), applied

@@ -23,8 +23,8 @@ CHIP = "Brush"
 #: The curve names as the Soft keys cycle them (`Shift+O`).
 CURVES = tuple(SOFT_CURVES)
 HINTS = (
-    "Taste halten + Maus bewegen = Strich (keine Maustaste); Loslassen = ein Strg+Z",
-    "Strg: Inflate -> Deflate, Pinch -> Spread (pro Tupfer)",
+    "P / I / S / R wählen den Pinsel; LMB ziehen = Strich, Loslassen = ein Strg+Z",
+    "Shift = Smooth · Strg: Inflate -> Deflate, Pinch -> Spread (pro Tupfer)",
     "Shift+Rad: Radius · Alt+Rad: Stärke · Esc / Alt+B: verlassen",
 )
 

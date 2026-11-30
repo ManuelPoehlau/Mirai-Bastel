@@ -1,10 +1,10 @@
-"""The Inflate / Pinch brushes of the Brush Mode (Brush research 2026-11-18 §9 phase 3, Manu 2026-11-29; no mouse button during a
-stroke): in the mode a held I / P and the mouse motion dab at the surface under the cursor; Ctrl turns it around (Deflate /
+"""The Inflate / Pinch brushes of the Brush Mode (Brush research 2026-11-18 §9 phase 3, Manu 2026-11-29; Manu 2026-11-30: LMB drag
+is the stroke): in the mode an LMB drag with I / P chosen dabs at the surface under the cursor; Ctrl turns it around (Deflate /
 Spread), also mid-stroke, also as the chord Ctrl+I / Ctrl+P.
 
 Inflate: along the vertex normals. Pinch: towards the *line of the stroke* (surface-aware direction, no topology), not
 towards each dab's centre; reversing a stroke, or feeding it with fewer / more pointer events, gives practically the
-same result. A tap (no travel) does nothing. One History entry per key hold; a shown morph mix writes to the base
+same result. A click (no travel) does nothing. One History entry per stroke; a shown morph mix writes to the base
 points of the face found on the drawn surface. Pure parts: `StrokeDirection` on spheres, `plan_pinch_line`.
 """
 
@@ -97,7 +97,7 @@ def test_ctrl_mid_stroke_turns_it_around_from_there_on():
     drive(app, path[:25])
     app.set_ctrl_held(True)
     drive(app, path[24:])
-    release(app, INFLATE)
+    release(app)
     first, second = _z(app, ROW, 3), _z(app, ROW, 7)
     assert first * second < 0.0 and abs(first) > 1e-3 and abs(second) > 1e-3
     assert len(app.history) == 1
@@ -112,8 +112,8 @@ def test_a_tap_does_nothing_and_keeps_the_selection():
     point = _screen(app, (5.0, 5.0, 0.0))
     for brush in (INFLATE, PINCH):
         hold(app, brush, point)
-        app.pointer_motion(point[0] + 1.0, point[1], 1.0, 0.0)  # less than one spacing
-        release(app, brush)
+        drive(app, [point, (point[0] + 1.0, point[1])])  # less than one spacing
+        release(app)
     assert app.scene.mesh.export_state() == before and len(app.history) == 0
     assert app._services.selection_snapshot() == selection
 
@@ -141,9 +141,9 @@ def test_esc_rolls_a_running_inflate_stroke_back_exactly():
     assert app.key_press(ESC) is True
     assert mesh.export_state() == before
     drive(app, list(reversed(path)))  # latched: the pointer moves on, nothing is drawn
-    assert app.key_press(INFLATE) is True  # the repeat of the held key starts nothing
+    assert app.key_press(INFLATE) is True  # a key press while the drag is latched starts nothing
     drive(app, path)
-    release(app, INFLATE)
+    release(app)
     assert mesh.export_state() == before and len(app.history) == 0
 
 
@@ -152,7 +152,7 @@ def test_the_key_up_commits_at_once_and_later_motion_draws_nothing():
     path = _path(app, steps=48)
     hold(app, PINCH, path[0])
     drive(app, path[:25])
-    release(app, PINCH)
+    release(app)
     assert [c.description for c in app.history._undo_stack] == ["Pinch stroke"]
     state = app.scene.mesh.export_state()
     drive(app, path[24:])
@@ -248,7 +248,7 @@ def test_pinch_ctrl_spreads_and_mid_stroke_ctrl_turns_it():
     drive(app, path[:25])
     app.set_ctrl_held(True)
     drive(app, path[24:])
-    release(app, PINCH)
+    release(app)
     assert _xy(app, 4, 3)[1] > 4.0 and _xy(app, 4, 7)[1] < 4.0
     assert len(app.history) == 1
 
