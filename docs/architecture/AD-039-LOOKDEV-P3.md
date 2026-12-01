@@ -34,7 +34,10 @@ practical test and the production probe row (§24.4–§24.5) are open. **§26 �
 Q-EYE-1 eye wrap independent, Q-EYE-3 cornea / film unchanged): the eye's diffuse terms take the lights' sizes as the
 skin's do (the skin's `LD_AREA_SRC`), the iris's key table is the mean over the key's disc; effect off = every eye pin;
 the controlled comparison (§26.5) and three remaining differences (§26.6); practical test (§26.8) and the reference-PC
-row open.
+row open. **§27 built 2026-12-01** (Manu: „crescent fix in new session“; §26.6 point 3): the iris's key is looked up
+where the refracted key enters the cornea, so the eyeball's own shrunk shadow (§25) no longer darkens the crescent under
+a side key; a lid or plate still shadows the iris; only the LD_SHADOW + IRIS sources changed (two pins re-pinned);
+practical test §27.6 open.
 **Why now:** Manu, 2026-11-21: „LookDev P3 vor LD-3 vorziehen“
 ([proposal §0.1](../design/LOOKDEV_P2_ARCHITECTURE_UX_PROPOSAL_2026-11-19.md), [AD-038](AD-038-LOOKDEV-ROOM-M1.md)
 §13.6). P3 needs its own AD before any `src/` change and fixes the order of the P3 items.
@@ -1087,7 +1090,8 @@ there.
 
 **The approximation, named (§5):** the iris and the limbal tissue seen through the cornea take the visibility of the
 shell point in front of them; they lie a few mm behind it, so a lid shadow's edge on the iris can sit up to that
-distance off. The practical test judges whether it shows.
+distance off. The practical test judges whether it shows. *(Since §27 the iris's key with its table is looked up where it
+enters the cornea; the limbal tissue and the iris without a table keep this approximation.)*
 
 ### 17.3 Tests (container, llvmpipe, 2026-11-22)
 
@@ -2320,7 +2324,7 @@ material value (not the skin's).
    opposite the key, which the refracted key should light. Cause: the iris uses the visibility of its shell point
    (§5's named approximation), and since §25 the shrunk eyeball shadows shell points that face away from the key
    (n·l < −0.44). Same with „Weiches Licht“ off. A fix (e.g. the iris's lookup excluding the own eyeball, or at the
-   cornea's entry point) is a separate S2 / §25 correction, not part of A1.
+   cornea's entry point) is a separate S2 / §25 correction, not part of A1. **Fixed by §27 (2026-12-01).**
 4. **Cornea and film highlights** keep their own controls (Q-EYE-3): the key highlight on the cornea does not grow
    with the studio key's size; the eye look's „Weichheit“ of the highlight decides.
 
@@ -2355,10 +2359,126 @@ LookDev, studio **Dramatic**, Creature Skin as saved, „Schatten“, „Augen-S
 5. **Wrap-Vergleich (Q-EYE-1):** Creature Skin einmal mit Wrap 0.43, einmal mit 0 (Material, „Wrap“). Wirkt das Auge
    mit Wrap 0 stimmiger zum Gesicht? Das entscheidet, ob das Auge einen eigenen Wrap-Wert bekommen soll.
 6. **Seitlicher Key, Iris-Look:** ist die Sichel gegenüber dem Key mit „Augen-Schatten“ an sichtbar dunkler als aus?
-   (§26.6 Punkt 3, ein getrennter Befund.)
+   (§26.6 Punkt 3, ein getrennter Befund; behoben durch §27, Praxistest §27.6.)
 7. **Umschalten** von „Weiches Licht“: höchstens ein Bild mit der Statuszeile, kein Ruckeln danach.
 
 **Open questions for Manu [O]:**
 - **Q-A1-1:** A1 visuell angenommen? (Danach erst AD-040 Stufe 3, §15.12.)
 - **Q-A1-2 (= Q-EYE-1):** nach Punkt 5 - eigener Wrap für das Auge (ein Augen-Materialwert), oder Wrap 0 lassen?
 - **Q-A1-3:** §26.6 Punkt 3 (die Sichel im Eigenschatten) als eigene S2/§25-Korrektur vor Stufe 3?
+
+
+## 27. The iris's key looked up where it enters the cornea (§26.6 point 3, 2026-12-01)
+
+**Decision (Manu, 2026-12-01):** „crescent fix in new session“ - §26.6 point 3 as its own correction slice, before
+AD-040 Stage 3 (which stays unbuilt, AD-040 §15.12).
+
+**Kurzfassung (Deutsch):** Bei seitlichem Key (≈ 90–110°) und Iris-Look wurde mit „Augen-Schatten“ die Sichel auf der
+Iris dunkel - genau die Seite gegenüber dem Key, die das durch die Hornhaut gebrochene Licht hell machen soll. Grund:
+Die Iris fragte die Schattenkarte an „ihrem“ Hornhautpunkt vor ihr (in Blickrichtung). Über der Sichel zeigt dieser
+Punkt vom Key weg und liegt seit §25 im Schatten des eigenen (geschrumpften) Augapfels. Jetzt fragt die Iris dort, wo
+ihr Key-Licht tatsächlich in die Hornhaut eintritt: vom Irispunkt aus entlang der gebrochenen Richtung (aus der
+Key-Tabelle der Iris) bis zur Hornhautoberfläche. Dieser Punkt zeigt zum Key, der eigene Augapfel verschattet ihn nie;
+Lider, Nase oder eine Platte davor verschatten ihn weiter. Ergebnis: ohne Hindernis ist Iris und Limbus mit
+„Augen-Schatten“ an pixelgleich zu aus (gemessen 0/255), die Sichel bleibt. Sichtbare Nebenwirkung, physikalisch
+richtig: der Lid-Schatten auf der Iris liegt bei hohem Key etwas tiefer und ist kräftiger als vorher (die Iris liegt
+ein paar Millimeter hinter der Hornhaut, ihr Licht tritt weiter oben ein). Sklera, Reflexe, Haut: unverändert.
+
+### 27.1 Cause [V] [M-C]
+
+- `eye_shaders.py` `main()`: one `ld_key_vis = ld_key_visibility(v_world_pos, to_world(normalize(p)), ...)` per
+  fragment at the shell point with the eyeball's normal, used by every key term, `iris_lit` included (§5's named
+  approximation, §17.2).
+- Since §25 the eyeballs cast, shrunk to `EYE_CASTER_SCALE = 0.9`: a shell point with n·l < −0.44 is shadowed by its
+  own eyeball. Under a side key the cornea's shell points over the crescent face away from the key → vis ≈ 0 →
+  `iris_lit` multiplied the refracted key (`u_key_color * (ld_key_vis * k)`) by ~0.
+- Reproduced (T27-1 below, before the fix; `_s2_eye("soft")`, key 110° / 10°, size 0.1, camera yaw 20°, no blocker):
+  13.9 % of the iris pixels > 4/255 darker with the eye shadow than without (max 36), the limbus 28 % (max 8); with
+  „Weiches Licht“ (size 0.5) 15.8 % (max 45) / 34 % (max 12). At 90° ≤ 5/255 (none > 4).
+
+### 27.2 What changed
+
+| Where | Change |
+|---|---|
+| `SHELL_FRAGMENT_BODY` (`#ifdef LD_SHADOW` inside `#ifdef IRIS`) | `float ld_iris_vis` and `ld_iris_key_visibility(hit)`: the table's refracted direction `d` at the iris point (eye-local, toward the key, as `iris_lit` reads it), `hit + s·d` to the cornea's anterior sphere (from inside: the far root, `sphere_entry`), `ld_key_visibility` there with the cornea's normal `normalize(e − ant)` |
+| `main()` | `ld_iris_vis = ld_key_vis` after the shell lookup (the iris seen through the sclera's band keeps it); in the cornea branch after `trace_cornea` and before the first per-pixel branch: `if (u_iris_key > 0.0) ld_iris_vis = ld_iris_key_visibility(...)` - the iris hit, or with `LIMBUS_LEVEL >= 3` for a limbus pixel the iris behind the tissue (`deep_hit`) |
+| `iris_lit` (both `LD_SHADOW` arms, plain and `AREA_DIFFUSE`) | `u_key_color * (ld_iris_vis * k)` instead of `ld_key_vis`: the direct and the refracted part of the iris's key, as before one factor |
+| Pins | `PINNED_LD_SHADOW_SOURCES_SHA256` and `PINNED_LD_SHADOW_AREA_SOURCES_SHA256` re-pinned with a comment (old values named). Compared character for character against `186acbf` over all 4,096 `shell_sources` argument combinations: only the 256 with IRIS (look + iris) **and** LD_SHADOW (lookdev + ld_shadow) differ; Worklight, LOOKDEV, AREA pins, the iris-table bakes and the parity sources unchanged |
+
+**Derivatives:** `ld_key_visibility` takes screen derivatives of its map point (the receiver-plane slope). The call
+sits in the cornea branch, which is decided per triangle (`gl_PrimitiveID`); GL forms a 2 × 2 quad from fragments of
+one primitive (helper invocations included), so the branch is quad-uniform - the same rule the branch's existing
+implicit-derivative `texture()` calls rely on. The `u_iris_key` gate is a uniform. Inside the branch the call comes
+before any per-pixel branch (`kind`, pupil, deep). Verified, not assumed: T27-4 checks the placement in the source, and
+T27-3 renders a plate edge across the iris under the lateral key with no speckle (0 isolated pixels).
+
+**Not changed:** `EYE_CASTER_SCALE`, §25's casting, the skin shaders, `LD_SHADOW_SRC`, the eye look values, the
+sclera, the limbal tissue's own `lit` (it lies on the cornea's surface, where the shell point is its point), the
+cornea / film reflections and the sclera's GGX (on the shell point, where they are), the program keys, `prepare_lookdev`.
+
+### 27.3 Decisions and deviations
+
+| # | Brief / option | Built | Why |
+|---|---|---|---|
+| C27-1 | (a) the cornea's entry point, or (b) the own eyeball excluded from the iris's lookup | (a) | (b) needs a second map (or an id channel) per frame; (a) is one more 3 × 3 lookup on the iris's pixels and is also the physically right point for lids and nose: the light to the iris crosses the cornea there |
+| C27-2 | the entry point on the cornea's real two surfaces | the anterior sphere along the table's `d` | V2's refraction is one surface (`N_EFFECTIVE`); the path inside is straight, so the anterior sphere along `d` is V2's entry; for V3 a fraction of a mm off - far below a map texel at the eye's size |
+| C27-3 | the iris without a table (no `IRIS`, or `u_iris_key <= 0`): decide | unchanged (shell point) | without the table the iris's key is the direct Lambert on the cone's normal, not a path through the cornea, so there is no entry point to look up. Measured (the plain eye, key 70-130°): only 80-90° show a residual, ≤ 1 % of the iris pixels, max 13/255, limbus max 7/255; 0 at 70° and from 100° on. A further lookup on every eye with the shadow is not worth that (remaining difference, §27.5) |
+| C27-4 | the iris seen through the sclera's translucent band (`sclera_through`) | keeps the shell point's answer | its lookup would have to run on every sclera pixel (the band's test is per pixel, a call inside it is not quad-uniform); the band's share of the colour is small and its far side is in the eyeball's shadow anyway |
+| C27-5 | NumPy twin | none added | the twin of the S2 scaling (`lookdev_optics.eye_key_dimmed`: every key term times the visibility) is unchanged; which point is looked up has no twin (the map is GPU-only) - the gates are the GL tests below |
+
+### 27.4 Tests (container, llvmpipe, 2026-12-01; `tests/test_gl_eye_pass.py`, only added - every earlier test unchanged)
+
+| # | Test |
+|---|---|
+| T27-1 | `test_the_eyes_own_shadow_leaves_the_iris_crescent_lit[90 / 110 × area off / on]`: no blocker, the floor casting, key 90° / 110°, elevation 10°: iris and limbus with the eye shadow = without it (≤ 2/255; measured 0 in all four), the crescent (the iris's far half from the key) > 3/255 brighter than the near half in both frames. Failed before the fix at 110° (above) |
+| T27-2 | `test_a_lid_over_the_cornea_still_shadows_the_iris[area off / on]`: a plate over the cornea's upper half (the lid's overhang), the S2 key (30° / 65°): > 30 % of the upper iris > 8/255 darker, < 5 % of the lower; with the eye shadow off the lid leaves the iris unchanged (S1) |
+| T27-3 | `test_a_plate_edge_under_a_lateral_key_crosses_the_iris_cleanly[90 / 110]`: a plate edge through the eye's front across the key: every iris pixel between the lit and the dark frame (±2), > 5 % near each (measured 47-49 % each), no isolated pixel in the key's share (measured 0) |
+| T27-4 | `test_only_the_iris_shadow_variants_change_and_the_lookup_sits_before_any_per_pixel_branch`: without IRIS no `ld_iris`; with it the call once per `LIMBUS_LEVEL` arm, after the trace, before `if (kind == KIND_LIMBUS)`, gated by `u_iris_key`; `iris_lit` reads only `ld_iris_vis` |
+| unchanged, green | `test_a_blocker_between_key_and_eye_darkens_every_key_term[plain / soft / point]` (full plate = key 0 for every term, the iris included; the half plate's edge crosses the eye), `test_the_eyeball_casts_the_keys_shadow_shrunk`, `test_eye_shadow_or_shadow_off_is_the_s1_eye`, the §26 tests (T26-4: full shadow with the band), the GL-state and precompile tests (`test_ld_shadow_programs_draw_and_leave_the_gl_state_clean`, `test_prepare_lookdev_compiles_...`) |
+
+**Gollum_Head_08 (scratch probe; the face 720 × 540, Dramatic, shadow + dual lobe, key size 0.2; share of the
+29,316 eye pixels > 4/255 darker with „Augen-Schatten“ than without):**
+
+| Key | before (`186acbf`) | after | By eye |
+|---|---|---|---|
+| 110° / 10° | 20.3 % (S8 on: 25.6 %) | 18.6 % (22.9 %) | the right eye's crescent, gone before, is back; the nose's shadow on the left eye as before |
+| 90° / 12° | 34.7 % (37.5 %) | 36.8 % (39.8 %) | the left iris's key enters through the nasal cornea, which lies in the nose's shadow: that iris is a little darker |
+| 30° / 60° (high) | 16.0 % (17.4 %) | 32.6 % (33.4 %) | the upper lid's shadow on the iris reaches further down and is stronger - the iris lies a few mm behind the cornea, its light enters higher up, closer to the lid (the parallax §17.2 named) |
+
+`experiments/lookdev_diffuse_area/eye_parity_compare.py` (all its states have the eye shadow on), before / after:
+the sheets differ on the irises only (2,359-8,890 pixels per row, the difference image shows no skin or sclera pixel;
+the nose-shadowed left iris under the side key, the right eye's upper iris with S9); the eyes' mean luminance change against „S8 off“ +0.0027 → +0.0028
+(diagonal), +0.0116 → +0.0111 (side).
+
+### 27.5 Runs and cost
+
+| Command | Result |
+|---|---|
+| `xvfb-run -a python -m pytest tests/test_gl_eye_pass.py -q` | 159 passed (150 before + 9 new) |
+| `tests/test_gl_lookdev_shadow.py` / `_stored` / `_quality` / `_accum` / `_cube` / `_pass` / `_parity` / `_maps` / `_regions` (each alone, xvfb) | 47 / 18 / 20 / 15 / 13 / 13 / 9 / 9 / 9 passed |
+| `xvfb-run -a python -m pytest tests/test_lookdev_{optics,shaders,quality,room,session,persistence}.py tests/test_eye_{iris,object,sclera,gaze,lab}.py tests/test_application_eye.py tests/test_gui_eye_model.py tests/test_gui_lookdev_model.py -q` | 360 passed |
+| `xvfb-run -a python -m pytest tests/test_lookdev_room.py tests/test_lookdev_session.py tests/test_view_state.py tests/test_gui_lookdev_window.py tests/test_application_eye.py -q` | 40 passed |
+| `xvfb-run -a python -m pytest experiments/lookdev_diffuse_area/tests experiments/drag_cost/tests/test_probe_lookdev_room.py experiments/lookdev_progressive/tests -q` | 95 passed |
+| `xvfb-run -a python -m pytest -q` (the default trees) | 8,772 passed, 8 skipped (the GL files above each alone, all green) |
+
+**Cost [E]:** on an eye with an iris look and the eye shadow on, every pixel of the corneal cap (iris, pupil, limbus)
+pays one more `ld_key_visibility` - 9 bilinear-compare fetches, one table fetch and the derivatives; the sclera and every
+other variant nothing. That doubles the shadow's fetches on the cap's pixels, a small part of the eye's pixels. A
+reference-PC row is open (S2's `lookdev +shadow +eyes` with an iris look; target: within §2.5's +0.5 ms).
+
+**Remaining difference:** the iris without a key table (C27-3: 80-90° keys, ≤ 1 % of the iris pixels, ≤ 13/255) and
+the iris through the sclera's band (C27-4) keep the shell point's answer.
+
+### 27.6 Practical test (`scenes/Gollum_Head_08.mirai.json`, iris look as saved, about 5 minutes)
+
+LookDev, **Dramatic**, „Schatten“ an.
+
+1. **Key seitlich 90–110°, Elevation ≈ 10°**, „Augen-Schatten“ aus / an (auch mit „Weiches Licht“). Erwartet: die
+   Sichel auf der Iris gegenüber dem Key bleibt mit „Augen-Schatten“ an so hell wie aus; der Nasenschatten auf dem
+   Auge bleibt.
+2. **Key hoch (≈ 30° / 60°)**, „Augen-Schatten“ aus / an. Erwartet: das Oberlid legt weiter einen Schatten auf die
+   obere Iris - jetzt etwas tiefer und kräftiger als vorher (die Iris liegt hinter der Hornhaut). Wirkt das richtig,
+   oder zu stark?
+
+**Open question [O]:** **Q-27-1:** Lid-Schatten auf der Iris bei hohem Key so (Punkt 2) angenommen?
+
