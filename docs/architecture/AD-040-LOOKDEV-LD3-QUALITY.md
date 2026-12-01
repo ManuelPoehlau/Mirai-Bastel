@@ -8,8 +8,8 @@ proposals R-1 … R-4 (§14.6) and Manu's practical test (§14.5) are next; Q-LD
 §12.1 point 3. **§15 addendum ACCEPTED 2026-12-01 (Manu): „Q-LD3B-1 bis 3 wie vorgeschlagen, Nachtrag angenommen“ - LD-3b
 revised** after the Stage-0 probe (§12.1 point 3 done): stored frame first, then an RGBA16F accumulator with the tone
 curve undone, then the whole jittered key; replaces §6; R-4 dropped (no bubble). **Stage 1 (§15.2, the stored frame)
-built 2026-12-01 (§15.10)**; reference-PC run (`probe.py --rows e1`) and Manu's practical test (§15.9 point 2) open,
-then Stage 2. Q-LD3B-4 (the highlight, after Stage 3) and Q-LD3B-5 (Worklight, outside LD-3) open.
+built 2026-12-01 (§15.10)**; reference-PC run done 2026-12-01 (still LookDev 1.4 / 1.5 % GPU busy, was 38 / 86 %;
+§15.10.4), Manu: fan quiet when still. **Next: Stage 2 (§15.3) in a fresh session.** Q-LD3B-4 (the highlight, after Stage 3) and Q-LD3B-5 (Worklight, outside LD-3) open.
 Proposed 2026-11-25 (Architecture Gate). The number AD-040 follows
 AD-039. New class, file and panel names stay `PROVISIONAL` until built.
 **Decisions taken into it** (Manu, 2026-11-25, verbatim): „F-R1 bis F-R4 wie vorgeschlagen, F-R5 Bild speichern
@@ -910,7 +910,8 @@ tick (the signature is built before the draw, §3.2). The overlays, gizmo, HUD a
 ### 15.9 Stop points
 
 1. **This addendum:** Manu's acceptance before any `src/` change - **done 2026-12-01.**
-2. **After Stage 1** (built 2026-12-01, §15.10; gates green in the container): the gates S1-*, `probe.py --rows e1` on the reference PC (the plain „lookdev still“ row must fall
+2. **After Stage 1** (built 2026-12-01, §15.10; gates green in the container; reference-PC run done, fan quiet -
+   §15.10.4; **passed**): the gates S1-*, `probe.py --rows e1` on the reference PC (the plain „lookdev still“ row must fall
    to the „stored“ row's ≈ 1.4 % GPU), Manu's practical test (fan, a still close-up, overlays, „Bild speichern“).
 3. **After Stage 2 and after Stage 3:** their gates, a reference-PC run of the sample cost, Manu's practical test.
 
@@ -993,7 +994,29 @@ Runs:
 --quick --rows e1,e2` - the plain „lookdev still“ row now composites (main work 8.1 % vs the „stored“ row's 8.6 %;
 llvmpipe GPU/frame 0.90 vs 0.50 ms); E-2 checks colour 0/255, depth 2.0 units, the wire 0/255; `glGetError` 0.
 
-#### 15.10.4 Reference-PC run and practical test (§15.9 point 2, open)
+#### 15.10.4 Reference-PC run and practical test (§15.9 point 2)
+
+**Reference-PC run done (Manu, 2026-12-01; `lookdev_stage1.txt`, source `505e02a6a6`, Gollum_Head_05, SubD 1,
+1024×768, GeForce 9800 GTX+, Q9550) [M-RPC]:**
+
+| Row (8 s each) | framed: GPU/frame · GPU busy · process CPU | close: GPU/frame · GPU busy · process CPU |
+|---|---|---|
+| modelling still (room closed) | 5.28 ms · 31.0 % · 59.9 % | 9.82 ms · 56.6 % · 39.8 % |
+| lookdev orbit (interactive) | 8.89 ms · 52.2 % · 52.8 % | 21.67 ms · 98.5 % · 54.1 % (45.6 ticks/s) |
+| **lookdev still** (production, Converged) | **0.24 ms · 1.4 % · 11.5 %** | **0.26 ms · 1.5 % · 12.3 %** |
+| lookdev still maximal | 0.24 ms · 1.4 % · 10.5 % | 0.26 ms · 1.5 % · 12.3 % |
+| lookdev still stored (the probe's own) | 0.23 ms · 1.3 % · 9.2 % | 0.25 ms · 1.5 % · 11.7 % |
+
+- **Stop-point criterion met:** the plain „lookdev still“ row fell to the „stored“ row - GPU busy from 38 / 86 %
+  (§15.1, before Stage 1) to 1.4 / 1.5 %, process CPU from 56 / 47 % to 11.5 / 12.3 %; every row 58.8 ticks/s
+  (p50 17.0 ms), `glGetError` 0. Maximal's idle image costs the same as Hoch's once stored.
+- A still LookDev room now costs less than the still Worklight (31 / 57 % GPU busy; Q-LD3B-5 stays a separate
+  decision).
+- **Manu, 2026-12-01:** „Lüfter dreht jetzt nur noch bei Interaktionen hoch, im Stillstand ist es Ruhe jetzt.“ The
+  practical-test points below beyond the fan were not reported separately; Manu chose to continue with Stage 2 in a
+  fresh session.
+
+Command (repeatable):
 
 NVIDIA „Maximale Leistung bevorzugen“, repository root, `.venv312`:
 
@@ -1001,8 +1024,8 @@ NVIDIA „Maximale Leistung bevorzugen“, repository root, `.venv312`:
 python experiments\lookdev_progressive\probe.py --rows e1 | Tee-Object -FilePath lookdev_stage1.txt
 ```
 
-Expected: the plain „lookdev still“ (framed and close) falls from 38 / 86 % GPU busy to about the „stored“ row's
-1.3–1.4 %, process CPU from 56 / 47 % to about 13–14 %. Since Stage 1 the E-2 „frame“ row measures the production
+Expected (met, above): the plain „lookdev still“ (framed and close) falls from 38 / 86 % GPU busy to about the „stored“
+row's 1.3–1.4 %, process CPU from 56 / 47 % to about 13–14 %. Since Stage 1 the E-2 „frame“ row measures the production
 composite too (the room's key is set by the probe's ticks); E-2 is not needed for this stop point.
 
 Practical test (`scenes/Gollum_Head_05.mirai.json`, about 10 minutes): LookDev, Dramatic, SubD 1, „Weicher Schatten“ an.
