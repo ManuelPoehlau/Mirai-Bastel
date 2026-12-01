@@ -5,7 +5,8 @@
 E-5 measured in the container - **the whole jittered key beats S9 in 24 of 24 sets, the map-only key does not; §9.2 and
 §9.3 are revised in §13**. **Reference PC run 2026-12-01 (§14): every Stage-0 threshold met** - a still LookDev frame
 keeps the GPU 38–86 % busy, the stored frame brings it to 1.3–1.4 % (CPU 56 → 14 %); RGBA16F accumulates stably at
-1080p; one sample costs ≤ 30 ms wall; no idle bubble (R-4). Next: Manu's go for Stage 1. Asked by Manu (brief of 2026-11-30, file date 2026-12-01 as requested): the LD-3a quality switch does not
+1080p; one sample costs ≤ 30 ms wall; no idle bubble (R-4). **Architecture: [AD-040 §15](../architecture/AD-040-LOOKDEV-LD3-QUALITY.md)
+(ACCEPTED 2026-12-01);** Stage 1 next. Asked by Manu (brief of 2026-11-30, file date 2026-12-01 as requested): the LD-3a quality switch does not
 make the image better over time, the reference PC's fan ramps up in LookDev, shadow quality is not yet satisfying —
 what is the next step?
 **State inspected:** `HEAD` @ `5ee7272`. The LookDev files (`lookdev_quality.py`, `gpu_timer.py`, `lookdev_shadow.py`,
