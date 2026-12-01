@@ -6,7 +6,8 @@ E-1 bis E-5). **Kein Eingriff in `src/`, `tests/`, `config/` oder Szenen:** Stan
 wandernder Key existieren nur im eigenen Prozess.
 **Container-Lauf erledigt (2026-12-01):** E-5 vollständig (24 Bildsätze): **der ganze wandernde Key (JKF16) schlägt
 S9 in 24 von 24 Sätzen, die Karte allein (JK) nicht**; gemittelt werden muss mit rückgängig gemachter Tonkurve. E-1
-bis E-4 als Funktionsprüfung. Ergebnis unten. **Referenz-PC offen:** `probe.py` (E-1 bis E-4, etwa 5 Minuten).
+bis E-4 als Funktionsprüfung. Ergebnis unten. **Referenz-PC gelaufen (2026-12-01):** alle Schwellen erreicht -
+[`RESULTS_REFERENCE_PC_2026-12-01.md`](RESULTS_REFERENCE_PC_2026-12-01.md), Auswertung in der Bewertung §14.
 
 ## Was jede Zeile entscheidet
 

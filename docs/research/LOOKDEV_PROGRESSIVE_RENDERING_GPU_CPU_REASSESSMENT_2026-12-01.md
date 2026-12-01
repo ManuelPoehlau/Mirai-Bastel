@@ -3,7 +3,9 @@
 **Status:** ASSESSMENT (research, English with a German summary). No decision, no code change, no shader change.
 **Stage 0 written 2026-12-01** (Manu: „Write the Stage-0 probe as proposed“): [`experiments/lookdev_progressive/`](../../experiments/lookdev_progressive/README.md);
 E-5 measured in the container - **the whole jittered key beats S9 in 24 of 24 sets, the map-only key does not; §9.2 and
-§9.3 are revised in §13**; E-1 … E-4 (`probe.py`) wait for the reference PC. Asked by Manu (brief of 2026-11-30, file date 2026-12-01 as requested): the LD-3a quality switch does not
+§9.3 are revised in §13**. **Reference PC run 2026-12-01 (§14): every Stage-0 threshold met** - a still LookDev frame
+keeps the GPU 38–86 % busy, the stored frame brings it to 1.3–1.4 % (CPU 56 → 14 %); RGBA16F accumulates stably at
+1080p; one sample costs ≤ 30 ms wall; no idle bubble (R-4). Next: Manu's go for Stage 1. Asked by Manu (brief of 2026-11-30, file date 2026-12-01 as requested): the LD-3a quality switch does not
 make the image better over time, the reference PC's fan ramps up in LookDev, shadow quality is not yet satisfying —
 what is the next step?
 **State inspected:** `HEAD` @ `5ee7272`. The LookDev files (`lookdev_quality.py`, `gpu_timer.py`, `lookdev_shadow.py`,
@@ -596,7 +598,7 @@ E-1 … E-4 fit in one reference-PC run of ≈ 5 minutes [E]; E-5 needs no refer
 | Q-PR-2 | The idle shadow: jittered key (Stage 3) instead of S9 in Refine, if E-5 confirms it? | yes; S9 remains the interactive soft shadow when switched on. **E-5 (§13): the whole key moving, not only the map** |
 | Q-PR-3 | The duty budget D: an internal constant (0.25) or a panel control? | constant first; a control only after the practical test |
 | Q-PR-4 | Keep Maximal's 2048² map once the jittered key exists? | drop it (memory, first-frame hitch); keep the 256-sample cube |
-| Q-PR-5 | R-1 … R-4 (AD-040 §14.6) | decide them with Stage 1; R-4 is also E-4 |
+| Q-PR-5 | R-1 … R-4 (AD-040 §14.6) | decide them with Stage 1; **R-4 answered by E-4 (§14.4): no bubble - drop R-4** |
 | Q-PR-6 | Fill / environment occlusion (§8.3): worth an image experiment after Stage 3? | yes, as research |
 
 ---
@@ -654,6 +656,93 @@ Skin*, sizes 0.25 / 0.45 / 1, diffuse only, against REF = 32 directions; S9 repr
 **Open:** the reference-PC run of `probe.py` (E-1 idle load and the stored frame, E-2 copy / composite cost, E-3
 RGBA16F stability incl. `inv`, E-4 per-sample cost incl. `sample whole` and R-4). Q-PR-2 becomes: **the whole jittered
 key** as the idle shadow (instead of the map-only key), with the `inv` accumulator, if E-3 / E-4 hold.
+
+## 14. Stage 0 on the reference PC (Manu, 2026-12-01) [M-RPC]
+
+All rows and the raw output: [`RESULTS_REFERENCE_PC_2026-12-01.md`](../../experiments/lookdev_progressive/RESULTS_REFERENCE_PC_2026-12-01.md).
+Three runs; the measured `src/` differs from this branch only in Brush Mode files. Two probe corrections came out of
+the first run and are in the second and third: E-1 ticks at most 60 times per second like the app (vsync alone let the
+loop run at up to 480 ticks/s), and an E-3 row stops after 60 s.
+
+### 14.1 E-1: the idle load, and what the stored frame does
+
+SubD 1, 60 ticks/s, no HUD / ImGui (GPU busy = GPU ms per frame × ticks / wall; process CPU = `process_time` / wall,
+100 % = one core):
+
+| still image | Worklight framed | Worklight close | LookDev framed | LookDev close | **stored frame framed** | **stored frame close** |
+|---|---:|---:|---:|---:|---:|---:|
+| ticks/s | 55.3 | 57.2 | 58.8 | 46.8 | **58.8** | **58.8** |
+| GPU ms per frame | 5.28 | 9.82 | 6.43 | 18.30 | **0.22** | **0.25** |
+| GPU busy | 29.2 % | 56.7 % | 37.8 % | 85.6 % | **1.3 %** | **1.4 %** |
+| process CPU | 56 % | 44 % | 56 % | 47 % | **14 %** | **13 %** |
+
+(Maximal in Ruhe: the same as Hoch within 1 %. Orbiting: 48 % / 87 % GPU at 58.5 / 42.0 ticks/s.)
+
+- **The cause of the fan is confirmed.** A still LookDev image keeps the GPU 38 % (framed) to 86 % (close-up) busy and
+  about half a CPU core working, indefinitely. §2.2's derived 25–37 % / 55–82 % were in the right range.
+- **The stored frame removes it:** 1.3–1.4 % GPU and 13–14 % CPU in a still view - 29 × (framed) and 61 × (close)
+  less GPU work, and below even the Worklight's still image. The close-up still view also becomes fluid (46.8 → 58.8
+  ticks/s), because the overlays and panels no longer wait behind an 18 ms frame.
+- **The Worklight has the same pattern** (29 % / 57 % GPU when nothing changes). It is outside this assessment (the brief
+  excludes the modelling viewport); the stored frame would apply there too - a separate decision [O].
+
+### 14.2 E-2: the stored frame's mechanics
+
+- Copy colour 0.13–0.18 ms, copy depth 0.14–0.15 ms (`glCopyTexSubImage2D`; the blit 0.23–0.27 ms), composite colour +
+  depth 0.20–0.22 ms GPU, each about 0.5–0.7 ms wall. A still tick saves 6.6–22.6 ms GPU (97–99 %).
+- Exact on the 9800 GTX: colour 0/255, **depth 0 units of 2^-24** (llvmpipe: 2), the wire overlay over the composited
+  frame pixel-identical (0/255 on 29 955–45 237 wire pixels). L-2 is solved by the depth write-back.
+- **Stage 1 (§9.1): every threshold met.** `copytex` is the depth path.
+
+### 14.3 E-3: the accumulator format
+
+- **`GL_RGBA16F` is stable** for screen-sized 2D targets: 0 GL errors in 600 render → sample frames at 1024×768 and
+  1920×1080, blend and ping-pong, decode-only and inverse-tone, display ≤ 1/255 from NumPy. The float-FBO defect of the
+  cube (AD-039 §11.1) does not reach this case. Add 0.47–0.49 / 0.89–0.90 ms, composite 0.40 / 0.65 ms GPU (1024 /
+  1080).
+- **`GL_RGBA16` with blending is unusable on this card:** 1.8 s (1024) and 5.1 s (1080) per add, and 8–13/255 off - a
+  software or reduced-precision path [H]. RGBA16 with ping-pong is fine (0.47 / 0.89 ms), but decode-only only.
+- **Choice [P]: `GL_RGBA16F`, constant-alpha blending into one target, inverse-tone averaging** (E-5's 0.75 form): one
+  target (6 / 16 MiB), and the blend was the more precise path in this run (relative error 1.4e-3 against ping-pong's
+  4.1e-3). Accumulator overhead per sample ≈ copy 0.17 + add 0.48 + composite 0.40 ≈ **1.1 ms GPU at 1024×768**
+  [derived from E-2 / E-3].
+
+### 14.4 E-4: one refinement sample, R-4, L-8
+
+| render GPU ms (p50) | cage framed | cage close | SubD 1 framed | SubD 1 close |
+|---|---:|---:|---:|---:|
+| camera jitter only (Mittel = Hoch − S9) | 4.69 | 12.68 | 6.82 | 15.79 |
+| + jittered map (map only) | 9.57 | 17.97 | 11.71 | 20.87 |
+| **whole key moved** (§13) | **7.46** | **14.83** | **8.97** | **18.08** |
+| wall per sample, p50 (with the run's slow `rgba16` overhead of ≈ 8.3 ms) | 17.7–18.9 | 24.8–27.2 | 18.9–21.0 | 28.4–30.3 |
+
+- **Every sample is under the 50 ms ceiling** (p50 ≤ 30.3 ms). Single samples reached 58–73 ms (3 of 12 rows) [U: not
+  repeated; the ceiling's 5-frame p50 (L-4) absorbs a single one].
+- The run's accumulator was the slow `GL_RGBA16` blend; with RGBA16F the overhead is ≈ 1.1 ms instead of ≈ 8.3 ms
+  (§14.3), so a whole-key sample costs about **9–20 ms GPU, ≈ 11–21 ms wall** [E: the measured render + the E-3
+  overhead]. With the duty budget D = 0.25 (§6.2) that is one sample every ≈ 35–80 ms: **16 samples in ≈ 0.6–1.3 s, 32
+  in ≈ 1.1–2.6 s** [E].
+- **R-4 answered: there is no idle bubble** (+0.03 … +0.12 ms beyond the depth pass in every row). AD-040 §14.6 finding
+  6's hypothesis does not hold, and R-4's proposal (Auto skips frames that rendered the map) loses its basis; the
+  drag's +13–15 ms GPU of §14.6 is then more likely the morph step's own per-frame work than the depth pass [H].
+- The full-resolution depth pass costs ≈ 5 ms in the map-only form but ≈ 2 ms when the whole key moves - same map size,
+  casters and instance type; the difference is **not explained** [U]. It does not affect the choice: the whole key is
+  the chosen form and the cheaper one.
+- **L-8 holds:** the room's own map rendered 0 times during and after the jittered samples.
+
+### 14.5 Verdict and next step
+
+| Stage | Verdict | Open |
+|---|---|---|
+| 1 stored frame (§9.1) | **GO** - E-1, E-2 | Manu's go for the `src/` change (an AD-040 addendum: LD-3b revised) |
+| 2 accumulation (§9.2 as revised in §13) | **GO** - RGBA16F, blend, inverse tone (E-3, E-5) | the crossfade and the scheduler's D in the practical test |
+| 3 whole jittered key (§9.3 as revised in §13) | **GO** on cost (E-4) and image (E-5) | the highlight's look (`images.py --spec`) and Manu's eye; N = 16 / 32 by key size |
+
+- **CPU assistance stays out** (§7): nothing in these numbers asks for it; the stored frame frees most of the CPU the
+  room used while still.
+- **Proposed next step [P]:** an addendum to AD-040 („LD-3b revised“: stored frame first, then the RGBA16F inverse-tone
+  accumulator with the whole jittered key and the duty scheduler; what LD-3a's Converged becomes), then Stage 1 alone
+  as its own slice with the gates of §10.
 
 ## Grenzen dieser Bewertung
 

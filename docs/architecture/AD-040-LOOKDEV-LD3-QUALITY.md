@@ -741,3 +741,9 @@ swap. `glGetError` 0 at the end.
 | R-2 | §2.2 Mittel | defined from a **leave-one-out** probe row set (Hoch minus each of shadow, eye shadow, thickness, dual lobe, S8, S9; close, both surfaces) plus the 1080 rows through an offscreen FBO instead of a window resize; one more reference-PC run (≈ 5 min); then Mittel = Hoch minus the cheapest-to-lose effects that bring SubD 1 close under R-1's target |
 | R-3 | Q-LD3-1 | drop `every_2nd`; Hoch `every` (the shadow follows; the wall frame grows 2 / 8 ms and holds framed), Mittel `frozen`, Entwurf has no shadow. The practical test §14.5 point 4 confirms by feel |
 | R-4 | Auto's input (finding 6) | the same probe run times the depth pass alone (its own query) to confirm [H]; if confirmed, the app's timer skips the frames that rendered the key map (Auto measures the shading tier, not the bubble) |
+
+**R-4 answered (2026-12-01, reference PC):** the Stage-0 probe of the
+[progressive-rendering reassessment](../research/LOOKDEV_PROGRESSIVE_RENDERING_GPU_CPU_REASSESSMENT_2026-12-01.md) §14.4
+timed the key's depth pass inside the frame with `GL_TIMESTAMP` marks: the frame grows by the pass and nothing more
+(+0.03 … +0.12 ms) - **no idle bubble**. Finding 6's hypothesis does not hold, and R-4 (Auto skips map frames) is not
+needed. The same run measured LD-3a's Converged state as the source of the idle GPU load (§14.1 there).
