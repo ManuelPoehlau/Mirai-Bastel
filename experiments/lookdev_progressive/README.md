@@ -4,8 +4,9 @@
 [Neubewertung](../../docs/research/LOOKDEV_PROGRESSIVE_RENDERING_GPU_CPU_REASSESSMENT_2026-12-01.md) (§10.1, Zeilen
 E-1 bis E-5). **Kein Eingriff in `src/`, `tests/`, `config/` oder Szenen:** Standbild, Akkumulator, Kamera-Jitter und
 wandernder Key existieren nur im eigenen Prozess.
-**Container-Lauf erledigt (2026-11-30):** E-5 vollständig (24 Bildsätze), E-1 bis E-4 als Funktionsprüfung; Ergebnis
-unten. **Referenz-PC offen:** `probe.py` (E-1 bis E-4, etwa 5 Minuten).
+**Container-Lauf erledigt (2026-12-01):** E-5 vollständig (24 Bildsätze): **der ganze wandernde Key (JKF16) schlägt
+S9 in 24 von 24 Sätzen, die Karte allein (JK) nicht**; gemittelt werden muss mit rückgängig gemachter Tonkurve. E-1
+bis E-4 als Funktionsprüfung. Ergebnis unten. **Referenz-PC offen:** `probe.py` (E-1 bis E-4, etwa 5 Minuten).
 
 ## Was jede Zeile entscheidet
 
@@ -22,8 +23,8 @@ unten. **Referenz-PC offen:** `probe.py` (E-1 bis E-4, etwa 5 Minuten).
 | Datei | Was |
 |---|---|
 | `probe.py` | E-1 bis E-4 für den Referenz-PC (Zeilen und Messweise im Docstring) |
-| `images.py` | E-5 im Container: P, S9, `JK<n>` (nur die Karte wandert), `JKF<n>` (der ganze Key wandert), jeweils linear gemittelt, `-post` (8 Bit, dekodiert gemittelt: der geplante Akkumulator) und `-enc` (kodiert gemittelt: L-1), gegen REF. Baut auf `lookdev_pcss/compare.py` und `lookdev_diffuse_area/run_compare.py` auf; Bildnamen wie dort, also liest `lookdev_pcss/analyze.py` sie |
-| `progressive_gl.py` | GL-Bausteine: `StoredFrame` (Farbe + Tiefe, `copytex` oder `blit`), `Accumulator` (RGBA16 / RGBA16F, `blend` / `pingpong`, Mittel in linearem Licht), `Stamps` (`GL_TIMESTAMP`), `timed`; Prozess-Haken `CameraJitter` (Projektion) und `KeyJitter` (eigene 1024²-Karte) |
+| `images.py` | E-5 im Container: P, S9, `JK<n>` (nur die Karte wandert), `JKF<n>` (der ganze Key wandert), jeweils linear gemittelt, `-post` (8 Bit, sRGB dekodiert gemittelt), `-inv` (8 Bit, zusätzlich die Tonkurve rückgängig: der empfohlene Akkumulator, braucht RGBA16F) und `-enc` (kodiert gemittelt: L-1), gegen REF; `--spec` mit Glanz. Baut auf `lookdev_pcss/compare.py` und `lookdev_diffuse_area/run_compare.py` auf; Bildnamen wie dort, also liest `lookdev_pcss/analyze.py` sie |
+| `progressive_gl.py` | GL-Bausteine: `StoredFrame` (Farbe + Tiefe, `copytex` oder `blit`), `Accumulator` (RGBA16 / RGBA16F, `blend` / `pingpong`, `post` / `inv`, Mittel in linearem Licht), `Stamps` (`GL_TIMESTAMP`), `timed`; Prozess-Haken `CameraJitter` (Projektion) und `KeyJitter` (eigene 1024²-Karte) |
 | `progressive_math.py` | reine Helfer: Halton, Projektionsversatz, sRGB, Mittelungsarten, Kappe der Key-Richtungen (dieselbe wie REF), Schwellen |
 | `tests/` | kopflos (Mathematik, Kommandozeilen) und GL unter xvfb (Standbild bitgleich, Akkumulator = NumPy-Mittel in allen vier Formen, GL-Zustand unverändert) |
 | `out/` | gitignored: Bilder, Sheets, `metrics.json`, `log.txt` von `images.py` |
@@ -70,7 +71,42 @@ sinken. Das ist kein Muss; E-1 misst die GPU- und CPU-Anteile selbst.
 
 ## Container-Ergebnis (2026-11-30, llvmpipe)
 
-*(wird nach dem E-5-Lauf eingetragen)*
+**E-5 (24 Bildsätze, 1024 × 768, diffus, gegen REF mit 32 Richtungen; Quelle `d834412` + Experiment, `src/`-Baum
+`512f8631e6` = `HEAD:src`).** Mittlerer Fehler (Luminanz, 0–255):
+
+| | P (S1) | S9 | JK32 nur Karte | JK32-inv | **JKF8** | **JKF16** | JKF16-post | **JKF16-inv** | JKF16-enc |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| alle 24 | 2.87 | 1.83 | 3.03 | 3.03 | **1.47** | **0.75** | 1.69 | **0.75** | 5.54 |
+| Größe 0.25 | 1.79 | 0.87 | 0.58 | 0.59 | 0.67 | 0.31 | 0.42 | 0.32 | 1.45 |
+| Größe 0.45 | 3.13 | 1.72 | 1.47 | 1.48 | 1.29 | 0.65 | 1.04 | 0.62 | 3.52 |
+| Größe 1 | 3.71 | 2.91 | 7.02 | 7.02 | 2.43 | 1.30 | 3.62 | 1.30 | 11.66 |
+| > 8/255 dunkler als REF | 2.9 % | 2.6 % | 14.2 % | 14.2 % | 2.3 % | 0.7 % | 4.4 % | 0.7 % | 24.8 % |
+| neues Licht (`new+`) | 0 | 0.96 % | 0.01 % | 0.01 % | 0.61 % | 0.05 % | 0 | 0.05 % | 0 |
+
+- **S9 = 1.83** wie in der PCSS-Bewertung: Die Studie reproduziert deren Zahlen.
+- **Nur die Karte wandern lassen (JK) taugt nicht:** zu dunkel (14–17 % der Pixel), und mit mehr Proben schlechter
+  (JK8 2.81 → JK32 3.03), also ein systematischer Fehler. Grund [H, durch die Zahlen gestützt]: Die Schattierung
+  behält den zentralen Key mit dem Band von „Weiches Licht“ jenseits des Terminators, und jede harte Karte aus einer
+  schrägeren Richtung verschattet dasselbe Band noch einmal (doppelt gezählter Horizont); dazu der kleine Lift der
+  vollen Auflösung (PCSS-Bewertung `K16c-bl0`).
+- **Den ganzen Key wandern lassen (JKF) trägt:** JKF16 0.75 (S9 1.83), in **24 von 24** Sätzen besser als S9,
+  bei Größe 1 1.30 statt 2.91, kaum neues Licht. JKF8 ist mit 1.47 schon besser als S9.
+- **Wie gemittelt wird, entscheidet mit:** `-inv` (Tonkurve pro Frame rückgängig, dann mitteln) gibt aus 8-Bit-Frames
+  exakt das lineare Ergebnis (0.75); `-post` (nur sRGB dekodiert) verliert den Unterschied der Tonkurve (1.69);
+  kodierte Werte mitteln (`-enc`, L-1) ist 7-mal schlechter (5.54).
+- **Sichtbar, aber nicht im Mittelwert:** JKF16 zeigt bei großem Key (Größe 1) in breiten Halbschatten leichte Stufen
+  (16 harte Schatten übereinander); REF mit 32 ist glatt. Für große Keys braucht es eher 32 Proben.
+
+![Manus Ansicht, Creature Skin*, Größe 0.45 (oben) und 1 (unten): P, S9, JK32, JKF16-inv, REF](../../docs/research/lookdev_progressive_assets_2026-12-01/manu_creature_skin_jittered_key.png)
+
+**E-1 bis E-4 (Funktionsprüfung, `--quick`; keine gültigen Zeiten):** alle 25 Zeilen laufen, `glGetError` 0.
+- E-2: Das Einblenden gibt das Bild exakt zurück (Farbe 0/255), die Tiefe auf 2 Einheiten von 2^-24 (beide
+  Kopierwege). Der Wire-Overlay über dem eingeblendeten Standbild ist pixelgleich mit dem normalen Frame (0/255 auf
+  31 841 Wire-Pixeln).
+- E-1: Im Standbild-Modus wurde 1-mal gerechnet und 538-mal eingeblendet (die Signatur blieb gleich).
+- E-3: alle sechs Kombinationen ohne GL-Fehler, Anzeige ≤ 1/255 vom NumPy-Mittel (llvmpipe; der Treiberfehler ist
+  eine Frage an die 9800 GTX).
+- E-4: Die Karte des Raums wurde von den Proben mit wanderndem Key nie neu gerechnet (L-8).
 
 ## Grenzen
 

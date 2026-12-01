@@ -37,8 +37,8 @@ Metrics against REF on the object's pixels (luminance, display values 0..255): `
 darker, and `new+` - pixels > 8/255 brighter than REF in the variant but not in P (light a variant adds: a leak).
 Outputs (`--out`): frames `<scene>_<view>_<material>_s<size>_<variant>.png` (the naming `lookdev_pcss/analyze.py`
 reads), a sheet and a diff sheet (red brighter / blue darker than REF, x4) per scene / view / material, `metrics.json`,
-`log.txt`, and a summary with the go / no-go of §10.1 for each form: its largest count's -post at most S9's error (and
-at most 1.83 / 255) with no more new light than S9.
+`log.txt`, and a summary with the go / no-go of §10.1 for each form and accumulator: its largest count's -post / -inv
+at most S9's error (and at most 1.83 / 255) with no more new light than S9.
 """
 
 from __future__ import annotations
@@ -312,7 +312,7 @@ def summary(results: dict, counts, log) -> bool:
         log(f"  {n:<10} mae {m['mae']:5.2f}/255  brighter>8 {100 * m['brighter']:5.2f} %  darker>8 "
             f"{100 * m['darker']:5.2f} %  new+ {100 * m['new+']:5.2f} %")
     any_ok = False
-    for best in [n for n in names if n.endswith("-post")]:
+    for best in [n for n in names if n.endswith(("-post", "-inv"))]:
         ok = (means[best]["mae"] <= means["S9"]["mae"] and means[best]["mae"] <= pm.S9_MAE
               and means[best]["new+"] <= means["S9"]["new+"] + 1e-9)
         any_ok = any_ok or ok
