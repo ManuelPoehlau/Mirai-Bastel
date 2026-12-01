@@ -1056,6 +1056,17 @@ class GLRenderStore(ResourceStore):
         `material_uniforms`, ...) - or of any undeclared, non-group name."""
         return list(self._cpu.get(name, []))
 
+    def swap_uniform(self, name: str, data):
+        """AD-040 §15.3: replace a declared uniform's CPU content for one draw and return what it held (None = nothing),
+        to be put back with a second call right after. Not an update: no upload is counted, no revision moves - the
+        refinement's camera jitter must not reach the picker, the signature or the stats."""
+        old = self._cpu.get(name)
+        if data is None:
+            self._cpu.pop(name, None)
+        else:
+            self._cpu[name] = list(data)
+        return old
+
     def _apply_camera_uniforms(self, program) -> None:
         data = self.uniform_data("camera_uniforms")
         if len(data) != 32:

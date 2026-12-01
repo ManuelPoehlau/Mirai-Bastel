@@ -1,6 +1,8 @@
 """AD-040 LD-3a, the pure and headless parts (§10.1): `resolve` against the tier table (G-3), the activity tracker with
 a fake clock (G-4), render fields only (G-5), the frame signature's completeness (G-6), Auto's hysteresis and the timer
 missing (G-7), the idle ceiling, the settings file (G-12) and the Worklight creating nothing (G-13, headless part).
+LD-3b Stage 2 (§15.3): the idle configuration's samples, the tracker counting accumulated samples, the scheduler
+(S2-3), the jitter offsets and projection, the crossfade and the status line's progress.
 
 The GL gates (G-1, G-8 … G-11, the timer) are in `tests/test_gl_lookdev_quality.py`."""
 
@@ -26,7 +28,8 @@ from viewport.lookdev_quality import (CONVERGED, INTERACTIVE, REFINE, SETTLING, 
 
 ALL = LookdevEffects(area_diffuse=True, soft_shadow=True)  # every built effect on
 FEATURES = (None, FeatureReport(), FeatureReport(depth_texture=False), FeatureReport(sampler_objects=False),
-            FeatureReport(cube_rgba16f=False, texture_units=False))
+            FeatureReport(cube_rgba16f=False, texture_units=False), FeatureReport(accum_rgba16f=False),
+            FeatureReport(stored_frame=False))
 
 
 def _allowed_sets():
@@ -49,7 +52,9 @@ def test_resolve_never_draws_an_effect_that_is_not_allowed(features):
                                                               range(len(lq.IDLE_DROPS) + 1)):
             config = resolve(tier, allowed, features, refine, state, idle, lq.IDLE_DROPS[:n])
             assert lq.subset(config.effects, base), (tier, refine, state, idle, allowed)
-            assert config.samples == 1 and not config.jitter  # LD-3a: no accumulation
+            # AD-040 §15.3: only the idle configuration with refinement accumulates, and only with the feature
+            accumulates = refine and state in (lq.REFINE, lq.CONVERGED) and lq.accumulation_available(features)
+            assert (config.samples, config.jitter) == ((lq.REFINE_SAMPLES, True) if accumulates else (1, False))
 
 
 def test_resolve_follows_the_tier_table():
@@ -427,3 +432,111 @@ def test_hover_the_status_line_and_the_wire_do_not_change_the_signature(app):
     for _ in range(5):
         app.update_viewport(0.1)
     assert app.lookdev_activity in (REFINE, CONVERGED)
+
+
+# -- LD-3b Stage 2 (AD-040 §15.3) ---------------------------------------------------------------------------------------
+
+def test_only_the_idle_configuration_with_refinement_accumulates():
+    """Q-LD3B-2: Hoch and Maximal in Ruhe accumulate `REFINE_SAMPLES` camera-jittered samples; the working tiers, the
+    idle state without refinement and a context without `accum_rgba16f` or `stored_frame` draw one."""
+    for idle in lq.IDLE_TIERS:
+        config = resolve("mittel", ALL, None, True, REFINE, idle)
+        assert (config.samples, config.jitter) == (lq.REFINE_SAMPLES, True)
+        assert resolve("mittel", ALL, None, True, CONVERGED, idle) == config
+    assert resolve("hoch", ALL, None, False, REFINE).samples == 1
+    for missing in (FeatureReport(accum_rgba16f=False), FeatureReport(stored_frame=False)):
+        config = resolve("hoch", ALL, missing, True, REFINE, "maximal")
+        assert (config.samples, config.jitter, config.shadow_size) == (1, False, 2048)  # LD-3a's Maximal (§6.6)
+    with pytest.raises(ValueError):
+        RenderConfig(ALL, samples=0)
+
+
+def test_the_tracker_counts_the_accumulated_samples():
+    """§15.3: with `done` the tracker's n follows the viewport's mean from the second Refine tick on (the entering tick
+    counts 0: `done` still belongs to the frame before); n = N → Converged; a mean started again → Refine."""
+    tracker = ActivityTracker(wait=0.1, samples=4)
+    assert tracker.step("a", False, 0.0) == INTERACTIVE
+    assert tracker.step("a", False, 0.1) == SETTLING
+    assert tracker.step("a", False, 0.1, done=4) == REFINE and tracker.n == 0  # entering: a stale count is ignored
+    assert tracker.step("a", False, 0.1, done=1) == REFINE and tracker.n == 1
+    assert tracker.step("a", False, 0.1, done=1) == REFINE and tracker.n == 1  # no sample this tick: no step
+    assert tracker.step("a", False, 0.1, done=4) == CONVERGED
+    assert tracker.step("a", False, 0.1, done=4) == CONVERGED
+    assert tracker.step("a", False, 0.1, done=1) == REFINE  # the mean was started again at the draw
+    assert tracker.step("b", False, 0.1, done=3) == INTERACTIVE and tracker.n == 0
+    ld3a = ActivityTracker(wait=0.1)  # without `done`: one Refine tick, LD-3a
+    for _ in range(2):
+        ld3a.step("a", False, 0.1)
+    assert ld3a.step("a", False, 0.1) == REFINE and ld3a.step("a", False, 0.1) == CONVERGED
+
+
+def test_the_scheduler_spaces_the_samples_by_their_measured_cost():
+    """§15.7 S2-3: a sample is due when now - last >= clamp(p50 / duty, one tick, 300 ms); before a measurement every
+    tick; `restart` makes the next one due at once; `reset` forgets the measurements."""
+    tick = lq.REFINE_TICK_S
+    scheduler = lq.RefineScheduler()
+    assert scheduler.interval() == tick and scheduler.due(0.0) and scheduler.due(tick)
+    for ms in (10.0, 10.0, 12.0):
+        scheduler.feed(ms)
+    assert scheduler.sample_ms == 10.0 and scheduler.interval() == pytest.approx(0.010 / lq.REFINE_DUTY)
+    assert not scheduler.due(tick + 0.02) and scheduler.due(tick + 0.04)
+    scheduler.feed(1.0)
+    scheduler.feed(1.0)
+    scheduler.feed(1.0)
+    assert scheduler.interval() == tick  # cheap samples: one per tick, no faster
+    for _ in range(lq.REFINE_WINDOW):
+        scheduler.feed(400.0)
+    assert scheduler.interval() == lq.REFINE_MAX_INTERVAL_S  # dear samples: an input waits at most one of them
+    assert scheduler.due(10.0) and not scheduler.due(10.2) and scheduler.due(10.3)
+    scheduler.restart()
+    assert scheduler.due(10.31) and scheduler.sample_ms == 400.0
+    scheduler.reset()
+    assert scheduler.sample_ms is None and scheduler.due(10.32)
+    # the duty: over a second of ticks the samples take about `REFINE_DUTY` of the time
+    scheduler = lq.RefineScheduler()
+    for _ in range(lq.REFINE_WINDOW):
+        scheduler.feed(20.0)
+    now, busy = 0.0, 0.0
+    for _ in range(600):
+        if scheduler.due(now):
+            busy += 0.020
+        now += tick
+    assert busy / now == pytest.approx(lq.REFINE_DUTY, abs=0.05)
+
+
+def test_the_sample_offsets_and_the_jittered_projection():
+    """Sample 0 unjittered (its depth serves the overlays), samples 1… Halton(2, 3) in [-0.5, 0.5); the projection moves
+    every vertex by the offset in pixels (perspective and orthographic)."""
+    import numpy as np
+
+    offsets = [lq.sample_offset(k) for k in range(32)]
+    assert offsets[0] == (0.0, 0.0) and len(set(offsets)) == 32
+    assert all(-0.5 <= x < 0.5 and -0.5 <= y < 0.5 for x, y in offsets)
+    assert abs(np.mean([o[0] for o in offsets[:8]])) < 0.1 and abs(np.mean([o[1] for o in offsets[:8]])) < 0.1
+    with pytest.raises(ValueError):
+        lq.sample_offset(-1)
+    width, height = 200, 100
+    persp = [1.2, 0, 0, 0, 0, 2.4, 0, 0, 0, 0, -1.002, -1, 0, 0, -0.2002, 0]
+    ortho = [0.1, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, -0.01, 0, 0, 0, -1.0, 1]
+    for proj in (persp, ortho):
+        moved = np.array(lq.jitter_projection(proj, 0.25, -0.5, width, height)).reshape(4, 4).T
+        base = np.array(proj, dtype=float).reshape(4, 4).T
+        for point in ((0.3, -0.2, -5.0, 1.0), (-1.0, 0.7, -2.0, 1.0)):
+            a, b = base @ point, moved @ point
+            pixels = ((b[0] / b[3] - a[0] / a[3]) * width / 2, (b[1] / b[3] - a[1] / a[3]) * height / 2)
+            assert pixels == pytest.approx((0.25, -0.5))
+    with pytest.raises(ValueError):
+        lq.jitter_projection(persp[:15], 0.0, 0.0, width, height)
+
+
+def test_the_crossfade_and_the_progress_in_the_status_line():
+    assert lq.crossfade(0.0) == 0.0 and lq.crossfade(lq.CROSSFADE_S / 2) == pytest.approx(0.5)
+    assert lq.crossfade(1.0) == 1.0 and lq.crossfade(-1.0) == 0.0
+    assert lq.status_line(REFINE, "hoch", None, True, "hoch", progress=(3, 8, 0.2)) == "Ruhe – Hoch · Verfeinern 3/8"
+    assert lq.status_line(CONVERGED, "hoch", None, True, "maximal", progress=(8, 8, 0.64)) == \
+        "Ruhe – Maximal · Fertig – 8 Samples, 0.6 s"
+    assert lq.status_line(CONVERGED, "hoch", None, True, "hoch", accumulation=False) == \
+        "Ruhe – Hoch · Verfeinern aus – Akkumulation nicht verfügbar"
+    assert lq.status_line(CONVERGED, "hoch", None, False, "hoch", progress=(8, 8, 0.6), accumulation=False) == \
+        "Ruhe – Hoch"  # refinement off: nothing about it
+    assert lq.status_line(INTERACTIVE, "hoch", None, True, "hoch", progress=(3, 8, 0.2)) == "Interaktiv – Hoch"

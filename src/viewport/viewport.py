@@ -154,7 +154,7 @@ Kein Fenster-/Event-Loop-Code hier (siehe Paket-Docstring in `__init__.py`).
 from __future__ import annotations
 
 import weakref
-
+from contextlib import contextmanager
 from dataclasses import replace
 
 from core import Mesh, Selection, VertexId
@@ -281,6 +281,12 @@ class Viewport:
         # AD-040 §15.2 (LD-3b Stage 1): the room's frame signature for this tick (`set_lookdev_config(key=...)`); None =
         # no stored frame (every caller without the quality manager draws as before).
         self._lookdev_key = None
+        # AD-040 §15.3 (LD-3b Stage 2): a refinement sample is due (set by the room's scheduler, kept until a draw takes
+        # one), the crossfade from the last frame (0 → 1), and what the last capture saved ((n, N) of the mean it read
+        # back, None = a render).
+        self._lookdev_sample_due = False
+        self._lookdev_fade = 1.0
+        self.capture_refined = None
         # Optional (None = headless/TraceStore: es entsteht kein GL-Objekt).
         self.point_overlay = (
             point_overlay_type() if point_overlay_type is not None else None
@@ -623,7 +629,8 @@ class Viewport:
                 masks.append(mask)
         return masks
 
-    def set_lookdev_config(self, config, reachable=None, tag=None, key=None) -> None:
+    def set_lookdev_config(self, config, reachable=None, tag=None, key=None, sample: bool = False,
+                           fade: float = 1.0) -> None:
         """AD-040 (LD-3a): the quality manager's `lookdev_quality.RenderConfig` for the next LookDev frame (None = the
         frame of AD-039), the configurations the room can reach for `prepare_lookdev`'s union (None = unchanged; ()
         = the effects in force only), and the tag the frame's GPU time is returned with (`take_lookdev_gpu_times`).
@@ -631,14 +638,20 @@ class Viewport:
         AD-040 §15.2: `key` = this tick's `lookdev_signature(size, quality)` turns the stored frame on: while the
         signature and `config` are the ones the stored frame was taken under, the LookDev step composites it instead of
         drawing the meshes. None (every caller without the quality manager) = never composite; the stored frame is
-        dropped."""
+        dropped. AD-040 §15.3: with a key and `config.samples > 1` the step refines - `sample` = the room's scheduler
+        says a sample is due (kept until a draw renders one), `fade` = the crossfade from the last frame (0 → 1)."""
         self._lookdev_config = config
         if reachable is not None:
             self._lookdev_reachable = tuple(reachable)
         self._lookdev_tag = tag
         self._lookdev_key = key
-        if key is None and self._lookdev_pass is not None and self._lookdev_pass.stored is not None:
-            self._lookdev_pass.stored.invalidate()
+        refining = key is not None and config is not None and config.samples > 1
+        self._lookdev_sample_due = refining and (self._lookdev_sample_due or bool(sample))
+        self._lookdev_fade = float(fade) if refining else 1.0
+        if key is None and self._lookdev_pass is not None:
+            for resource in (self._lookdev_pass.stored, self._lookdev_pass.accum):
+                if resource is not None:
+                    resource.invalidate()
 
     def set_lookdev_reachable(self, reachable) -> None:
         """AD-040 §5: the configurations the room can reach (`prepare_lookdev` compiles their union; () = the effects
@@ -653,6 +666,14 @@ class Viewport:
         """AD-040 §4.1: `[(tag, ms)]` of the LookDev frames whose GPU time arrived since the last call (no wait)."""
         timer = self._lookdev_pass.gpu_timer if self._lookdev_pass is not None else None
         return timer.take() if timer is not None else []
+
+    def lookdev_samples(self) -> int | None:
+        """AD-040 §15.3: the samples in the refinement's mean the last draw showed or added to (None = no mean: no
+        accumulator, or none started). The room's tracker counts Refine by it."""
+        accum = self._lookdev_pass.accum if self._lookdev_pass is not None else None
+        if accum is None or accum.key is None:
+            return None
+        return accum.n
 
     def lookdev_timer_available(self) -> bool | None:
         """AD-040 §4.1: this context has `timer_query` (None = not probed yet)."""
@@ -710,6 +731,99 @@ class Viewport:
         if self._lookdev_key is None or self._capturing or not self._backdrop_gl():
             return None
         return self.lookdev_pass.stored_frame()
+
+    def _lookdev_accum(self):
+        """AD-040 §15.3: the accumulator this LookDev step refines with - None unless the room's configuration asks for
+        samples (`samples > 1`, refinement on and the context's `accum_rgba16f`) and a stored frame is in use."""
+        config = self._lookdev_config
+        if config is None or config.samples <= 1:
+            return None
+        return self.lookdev_pass.accumulator()
+
+    def _untone(self) -> bool:
+        """AD-040 §15.3: the accumulator undoes the tone curve (Reinhard); with the diagnostic „clamp“ it decodes only."""
+        state = self.lookdev_state
+        return state is None or state.tone_curve != "clamp"
+
+    @contextmanager
+    def _jittered(self, offset, rect):
+        """AD-040 §15.3: every drawn store's `camera_uniforms` with the projection moved by `offset` pixels, for this
+        draw only - restored right after, so the picker, the signature and the overlays (`overlay_camera_uniforms`
+        builds its own from the camera) never see it. (0, 0) changes nothing."""
+        from .lookdev_quality import jitter_projection
+
+        if offset == (0.0, 0.0):
+            yield
+            return
+        width, height = rect[2], rect[3]
+        stores = {}
+        for rm in (self.render_mesh, self.surface_render_mesh, *self.object_entries.values(),
+                   *self.entry_surface_render_meshes.values()):
+            if rm is not None and hasattr(rm.store, "swap_uniform"):
+                stores[id(rm.store)] = rm.store
+        saved = []
+        try:
+            for store in stores.values():
+                data = store.uniform_data("camera_uniforms")
+                if len(data) != 32:
+                    continue
+                moved = list(data[:16]) + jitter_projection(data[16:], offset[0], offset[1], width, height)
+                saved.append((store, store.swap_uniform("camera_uniforms", moved)))
+            yield
+        finally:
+            for store, old in saved:
+                store.swap_uniform("camera_uniforms", old)
+
+    def _refine_step(self, drawn, light, stored, accum, key, rect) -> None:
+        """AD-040 §15.3, one LookDev step while the room refines: the mean composited (crossfaded from the last frame,
+        with sample 0's depth) - after drawing one more jittered sample when one is due, or always when the mean does not
+        hold this step's signature and configuration (a change since the tick: sample 0 again). Sample 0 is unjittered;
+        its depth replaces the stored frame's (whose colour, the last frame the room showed, starts the crossfade). A
+        change of the stores' polygon offsets alone (the wire, an edge highlight: they move the depth, not the colour)
+        takes the depth again with one unjittered render and keeps the mean."""
+        from .lookdev_quality import sample_offset
+
+        config = self._lookdev_config
+        mean_key, offsets = key[:2], key[2]
+        untone = self._untone()
+        holds = accum.holds(mean_key, rect)
+        if holds and accum.depth_key != offsets:
+            self._timed_lookdev(drawn, light)
+            self._take_depth(stored, key, rect)
+            accum.depth_key = offsets
+            accum.composite(stored, self._lookdev_fade, untone)
+            return
+        if holds and (accum.n >= config.samples or not self._lookdev_sample_due):
+            accum.composite(stored, self._lookdev_fade, untone)
+            return
+        if not holds:
+            accum.start(mean_key, rect)
+        index = accum.n
+        with self._jittered(sample_offset(index) if config.jitter else (0.0, 0.0), rect):
+            self._timed_lookdev(drawn, light)
+        if index == 0:
+            self._take_depth(stored, key, rect)
+            accum.depth_key = offsets
+        accum.add(untone)
+        self._lookdev_sample_due = False
+        accum.composite(stored, self._lookdev_fade, untone)
+
+    def _timed_lookdev(self, drawn, light) -> None:
+        """`_render_lookdev` inside the room's GPU timer (AD-040 §4.1), tagged with the room's state."""
+        timer = self.lookdev_pass.timer() if self.lookdev_timing and not self._capturing else None
+        timed = timer is not None and timer.begin(self._lookdev_tag)
+        try:
+            self._render_lookdev(drawn, light)
+        finally:
+            if timed:
+                timer.end()
+
+    @staticmethod
+    def _take_depth(stored, key, rect) -> None:
+        """AD-040 §15.3: the unjittered frame's depth into the stored frame; its colour stays (the crossfade's start)
+        when it holds a frame of this rectangle, else this frame's colour is taken too (under `key`)."""
+        same = stored.valid and stored.rect == tuple(rect)
+        stored.store(stored.key if same else key, rect, colour=False)
 
     def _stored_frame_key(self, drawn) -> tuple:
         """AD-040 §15.2: what a stored frame must have been taken under: the frame signature rebuilt now from the
@@ -1525,24 +1639,24 @@ class Viewport:
         # Reihenfolge (E40, E45, B7, H1): Mesh, Wire, Face-Highlight,
         # Edge-Highlight, Tool-Linien, Zusatz-Overlays, Punkte.
         if self.shading == "lookdev":
+            if self._capturing and self._capture_refined():
+                return True
             # AD-040 §15.2: unchanged signature and configuration - the stored colour and depth instead of the meshes
             stored = self._lookdev_stored()
             if stored is not None:
                 from .lookdev_stored import viewport_rect
 
                 key, rect = self._stored_frame_key(drawn), viewport_rect()
+                accum = self._lookdev_accum()
+                if accum is not None:  # AD-040 §15.3: the refinement
+                    self._refine_step(drawn, light, stored, accum, key, rect)
+                    return True
                 if stored.holds(key, rect):
                     stored.composite()
                     return True
             # AD-040 §4.1: the room times the LookDev step (the meshes, not the overlays); a capture's extra render is
             # not timed (it is not a frame the room shows); a composited step is not timed either
-            timer = self.lookdev_pass.timer() if self.lookdev_timing and not self._capturing else None
-            timed = timer is not None and timer.begin(self._lookdev_tag)
-            try:
-                self._render_lookdev(drawn, light)
-            finally:
-                if timed:
-                    timer.end()
+            self._timed_lookdev(drawn, light)
             if stored is not None:
                 stored.store(key, rect)
         else:
@@ -1558,6 +1672,27 @@ class Viewport:
                         continue
                 # H7-E: die Ersatzfläche des Eintrags, wenn der Provider eine nennt.
                 self.entry_surface_render_meshes.get(key, self.object_entries[key]).render(self.render_mesh.camera)
+        return True
+
+    def _capture_refined(self) -> bool:
+        """AD-040 §15.5: a capture while the room refines saves the mean it shows (crossfade included), read back - no
+        extra render - unless a backdrop photo is drawn behind the meshes and the capture leaves it out (AD-042 §7.4:
+        the samples contain it); then the capture renders. Sets `capture_refined` ((n, N), or None for a render)."""
+        self.capture_refined = None
+        accum = self._lookdev_pass.accum if self._lookdev_pass is not None else None
+        config = self._lookdev_config
+        stored = self._lookdev_pass.stored if self._lookdev_pass is not None else None
+        if (accum is None or config is None or config.samples <= 1 or self._lookdev_key is None or stored is None
+                or accum.n <= 0 or (self._backdrop_signature() is not None and not self._capture_backdrop)):
+            return False
+        from .lookdev_stored import viewport_rect
+
+        drawn = self.render_mesh if self.surface_render_mesh is None else self.surface_render_mesh
+        key = self._stored_frame_key(drawn)
+        if not accum.holds(key[:2], viewport_rect()) or accum.depth_key != key[2]:
+            return False
+        accum.composite(stored, self._lookdev_fade, self._untone())
+        self.capture_refined = (min(accum.n, config.samples), config.samples)
         return True
 
     def _render_overlays(self) -> None:

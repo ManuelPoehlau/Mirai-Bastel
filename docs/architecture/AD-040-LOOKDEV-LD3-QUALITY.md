@@ -9,7 +9,9 @@ proposals R-1 … R-4 (§14.6) and Manu's practical test (§14.5) are next; Q-LD
 revised** after the Stage-0 probe (§12.1 point 3 done): stored frame first, then an RGBA16F accumulator with the tone
 curve undone, then the whole jittered key; replaces §6; R-4 dropped (no bubble). **Stage 1 (§15.2, the stored frame)
 built 2026-12-01 (§15.10)**; reference-PC run done 2026-12-01 (still LookDev 1.4 / 1.5 % GPU busy, was 38 / 86 %;
-§15.10.4), Manu: fan quiet when still. **Next: Stage 2 (§15.3) in a fresh session.** Q-LD3B-4 (the highlight, after Stage 3) and Q-LD3B-5 (Worklight, outside LD-3) open.
+§15.10.4), Manu: fan quiet when still. **Stage 2 (§15.3, the linear accumulator) built 2026-12-01 (§15.11)**;
+reference-PC run (`probe.py --rows s2`) and Manu's practical test (§15.9 point 3) open, then Stage 3. Q-LD3B-4 (the
+highlight, after Stage 3) and Q-LD3B-5 (Worklight, outside LD-3) open.
 Proposed 2026-11-25 (Architecture Gate). The number AD-040 follows
 AD-039. New class, file and panel names stay `PROVISIONAL` until built.
 **Decisions taken into it** (Manu, 2026-11-25, verbatim): „F-R1 bis F-R4 wie vorgeschlagen, F-R5 Bild speichern
@@ -914,6 +916,8 @@ tick (the signature is built before the draw, §3.2). The overlays, gizmo, HUD a
    §15.10.4; **passed**): the gates S1-*, `probe.py --rows e1` on the reference PC (the plain „lookdev still“ row must fall
    to the „stored“ row's ≈ 1.4 % GPU), Manu's practical test (fan, a still close-up, overlays, „Bild speichern“).
 3. **After Stage 2 and after Stage 3:** their gates, a reference-PC run of the sample cost, Manu's practical test.
+   Stage 2 built 2026-12-01 (§15.11; gates S2-* green in the container); `probe.py --rows s2` on the reference PC and
+   Manu's practical test (§15.11.5) open.
 
 ### 15.10 Implementation note — Stage 1 built (2026-12-01)
 
@@ -1036,3 +1040,123 @@ Practical test (`scenes/Gollum_Head_05.mirai.json`, about 10 minutes): LookDev, 
 4. **Hintergrundfoto hinter dem Kopf** (Likeness): Deckkraft, Wischlinie, Foto wechseln - sofort sichtbar.
 5. **„Bild speichern“** im Stillstand: das gespeicherte Bild ist das gezeigte.
 6. **Fenster verkleinern / vergrößern** im Stillstand: kein verzerrtes oder schwarzes Bild.
+
+### 15.11 Implementation note — Stage 2 built (2026-12-01)
+
+**Decision:** Manu, 2026-12-01: „AD-040 Stufe 2“ (after Stage 1's stop point: „Lüfter dreht jetzt nur noch bei
+Interaktionen hoch, im Stillstand ist es Ruhe jetzt. Würde dann Stufe 2 in einer frischen session angehen“). Scope:
+§15.3 with the camera jitter alone; the whole jittered key (§15.4) is Stage 3. Built on `998f69f`.
+
+**Kurzfassung (Deutsch):**
+- Mit „In Ruhe verfeinern“ rechnet der Raum in Ruhe jetzt **8 Proben mit Kamera-Versatz** (Halton, Probe 0 ohne
+  Versatz) und mittelt sie in einem RGBA16F-Puffer **im linearen Licht, mit rückgängig gemachter Tonkurve**. Das ist
+  echte Kantenglättung; mit „Maximal“ kommen S9, die 2048²-Karte und der 256-Sample-Cube dazu (der wandernde Key folgt
+  in Stufe 3).
+- **Lastbudget:** eine Probe nur, wenn sie fällig ist - etwa ein Viertel der GPU-Zeit (gemessene Probenzeit / 0.25,
+  mindestens ein Tick, höchstens 300 ms Abstand). Dazwischen wird der bisherige Mittelwert eingeblendet. Nach 8
+  Proben: „Fertig“, nur noch Einblenden (wie Stufe 1).
+- **Überblendung 0.2 s** (F-R4) vom zuletzt gezeigten Arbeitsbild zum Mittelwert. Overlays (Wire, Hover, Gizmo)
+  sitzen auf der Tiefe der unverschobenen Probe 0. Hover über Kanten startet die Verfeinerung nicht neu (nur die Tiefe
+  wird einmal neu genommen).
+- **Statuszeile:** „Ruhe – Hoch · Verfeinern 3/8“, „Ruhe – Hoch · Fertig – 8 Samples, 0.6 s“; ohne die Fähigkeit:
+  „… · Verfeinern aus – Akkumulation nicht verfügbar“ (dann wie bisher LD-3a).
+- **„Bild speichern“** in Ruhe speichert das gezeigte gemittelte Bild ohne neue Rechnung („Ruhe (Hoch, verfeinert
+  8/8)“ oder „Verfeinerung 3/8“); mit einem Hintergrundfoto hinter dem Kopf einmal neu gerechnet ohne Foto („ohne
+  Verfeinerung“).
+- Keine Änderung an bestehenden Shadern, alle Pins unverändert. „In Ruhe verfeinern“ aus = genau wie vorher.
+- Für dich zum Testen (§15.11.5): Kanten im Stillstand (glatt nach ~0.5 s), Überblendung, Hover, Orbit mitten in der
+  Verfeinerung, „Bild speichern“, Lüfter.
+
+#### 15.11.1 What is built
+
+| Layer | Built |
+|---|---|
+| `viewport/lookdev_quality.py` | `REFINE_SAMPLES` 8, `REFINE_DUTY` 0.25, `REFINE_MAX_INTERVAL_S` 0.3, `CROSSFADE_S` 0.2 (all `PROVISIONAL`); `resolve`: the idle configuration with refinement has `samples = 8, jitter = True` when `accumulation_available(features)` (`accum_rgba16f` and `stored_frame`), else LD-3a's (one sample); `ActivityTracker.step(..., done)`: n follows the viewport's accumulated samples; `RefineScheduler`; `sample_offset` (sample 0 unjittered, then Halton(2, 3) centred), `jitter_projection`, `crossfade`; `status_line(..., progress, accumulation)` |
+| `viewport/lookdev_accum.py` (new, GL) | `Accumulator`: RGBA16F target + FBO and an RGBA8 frame copy at the viewport rectangle's size; `start(key, rect)`, `add(untone)` (copy, sRGB decode, tone undone, constant-alpha blend 1 / (n + 1); sample 0 written unblended), `composite(stored, fade, untone)` (tone + encode, `mix` from the stored colour by `fade`, `gl_FragDepth` from the stored depth), `read()`; `depth_key`; counters `adds` / `composites` / `allocations`; units 13 / 14 / 15; I-4 by `_AccState` (`lookdev_stored._SavedState` + unit 15 + blend function / colour). `check()`: the `accum_rgba16f` feature |
+| `viewport/lookdev_stored.py` | `_SavedState.UNITS`; `store(..., colour=False)`: the depth alone (sample 0's) over a frame of the same rectangle |
+| `viewport/lookdev_features.py` | `FeatureReport.accum_rgba16f` (silent: the block's status line names it, only with refinement on) |
+| `viewport/lookdev_pass.py` | `accumulator()`, `accum` deleted in `release()` |
+| `viewport/gl_render_store.py` | `swap_uniform(name, data)`: a draw-time replacement of a uniform's CPU content, no upload counted, no revision |
+| `viewport/viewport.py` | `set_lookdev_config(..., sample, fade)`; `lookdev_samples()`; `_lookdev_accum()`, `_jittered(offset, rect)` (every drawn store's projection for one draw, restored), `_refine_step`, `_timed_lookdev`, `_take_depth`; `_capture_refined()` and `capture_refined` (§15.5) |
+| `mirai/application.py`, `controllers/lookdev_room.py` | `_quality_step`: the Refine times feed the scheduler (and the ceiling), the tracker counts `lookdev_samples()`, the due flag and the crossfade go with the configuration; `refine_clock` / `refine_took`; `lookdev_quality_status` with the progress; `_capture_state_text` with the refinement |
+| `experiments/lookdev_progressive/probe.py` | row `s2` (not in the default run): the production refinement per idle tier and view - time to Converged, samples, the room's GPU ms per sample, the tick while refining, the samples' GPU share, the converged room's GPU busy |
+
+Not touched: every shader source and pin (the accumulator's two programs are new and separate, like Stage 1's
+composite), Core, the scene format, `main.py`, `config/keymap.json`, the Worklight path, Auto.
+
+#### 15.11.2 Where the build differs from §15.3, and why
+
+| # | §15.3 | Built | Why |
+|---|---|---|---|
+| T-1 | crossfade `min(1, n / F)`, F ≈ 0.2 s worth of samples | by time: `crossfade(seconds since the first Refine tick)`, 0 → 1 over `CROSSFADE_S` 0.2 s | the scheduler spaces the samples by their cost (one per tick on a fast card, one per 300 ms on a slow one): a sample count is no fixed time, F-R4 names 0.2 s. The first Refine frame is still the working frame |
+| T-2 | sample 0 = the stored frame of Stage 1 | sample 0 is rendered unjittered with the idle configuration (it differs from the working one when refinement is on: S9, Maximal); its **depth** replaces the stored frame's, the stored **colour** (the last frame shown) stays as the crossfade's start. A stored frame of another rectangle: both are taken | as §15.3 intends (no extra texture), made concrete: the working frame and the idle sample 0 are different images |
+| T-3 | the tracker's n = refine frames | n = the samples in the viewport's mean (`lookdev_samples()`) from the second Refine tick on; the entering tick counts 0; Converged → Refine when the draw started the mean again | the draw is not the tick (S-1): the viewport decides at the draw whether its mean still holds the key |
+| T-4 | — | the mean's key is the signature + configuration; the stores' polygon offsets (S-2) are the **depth's** key: a change (the wire, a hover's edge highlight) renders once unjittered for the depth and keeps the mean | otherwise every hover over an edge in Ruhe restarts eight samples, shown as a short return to the aliased frame |
+| T-5 | jitter "set on the stores' `camera_uniforms` for the sample's draw only" | `GLRenderStore.swap_uniform` on every drawn store (edit mesh, surface, entries, entry surfaces), restored in a `finally` | as written; `swap_uniform` counts no upload and moves no revision, so the stats and the signature never see it. The background and the backdrop photo are screen-space and not jittered (the photo is in every sample unchanged) |
+| T-6 | `sample_ms` = the p50 of measured samples | the room's timer brackets the sample's `_render_lookdev`, not the copy + add (≈ 1.1 ms [M-RPC, §15.1]) | the timer's place is unchanged (§4.1); the duty is about the render, which is what grows. The composite ticks between are not timed (as in Stage 1) |
+| T-7 | the ceiling drops the jittered key first | the drop order is unchanged (S9 → 2048² map) | the jittered key is Stage 3. The ceiling now judges sample frames (p50 over 5 samples) |
+| T-8 | `accum_rgba16f`: rendered and sampled in two successive frames | one call: complete, a sample written and blended, composited into a scratch framebuffer, no GL error | a feature check runs once inside a frame; the reference PC's E-3 ran 600 such frames with 0 errors (§15.1) |
+| T-9 | — | `accumulation_available` needs `stored_frame` too | sample 0's depth and the crossfade's start live in the stored frame |
+| T-10 | status „Verfeinern 24/64“ / „Fertig – 64 Samples, 1.6 s“; capture „verfeinert (64/64)“ | „Ruhe – Hoch · Verfeinern 3/8“ / „Ruhe – Hoch · Fertig – 8 Samples, 0.6 s“; capture „Ruhe (Hoch, verfeinert 8/8)“, „Ruhe (Hoch, Verfeinerung 3/8)“, „Ruhe (Hoch, ohne Verfeinerung)“ | the LD-3a strings kept their front part (the tier) |
+
+Maximal in Stage 2 is LD-3a's Maximal (S9, 2048² map, 256-sample cube) plus the camera jitter, N = 8. Stage 3 brings
+the whole jittered key, N = 16 / 32 and Q-LD3B-3 (no 2048² map).
+
+Memory at 1024×768: the accumulator 6 MiB + its frame copy 3 MiB, beside Stage 1's 6 MiB (1080p: 15.8 + 7.9 + 15.8 MiB).
+
+#### 15.11.3 Tests (container, llvmpipe, 2026-12-01)
+
+| Gate | Test (`tests/test_gl_lookdev_accum.py` unless named) |
+|---|---|
+| S2-1 | `test_the_accumulator_holds_the_mean_in_linear_light[reinhard / clamp]` (8 random 8-bit frames incl. white and black: the RGBA16F mean = the NumPy mean decoded with the tone undone, within 5e-3 of the value as the probe's tests; the composite ≤ 1 level, fade 0 = the stored colour, fade 0.5 the mix, the depth the stored one); `test_the_converged_mean_is_the_mean_of_the_jittered_frames` (the G-6 scene, every effect and the eye: 8 samples, then composites only; the colour = the NumPy mean of the same 8 jittered frames ≤ 1 level, the depth = the unjittered frame's ≤ 2 units, the samples differ); `test_without_jitter_the_mean_is_the_frame` (the round trip ≤ 1 level) |
+| S2-2 | `test_the_jitter_reaches_the_sample_draw_and_nothing_else` (during the draw the passes read the jittered projection, sample 0 the plain one; after it every store's `camera_uniforms` - what `gpu_picker.py:172` reads - and the signature are the ones before) |
+| S2-3 | `test_lookdev_quality.py::test_the_scheduler_spaces_the_samples_by_their_measured_cost` (interval bounds, restart / reset, the duty ≈ 25 % over 600 ticks); `test_a_change_in_refine_draws_the_working_frame_in_the_same_tick`; `test_a_draw_whose_key_changed_since_the_tick_starts_the_mean_again` (and a resize reallocates); the ceiling's order: `test_lookdev_quality.py::test_the_ceiling_drops_s9_then_the_large_map` (unchanged) |
+| own | `test_a_polygon_offset_change_keeps_the_mean_and_takes_the_depth_again` (T-4); `test_the_room_counts_the_samples_and_names_the_progress` (T-1, T-3); `test_the_capture_saves_the_mean_the_room_shows` and `test_with_a_photo_behind_the_capture_renders_without_refinement` (§15.5); `test_without_accumulation_refinement_is_the_ld3a_idle_frame_with_a_status`, `test_the_feature_check_passes_and_leaves_the_framebuffer_and_state` (§6.6); `test_a_refine_step_leaves_the_gl_state_as_found` (I-4: a composite step as found, a sample step as a rendered frame leaves it); `test_the_worklight_and_a_closed_room_create_no_accumulator` (Q4); pure: `test_only_the_idle_configuration_with_refinement_accumulates`, `test_the_tracker_counts_the_accumulated_samples`, `test_the_sample_offsets_and_the_jittered_projection`, `test_the_crossfade_and_the_progress_in_the_status_line` |
+
+Changed by Stage 2 (the behaviour they pinned changed): `test_lookdev_quality.py::test_resolve_never_draws_an_effect_
+that_is_not_allowed` (samples / jitter only in the idle configuration with refinement); `test_gl_lookdev_quality.py::
+test_with_refinement_s9_appears_after_the_wait_and_leaves_on_a_change` (the first Refine frame is the working frame, the
+crossfade; Converged after 8 samples), `…the_capture_saves_what_the_room_shows_in_each_state` and
+`…save_lookdev_image_names_the_state` (the capture text names the refinement); `test_gl_lookdev_stored.py::
+test_settling_and_converged_composite_in_the_room[refine-maximal]` (8 samples, the frames between composite).
+
+Runs: see §15.11.4.
+
+#### 15.11.4 Runs
+
+| Command | Result |
+|---|---|
+| `xvfb-run -a python -m pytest tests/test_gl_lookdev_accum.py -q` | 15 passed |
+| `xvfb-run -a python -m pytest tests/test_gl_lookdev_stored.py -q` / `…quality` | 18 / 20 passed |
+| `xvfb-run -a python -m pytest tests/test_gl_lookdev_shadow.py -q` / `…pass` / `…cube` / `…regions` / `…maps` / `…parity`, `tests/test_gl_likeness_backdrop.py` | 47 / 13 / 13 / 9 / 9 / 9, 9 passed |
+| `xvfb-run -a python -m pytest tests/test_gl_eye_pass.py -q`, `tests/test_lookdev_shaders.py` (in the set below) | 135 passed; every pin unchanged |
+| `python -m pytest tests/test_lookdev_quality.py tests/test_lookdev_room.py tests/test_gui_lookdev_model.py tests/test_lookdev_optics.py tests/test_live_texture.py tests/test_lookdev_session.py tests/test_lookdev_persistence.py tests/test_room_rule.py tests/test_lookdev_shaders.py -q` | 211 passed (before the 7 new pure tests: 44 in `test_lookdev_quality.py` now) |
+| `python -m pytest experiments/lookdev_progressive/tests experiments/drag_cost/tests/test_probe_lookdev_room.py -q`; with xvfb `experiments/lookdev_progressive/tests` | 38 passed, 11 skipped; 39 passed (+1 `s2` args test) |
+| `xvfb-run -a python -m pytest tests -q --ignore=tests/test_gl_eye_pass.py` | FULL_SUITE |
+
+**Container probe (function check, no valid times):** `xvfb-run -a python experiments/lookdev_progressive/probe.py
+--quick --rows e1,e2,s2` - S-2 Hoch and Maximal converge with 8 samples („Fertig – 8 Samples“), E-2's checks colour
+0/255, depth 2.0 units, wire 0/255, `glGetError` 0 at the end.
+
+#### 15.11.5 Reference-PC run and practical test (§15.9 point 3, open)
+
+NVIDIA „Maximale Leistung bevorzugen“, repository root, `.venv312`:
+
+```
+python experiments\lookdev_progressive\probe.py --rows s2 | Tee-Object -FilePath lookdev_stage2.txt
+```
+
+About 1 minute (8 s of cycles per idle tier and view, SubD 1). Expected: „to Converged“ well under 1 s in the framed
+view (8 samples at 25 % duty: 8 × sample ms / 0.25, at least 8 ticks), the tick while refining at most ≈ one sample
+(≤ 50 ms), the samples' GPU share ≈ 25 %, the converged room's GPU busy ≈ 1.5 % as Stage 1.
+
+Practical test (`scenes/Gollum_Head_05.mirai.json`, about 10 minutes): LookDev, Dramatic, SubD 1, „Weicher Schatten“ an,
+„In Ruhe verfeinern“ an.
+1. **Kanten im Stillstand:** Silhouette, Lidkanten, Zähne - nach etwa einer halben Sekunde glatt; die Statuszeile
+   zeigt „Verfeinern n/8“, dann „Fertig – 8 Samples, … s“.
+2. **Übergang:** vom Arbeitsbild zum verfeinerten Bild weich (0.2 s), kein Springen, kein Flackern.
+3. **Overlays in Ruhe:** Wire an / aus, über Kanten hovern - Wire und Hover sitzen wie vorher, das Bild bleibt glatt.
+4. **Bewegen mitten in der Verfeinerung:** orbitieren, Morph- oder Kiefer-Drag - sofort das Arbeitsbild, kein
+   Nachziehen, kein Geisterbild.
+5. **Ruhe-Qualität Maximal:** S9 und Kantenglättung zusammen; Lüfter / GPU-Last nach „Fertig“ wie nach Stufe 1.
+6. **„Bild speichern“** in Ruhe: das gespeicherte Bild ist das gezeigte (Statuszeile „verfeinert 8/8“).

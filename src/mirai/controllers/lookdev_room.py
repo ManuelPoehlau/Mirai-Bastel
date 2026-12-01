@@ -29,7 +29,7 @@ skipped: drawn as the object's material), in their order, each with its region's
 
 from __future__ import annotations
 
-from viewport.lookdev_quality import AutoTier, IdleCeiling
+from viewport.lookdev_quality import AutoTier, IdleCeiling, RefineScheduler
 
 from ..lookdev_material import LookMaterial, fallback, region_material, with_region, wrap_rgb
 from ..lookdev_presets import DEFAULT_PRESET, preset as studio_preset
@@ -56,6 +56,11 @@ class LookdevRoom:
         self.ceiling = IdleCeiling()
         self.quality_clock = 0.0
         self.quality_frame = None
+        # AD-040 §15.3 (LD-3b Stage 2): when the next refinement sample is due, the seconds since the refinement began
+        # (the crossfade, the status line's „Fertig – 8 Samples, 0.6 s“) and the seconds it took to converge.
+        self.scheduler = RefineScheduler()
+        self.refine_clock = 0.0
+        self.refine_took = None
 
     @property
     def open(self) -> bool:

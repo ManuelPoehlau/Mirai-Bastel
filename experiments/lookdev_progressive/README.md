@@ -12,6 +12,10 @@ bis E-4 als Funktionsprüfung. Ergebnis unten. **Referenz-PC gelaufen (2026-12-0
 der Raum setzt den Key in jedem Tick. Seitdem blendet schon die Zeile „lookdev still“ (und E-2 „frame“) das
 Production-Standbild ein; „lookdev still stored“ legt nur noch das Experiment-Standbild darüber. Für §15.9 Punkt 2 reicht
 `probe.py --rows e1`: „lookdev still“ muss auf den Wert von „stored“ fallen.
+**Stufe 2 in Production (2026-12-01, AD-040 §15.11):** der Akkumulator lebt in `src/viewport/lookdev_accum.py`
+(Jitter und Mittelwert aus diesem Experiment übernommen). Die neue Zeile `probe.py --rows s2` misst die gebaute
+Verfeinerung (§15.9 Punkt 3); sie läuft nicht im Standardlauf mit. Bei „In Ruhe verfeinern“ zeigen die E-1-Zeilen
+„lookdev still maximal“ jetzt die Production-Verfeinerung (eingeblendet, sobald fertig).
 
 ## Was jede Zeile entscheidet
 
@@ -27,7 +31,7 @@ Production-Standbild ein; „lookdev still stored“ legt nur noch das Experimen
 
 | Datei | Was |
 |---|---|
-| `probe.py` | E-1 bis E-4 für den Referenz-PC (Zeilen und Messweise im Docstring) |
+| `probe.py` | E-1 bis E-4 für den Referenz-PC (Zeilen und Messweise im Docstring); seit AD-040 §15.11 auch `--rows s2`: die gebaute Verfeinerung (Stufe 2) aus `src/` |
 | `images.py` | E-5 im Container: P, S9, `JK<n>` (nur die Karte wandert), `JKF<n>` (der ganze Key wandert), jeweils linear gemittelt, `-post` (8 Bit, sRGB dekodiert gemittelt), `-inv` (8 Bit, zusätzlich die Tonkurve rückgängig: der empfohlene Akkumulator, braucht RGBA16F) und `-enc` (kodiert gemittelt: L-1), gegen REF; `--spec` mit Glanz. Baut auf `lookdev_pcss/compare.py` und `lookdev_diffuse_area/run_compare.py` auf; Bildnamen wie dort, also liest `lookdev_pcss/analyze.py` sie |
 | `progressive_gl.py` | GL-Bausteine: `StoredFrame` (Farbe + Tiefe, `copytex` oder `blit`), `Accumulator` (RGBA16 / RGBA16F, `blend` / `pingpong`, `post` / `inv`, Mittel in linearem Licht), `Stamps` (`GL_TIMESTAMP`), `timed`; Prozess-Haken `CameraJitter` (Projektion) und `KeyJitter` (eigene 1024²-Karte) |
 | `progressive_math.py` | reine Helfer: Halton, Projektionsversatz, sRGB, Mittelungsarten, Kappe der Key-Richtungen (dieselbe wie REF), Schwellen |

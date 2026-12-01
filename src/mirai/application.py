@@ -2391,6 +2391,8 @@ class Application:
         self._lookdev.activity = ActivityTracker(self._lookdev.quality.wait)
         self._lookdev.auto.reset()
         self._lookdev.ceiling.reset()
+        self._lookdev.scheduler.reset()
+        self._lookdev.refine_clock, self._lookdev.refine_took = 0.0, None
         self._lookdev.quality_frame = None
 
     def _stop_quality(self) -> None:
@@ -2421,32 +2423,54 @@ class Application:
     def _quality_step(self, dt: float) -> None:
         """AD-040 §3.2 / §4: once per tick while the room shows LookDev, after the refreshes and `Viewport.sync` (the
         signature sees this tick's mesh state): the GPU times that arrived feed Auto (Interactive frames only, Q8) or the
-        idle ceiling; the tracker advances on the frame signature; the configuration for the next frame is resolved."""
-        from viewport.lookdev_quality import INTERACTIVE, REFINE, CONVERGED, resolve
+        idle ceiling; the tracker advances on the frame signature; the configuration for the next frame is resolved.
+        AD-040 §15.3 (LD-3b Stage 2): with refinement the tracker counts the samples the viewport accumulated, the
+        scheduler says when the next one is due (the Refine times feed it), and the crossfade runs from the tick that
+        entered Refine."""
+        from viewport.lookdev_quality import CONVERGED, INTERACTIVE, REFINE, crossfade, resolve
 
         viewport, room, q = self.viewport, self._lookdev, self._lookdev.quality
-        if self._lookdev.activity is None:
+        if room.activity is None:
             self._start_quality()
-        self._lookdev.quality_clock += max(0.0, float(dt))
+        room.quality_clock += max(0.0, float(dt))
         viewport.lookdev_timing = True
         for tag, ms in viewport.take_lookdev_gpu_times():
             if not isinstance(tag, tuple):
                 continue  # a frame drawn without the room's configuration
             state, tier, refine = tag
             if state == INTERACTIVE and q.tier == "auto":
-                self._lookdev.auto.feed(ms, tier, self._lookdev.quality_clock)
+                room.auto.feed(ms, tier, room.quality_clock)
             elif state in (REFINE, CONVERGED) and refine and q.refine:
-                self._lookdev.ceiling.feed(ms)
-        if q.tier == "auto" and self._lookdev.auto.available and viewport.lookdev_timer_available() is False:
-            self._lookdev.auto.unavailable()  # AD-040 §4.1: Auto holds Mittel
+                room.ceiling.feed(ms)
+                room.scheduler.feed(ms)
+        if q.tier == "auto" and room.auto.available and viewport.lookdev_timer_available() is False:
+            room.auto.unavailable()  # AD-040 §4.1: Auto holds Mittel
         tier = self._quality_tier()
+        features = viewport.lookdev_features()
         signature = viewport.lookdev_signature((self.viewport_width, self.viewport_height), self._quality_key())
-        state = self._lookdev.activity.step(signature, self._quality_held(), dt)
-        config = resolve(tier, room.studio.effects, viewport.lookdev_features(), q.refine, state, q.idle_tier,
-                         self._lookdev.ceiling.drops, q.drag_updates)
-        self._lookdev.quality_frame = (state, tier)
-        # AD-040 §15.2: the signature as the key turns the stored frame on (a still room composites it)
-        viewport.set_lookdev_config(config, tag=(state, tier, q.refine), key=signature)
+        idle = resolve(tier, room.studio.effects, features, q.refine, REFINE, q.idle_tier, room.ceiling.drops,
+                       q.drag_updates)
+        done = viewport.lookdev_samples() if idle.samples > 1 else None
+        room.activity.samples = idle.samples if done is not None else 1
+        was_idle = room.activity.idle
+        state = room.activity.step(signature, self._quality_held(), dt, done)
+        config = resolve(tier, room.studio.effects, features, q.refine, state, q.idle_tier, room.ceiling.drops,
+                         q.drag_updates)
+        if not room.activity.idle:
+            room.refine_clock, room.refine_took = 0.0, None
+            room.scheduler.restart()
+        elif was_idle:
+            room.refine_clock += max(0.0, float(dt))
+        if state == CONVERGED and room.refine_took is None:
+            room.refine_took = room.refine_clock
+        elif state == REFINE:
+            room.refine_took = None
+        sample = state == REFINE and config.samples > 1 and room.scheduler.due(room.quality_clock)
+        room.quality_frame = (state, tier)
+        # AD-040 §15.2: the signature as the key turns the stored frame on (a still room composites it); §15.3: with
+        # samples, the due flag and the crossfade
+        viewport.set_lookdev_config(config, tag=(state, tier, q.refine), key=signature, sample=sample,
+                                    fade=crossfade(room.refine_clock) if room.activity.idle else 1.0)
 
     @property
     def lookdev_activity(self) -> str | None:
@@ -2455,12 +2479,19 @@ class Application:
 
     def lookdev_quality_status(self) -> str:
         """AD-040 §8.1: the block's status line („Interaktiv – Mittel (Auto: 14 ms > 12 ms)“, „Ruhe – Maximal“)."""
-        from viewport.lookdev_quality import INTERACTIVE, status_line
+        from viewport.lookdev_quality import INTERACTIVE, accumulation_available, status_line
 
-        q = self._lookdev.quality
-        state = self._lookdev.activity.state if self._lookdev.activity is not None else INTERACTIVE
-        return status_line(state, self._quality_tier(), self._lookdev.auto if q.tier == "auto" else None, q.refine,
-                           q.idle_tier, self._lookdev.ceiling)
+        q, room = self._lookdev.quality, self._lookdev
+        state = room.activity.state if room.activity is not None else INTERACTIVE
+        config = self.viewport.lookdev_config if self.viewport is not None else None
+        progress = None
+        samples = self.viewport.lookdev_samples() if self.viewport is not None else None
+        if room.activity is not None and config is not None and config.samples > 1 and samples is not None:
+            took = room.refine_took if room.refine_took is not None else room.refine_clock
+            progress = (samples, config.samples, took)  # the samples in the mean the room shows
+        features = self.viewport.lookdev_features() if self.viewport is not None else None
+        return status_line(state, self._quality_tier(), room.auto if q.tier == "auto" else None, q.refine,
+                           q.idle_tier, room.ceiling, progress, accumulation_available(features))
 
     def lookdev_effect_tiers(self) -> dict:
         """AD-040 §8.1: per effect held back by the configuration in force, where it is drawn („aktiv in: Hoch, Maximal“
@@ -2821,7 +2852,9 @@ class Application:
 
     def _capture_state_text(self) -> str:
         """AD-040 §7: what the saved image shows - the configuration in force when it was rendered („interaktiv
-        (Hoch)“, „Ruhe (Maximal)“); LD-3b adds the refinement's progress."""
+        (Hoch)“, „Ruhe (Maximal)“); LD-3b (§15.5) adds the refinement's progress: „Ruhe (Maximal, verfeinert 8/8)“,
+        „Ruhe (Hoch, Verfeinerung 3/8)“, or „Ruhe (Maximal, ohne Verfeinerung)“ when a backdrop photo behind made the
+        capture render."""
         from viewport.lookdev_quality import REFINE, CONVERGED, TIER_LABELS
 
         frame = self._lookdev.quality_frame
@@ -2830,7 +2863,17 @@ class Application:
         state, tier = frame
         q = self._lookdev.quality
         if state in (REFINE, CONVERGED):
-            return f"Ruhe ({TIER_LABELS[q.idle_tier if q.refine else tier]})"
+            name = TIER_LABELS[q.idle_tier if q.refine else tier]
+            viewport = self.viewport
+            config = viewport.lookdev_config if viewport is not None else None
+            if not q.refine or config is None or config.samples <= 1:
+                return f"Ruhe ({name})"
+            refined = viewport.capture_refined
+            if refined is None:
+                return f"Ruhe ({name}, ohne Verfeinerung)"
+            n, total = refined
+            return f"Ruhe ({name}, verfeinert {n}/{total})" if n >= total else \
+                f"Ruhe ({name}, Verfeinerung {n}/{total})"
         return f"interaktiv ({TIER_LABELS[tier]})"
 
     def lookdev_status(self) -> str:

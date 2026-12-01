@@ -54,6 +54,8 @@ def viewport_rect() -> tuple[int, int, int, int]:
 class _SavedState:
     """`with _SavedState(): ...` restores what the stored frame's calls change (I-4)."""
 
+    UNITS = (COLOUR_UNIT, DEPTH_UNIT)
+
     def __enter__(self):
         from pyglet import gl
 
@@ -68,7 +70,7 @@ class _SavedState:
         self.viewport = viewport_rect()
         self.caps = {name: bool(gl.glIsEnabled(getattr(gl, name))) for name in _CAPS}
         self.units = {}
-        for unit in (COLOUR_UNIT, DEPTH_UNIT):
+        for unit in self.UNITS:
             gl.glActiveTexture(gl.GL_TEXTURE0 + unit)
             self.units[unit] = geti(gl.GL_TEXTURE_BINDING_2D)
         gl.glActiveTexture(self.ints["GL_ACTIVE_TEXTURE"])
@@ -154,8 +156,10 @@ class StoredFrame:
         gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_COMPARE_MODE, gl.GL_NONE)
         self.allocations += 1
 
-    def store(self, key, rect=None) -> None:
-        """Copy colour and depth of `rect` (default: the current viewport) of the read framebuffer; remember `key`."""
+    def store(self, key, rect=None, colour: bool = True) -> None:
+        """Copy colour and depth of `rect` (default: the current viewport) of the read framebuffer; remember `key`.
+        AD-040 §15.3: `colour=False` replaces the depth alone (a refinement's sample 0, its colour the crossfade's
+        start) - only over a frame of the same rectangle, else both are copied."""
         from pyglet import gl
 
         rect = viewport_rect() if rect is None else tuple(int(v) for v in rect)
@@ -163,10 +167,13 @@ class StoredFrame:
         if width <= 0 or height <= 0:
             self.invalidate()
             return
+        if not (self.valid and self.rect == rect):
+            colour = True
         with _SavedState():
             if self.rect is None or self.rect[2:] != rect[2:] or not self.colour:
                 self._allocate(width, height)
-            for unit, texture in ((COLOUR_UNIT, self.colour), (DEPTH_UNIT, self.depth)):
+            copies = ((COLOUR_UNIT, self.colour), (DEPTH_UNIT, self.depth)) if colour else ((DEPTH_UNIT, self.depth),)
+            for unit, texture in copies:
                 gl.glActiveTexture(gl.GL_TEXTURE0 + unit)
                 gl.glBindTexture(gl.GL_TEXTURE_2D, texture)
                 gl.glCopyTexSubImage2D(gl.GL_TEXTURE_2D, 0, 0, 0, x, y, width, height)

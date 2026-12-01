@@ -366,7 +366,9 @@ def test_entwurf_draws_no_shadow_and_a_tier_change_compiles_nothing(gl_window, h
 
 def test_with_refinement_s9_appears_after_the_wait_and_leaves_on_a_change(gl_window, head_app):
     """F-R3 / §12.1 practical test: with „In Ruhe verfeinern“ (Maximal) the working frame has no S9; after 0.3 s the
-    room draws S9 with the 2048² map and the 256-sample cube; an orbit returns to the working frame in that tick."""
+    room refines with S9, the 2048² map and the 256-sample cube - crossfading from the working frame (F-R4: the first
+    Refine frame is still the working frame, AD-040 §15.3) to the mean of `REFINE_SAMPLES` samples; at rest nothing is
+    re-rendered; an orbit returns to the working frame in that tick."""
     app = head_app
     _open(gl_window, app, ALL, tier="hoch", refine=True, idle_tier="maximal")
     app.jaw(12.0)
@@ -379,16 +381,18 @@ def test_with_refinement_s9_appears_after_the_wait_and_leaves_on_a_change(gl_win
     _tick(gl_window, app, 0.1)
     _tick(gl_window, app, 0.1)
     assert app.lookdev_activity == lq.SETTLING
-    refined = _tick(gl_window, app, 0.1)  # 0.3 s quiet
+    first = _tick(gl_window, app, 0.1)  # 0.3 s quiet
     assert app.lookdev_activity == lq.REFINE
     assert passes.shadow_max is not None and passes.shadow_max.ready and passes.cube_max.ready
+    assert np.array_equal(first, working)  # the crossfade starts at the working frame
+    assert app.lookdev_quality_status() == "Ruhe – Maximal · Verfeinern 1/8"
+    refined = _settle(gl_window, app)
     assert not np.array_equal(refined, working)
-    assert app.lookdev_quality_status() == "Ruhe – Maximal"
-    _tick(gl_window, app, 0.1)
-    assert app.lookdev_activity == lq.CONVERGED
+    assert passes.accum.n == lq.REFINE_SAMPLES
+    assert app.lookdev_quality_status().startswith("Ruhe – Maximal · Fertig – 8 Samples, ")
     renders = passes.shadow_max.renders
     for _ in range(3):
-        _tick(gl_window, app, 0.1)
+        assert np.array_equal(_tick(gl_window, app, 0.1), refined)
     assert passes.shadow_max.renders == renders and passes.cube_max.prefilters == 1  # nothing re-rendered at rest
     app.camera.orbit(0.0, 0.0)  # unchanged view: no change
     app.camera.set_view(app.camera.yaw + 0.05, app.camera.pitch)
@@ -428,7 +432,8 @@ def test_the_capture_saves_what_the_room_shows_in_each_state(gl_window, head_app
         assert app.lookdev_activity == (lq.SETTLING if state == lq.INTERACTIVE else lq.CONVERGED)
         images[state] = image
         app.lookdev.quality_frame = (state, app._quality_tier())
-        assert app._capture_state_text() == ("interaktiv (Mittel)" if state == lq.INTERACTIVE else "Ruhe (Maximal)")
+        assert app._capture_state_text() == ("interaktiv (Mittel)" if state == lq.INTERACTIVE
+                                             else "Ruhe (Maximal, verfeinert 8/8)")  # §15.5: the mean, read back
     assert not np.array_equal(images[lq.INTERACTIVE], images[lq.CONVERGED])
 
 
@@ -439,7 +444,7 @@ def test_save_lookdev_image_names_the_state(gl_window, head_app, tmp_path):
     assert app.save_lookdev_image(tmp_path / "x.png")
     _tick(gl_window, app, 0.1)
     assert (tmp_path / "x.png").exists()
-    assert app.status_message.endswith("– Ruhe (Maximal)"), app.status_message
+    assert app.status_message.endswith("– Ruhe (Maximal, verfeinert 8/8)"), app.status_message
     assert app.lookdev_activity == lq.CONVERGED
 
 

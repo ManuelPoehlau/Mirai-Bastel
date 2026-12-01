@@ -22,6 +22,12 @@ def test_probe_defaults_cover_every_row_at_the_reference_settings():
     assert args.loop_hz == 60.0 and args.e3_row_seconds == 60.0 and args.e4_format == "rgba16f"
 
 
+def test_probe_s2_measures_src_on_its_own():
+    """AD-040 §15.9 point 3: the production refinement row exists, but not in the default run (it measures `src/`)."""
+    assert "s2" not in probe.parse_args([]).rows
+    assert probe.parse_args(["--rows", "s2"]).rows == ("s2",)
+
+
 def test_probe_quick_is_small_and_rows_can_be_chosen():
     args = probe.parse_args(["--quick", "--rows", "e2,e4"])
     assert args.rows == ("e2", "e4") and args.draws == 2 and args.surfaces == ("cage",)

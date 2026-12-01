@@ -81,13 +81,15 @@ def _counts(viewport) -> dict:
     and the stored frame's copies / composites / allocations."""
     passes = viewport.lookdev_pass
     stored = passes.stored
+    accum = passes.accum  # AD-040 §15.3: a refinement's mean is composited too
     return {"skin": passes.draws,
             "eyes": viewport.eye_pass.draws if viewport._eye_pass is not None else 0,
             "depth": sum(s.renders for s in (passes.shadow, passes.shadow_max) if s is not None),
             "cube": sum(c.prefilters for c in (passes.cube, passes.cube_max) if c is not None),
             "backdrop": getattr(viewport, "photo_draws", 0),
             "stores": stored.stores if stored is not None else 0,
-            "composites": stored.composites if stored is not None else 0,
+            "composites": (stored.composites if stored is not None else 0) + (accum.composites if accum else 0),
+            "samples": accum.adds if accum is not None else 0,
             "allocations": stored.allocations if stored is not None else 0}
 
 
@@ -268,7 +270,8 @@ def test_a_still_frame_draws_no_skin_eye_or_depth(gl_window):
         before = _counts(viewport)
         again, _ = _render(gl_window, viewport)
         assert _diff(before, _counts(viewport)) == {"skin": 0, "eyes": 0, "depth": 0, "cube": 0, "backdrop": 0,
-                                                     "stores": 0, "composites": 1, "allocations": 0}
+                                                     "stores": 0, "composites": 1, "samples": 0,
+                                                     "allocations": 0}
         assert np.array_equal(again, first)
     _release(viewport)
 
@@ -276,8 +279,8 @@ def test_a_still_frame_draws_no_skin_eye_or_depth(gl_window):
 @pytest.mark.parametrize("refine", [False, True], ids=["refine-off", "refine-maximal"])
 def test_settling_and_converged_composite_in_the_room(gl_window, head_app, refine):
     """S1-2 through the app: after a change, Settling (the interactive configuration) and Converged composite; with
-    „In Ruhe verfeinern“ (Maximal) the Refine frame renders once - its configuration differs - and Converged
-    composites it."""
+    „In Ruhe verfeinern“ (Maximal) Refine renders the refinement's `REFINE_SAMPLES` samples, at most one per frame,
+    the frames between composite the mean so far (AD-040 §15.3), and Converged composites the mean."""
     app = head_app
     _open(gl_window, app, ALL, tier="hoch", refine=refine, idle_tier="maximal")
     viewport = app.viewport
@@ -299,7 +302,8 @@ def test_settling_and_converged_composite_in_the_room(gl_window, head_app, refin
         assert rendered[lq.SETTLING] and not any(rendered[lq.SETTLING])
         assert not any(rendered[lq.CONVERGED])
         if refine:
-            assert rendered[lq.REFINE] == [True]
+            # the scheduler spaces the samples (the frames between composite the mean so far)
+            assert sum(rendered[lq.REFINE]) == lq.REFINE_SAMPLES == viewport.lookdev_pass.accum.n
     finally:
         app.close_lookdev()
 

@@ -16,7 +16,10 @@ allocated, each face of each level attached to an FBO in turn - every attachment
 `timer_query`: a `GL_TIME_ELAPSED` query begun and ended without a GL error (missing: Auto holds Mittel). AD-040 §15.2
 (LD-3b Stage 1) adds `stored_frame`: a colour + depth copy from the default framebuffer composited into a scratch
 framebuffer without a GL error (`lookdev_stored.check`); missing = the room draws every frame (today's behaviour) and,
-unlike the others, no status line (`SILENT`): nothing the artist sees changes.
+unlike the others, no status line (`SILENT`): nothing the artist sees changes. AD-040 §15.3 (LD-3b Stage 2) adds
+`accum_rgba16f` (§6.6): an RGBA16F target complete as an FBO, a sample added to it twice (written, then blended) and
+composited without a GL error (`lookdev_accum.check`); missing = „In Ruhe verfeinern“ draws LD-3a's idle frame, named
+in the block's status line (`lookdev_quality.ACCUMULATION_MISSING`) only while refinement is on (`SILENT` here).
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ FEATURE_STATUS = {"depth_texture": "LookDev: Schatten aus – Tiefentextur nicht
                   "texture_units": "LookDev: Maps und Region-Materialien aus – zu wenige Textureinheiten",
                   "timer_query": "Qualität: Auto aus – Zeitmessung nicht verfügbar"}
 #: Features whose absence changes no pixel and needs no status line (AD-040 §15.2: the stored frame).
-SILENT = frozenset({"stored_frame"})
+SILENT = frozenset({"stored_frame", "accum_rgba16f"})
 
 
 @dataclass(frozen=True)
@@ -43,6 +46,7 @@ class FeatureReport:
     texture_units: bool = True
     timer_query: bool = True
     stored_frame: bool = True
+    accum_rgba16f: bool = True
 
     def missing(self) -> tuple[str, ...]:
         return tuple(f.name for f in fields(self) if not getattr(self, f.name))
@@ -194,9 +198,17 @@ def _stored_frame() -> bool:
     return check()
 
 
+def _accum_rgba16f() -> bool:
+    """AD-040 §6.6 / §15.3: the refinement's accumulator (`lookdev_accum.check`)."""
+    from .lookdev_accum import check
+
+    return check()
+
+
 #: The checks, by feature (a test replaces one with a stub to force its failure, AD-039 §2.2).
 CHECKS = {"depth_texture": _depth_texture, "sampler_objects": _sampler_objects, "cube_rgba16f": _cube_rgba16f,
-          "texture_units": _texture_units, "timer_query": _timer_query, "stored_frame": _stored_frame}
+          "texture_units": _texture_units, "timer_query": _timer_query, "stored_frame": _stored_frame,
+          "accum_rgba16f": _accum_rgba16f}
 
 
 def probe() -> FeatureReport:

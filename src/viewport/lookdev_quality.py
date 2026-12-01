@@ -9,7 +9,12 @@ state and Auto - pure, no GL, no Core.
   (AD-040 §2.2 / §2.3). It can only switch an allowed effect off or raise a size / sample count; it never switches on an
   effect the artist switched off.
 - `ActivityTracker`: Interactive → Settling → Refine(n) → Converged from the frame signature (`Viewport.
-  lookdev_signature`), a held hint and the tick's dt (AD-040 §3.2). N = 1 in LD-3a.
+  lookdev_signature`), a held hint and the tick's dt (AD-040 §3.2). N = 1 in LD-3a; with LD-3b's accumulation (§15.3)
+  n is the count of samples the viewport has accumulated.
+- `RefineScheduler` (AD-040 §15.3, LD-3b Stage 2): when the next refinement sample is due - a duty share of the GPU
+  from the measured sample time, between one tick and 300 ms.
+- `halton_offsets` / `jitter_projection`: the sub-pixel camera offsets of the samples (sample 0 unjittered) and the
+  projection moved by one (the Stage-0 probe's `progressive_math`, promoted with the accumulator).
 - `AutoTier`: the interactive tier from measured GPU times of Interactive frames only (Q8), a moving p50, hysteresis and
   a pace limit (AD-040 §4.3).
 - `IdleCeiling`: the 50 ms ceiling of an idle frame - drops the most expensive idle knob in a fixed order (§4.2).
@@ -71,6 +76,15 @@ IDLE_CEILING_FRAMES = 5
 IDLE_DROPS = ("soft_shadow", "shadow_size")
 IDLE_DROP_LABELS = {"soft_shadow": "Weicher Schatten", "shadow_size": "Schatten 2048²"}
 
+#: LD-3b Stage 2 (AD-040 §15.3, `PROVISIONAL`): the samples of a refinement with the camera jitter alone, the GPU duty
+#: share of the refinement, the longest wait between two samples (s) and the crossfade from the last frame (F-R4, s).
+REFINE_SAMPLES = 8
+REFINE_DUTY = 0.25
+REFINE_MAX_INTERVAL_S = 0.3
+REFINE_TICK_S = 1.0 / 60.0
+REFINE_WINDOW = 5
+CROSSFADE_S = 0.2
+
 #: The effects Entwurf switches off, and the ones Mittel does (AD-040 §2.2).
 _ENTWURF_OFF = ("shadow", "eye_shadow", "thickness", "dual_lobe", "area_diffuse", "soft_shadow")
 _MITTEL_OFF = ("soft_shadow",)
@@ -92,6 +106,8 @@ class RenderConfig:
     def __post_init__(self) -> None:
         if self.shadow_updates not in SHADOW_UPDATES:
             raise ValueError(f"RenderConfig: shadow_updates one of {SHADOW_UPDATES}")
+        if self.samples < 1:
+            raise ValueError("RenderConfig: samples >= 1")
 
     @property
     def shadow_defer(self) -> int | None:
@@ -122,7 +138,9 @@ def resolve(tier: str, allowed: LookdevEffects, features=None, refine: bool = Fa
 
     - Refinement off: the tier in every state; Hoch is today's frame (S9 as allowed).
     - Refinement on: Interactive / Settling draw the tier without S9 (the idle-only rule, F-R3); Refine / Converged
-      draw the idle tier (Hoch: as allowed; Maximal: the 2048² map, 256 cube samples) minus the dropped knobs.
+      draw the idle tier (Hoch: as allowed; Maximal: the 2048² map, 256 cube samples) minus the dropped knobs, and
+      LD-3b Stage 2 (AD-040 §15.3, Q-LD3B-2) accumulates `REFINE_SAMPLES` camera-jittered samples of it - when the
+      context has `accum_rgba16f` (missing: one sample, LD-3a's idle frame, §6.6).
     - `shadow_updates` is the tier's policy while Interactive only (Entwurf frozen, else `drag_updates`); "every" in
       every other state, so the first Settling frame brings the map up to date."""
     if tier not in AUTO_TIERS:
@@ -139,7 +157,9 @@ def resolve(tier: str, allowed: LookdevEffects, features=None, refine: bool = Fa
         effects = masked(base, ("soft_shadow",)) if "soft_shadow" in drops else base
         maximal = idle_tier == "maximal"
         size = SHADOW_SIZE_MAX if maximal and "shadow_size" not in drops else SHADOW_SIZE
-        return RenderConfig(effects, size, "every", CUBE_SAMPLES_MAX if maximal else CUBE_SAMPLES)
+        accumulate = accumulation_available(features)
+        return RenderConfig(effects, size, "every", CUBE_SAMPLES_MAX if maximal else CUBE_SAMPLES,
+                            REFINE_SAMPLES if accumulate else 1, accumulate)
     off = {"entwurf": _ENTWURF_OFF, "mittel": _MITTEL_OFF, "hoch": ()}[tier]
     if refine:
         off = tuple(off) + ("soft_shadow",)
@@ -147,6 +167,13 @@ def resolve(tier: str, allowed: LookdevEffects, features=None, refine: bool = Fa
     if state == INTERACTIVE:
         updates = "frozen" if tier == "entwurf" else drag_updates
     return RenderConfig(masked(base, off), SHADOW_SIZE, updates, CUBE_SAMPLES)
+
+
+def accumulation_available(features) -> bool:
+    """AD-040 §6.6 / §15.3: the context can accumulate - `accum_rgba16f`, and `stored_frame` (sample 0's depth and the
+    crossfade's start live in the stored frame); None = nothing known missing."""
+    return features is None or (bool(getattr(features, "accum_rgba16f", True))
+                                and bool(getattr(features, "stored_frame", True)))
 
 
 def reachable(tier: str, allowed: LookdevEffects, features=None, refine: bool = False, idle_tier: str = "hoch",
@@ -177,9 +204,15 @@ def clamp_wait(seconds: float) -> float:
 
 
 class ActivityTracker:
-    """AD-040 §3.2. `step(signature, held, dt)` once per tick, before the frame is drawn; returns the state the frame
-    draws in. A changed signature or `held` → Interactive in the same tick; an unchanged one → Settling; `wait` seconds
-    of Settling → Refine(0); `samples` refine frames → Converged."""
+    """AD-040 §3.2. `step(signature, held, dt, done)` once per tick, before the frame is drawn; returns the state the
+    frame draws in. A changed signature or `held` → Interactive in the same tick; an unchanged one → Settling; `wait`
+    seconds of Settling → Refine(0); `samples` refine frames → Converged.
+
+    LD-3b Stage 2 (§15.3): `done` = the samples the viewport has accumulated for the frame it drew last (None = no
+    accumulation: each Refine tick counts one, LD-3a). From the second Refine tick on n follows it, so Converged means
+    `samples` samples are in the mean; a Converged room whose mean was started again (a configuration change at the
+    draw, a resize) returns to Refine. The tick that enters Refine counts 0 whatever `done` says: that number still
+    belongs to the frame before."""
 
     def __init__(self, wait: float = WAIT_DEFAULT, samples: int = 1) -> None:
         self.wait = clamp_wait(wait)
@@ -194,7 +227,7 @@ class ActivityTracker:
         self.state, self.n, self.quiet = INTERACTIVE, 0, 0.0
         self._signature, self._started = None, False
 
-    def step(self, signature, held: bool, dt: float) -> str:
+    def step(self, signature, held: bool, dt: float, done: int | None = None) -> str:
         changed = not self._started or signature != self._signature
         self._signature, self._started = signature, True
         if changed or held:
@@ -206,15 +239,105 @@ class ActivityTracker:
             self.quiet += max(0.0, float(dt))
             if self.quiet + 1e-9 >= self.wait:
                 self.state, self.n = REFINE, 0
-        elif self.state == REFINE:
-            self.n += 1
-            if self.n >= self.samples:
-                self.state = CONVERGED
+        elif self.state in (REFINE, CONVERGED):
+            if done is not None:
+                self.n = max(0, int(done))
+            elif self.state == REFINE:
+                self.n += 1
+            self.state = CONVERGED if self.n >= self.samples else REFINE
         return self.state
 
     @property
     def idle(self) -> bool:
         return self.state in (REFINE, CONVERGED)
+
+
+# -- LD-3b Stage 2: the refinement's samples (AD-040 §15.3) ------------------------------------------------------------
+
+class RefineScheduler:
+    """AD-040 §15.3: a refinement sample is due when `now - last >= clamp(sample_ms / duty, one tick, 300 ms)`;
+    `sample_ms` is the p50 of the last measured samples (the room's GPU timer, Refine frames). Before a measurement
+    every tick is due. The ticks in between composite the current mean, so a refinement holds about `duty` of the GPU
+    and an input waits at most one sample."""
+
+    def __init__(self, duty: float = REFINE_DUTY, tick: float = REFINE_TICK_S,
+                 longest: float = REFINE_MAX_INTERVAL_S) -> None:
+        self.duty, self.tick, self.longest = float(duty), float(tick), float(longest)
+        self._times: deque = deque(maxlen=REFINE_WINDOW)
+        self._last = None
+
+    def reset(self) -> None:
+        """A room entry: no measurement, the next sample due at once."""
+        self._times.clear()
+        self._last = None
+
+    def restart(self) -> None:
+        """A new refinement: its first sample is due at once (the measurements stay)."""
+        self._last = None
+
+    def feed(self, ms: float) -> None:
+        self._times.append(float(ms))
+
+    @property
+    def sample_ms(self) -> float | None:
+        return statistics.median(self._times) if self._times else None
+
+    def interval(self) -> float:
+        """Seconds between two samples."""
+        ms = self.sample_ms
+        if ms is None:
+            return self.tick
+        return max(self.tick, min(self.longest, ms / 1000.0 / self.duty))
+
+    def due(self, now: float) -> bool:
+        """A sample is due at `now` (seconds); True also marks it as taken."""
+        if self._last is not None and now - self._last + 1e-9 < self.interval():
+            return False
+        self._last = now
+        return True
+
+
+def halton(index: int, base: int) -> float:
+    """The radical inverse of `index` in `base` (index 0 = 0.0)."""
+    if index < 0 or base < 2:
+        raise ValueError("halton: index >= 0, base >= 2")
+    f, r, i = 1.0, 0.0, int(index)
+    while i > 0:
+        f /= base
+        r += f * (i % base)
+        i //= base
+    return r
+
+
+def sample_offset(index: int) -> tuple[float, float]:
+    """AD-040 §15.3: sample `index`'s sub-pixel offset (pixels, each in [-0.5, 0.5)). Sample 0 is unjittered - its depth
+    serves the overlays for the whole refinement; sample k >= 1 is Halton(2, 3) at index k, centred."""
+    if index < 0:
+        raise ValueError("sample_offset: index >= 0")
+    if index == 0:
+        return (0.0, 0.0)
+    return (halton(index, 2) - 0.5, halton(index, 3) - 0.5)
+
+
+def jitter_projection(proj, dx_px: float, dy_px: float, width: int, height: int) -> list[float]:
+    """The column-major 4x4 `proj` moved by (dx, dy) pixels on the screen: clip.xy += 2 (dx / width, dy / height) *
+    clip.w, so every vertex lands the same sub-pixel amount over, perspective or orthographic."""
+    if len(proj) != 16 or width <= 0 or height <= 0:
+        raise ValueError("jitter_projection: a 16-value matrix and a positive size")
+    out = [float(v) for v in proj]
+    jx, jy = 2.0 * dx_px / width, 2.0 * dy_px / height
+    for c in range(4):
+        w = out[c * 4 + 3]
+        out[c * 4 + 0] += jx * w
+        out[c * 4 + 1] += jy * w
+    return out
+
+
+def crossfade(seconds: float) -> float:
+    """F-R4: the share of the refined image `seconds` after the refinement began (0 → 1 over `CROSSFADE_S`)."""
+    if CROSSFADE_S <= 0.0:
+        return 1.0
+    return max(0.0, min(1.0, float(seconds) / CROSSFADE_S))
 
 
 # -- Auto -----------------------------------------------------------------------------------------------------------
@@ -334,13 +457,32 @@ class IdleCeiling:
 
 # -- the status line ------------------------------------------------------------------------------------------------
 
+ACCUMULATION_MISSING = "Verfeinern aus – Akkumulation nicht verfügbar"
+
+
+def progress_text(state: str, progress) -> str:
+    """AD-040 §8.1 (LD-3b): „Verfeinern 3/8“ while refining, „Fertig – 8 Samples, 0.6 s“ when converged; `progress` =
+    (samples in the mean, N, seconds since the refinement began)."""
+    n, total, seconds = progress
+    if state == CONVERGED and n >= total:
+        return f"Fertig – {total} Samples, {seconds:.1f} s"
+    return f"Verfeinern {min(n, total)}/{total}"
+
+
 def status_line(state: str, tier: str, auto: AutoTier | None, refine: bool, idle_tier: str,
-                ceiling: IdleCeiling | None = None) -> str:
-    """AD-040 §8.1: „Interaktiv – Mittel (Auto: 14 ms > 12 ms)“, „Ruhe – Maximal“, „Ruhe – Hoch“."""
+                ceiling: IdleCeiling | None = None, progress=None, accumulation: bool = True) -> str:
+    """AD-040 §8.1: „Interaktiv – Mittel (Auto: 14 ms > 12 ms)“, „Ruhe – Maximal“, „Ruhe – Hoch“; with LD-3b's
+    refinement (`progress`, see `progress_text`) „Ruhe – Hoch · Verfeinern 3/8“, „Ruhe – Hoch · Fertig – 8 Samples,
+    0.6 s“, and without the context's accumulation „Ruhe – Hoch · Verfeinern aus – Akkumulation nicht verfügbar“."""
     if state in (REFINE, CONVERGED):
         name = TIER_LABELS[idle_tier if refine else tier]
         note = ceiling.note() if refine and ceiling is not None else ""
-        return f"Ruhe – {name}" + (f" ({note})" if note else "")
+        text = f"Ruhe – {name}" + (f" ({note})" if note else "")
+        if refine and not accumulation:
+            text += f" · {ACCUMULATION_MISSING}"
+        elif refine and progress is not None:
+            text += f" · {progress_text(state, progress)}"
+        return text
     text = f"Interaktiv – {TIER_LABELS[tier]}"
     if auto is not None:
         text += f" ({auto.reason()})"

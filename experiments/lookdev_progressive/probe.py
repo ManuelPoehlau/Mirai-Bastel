@@ -38,6 +38,14 @@ Rows:
   depth pass inside it and the overhead (R-4: the bubble = the key frame's growth beyond its depth pass); the wall ms
   against the 50 ms ceiling; the room's own map renders during and after (L-8: it stays cached).
 
+- **S-2 the production refinement** (AD-040 §15.3, LD-3b Stage 2 as built in `src/`; `--rows s2`, not in the default
+  run; `--loop-surface`, SubD 1): „In Ruhe verfeinern“ with the idle tier Hoch and Maximal, per view; for
+  `--loop-seconds` cycles of a camera step and the ticks until the room is Converged (at most 4 s each), at the app's
+  60 Hz clock: the time from the step to Converged, the samples in the mean, the room's own GPU ms per sample (its
+  timer, what its scheduler is fed), the tick interval while refining (p50 / max: the input waits at most one sample),
+  the samples' GPU share of the refinement's wall time (the scheduler's duty is 25 %; the composites between are not
+  timed by the room, ≈ 0.2 ms each), then 2 s still: the GPU busy share of the converged room (the probe's timer).
+
 Each row prints at once; a failing row prints its error and the run goes on. Plain ASCII output.
 """
 
@@ -58,7 +66,8 @@ if str(_HERE) not in sys.path:
 import _setup  # noqa: E402,F401
 import progressive_math as pm  # noqa: E402
 
-ROWS = ("e1", "e2", "e3", "e4")
+ROWS = ("e1", "e2", "e3", "e4", "s2")
+DEFAULT_ROWS = ("e1", "e2", "e3", "e4")  # s2 measures `src/` (Stage 2), run it on its own
 VIEWS = ("framed", "close")
 SURFACES = ("cage", "subd1")
 WARMUP = 5
@@ -76,7 +85,7 @@ QUICK = dict(draws=2, loop_seconds=1.0, e3_frames=8, e3_sizes=((256, 192),), vie
 
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--rows", default=",".join(ROWS), help="from e1,e2,e3,e4")
+    parser.add_argument("--rows", default=",".join(DEFAULT_ROWS), help="from e1,e2,e3,e4,s2")
     parser.add_argument("--size", type=int, nargs=2, default=(1024, 768), metavar=("W", "H"))
     parser.add_argument("--draws", type=int, default=DEFAULT_DRAWS)
     parser.add_argument("--surfaces", default=",".join(SURFACES))
@@ -106,7 +115,7 @@ def parse_args(argv=None) -> argparse.Namespace:
         args.loop_surface = "cage"
     if (not set(args.rows) <= set(ROWS) or not set(args.surfaces) <= set(SURFACES) or not set(args.views) <= set(VIEWS)
             or args.draws < 1 or args.e3_frames < 1 or args.loop_seconds <= 0):
-        parser.error("--rows from e1..e4, --surfaces from cage,subd1, --views from framed,close, counts >= 1")
+        parser.error("--rows from e1..e4,s2, --surfaces from cage,subd1, --views from framed,close, counts >= 1")
     return args
 
 
@@ -341,6 +350,132 @@ def e1(room: Room, args) -> None:
             for name, fn in (("orbit", orbit), ("still", still), ("still maximal", maximal),
                              ("still stored", stored_row)):
                 guarded(f"E-1 lookdev {name} {view}", fn)
+    finally:
+        window.set_visible(False)
+
+
+# -- S-2: the production refinement (AD-040 §15.3) --------------------------------------------------------------------
+
+REFINE_CAP_SECONDS = 4.0
+STILL_SECONDS = 2.0
+
+
+def refine_cycles(room: Room, seconds: float, hz: float) -> dict:
+    """Cycles of a camera step and the ticks until Converged, then `STILL_SECONDS` still (see the module docstring).
+    While refining the room's own timer is read (a probe query around the frame would make the room skip its own, and
+    its scheduler would never be fed); only the still phase, which renders nothing, is timed by the probe."""
+    from pyglet import gl
+
+    from drag_cost.probe_lookdev_room import nudge
+    from viewport import lookdev_quality as lq
+    from viewport.gpu_timer import GpuTimer
+
+    window, app, size = room.window, room.app, room.size
+    viewport = app.viewport
+    times: list[tuple] = []
+    take = viewport.take_lookdev_gpu_times
+
+    def taken() -> list:
+        got = take()
+        times.extend(got)
+        return got
+
+    viewport.take_lookdev_gpu_times = taken
+    clock = {"last": time.perf_counter()}
+    probe_timer = {"timer": None}
+
+    def tick() -> tuple[float, str]:
+        now = time.perf_counter()
+        dt, clock["last"] = now - clock["last"], now
+        app.update_viewport(dt)
+        state = app.lookdev_activity
+        window.switch_to()
+        gl.glViewport(0, 0, *size)
+        gl.glClearColor(*CLEAR, 1.0)
+        window.clear()
+        viewport.sync()
+        timer = probe_timer["timer"]
+        began = timer is not None and timer.begin(state)
+        viewport.render()
+        if began:
+            timer.end()
+        window.flip()
+        window.dispatch_events()
+        if hz > 0:
+            rest = now + 1.0 / hz - time.perf_counter()
+            if rest > 0:
+                time.sleep(rest)
+        return now, state
+
+    out = {"converge": [], "samples": [], "intervals": [], "unconverged": 0, "refine_wall": 0.0}
+    try:
+        for _ in range(int(PREROLL_SECONDS * max(hz, 30.0))):
+            tick()
+        times.clear()
+        end = time.perf_counter() + seconds
+        while time.perf_counter() < end:
+            nudge(app)
+            start, _state = tick()
+            previous, done = start, False
+            while time.perf_counter() - start < REFINE_CAP_SECONDS:
+                now, state = tick()
+                if state == lq.REFINE:
+                    out["intervals"].append((now - previous) * 1e3)
+                previous = now
+                if state == lq.CONVERGED:
+                    out["converge"].append((now - start) * 1e3)
+                    out["samples"].append(viewport.lookdev_samples() or 0)
+                    done = True
+                    break
+            out["unconverged"] += 0 if done else 1
+            out["refine_wall"] += previous - start
+        for _ in range(3):  # the last results arrive 1-2 frames late
+            tick()
+        samples = [m for tag, m in times if isinstance(tag, tuple) and tag[0] in (lq.REFINE, lq.CONVERGED)]
+        out["sample_ms"] = samples
+        out["gpu_refine"] = sum(samples) / (out["refine_wall"] * 1e3) if out["refine_wall"] else float("nan")
+        probe_timer["timer"] = GpuTimer(ring=8)
+        still_start = time.perf_counter()
+        while time.perf_counter() - still_start < STILL_SECONDS:
+            tick()
+        still_wall = time.perf_counter() - still_start
+        gl.glFinish()
+        out["gpu_still"] = sum(m for tag, m in probe_timer["timer"].take() if tag == lq.CONVERGED) / (still_wall * 1e3)
+    finally:
+        viewport.take_lookdev_gpu_times = take
+        if probe_timer["timer"] is not None:
+            probe_timer["timer"].release()
+    return out
+
+
+def s2(room: Room, args) -> None:
+    window, seconds, hz = room.window, args.loop_seconds, args.loop_hz
+    say(f"S-2 the production refinement (AD-040 §15.3; {args.loop_surface}; {seconds:g} s of cycles per row, at most "
+        f"{hz:g} ticks/s; window vsync {window.vsync})")
+    window.set_visible(True)
+    try:
+        if room.app.lookdev.open:
+            room.close()
+        if not room.surface(args.loop_surface):
+            say(f"  could not set the surface {args.loop_surface} - S-2 skipped")
+            return
+        say(f"  {room.open()}")
+        for idle_tier in ("hoch", "maximal"):
+            room.set_quality(tier="hoch", refine=True, idle_tier=idle_tier)
+            for view in args.views:
+                room.view(view)
+
+                def row():
+                    r = refine_cycles(room, seconds, hz)
+                    say(f"  S-2 refine {idle_tier:<8} {view:<6} cycles {len(r['converge'])} (not converged "
+                        f"{r['unconverged']})  to Converged p50 {ms(r['converge'])} ms  samples "
+                        f"{pm.p50(r['samples']):.0f}  sample GPU p50 {ms(r['sample_ms'])} ms  tick while refining "
+                        f"p50 {pm.p50(r['intervals']):5.1f} max {max(r['intervals'], default=float('nan')):6.1f} ms  "
+                        f"samples' GPU share {100 * r['gpu_refine']:5.1f} %  converged GPU busy {100 * r['gpu_still']:4.1f} %  "
+                        f"({room.state()}; {room.app.lookdev_quality_status()})")
+
+                guarded(f"S-2 {idle_tier} {view}", row)
+        room.set_quality(refine=False, idle_tier="hoch")
     finally:
         window.set_visible(False)
 
@@ -715,6 +850,9 @@ def main(argv=None) -> int:
     say()
     if "e1" in args.rows:
         guarded("E-1", lambda: e1(room, args))
+        say()
+    if "s2" in args.rows:
+        guarded("S-2", lambda: s2(room, args))
         say()
     rows = [r for r in ("e2", "e4") if r in args.rows]
     if rows:

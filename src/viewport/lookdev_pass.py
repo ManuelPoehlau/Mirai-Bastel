@@ -30,6 +30,8 @@
   `release()`; no shader source changes (a configuration selects among the existing defines and instances).
   AD-040 §15.2 (LD-3b Stage 1): the stored frame (`stored_frame()`, `viewport.lookdev_stored.StoredFrame`), created
   when the room's quality manager first hands a key and the context has `stored_frame`, deleted in `release()`.
+  AD-040 §15.3 (Stage 2): the refinement's accumulator (`accumulator()`, `viewport.lookdev_accum.Accumulator`), created
+  when the room first refines and the context has `accum_rgba16f`, deleted in `release()`.
 - The background (§8): a full-screen triangle (one empty VAO), depth test and write off, the colours as picked; the
   depth test, depth mask and program are left as found.
 
@@ -159,6 +161,8 @@ class LookdevPass:
         self.gpu_timer = None
         #: AD-040 §15.2: the stored frame, created when the room's quality manager first hands a key (`stored_frame()`).
         self.stored = None
+        #: AD-040 §15.3: the refinement's accumulator, created when the room first refines (`accumulator()`).
+        self.accum = None
 
     def feature_report(self):
         """The context's P3 features, probed once (AD-039 §2.2); a missing one queues its status line once."""
@@ -222,6 +226,15 @@ class LookdevPass:
 
             self.stored = StoredFrame()
         return self.stored
+
+    def accumulator(self):
+        """AD-040 §15.3: the refinement's accumulator, created on first use when this context has `accum_rgba16f`;
+        None without."""
+        if self.accum is None and self.feature_report().accum_rgba16f:
+            from .lookdev_accum import Accumulator
+
+            self.accum = Accumulator()
+        return self.accum
 
     @staticmethod
     def program_key(albedo_map: bool, env_spec: bool, shadow: bool = False, dual_lobe: bool = False,
@@ -423,7 +436,7 @@ class LookdevPass:
         if self.cube is not None:
             self.cube.release()
             self.cube = None
-        for name in ("shadow_max", "cube_max", "gpu_timer", "stored"):  # AD-040 §5 / §4.1 / §15.2
+        for name in ("shadow_max", "cube_max", "gpu_timer", "stored", "accum"):  # AD-040 §5 / §4.1 / §15.2 / §15.3
             resource = getattr(self, name)
             if resource is not None:
                 resource.release()
