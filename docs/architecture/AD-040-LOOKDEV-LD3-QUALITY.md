@@ -5,9 +5,10 @@ built 2026-11-25** (§14: quality manager, block „Qualität“, machine settin
 without refinement bit-identical to `1e5d751`); **reference-PC run done 2026-11-25 (§14.6):** E16 holds, S1–S9 each
 ≤ +0.7 ms, Maximal +0.2 ms; Mittel is not a real tier, Auto's 12 ms is too strict, `every_2nd` gains nothing -
 proposals R-1 … R-4 (§14.6) and Manu's practical test (§14.5) are next; Q-LD3-1 … Q-LD3-3 open. LD-3b only after
-§12.1 point 3. **§15 addendum PROPOSED 2026-12-01: LD-3b revised** after the Stage-0 probe (§12.1 point 3 done) -
-stored frame first, then an RGBA16F accumulator with the tone curve undone, then the whole jittered key; replaces §6;
-Q-LD3B-1 … 5 open; R-4 dropped (no bubble).
+§12.1 point 3. **§15 addendum ACCEPTED 2026-12-01 (Manu): „Q-LD3B-1 bis 3 wie vorgeschlagen, Nachtrag angenommen“ - LD-3b
+revised** after the Stage-0 probe (§12.1 point 3 done): stored frame first, then an RGBA16F accumulator with the tone
+curve undone, then the whole jittered key; replaces §6; R-4 dropped (no bubble). **Next: Stage 1 (§15.2) as its own
+slice.** Q-LD3B-4 (the highlight, after Stage 3) and Q-LD3B-5 (Worklight, outside LD-3) open.
 Proposed 2026-11-25 (Architecture Gate). The number AD-040 follows
 AD-039. New class, file and panel names stay `PROVISIONAL` until built.
 **Decisions taken into it** (Manu, 2026-11-25, verbatim): „F-R1 bis F-R4 wie vorgeschlagen, F-R5 Bild speichern
@@ -754,8 +755,9 @@ needed. The same run measured LD-3a's Converged state as the source of the idle 
 
 ## 15. Addendum — LD-3b revised: stored frame, linear accumulator, whole jittered key (PROPOSED 2026-12-01)
 
-**Status:** PROPOSED (Architecture Gate). Written on Manu's „Go, schreib den AD-Nachtrag und rechne --spec“
-(2026-12-01). **No `src/` change before Manu accepts this addendum** (§15.9). It replaces §6 (LD-3b) and amends §2.2,
+**Status:** **ACCEPTED (2026-12-01, Manu): „Q-LD3B-1 bis 3 wie vorgeschlagen, Nachtrag angenommen“.** Written on
+Manu's „Go, schreib den AD-Nachtrag und rechne --spec“ (2026-12-01). Stage 1 (§15.2) is the next slice; each stage
+stops at §15.9. It replaces §6 (LD-3b) and amends §2.2,
 §3.1, §7 and §11.2; LD-3a (§14) stays as built.
 **Basis:** the [progressive-rendering reassessment](../research/LOOKDEV_PROGRESSIVE_RENDERING_GPU_CPU_REASSESSMENT_2026-12-01.md)
 (§9, revised in §13; reference-PC evaluation §14) and its Stage-0 probe
@@ -898,15 +900,15 @@ tick (the signature is built before the draw, §3.2). The overlays, gizmo, HUD a
 
 | # | Question | Proposal |
 |---|---|---|
-| Q-LD3B-1 | Accept this addendum and build Stage 1 (the stored frame) as the next slice? | yes - it carries the measured load gain alone |
-| Q-LD3B-2 | Idle tiers: „Hoch“ in Ruhe = smoothing only (camera jitter, N = 8); „Maximal“ = smoothing + the whole jittered key + the 256-sample cube? | yes |
-| Q-LD3B-3 | Drop Maximal's 2048² map once Stage 3 exists? | yes (16 MiB, the first-frame hitch) |
+| Q-LD3B-1 | Accept this addendum and build Stage 1 (the stored frame) as the next slice? | **decided (Manu, 2026-12-01): yes, as proposed** |
+| Q-LD3B-2 | Idle tiers: „Hoch“ in Ruhe = smoothing only (camera jitter, N = 8); „Maximal“ = smoothing + the whole jittered key + the 256-sample cube? | **decided: yes, as proposed** |
+| Q-LD3B-3 | Drop Maximal's 2048² map once Stage 3 exists? | **decided: yes, as proposed** (16 MiB, the first-frame hitch) |
 | Q-LD3B-4 | The highlight with the whole jittered key (§15.4): acceptable as the area light's highlight? | **`--spec` run 2026-12-01 [M-C]:** with the highlight on, JKF16 0.79 vs S9 2.30 against REF (24 / 24 sets); on Creature Skin* the key's highlight is weak and shows no visible difference ([figure](../research/lookdev_progressive_assets_2026-12-01/highlight_creature_skin_spec.png)). A clearly glossy material is not covered - judge it in the Stage-3 practical test |
 | Q-LD3B-5 | Stored frame also for the Worklight (29–57 % GPU when still, reassessment §14.1)? | a separate decision outside LD-3 |
 
 ### 15.9 Stop points
 
-1. **This addendum:** Manu's acceptance before any `src/` change.
+1. **This addendum:** Manu's acceptance before any `src/` change - **done 2026-12-01.**
 2. **After Stage 1:** the gates S1-*, `probe.py --rows e1` on the reference PC (the plain „lookdev still“ row must fall
    to the „stored“ row's ≈ 1.4 % GPU), Manu's practical test (fan, a still close-up, overlays, „Bild speichern“).
 3. **After Stage 2 and after Stage 3:** their gates, a reference-PC run of the sample cost, Manu's practical test.
