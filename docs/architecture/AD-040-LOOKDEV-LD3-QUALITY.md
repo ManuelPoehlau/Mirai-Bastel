@@ -1132,7 +1132,7 @@ Runs: see §15.11.4.
 | `xvfb-run -a python -m pytest tests/test_gl_eye_pass.py -q`, `tests/test_lookdev_shaders.py` (in the set below) | 135 passed; every pin unchanged |
 | `python -m pytest tests/test_lookdev_quality.py tests/test_lookdev_room.py tests/test_gui_lookdev_model.py tests/test_lookdev_optics.py tests/test_live_texture.py tests/test_lookdev_session.py tests/test_lookdev_persistence.py tests/test_room_rule.py tests/test_lookdev_shaders.py -q` | 211 passed (before the 7 new pure tests: 44 in `test_lookdev_quality.py` now) |
 | `python -m pytest experiments/lookdev_progressive/tests experiments/drag_cost/tests/test_probe_lookdev_room.py -q`; with xvfb `experiments/lookdev_progressive/tests` | 38 passed, 11 skipped; 39 passed (+1 `s2` args test) |
-| `xvfb-run -a python -m pytest tests -q --ignore=tests/test_gl_eye_pass.py` | FULL_SUITE |
+| `xvfb-run -a python -m pytest tests -q --ignore=tests/test_gl_eye_pass.py` | 8,553 passed, 8 skipped, 1 failed - `test_gl_lookdev_stored.py::test_every_input_of_the_lookdev_step_has_a_signature_row`, an artefact: `viewport.py` was edited during the 16-minute run and the test's `inspect.getsource` read the new file against the old module's line numbers; the file alone on the committed state: 18 passed. The three failures of §14.3 are gone (fixed in `ae3c985`) |
 
 **Container probe (function check, no valid times):** `xvfb-run -a python experiments/lookdev_progressive/probe.py
 --quick --rows e1,e2,s2` - S-2 Hoch and Maximal converge with 8 samples („Fertig – 8 Samples“), E-2's checks colour
