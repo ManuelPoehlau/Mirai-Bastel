@@ -6,7 +6,8 @@ E-1 bis E-5). **Kein Eingriff in `src/`, `tests/`, `config/` oder Szenen:** Stan
 wandernder Key existieren nur im eigenen Prozess.
 **Container-Lauf erledigt (2026-12-01):** E-5 vollständig (24 Bildsätze): **der ganze wandernde Key (JKF16) schlägt
 S9 in 24 von 24 Sätzen, die Karte allein (JK) nicht**; gemittelt werden muss mit rückgängig gemachter Tonkurve. E-1
-bis E-4 als Funktionsprüfung. Ergebnis unten. **Referenz-PC offen:** `probe.py` (E-1 bis E-4, etwa 5 Minuten).
+bis E-4 als Funktionsprüfung. Ergebnis unten. **Referenz-PC gelaufen (2026-12-01):** alle Schwellen erreicht -
+[`RESULTS_REFERENCE_PC_2026-12-01.md`](RESULTS_REFERENCE_PC_2026-12-01.md), Auswertung in der Bewertung §14.
 
 ## Was jede Zeile entscheidet
 
@@ -96,6 +97,10 @@ sinken. Das ist kein Muss; E-1 misst die GPU- und CPU-Anteile selbst.
   kodierte Werte mitteln (`-enc`, L-1) ist 7-mal schlechter (5.54).
 - **Sichtbar, aber nicht im Mittelwert:** JKF16 zeigt bei großem Key (Größe 1) in breiten Halbschatten leichte Stufen
   (16 harte Schatten übereinander); REF mit 32 ist glatt. Für große Keys braucht es eher 32 Proben.
+
+**Mit Glanz (`--spec`, 24 Sätze, 2026-12-01):** P 3.30, S9 2.30, JK32-inv 3.53, JKF8 1.50, **JKF16-inv 0.79**
+(24 von 24 besser als S9), JKF16-post 1.75, JKF16-enc 5.59. Auf Creature Skin* ist der Glanz des Keys schwach und im
+Bild kein Unterschied zu sehen; ein deutlich glänzendes Material ist nicht dabei. Bilder in `out_spec/`.
 
 ![Manus Ansicht, Creature Skin*, Größe 0.45 (oben) und 1 (unten): P, S9, JK32, JKF16-inv, REF](../../docs/research/lookdev_progressive_assets_2026-12-01/manu_creature_skin_jittered_key.png)
 
