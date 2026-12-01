@@ -1,7 +1,9 @@
 # LookDev: true progressive refinement, GPU load and CPU assistance — reassessment
 
-**Status:** ASSESSMENT (research, English with a German summary). No decision, no code change, no shader change, no
-probe written. Asked by Manu (brief of 2026-11-30, file date 2026-12-01 as requested): the LD-3a quality switch does not
+**Status:** ASSESSMENT (research, English with a German summary). No decision, no code change, no shader change.
+**Stage 0 written 2026-12-01** (Manu: „Write the Stage-0 probe as proposed“): [`experiments/lookdev_progressive/`](../../experiments/lookdev_progressive/README.md);
+E-5 measured in the container - **the whole jittered key beats S9 in 24 of 24 sets, the map-only key does not; §9.2 and
+§9.3 are revised in §13**; E-1 … E-4 (`probe.py`) wait for the reference PC. Asked by Manu (brief of 2026-11-30, file date 2026-12-01 as requested): the LD-3a quality switch does not
 make the image better over time, the reference PC's fan ramps up in LookDev, shadow quality is not yet satisfying —
 what is the next step?
 **State inspected:** `HEAD` @ `5ee7272`. The LookDev files (`lookdev_quality.py`, `gpu_timer.py`, `lookdev_shadow.py`,
@@ -591,13 +593,67 @@ E-1 … E-4 fit in one reference-PC run of ≈ 5 minutes [E]; E-5 needs no refer
 | # | Question | Proposal |
 |---|---|---|
 | Q-PR-1 | Stored-frame reuse always on (it changes no pixel), independent of „In Ruhe verfeinern“? | yes |
-| Q-PR-2 | The idle shadow: jittered key (Stage 3) instead of S9 in Refine, if E-5 confirms it? | yes; S9 remains the interactive soft shadow when switched on |
+| Q-PR-2 | The idle shadow: jittered key (Stage 3) instead of S9 in Refine, if E-5 confirms it? | yes; S9 remains the interactive soft shadow when switched on. **E-5 (§13): the whole key moving, not only the map** |
 | Q-PR-3 | The duty budget D: an internal constant (0.25) or a panel control? | constant first; a control only after the practical test |
 | Q-PR-4 | Keep Maximal's 2048² map once the jittered key exists? | drop it (memory, first-frame hitch); keep the 256-sample cube |
 | Q-PR-5 | R-1 … R-4 (AD-040 §14.6) | decide them with Stage 1; R-4 is also E-4 |
 | Q-PR-6 | Fill / environment occlusion (§8.3): worth an image experiment after Stage 3? | yes, as research |
 
 ---
+
+## 13. Stage 0: the probe, and what E-5 changes (2026-12-01)
+
+**Written:** [`experiments/lookdev_progressive/`](../../experiments/lookdev_progressive/README.md), nothing in `src/`.
+`probe.py` = E-1 … E-4 for the reference PC (≈ 5 min; **open**), `images.py` = E-5 (container, **done**), 39 tests
+(headless + xvfb). Two forms of the jittered key were measured, because the first quick sets showed the risk §5.2 named:
+- **JK** - only the map moves (§9.3 as written): the shading keeps the central key and „Weiches Licht“'s band;
+- **JKF** - the whole key moves: per sample its direction on the cap, size 0, intensity × 2 / (1 + cos σ) - the
+  reference's own construction with fewer samples. In production these are the key's frame uniforms per sample, set on
+  the CPU; no shader source changes, the eyes follow, and the environment cube does not depend on the key (verified:
+  0 prefilters on a key move).
+
+**E-5 [M-C]** (24 sets as the PCSS study - Gollum „manu“ / „face“ / „framed“ and the shapes, Neutral and Creature
+Skin*, sizes 0.25 / 0.45 / 1, diffuse only, against REF = 32 directions; S9 reproduces the study's 1.83):
+
+| mean error /255 | P (S1) | S9 | JK32 | JKF8 | JKF16 linear | JKF16-post | **JKF16-inv** | JKF16-enc |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| all 24 sets | 2.87 | 1.83 | 3.03 | 1.47 | 0.75 | 1.69 | **0.75** | 5.54 |
+| key size 1 | 3.71 | 2.91 | 7.02 | 2.43 | 1.30 | 3.62 | **1.30** | 11.66 |
+| > 8/255 darker than REF | 2.9 % | 2.6 % | 14.2 % | 2.3 % | 0.7 % | 4.4 % | 0.7 % | 24.8 % |
+
+(`-post`: 8-bit frames sRGB-decoded and averaged, §9.2 as written; `-inv`: also the tone curve undone per frame;
+`-enc`: encoded values averaged, L-1. Full tables and every image: the experiment's README and `out/`.)
+
+![Manu's view, Creature Skin*, key size 0.45 (top) and 1 (bottom): P, S9, JK32, JKF16-inv, REF](lookdev_progressive_assets_2026-12-01/manu_creature_skin_jittered_key.png)
+
+**What changes in §9 [P, revised]:**
+1. **§9.3 → the whole key moves, not only its map.** JK converges to a too-dark image (it gets worse with more
+   samples: 2.81 → 3.03): the central key's area band past the terminator is shadowed again by every oblique hard map
+   (a double-counted horizon) [H, consistent with the numbers]. JKF16 is better than S9 in 24 of 24 sets, by a factor of
+   ≈ 2.4 on average and at key size 1. Its dedicated map instance (L-8) stays as proposed.
+2. **§9.2 → the accumulator undoes the tone curve.** Each 8-bit frame: sRGB decode → inverse Reinhard
+   (`t / (1 − L(t))`) → mean; the composite applies the tone curve and the encode. From 8-bit frames this gives exactly
+   the linear result (0.75 = 0.75); decode-only loses it (1.69, and 3.62 > S9 at size 1). The values exceed 1, so this
+   needs **`GL_RGBA16F`** - E-3 now tests that form on the reference card; `GL_RGBA16` with decode-only is the fallback.
+   L-1 is confirmed: encoded averaging is 7 × worse.
+3. **N follows the key's size.** The mean error favours JKF16 everywhere, but at key size 1 the image shows faint steps
+   in broad penumbrae (16 hard shadows on top of each other) that REF's 32 do not have. Proposal: 16 samples up to size
+   ≈ 0.45, 32 above; the reference-PC cost per sample (E-4 `sample whole`) decides whether 32 is affordable.
+4. **Not yet known:** the highlight. E-5 is diffuse only; with the whole key moving, the key's highlight becomes the mean
+   of point highlights over the disc (the area light's own highlight) instead of today's widened lobe - physically more
+   right, visibly different. `images.py --spec` renders it; Manu judges the look.
+
+**Found on the way:**
+- **LD-3a's Auto silently changes image studies.** The machine setting defaults to Auto; in llvmpipe every 1024×768
+  frame is slower than 12 ms, so the room drops to Mittel (S9 off) after ≈ 30 frames without an error. The first E-5 run
+  was affected (S9 = P from the second set); `images.py` now pins Hoch and checks S9 per set. `lookdev_pcss/compare.py`
+  and `lookdev_diffuse_area/run_compare.py` have the same exposure if they are run again after `2151c2e`.
+- **The overlay depth (L-2) holds:** the composite writes the stored depth back within 2 units of 2^-24 (llvmpipe), and
+  the wire overlay over the composited frame is pixel-identical to the normal frame (0/255 on 31 841 wire pixels).
+
+**Open:** the reference-PC run of `probe.py` (E-1 idle load and the stored frame, E-2 copy / composite cost, E-3
+RGBA16F stability incl. `inv`, E-4 per-sample cost incl. `sample whole` and R-4). Q-PR-2 becomes: **the whole jittered
+key** as the idle shadow (instead of the map-only key), with the `inv` accumulator, if E-3 / E-4 hold.
 
 ## Grenzen dieser Bewertung
 
