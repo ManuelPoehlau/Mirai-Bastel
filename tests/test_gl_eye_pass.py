@@ -1752,6 +1752,41 @@ def test_the_twin_lights_the_plain_sclera_in_full_light_and_full_shadow(gl_windo
         assert np.percentile(delta, 99) <= 3 and delta.mean() < 1.0, (blocker, delta.max())
 
 
+@pytest.mark.parametrize("soft", [False, True])
+def test_the_eyeball_casts_the_keys_shadow_shrunk(gl_window, soft):
+    """AD-039 §25 (Q-P3-5 revised): beside a casting skin the eyeball casts the key's shadow, drawn into the map shrunk
+    about its centre by `EYE_CASTER_SCALE` - the floor under the eye is dark where the key's ray passes the ball within
+    0.8 of its radius and lit where it passes outside 0.95 (the unshrunk ball would shadow there); the eye itself stays
+    pixel for pixel the eye of a map without it (no self-shadow, `test_a_blocker_between_key_and_eye_...`)."""
+    from viewport import lookdev_optics as lo
+    from viewport import lookdev_shadow as lsh
+
+    assert lsh.EYE_CASTER_SCALE == 0.9
+    spec = _s2_eye("plain")
+    state = _s2_state(effects=lo.LookdevEffects(shadow=True, eye_shadow=True, soft_shadow=soft))
+    viewport, camera = _s2_scene(spec, state, None)
+    with_eye = _render(gl_window, viewport).astype(int)
+    viewport.set_eye_display(preview=False)
+    viewport.remove_object_entry("eye")
+    floor_only = _render(gl_window, viewport).astype(int)
+    # the floor's pixels: the camera ray meets y = -2.2 (world), not hidden by the ball
+    eye_local, d = _camera_rays(camera)
+    origin = eye_local * SCALE
+    t = (-2.2 - origin[1]) / np.where(np.abs(d[..., 1]) > 1e-9, d[..., 1], -1e-9)
+    q = origin + t[..., None] * d
+    k = _key_dir(state)
+    along = q @ k
+    rho = np.sqrt(np.maximum((q * q).sum(-1) - along ** 2, 0.0)) / SCALE  # the key's ray past the ball's centre
+    visible, _ = eo.sphere_entry(np.broadcast_to(eye_local, d.shape), d, np.zeros(3), 1.05)
+    floor = (t > 0) & (np.abs(q[..., 0]) < 2.5) & (np.abs(q[..., 2]) < 2.5) & ~visible & (along < 0)
+    darker = (floor_only - with_eye).max(-1) > 8
+    core, ring = floor & (rho < 0.8), floor & (rho > 0.95) & (rho < 1.0)
+    assert core.sum() > 300 and ring.sum() > 30
+    assert np.mean(darker[core]) > 0.95  # the shrunk ball shadows the floor
+    assert np.mean(darker[ring]) < 0.1  # ... and only the shrunk ball
+    assert not np.any(darker[floor & (rho > 1.2)])
+
+
 def test_eye_shadow_or_shadow_off_is_the_s1_eye(gl_window):
     """T2-3: with a blocker over the eye, `eye_shadow` off or `shadow` off draws the eye of the S1 frame - the
     LOOKDEV program of before (pinned), no map bound for it; the grey card (E7) is unchanged by construction

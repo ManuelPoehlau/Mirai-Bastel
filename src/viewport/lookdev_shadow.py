@@ -1,6 +1,9 @@
 """The key light's shadow map (AD-039 §4, LookDev P3 S1): one 2D depth map from the key, orthographic over the casters'
 bounding sphere; the skin pass reads it through `lookdev_shaders.LD_SHADOW_SRC` on unit 6, and since S2 (AD-039 §5) the
-eye pass's LOOKDEV + LD_SHADOW variant does (the eyes receive, they never cast).
+eye pass's LOOKDEV + LD_SHADOW variant does. Since AD-039 §25 (Q-P3-5 revised, Manu 2026-12-01) the eyeballs cast as
+well (`update(..., eyes=...)`), drawn shrunk about their centre by `EYE_CASTER_SCALE`: the ball closes the socket behind
+an open lid rim for the key, while the eye's own surface always lies in front of its own depth (no self-shadow at its
+terminator or at the corneal bulge).
 
 - **Fixed setting** (`PROVISIONAL`, P3-0 on the reference PC, Q-P3-3): 1024² DEPTH_COMPONENT24, `GL_LINEAR` with
   compare mode (3 x 3 hardware bilinear-compare fetches in the shader), `CLAMP_TO_BORDER` with border depth 1.0 (outside
@@ -55,9 +58,17 @@ def register_shadow_sampler_uniform() -> None:
     shader._uniform_setters.setdefault(gl.GL_SAMPLER_2D_SHADOW, shader._uniform_setters[gl.GL_SAMPLER_2D])
 
 
-def _model(rm) -> tuple:
+#: AD-039 §25 (`PROVISIONAL`): an eyeball casts into the key's map scaled about its centre (the eye mesh's origin) by
+#: this. A point of the ball with n.l > -sqrt(1 - scale²) (-0.44 at 0.9) sees past the shrunk ball, so the eye's own
+#: terminator and wrap band stay as without casting; the socket behind it stays closed but for a 10 % ring at the lid.
+EYE_CASTER_SCALE = 0.9
+
+
+def _model(rm, scale: float = 1.0) -> tuple:
+    """The caster's model matrix (column-major), its three axes scaled by `scale` about its origin."""
     model = rm.store.uniform_data("model_uniforms")
-    return tuple(model) if len(model) == 16 else _IDENTITY_4
+    model = tuple(model) if len(model) == 16 else _IDENTITY_4
+    return model if scale == 1.0 else tuple(v * scale if i < 12 else v for i, v in enumerate(model))
 
 
 class KeyShadow:
@@ -85,42 +96,45 @@ class KeyShadow:
     # -- the cache key ---------------------------------------------------------------------------------------------
 
     @staticmethod
-    def _drawable(casters) -> list:
+    def _drawable(casters, eyes=()) -> list[tuple]:
+        """(RenderMesh, scale) of every caster with a VertexList: the skins at 1, the eyes at `EYE_CASTER_SCALE`."""
         out = []
-        for rm in casters:
-            store = rm.store
-            if hasattr(store, "vertex_list") and store.vertex_list() is not None:
-                out.append(rm)
+        for rms, scale in ((casters, 1.0), (eyes, EYE_CASTER_SCALE)):
+            for rm in rms:
+                store = rm.store
+                if hasattr(store, "vertex_list") and store.vertex_list() is not None:
+                    out.append((rm, scale))
         return out
 
     def frustum(self, casters) -> tuple[tuple[float, float, float], float]:
-        """The sphere the map covers, recomputed only when the caster set, a layout or a placement changed."""
-        key = tuple((id(rm), rm.layout_revision, _model(rm)) for rm in casters)
+        """The sphere the map covers (`casters`: (RenderMesh, scale) pairs), recomputed only when the caster set, a
+        layout or a placement changed."""
+        key = tuple((id(rm), rm.layout_revision, _model(rm, scale)) for rm, scale in casters)
         if key != self._frustum_key:
             boxes = []
-            for rm in casters:
+            for rm, scale in casters:
                 derived = rm.derived
-                boxes.append((derived.bounds_min, derived.bounds_max, _model(rm)))
+                boxes.append((derived.bounds_min, derived.bounds_max, _model(rm, scale)))
             self._sphere = lo.shadow_frustum(boxes)
             self._frustum_key = key
         return self._sphere
 
     def key(self, casters, key_dir, key_size: float = 0.0) -> tuple:
-        """What the map shows: per caster the GPU picker's key, the key's direction, the frustum, the effective
-        resolution (the key's softness). O(casters), no GL."""
+        """What the map shows (`casters`: (RenderMesh, scale) pairs): per caster the GPU picker's key, the key's
+        direction, the frustum, the effective resolution (the key's softness). O(casters), no GL."""
         sphere = self.frustum(casters)
-        return (tuple((id(rm), rm.layout_revision, rm.content_revision, _model(rm)) for rm in casters),
+        return (tuple((id(rm), rm.layout_revision, rm.content_revision, _model(rm, scale)) for rm, scale in casters),
                 tuple(float(c) for c in key_dir), sphere, lo.shadow_resolution(key_size, self.size))
 
     # -- the pass --------------------------------------------------------------------------------------------------
 
-    def update(self, casters, key_dir, key_size: float = 0.0, defer: int | None = 0) -> bool:
+    def update(self, casters, key_dir, key_size: float = 0.0, defer: int | None = 0, eyes=()) -> bool:
         """Render the map if what it shows changed since the last pass (`key_size`: the key's softness, the map's
-        effective resolution). True = it rendered. AD-040 §2.2 (`shadow_updates` while Interactive): a change of the
+        effective resolution; `eyes`: eyeballs that cast shrunk, AD-039 §25). True = it rendered. AD-040 §2.2 (`shadow_updates` while Interactive): a change of the
         casters' content alone (a pose, morph or sculpt step; the same casters, key, frustum and resolution) may be
         postponed `defer` times in a row (0 = never, "every"; 1 = "every_2nd"; None = until a call with a smaller
         `defer`, "frozen") - the map keeps its last pass meanwhile; `deferred` counts the postponed calls."""
-        casters = self._drawable(casters)
+        casters = self._drawable(casters, eyes)
         key = self.key(casters, key_dir, key_size)
         if key == self._key and self._targets:
             return False
@@ -230,8 +244,8 @@ class KeyShadow:
             program = self._program
             program.use()
             program["u_ld_shadow_vp"] = tuple(self._vp)
-            for rm in casters:
-                program["u_model"] = _model(rm)
+            for rm, scale in casters:
+                program["u_model"] = _model(rm, scale)
                 rm.store.vertex_list().draw(gl.GL_TRIANGLES)
             self.renders += 1
             if self.flush:

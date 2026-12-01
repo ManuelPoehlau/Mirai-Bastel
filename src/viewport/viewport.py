@@ -574,7 +574,8 @@ class Viewport:
 
     @staticmethod
     def _casts_key_shadow(rm, look) -> bool:
-        """AD-039 §4: a skin object with a LookDraw that is not a Ghost casts the key's shadow (the eyes never do)."""
+        """AD-039 §4: a skin object with a LookDraw that is not a Ghost casts the key's shadow. The eyes join the
+        casters in `_render_lookdev` (§25, Q-P3-5 revised) - only beside a casting skin."""
         return look is not None and getattr(rm.store, "alpha", 1.0) >= 1.0
 
     def _lookdev_programs(self) -> tuple[list, list]:
@@ -1742,7 +1743,7 @@ class Viewport:
         LookDraw through the LookDev pass, the eyes through the eye pass's LOOKDEV variant. Entries without a LookDraw
         (References, LD-D15 open) keep the Worklight draw. AD-039 S1: with the shadow on, the key's map is brought up
         to date before the background (re-rendered only on a change, `KeyShadow.key`); skin and teeth cast and receive.
-        AD-039 S2: with `eye_shadow` as well the eyes receive it (they never cast) - when something casts. AD-039 S3:
+        AD-039 S2: with `eye_shadow` as well the eyes receive it - when a skin casts; since §25 they cast beside it. AD-039 S3:
         `dual_lobe` draws the skin's highlight with two lobes (the eyes keep theirs). AD-039 S4: `thickness` reads the
         key's map a second time on the skin (the light through thin parts). AD-039 S7: `maps` draws the materials'
         roughness, normal and translucency maps. AD-039 S5: `cube` reads the studio's reflection on the skin from its
@@ -1776,13 +1777,18 @@ class Viewport:
             effects = intersect(effects, config.effects)
         if effects.shadow:
             casters = [rm for rm, look, eye_key in skins if eye_key is None and self._casts_key_shadow(rm, look)]
+            # AD-039 §25 (Q-P3-5 revised): the eyeballs cast too (shrunk, `lookdev_shadow.EYE_CASTER_SCALE`), so a
+            # socket open behind a lid rim is closed for the key - only beside a casting skin (an eye alone: S2-5)
+            eyes = [self.object_entries[eye_key] for _rm, _look, eye_key in skins
+                    if eye_key is not None and getattr(self.object_entries[eye_key].store, "alpha", 1.0) >= 1.0
+                    ] if casters else []
             shadow = passes.key_shadow(config.shadow_size if config is not None else None)
             # AD-039 §24: the soft shadow keeps the map at full resolution (its penumbra comes from the blocker
             # distance, not from fewer texels): the key's size 0 for the map. AD-040 §2.2: while Interactive a
             # caster-only change may keep the last map (`shadow_updates`)
             shadow.update(casters, frame["u_ld_light_dir"][0],
                           0.0 if effects.soft_shadow else frame["u_ld_light_size"][0],
-                          config.shadow_defer if config is not None else 0)
+                          config.shadow_defer if config is not None else 0, eyes=eyes)
             if effects.eye_shadow and casters:
                 eye_shadow = shadow
         cube = None

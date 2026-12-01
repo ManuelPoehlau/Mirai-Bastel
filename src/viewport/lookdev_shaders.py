@@ -133,7 +133,7 @@ DUAL_LOBE_MIX = 0.85
 THICKNESS_SCALE = 0.02
 #: The thickness below which no light comes through, in world units (`PROVISIONAL`, AD-039 §19.6, 2026-11-24): a surface
 #: facing away from the key with no tissue in front of it is not lit through but reached through an opening (an eye
-#: socket behind a non-casting eyeball, the mouth, the neck's rim) or past a clipped caster; the transmission rises
+#: socket behind a lid rim, the mouth, the neck's rim) or past a clipped caster; the transmission rises
 #: from 0 at no thickness to full at this one.
 THICKNESS_EDGE = 0.1 * THICKNESS_SCALE
 #: The opening rule only holds on a facet that faces away from the key (AD-039 §19.8): a facet turned toward it (its

@@ -444,7 +444,8 @@ stay unshadowed.
   frame). With the key shadow on, the key part is no longer faked. Whether the artist then lowers `lid_shadow` is a
   practical-test question (Q-P3-6). This AD changes no eye value.
 - **Eyes as casters: no** [P, `PROVISIONAL`]. The eye shell in its own map self-shadows at the corneal bulge and costs
-  14,976 triangles in the depth pass (C6). The lids are the head mesh.
+  14,976 triangles in the depth pass (C6). The lids are the head mesh. **Revised 2026-12-01 (§25): the eyes cast,
+  drawn shrunk about their centre, so they do not self-shadow.**
 - **Files:**
   - `eye_shaders.py`: the `ld_shadow=False` keyword, last among the new ones, and the body blocks;
   - `eye_pass.py`: the key 9 → 10 (before `sclera`), unit 6, the shadow uniforms from the frame dict (as built:
@@ -820,7 +821,7 @@ A slice that misses its target (§2.5) takes the levers in their order. It does 
 | **Q-P3-2 (paint channel)** | Roughness / normal / translucency: a map path on the material, or a second paint stack per channel? | **map paths first** (§10), `LookMaterial.maps`, imported images; painted channels later as their own AD-037 phase. **Decided 2026-11-24 (Manu): „Map-Pfade“; built §20** |
 | **Q-P3-3** | Shadow map size and PCF | **1024², 3 × 3 bilinear-compare fetches, softness from the key's „Weichheit“**; P3-0 confirms or moves it (§11.1). 2048² and 4 × 4 become LD-3 knobs |
 | **Q-P3-4** | What is in the cube of the studio presets? | **the preset's own analytic studio** (D-L4: reproducible, no HDRI files). If you want real environments, the next step is an `.hdr` (Radiance) import of your own files as a separate small item. That needs your word, because it lifts D-L4 |
-| **Q-P3-5** | Eyes cast shadows? | **no** (they receive in S2) |
+| **Q-P3-5** | Eyes cast shadows? | **no** (they receive in S2). **Revised 2026-12-01 (Manu): „A freigegeben, Augäpfel sollen Schatten werfen, also physikalisch korrekt.“** - they cast beside a casting skin, shrunk (§25) |
 | **Q-P3-6** | With the key shadow on the eye, keep the parametric lid shadow (`EyeLook.lid_shadow`) as it is? | keep it; judge in S2's practical test whether to lower it per eye in panel „Auge“ (no code change) |
 | **Q-P3-7** | Dual-lobe values fixed (× 0.75 / × 1.3, mix 0.85) or per material? | **fixed in P3**; per-material fields only if the practical test asks |
 | **Q-P3-8** | Effect switches saved in the scene (`view.lookdev.effects`)? | **yes**, as view state, like the studio |
@@ -2143,3 +2144,49 @@ Open LookDev, studio **Dramatic**, the head's material **Creature Skin**, SubD 1
 - **Q-S9-1:** „Weicher Schatten“ als Standard **an** - allein oder zusammen mit „Weiches Licht“ (Q-S8-1)?
 - **Q-S9-2:** eigener Schalter behalten, oder in „Weiches Licht“ aufgehen lassen (die Bewertung Q-PCSS-1)?
 - (unchanged) Q-S8-2: σ(1) = 40° or 30° - it now sets the shadow's penumbra too.
+
+## 25. Q-P3-5 revised — the eyeballs cast the key's shadow (2026-12-01)
+
+**Kurzfassung (Deutsch):** Der orange, zackige Fleck auf dem Wangenknochen neben dem linken Auge
+(`Gollum_Head_08`, Dramatic, Key 54° / 20°, Weichheit 0,16, Creature Skin mit Wrap 0,43, „Weicher Schatten“ an) kam
+wieder vom Licht durch die Augenhöhle: Der Kopf hat am Auge nur den Lidrand als Öffnung, dahinter ist er hohl, und die
+Augäpfel warfen keinen Schatten (Q-P3-5). Die Schattenkarte sah dort nur die eigene Wangenwand ein paar Millimeter vor
+dem Punkt; die Blockersuche des weichen Schattens verwirft so nahe Flächen als „eigene Oberfläche“, fand keinen Blocker
+und meldete „voll beleuchtet“ – auch für den Wrap, der auf der vom Key abgewandten Fläche orange leuchtete. Jetzt
+werfen die Augäpfel Schatten (deine Entscheidung A). Sie gehen leicht geschrumpft (90 %) in die Schattenkarte, damit das
+Auge sich nicht selbst verschattet; die Augenhöhle ist für den Key trotzdem zu.
+
+**Cause [V]** (CPU ray test on the cage and the scene rendered headless in the room, both in the container):
+- The head (`Gollum_backup_noscale1 ZBrush`) has three boundary loops: the neck and one lid rim per eye (29 vertices,
+  no socket behind it). The patch faces away from the key (n·l −0.64 … 0); its ray toward the key passes through the
+  eyeball in 287 of 291 samples, and the farthest occluder is 0.05–0.09 away (0.22–0.25 elsewhere on the shadow side).
+- `ld_soft_visibility`'s blocker search compares far taps against the light's cone (max(2, cot σ) × |o|, about 9.7 at
+  size 0.16); the near wall stays under it → no blocker → `vec2(1.0)`: `vis_wrap` 1, the wrap's excess in full.
+- Counter-checks on the same frame: wrap 0 → gone; „Weicher Schatten“ off → gone; eyes casting → gone. A fallback in
+  the shader (no blocker → the hard lifted lookup for `vis_wrap`) left a jagged dark rest and was not taken.
+
+**What changed:**
+- `Viewport._render_lookdev`: beside at least one casting skin the eye entries (not Ghosts) cast too:
+  `KeyShadow.update(..., eyes=...)`. An eye alone casts nothing (S2-5 unchanged: no caster, the S1 eye program).
+- `KeyShadow` draws them with their model scaled about the eye's origin by `EYE_CASTER_SCALE = 0.9` (`PROVISIONAL`).
+  The full shell in the map self-shadowed the eye's own terminator band in facet stripes (S2 test scene, n·l < 0.1, up
+  to 39/255) - the C6 concern. Shrunk, a point of the ball with n·l > −0.44 sees past it: the eye is pixel for pixel
+  the eye of before; the socket stays closed but for a ring of 10 % of the radius at the lid.
+- The cache key and the frustum carry the scaled model; no shader source, no pin changes.
+
+**Effect on Gollum_Head_08:** the patch is gone; the eyes are unchanged; the lids' inner skin at the eye corners is a
+little darker (the ball shadows it, as it should). The eyes add 2 × 3,392 triangles to the depth pass, which renders
+only on a change (S1).
+
+**Tests:** `test_gl_eye_pass.py::test_the_eyeball_casts_the_keys_shadow_shrunk[hard / soft]` (the floor under the eye
+dark where the key's ray passes within 0.8 of the radius, lit in the ring 0.95–1.0 - fails with the scale 1.0 and with
+no eye casting); the existing S2 tests unchanged, among them `test_a_blocker_between_key_and_eye_darkens_every_key_term`
+(no blocker: the eye pixel for pixel the eye-shadow-off frame; it failed with the unshrunk shell).
+
+**Modelling note (Manu's question, 2026-12-01):** a closed eye socket behind the lid rim (a pocket that wraps the
+eyeball's back) is still recommended: it makes the head a closed volume for every depth-based effect (shadow, soft
+shadow, thickness), not only where the eyeball happens to cover the opening, and it is what the lids slide on.
+
+**Practical test (2 minutes):** `Gollum_Head_08`, LookDev, as saved: the patch beside the left eye is gone with
+„Weicher Schatten“ on and off; the eyes look as before; key azimuth 0 … 90°: no new dark crescents on the eyeballs.
+
