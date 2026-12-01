@@ -21,7 +21,7 @@ pattern (parity: `tests/test_gl_lookdev_parity.py`, `tests/test_lookdev_optics.p
   `lookdev_shaders.CUBE_PREFILTER_SRC` and `LD_CUBE_SRC`; S6 (§9): `face_material_slots` (the slot each face draws,
   later region wins) and `region_slot`, the twin of the `REGIONS` block's slot pick; S8 (§23): `ld_area_wrap` and
   `ld_diffuse_area`, the twins of `lookdev_shaders.LD_AREA_SRC` (`ld_key_shadowed(..., area=True)` for the `SHADOW`
-  block with `AREA_DIFFUSE`).
+  block with `AREA_DIFFUSE`; `eye_sclera_shadowed(..., area=True)` for the eye's, §26).
 
 World frame as `light_rig` (Y up, the model faces +Z, azimuth from +Z toward +X). The studio's frame turns by
 `rotation` degrees about Y; with "Licht folgt Kamera" it is the camera's (`right`, `up`, `-forward`), as
@@ -882,15 +882,21 @@ def eye_key_dimmed(values: dict, visibility: float) -> dict:
     return out
 
 
-def eye_sclera_shadowed(albedo, n, v, roughness, f0, values: dict, visibility) -> np.ndarray:
+def eye_sclera_shadowed(albedo, n, v, roughness, f0, values: dict, visibility, area: bool = False) -> np.ndarray:
     """The plain sclera's light in the eye's LOOKDEV variant with `LD_SHADOW` (no look: `lit` + the GGX highlight,
-    AD-038 B1 / B6, Lambert: wrap 0, I-6): the key's diffuse and highlight times the key's visibility."""
+    AD-038 B1 / B6, Lambert: wrap 0, I-6): the key's diffuse and highlight times the key's visibility. AD-039 §26:
+    `area` (S8 on the eye) - the diffuse term is `ld_diffuse_area` at wrap 0, the key's whole term (its band
+    included) under the visibility."""
     albedo = srgb_decode(albedo)
     n = np.asarray(n, dtype=np.float64)
     vis = np.asarray(visibility, dtype=np.float64)[..., None]
     d, c, s = values["u_ld_light_dir"][0], values["u_ld_light_color"][0], values["u_ld_light_size"][0]
-    lambert = np.maximum(np.sum(n * np.asarray(d), -1), 0.0)[..., None]
-    diffuse = ld_diffuse(n, 0.0, values) - (1.0 - vis) * np.asarray(c) * lambert
+    ndl = np.sum(n * np.asarray(d), -1)
+    if area:
+        diffuse = ld_diffuse_area(n, 0.0, values) - (1.0 - vis) * np.asarray(c) * ld_area_wrap(ndl, 0.0, s)
+    else:
+        lambert = np.maximum(ndl, 0.0)[..., None]
+        diffuse = ld_diffuse(n, 0.0, values) - (1.0 - vis) * np.asarray(c) * lambert
     key = np.asarray(c) * direct_specular(n, v, d, ld_lobe(roughness, s), f0)[..., None]
     return albedo * diffuse + ld_specular(n, v, roughness, f0, values) - (1.0 - vis) * key
 

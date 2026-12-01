@@ -854,6 +854,10 @@ tick (the signature is built before the draw, §3.2). The overlays, gizmo, HUD a
 
 ### 15.4 Stage 3 — the whole jittered key [P] (idle tier „Maximal“)
 
+**Revised by §15.12 (2026-12-01, after the eye / face lighting audit):** the frame-dict override below does not reach
+the eye's key aliases, the iris table and the eye's map as written; §15.12 sets the requirements, the gates and the
+order (AD-039 §26 first, then Stage 3). Where they differ, §15.12 wins.
+
 - **Per sample** the frame dict (`lookdev_frame()`) is copied with the key's entries replaced: `u_ld_light_dir[0]` =
   the sample's direction on the key's cap (sin σ = size · sin 40°, Vogel spiral as the reference,
   `lookdev_optics.key_cap_directions` [P, the twin of `area_math.cap_directions`]); `u_ld_light_size[0]` = 0;
@@ -896,7 +900,7 @@ tick (the signature is built before the draw, §3.2). The overlays, gizmo, HUD a
 | S2-1 | the accumulator's mean of N jittered frames == the NumPy mean in linear light with the inverse tone (tolerance as the probe's tests) |
 | S2-2 | after a sample, the stores' `camera_uniforms` are the unjittered ones: a pick and the signature during Refine equal those of Interactive |
 | S2-3 | the scheduler: duty, interval bounds, the ceiling's drop order; a change in Refine returns to Interactive in the same tick |
-| S3-1 | the frame dict override: only the key's direction / size / colour change; the eye pass receives the same; the room's map renders 0 times during refinement |
+| S3-1 | (revised: §15.12.3) the frame dict override: only the key's direction / size / colour change; the eye pass receives the same; the room's map renders 0 times during refinement |
 | S3-2 | the image: the experiment's E-5 metric against REF on a container set (≤ S9's error) |
 
 ### 15.8 Open questions for Manu [O], with proposals
@@ -1160,3 +1164,76 @@ Practical test (`scenes/Gollum_Head_05.mirai.json`, about 10 minutes): LookDev, 
    Nachziehen, kein Geisterbild.
 5. **Ruhe-Qualität Maximal:** S9 und Kantenglättung zusammen; Lüfter / GPU-Last nach „Fertig“ wie nach Stufe 1.
 6. **„Bild speichern“** in Ruhe: das gespeicherte Bild ist das gezeigte (Statuszeile „verfeinert 8/8“).
+
+### 15.12 Addendum — Stage 3 after the eye audit: one sampled light for skin and eye (2026-12-01)
+
+**Decisions (Manu, 2026-12-01):** „AD-040 Stage 3 — Do not implement yet. Stage 3 should follow only after A1 is
+implemented and visually accepted. Before Stage 3 implementation, retain the proposed `key_sample_frame()` approach“,
+with the requirements of §15.12.2; „The previous E-5 image comparison used `eyes=False` … Please correct this before
+treating E-5 as evidence for Stage 3“ (§15.12.4); „Do not decide Q-LD3B-6 or Q-LD3B-7 yet. First collect actual
+results with visible eyes, especially with glossy eye materials. Do not introduce extra eye-look changes just to make
+the numerical comparison pass.“
+
+**Kurzfassung (Deutsch):** Stufe 3 kommt erst nach AD-039 §26 (A1) und deinem Praxistest dazu. Der wandernde Key muss
+für Haut **und** Auge dasselbe Licht sein: Das Auge liest den Key zusätzlich über eigene Namen (`u_key_dir`,
+`u_key_color`, `u_ld_key_up/right`) und eine gebackene Iris-Tabelle - §15.4 hätte nur die gemeinsamen Namen ersetzt.
+Und die Messung E-5, auf der §15.4 beruht, lief ohne Augen; sie wird mit sichtbaren Augen wiederholt, bevor sie als
+Beleg gilt.
+
+#### 15.12.1 What the audit found [V] (state `111b7f9`)
+
+- The eye reads the key through the shared `u_ld_light_dir/color/size[0]` (`lit`, the sclera's GGX, `ld_key_vis`) **and**
+  through aliases that `lookdev_optics.frame_uniforms` copies once per frame from the key (`lookdev_optics.py:927-940`):
+  `u_key_dir`, `u_key_color` (the iris's key, the cornea's and the film's key reflection) and the key's area frame
+  `u_ld_key_up` / `u_ld_key_right` (the film's soft highlight).
+- The iris's key table is cached per eye; its cache key holds `u_key_local`, derived per draw from `u_key_dir`
+  (`eye_pass.iris_uniforms`) - it follows a key only when `u_key_dir` does. Since AD-039 §26 the cache key also holds
+  the key's disc (`u_key_cap`, from `u_ld_light_size[0]`).
+- `Viewport.lookdev_frame()` returns the cached dict; its light entries are lists. A shallow copy with an item
+  assignment writes into the cache.
+- The eye pass receives the room's map as `eye_shadow` (`viewport.py` `_render_lookdev`); a sample map must reach it too.
+- §15.4 as written would therefore move the skin's key, the sclera's diffuse and highlight and the eye's shadow lookup,
+  but leave the iris's key, the cornea and the film on the central key, with the unscaled colour (2 / (1 + cos σ): +13 %
+  at size 1) and the table of the central key.
+- E-5 (`experiments/lookdev_progressive/images.py`) ran with `eyes=False` (its docstring: „eyes hidden“): no eye was
+  ever in the evidence for §15.4 / Q-LD3B-4.
+
+#### 15.12.2 Requirements for the build [P, accepted]
+
+1. **One helper** `lookdev_optics.key_sample_frame(frame, direction, colour_scale, size)` returns a **new** dict with new
+   lists; it never mutates `lookdev_frame()`'s dict or its nested lists.
+2. Every key entry describes the same sampled light: `u_ld_light_dir[0]`, `u_ld_light_color[0]`, `u_ld_light_size[0]`,
+   `u_key_dir`, `u_key_color` (the same scaled colour as `u_ld_light_color[0]`), `u_ld_key_up` / `u_ld_key_right`
+   (`key_frame(direction)`). `frame_uniforms` builds its key entries through the same helper, so the two sets of names
+   cannot diverge.
+3. Fill, rim, the studio, SH9, exposure and tone stay exactly as in the frame.
+4. Skin and eye pass receive the same sampled dict and the same per-sample map (the sample's `KeyShadow`, with the eye
+   casters of AD-039 §25).
+5. The iris's table corresponds to the current sample's direction (it follows `u_key_dir`; with the sample's size 0 it is
+   the plain bake) - never the central key's.
+6. After the refinement the interactive frame is the one of before: the cached dict unchanged, the next interactive
+   frame's iris table the central key's again.
+7. No eye-look value is changed to make a comparison pass (Q-LD3B-6 / 7 stay open until §15.12.4's results).
+8. Order: AD-039 §26 (A1) built and visually accepted first; Stage 3 itself then needs no shader change (every pin
+   stays); A1's pins are its own.
+
+#### 15.12.3 Gates (replace S3-1, add S3-3 / S3-4) [P]
+
+| # | Gate |
+|---|---|
+| S3-1 | `key_sample_frame`: exactly the seven key entries change, each equal to `frame_uniforms` of a studio whose key points along the sample (colour scaled); fill, rim, studio unchanged; the cached frame's dict and lists identical before and after a refinement; the room's map renders 0 times during refinement |
+| S3-3 | **single-sample parity:** one Stage-3 sample equals the interactive render of the same studio with the key turned to the sample's direction, size 0 and the scaled intensity - skin and eyes, pixel for pixel (llvmpipe), for three sample positions (centre, rim of the disc, diagonal) |
+| S3-4 | the iris table after each sample equals `eye_optics.iris_light_table` for the sample's direction (half floats), never the previous sample's; after the return to Interactive it is the central key's table (or §26's disc mean with „Weiches Licht“) |
+| S3-2 | the E-5 metric with visible eyes (§15.12.4) against REF; skin ≤ S9's error |
+
+#### 15.12.4 E-5 corrected: with the eyes (before Stage 3 counts as evidenced)
+
+- `experiments/lookdev_progressive/images.py`: the eyes shown (`set_effects(app, eyes=True, ...)`, „Augen-Schatten“ on),
+  the REF the 32 hard keys with **every** key entry moved per key (the §15.12.2 helper, so the REF itself is coherent).
+- Two material sets: Creature Skin* (as before) and a **glossy eye set** (the eye look with its wet film and the
+  cornea's own highlight as saved; a glossy sclera roughness of the existing look values) - no new eye-look values.
+- Evaluated per region with masks: skin, sclera, iris, cornea (the reflection), tear-film highlights - each region's
+  mean error and its p99 against REF, JKF16 / JKF32 against S9 and against the interactive frame.
+- Q-LD3B-6 (the eye look's soft highlight per sample) and Q-LD3B-7 (a per-sample „cell size“ instead of 0 against
+  glints on the glossy eye) are decided on these results, not before.
+

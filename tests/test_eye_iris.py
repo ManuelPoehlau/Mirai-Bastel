@@ -308,3 +308,65 @@ def test_pupil_weights_and_relief_normal():
     assert np.allclose(eo.relief_normal(hits, np.zeros((3, 2)), G), eo.iris_cone_normal(hits, G))
     tilted = eo.relief_normal(hits, np.array([[1.0, 0.0]] * 3), G)
     assert np.all(tilted[:, 0] < eo.iris_cone_normal(hits, G)[:, 0])  # rising toward +x: the normal leans to -x
+
+
+# -- AD-039 §26: the iris's key table under „Weiches Licht“ (the disc's mean) ------------------------------------------
+
+@pytest.mark.parametrize("sin_sigma", [0.0, 0.2, 0.64])
+def test_cap_directions_lie_on_the_keys_disc_uniformly(sin_sigma):
+    axis = eo.normalize(np.array([0.3, 0.5, 0.8]))
+    d = eo.cap_directions(axis, sin_sigma, eo.IRIS_AREA_SAMPLES)
+    assert d.shape == (eo.IRIS_AREA_SAMPLES, 3) and np.allclose(np.linalg.norm(d, axis=-1), 1.0)
+    cos_sigma = math.sqrt(1.0 - sin_sigma * sin_sigma)
+    assert np.all(d @ axis >= cos_sigma - 1e-12)
+    assert abs(np.mean(d @ axis) - (1.0 + cos_sigma) / 2.0) < 1e-12  # uniform in solid angle: the cap's mean cosine
+    mean = d.mean(0)
+    assert np.linalg.norm(mean - (mean @ axis) * axis) < 0.05 * max(sin_sigma, 1e-9) + 1e-12  # centred on the axis
+
+
+def test_the_disc_mean_table_of_one_direction_is_the_plain_table():
+    l = eo.normalize(np.array([0.6, 0.1, 0.8]))
+    plain = eo.iris_light_table(l, 0.02 * G.iris_radius, 1.0, 0.5, G, size=16)
+    area = eo.iris_light_table_area([l], 0.02 * G.iris_radius, 1.0, 0.5, G, size=16)
+    reached = plain[..., 2] > 0.0
+    assert np.allclose(area[reached], plain[reached])
+    assert np.allclose(area[~reached][..., 2:], plain[~reached][..., 2:])
+
+
+@pytest.mark.parametrize("elevation, size", [(35.0, 0.5), (60.0, 0.5), (80.0, 0.5), (60.0, 1.0)])
+def test_the_disc_mean_table_lights_the_iris_as_the_dense_mean_over_the_disc(elevation, size):
+    """The assessment of §26 as a gate: the iris's refracted key from the 16-direction table (`t.z x max(n.d, 0) x
+    t.w`, as `iris_lit` reads it) against the mean of 128 point keys over the disc (each Lambert-normalised by
+    2 / (1 + cos sigma), as the skin's area term keeps the lit side): within 0.05 on >= 95 % of the iris points (the
+    central key's table alone misses on up to 39 % at size 1, §26)."""
+    from viewport.lookdev_shaders import AREA_SIN_MAX
+
+    rng = np.random.default_rng(3)
+    r = np.sqrt(rng.uniform(0.15, 0.95, 600)) * G.iris_radius
+    a = rng.uniform(0.0, 2.0 * np.pi, r.size)
+    xy = np.stack([r * np.cos(a), r * np.sin(a)], -1)
+    n = eo.iris_cone_normal(np.concatenate([xy, (G.iris_a + G.iris_b * r)[:, None]], -1), G)
+    rim = 0.02 * G.iris_radius
+    key = np.array([math.sin(math.radians(elevation)), 0.0, math.cos(math.radians(elevation))])
+    s = size * AREA_SIN_MAX
+
+    def shade(t):
+        d = np.concatenate([t[:, :2], np.sqrt(np.maximum(1.0 - (t[:, :2] ** 2).sum(-1), 0.0))[:, None]], -1)
+        return t[:, 2] * np.maximum((n * d).sum(-1), 0.0) * t[:, 3]
+
+    norm = 2.0 / (1.0 + math.sqrt(1.0 - s * s))
+    dense = np.mean([shade(eo.iris_table_value(xy, l, rim, 1.0, 0.5, G))
+                     for l in eo.cap_directions(key, s, 128)], 0) * norm
+    cap = eo.cap_directions(key, s, eo.IRIS_AREA_SAMPLES)
+    # the table at the points themselves (no texel interpolation): the area body's arithmetic per point
+    dsum, tf, f = np.zeros((r.size, 3)), np.zeros(r.size), np.zeros(r.size)
+    for l in cap:
+        t = eo.iris_table_value(xy, l, rim, 1.0, 0.5, G)
+        d = np.concatenate([t[:, :2], np.sqrt(np.maximum(1.0 - (t[:, :2] ** 2).sum(-1), 0.0))[:, None]], -1)
+        dsum += d * (t[:, 2] * t[:, 3])[:, None]
+        tf += t[:, 2] * t[:, 3]
+        f += t[:, 3]
+    dm = dsum / np.maximum(np.linalg.norm(dsum, axis=-1, keepdims=True), 1e-12)
+    mean = shade(np.concatenate([dm[:, :2], np.where(f > 0, tf / np.maximum(f, 1e-12), 0.0)[:, None],
+                                 (f / len(cap))[:, None]], -1))
+    assert np.mean(np.abs(mean - dense) <= 0.05) >= 0.95

@@ -847,6 +847,59 @@ def iris_light_table(l, rim_width: float, crescent: float, rim_shadow: float, g:
     return iris_table_value(np.stack([x, y], -1), l, rim_width, crescent, rim_shadow, g)
 
 
+#: AD-039 §26: directions on the key's disc for the iris table under „Weiches Licht“ (`PROVISIONAL`; 16 brings the
+#: table within 0.05 of a 256-direction mean on 95-100 % of the iris up to size 1, the assessment in §26).
+IRIS_AREA_SAMPLES = 16
+_GOLDEN_ANGLE = math.pi * (3.0 - math.sqrt(5.0))
+
+
+def cap_directions(axis, sin_sigma: float, count: int) -> np.ndarray:
+    """(count, 3) unit directions on the cap of half angle asin(sin_sigma) around `axis`: a Vogel spiral uniform in
+    solid angle (cos alpha = 1 - u (1 - cos sigma), u = (i + 0.5) / count, phi = i x the golden angle), in the frame
+    right = normalize(ref x axis), up = axis x right with ref = +Y (+X when the axis is near Y). The twin of
+    `experiments/lookdev_diffuse_area/area_math.cap_directions` rotated onto the axis."""
+    axis = normalize(np.asarray(axis, dtype=np.float64))
+    ref = np.array([0.0, 1.0, 0.0]) if abs(axis[1]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    right = normalize(np.cross(ref, axis))
+    up = np.cross(axis, right)
+    i = np.arange(count, dtype=np.float64)
+    u = (i + 0.5) / count
+    phi = i * _GOLDEN_ANGLE
+    cos_sigma = math.sqrt(max(1.0 - sin_sigma * sin_sigma, 0.0))
+    cos_a = 1.0 - u * (1.0 - cos_sigma)
+    sin_a = np.sqrt(np.maximum(1.0 - cos_a * cos_a, 0.0))
+    return ((sin_a * np.cos(phi))[:, None] * right + (sin_a * np.sin(phi))[:, None] * up
+            + cos_a[:, None] * axis)
+
+
+def iris_light_table_area(directions, rim_width: float, crescent: float, rim_shadow: float, g: EyeGeometry,
+                          size: int = IRIS_TABLE_SIZE) -> np.ndarray:
+    """AD-039 §26: the key's table as the mean over `directions` (the key's disc, eye-local; GLSL
+    `IRIS_TABLE_AREA_FRAGMENT_BODY`): per texel the direction weighted by T x factor and renormalised (the disc's centre
+    where no path reaches the point), T = mean(T x factor) / mean(factor), factor = mean(factor)."""
+    c = ((np.arange(size) + 0.5) / size * 2.0 - 1.0) * g.iris_radius
+    y, x = np.meshgrid(c, c, indexing="ij")
+    xy = np.stack([x, y], -1)
+    hit = np.concatenate([xy, np.zeros(xy.shape[:-1] + (1,))], -1)
+    dsum = np.zeros(hit.shape)
+    tf = np.zeros(xy.shape[:-1])
+    f = np.zeros(xy.shape[:-1])
+    directions = np.asarray(directions, dtype=np.float64)
+    for l in directions:
+        lb = np.broadcast_to(l, hit.shape)
+        d, trans, conc, shadow = iris_key_terms(hit, lb, rim_width, g, concentration=crescent > 0.0)
+        factor = (1.0 - crescent + crescent * conc) * (1.0 - rim_shadow * shadow)
+        d = np.where((trans > 0.0)[..., None], d, lb)
+        dsum += d * (trans * factor)[..., None]
+        tf += trans * factor
+        f += factor
+    length = np.linalg.norm(dsum, axis=-1)
+    centre = normalize(directions.sum(0))
+    d = np.where((length > 1e-9)[..., None], dsum / np.maximum(length, 1e-12)[..., None], centre)
+    return np.stack([d[..., 0], d[..., 1], np.where(f > 0.0, tf / np.maximum(f, 1e-12), 0.0),
+                     f / len(directions)], -1)
+
+
 def relief_normal(hit, grad, g: EyeGeometry):
     """Roadmap #5: the iris cone's normal tilted by a height gradient `grad` (..., 2; d height / d x, d y,
     eye-local)."""

@@ -57,8 +57,8 @@ Three strings, each with its NumPy twin in `lookdev_optics` (GPU parity: `tests/
   `AREA_SIN_MAX`, then / (1 + wrap) (size 0 = `ld_wrap`; outside the band nothing changes), and `ld_diffuse_area`, the
   twin of `ld_diffuse` with it. The `AREA_DIFFUSE` blocks call it for the three lights and in the `SHADOW` block's key
   term, where the band joins the wrap's excess under the lifted lookup (§16.7, rule „lifted“ of the assessment §6.2).
-  Twins: `lookdev_optics.ld_area_wrap` / `ld_diffuse_area` / `ld_key_shadowed(..., area=True)`. The eye keeps
-  `ld_diffuse` (`LD_COMMON_SRC` unchanged).
+  Twins: `lookdev_optics.ld_area_wrap` / `ld_diffuse_area` / `ld_key_shadowed(..., area=True)`. Since §26 the eye's
+  `AREA_DIFFUSE` variant appends the same string (`eye_shaders.shell_sources`; `LD_COMMON_SRC` unchanged).
 - `LD_SOFT_SHADOW_SRC` (S9 „Weicher Schatten“, AD-039 §24): the key's penumbra from the receiver-to-blocker distance
   (PCSS, the assessment's „K16c“): `ld_key_shadow_soft` - a blocker search of 16 raw-depth fetches (S4's sampler on unit
   7; `LD_SOFT_SHADOW_DEPTH_SRC` declares it when `THICKNESS` is off), then 16 bilinear-compare fetches each for the

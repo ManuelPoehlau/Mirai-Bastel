@@ -491,6 +491,31 @@ def test_ld_diffuse_area_is_ld_diffuse_with_each_lights_size():
     assert np.any(np.abs(lo.ld_diffuse_area(n, wrap, values) - lo.ld_diffuse(n, wrap, values)) > 1e-3)
 
 
+def test_the_eyes_sclera_twin_with_the_soft_light():
+    """AD-039 §26: `eye_sclera_shadowed(..., area=True)` - lit = the plain sclera with `ld_diffuse_area` at wrap 0 (the
+    skin's twin); at size 0 it is the twin of before; in the key's full shadow the key's whole term, its band included,
+    is gone (= the eye under a key of colour 0, `eye_key_dimmed`: the S2 invariant holds with the band); off is
+    unchanged."""
+    values = lo.frame_uniforms(_state(key=lo.StudioLight(True, 2.0, 45.0, 30.0, 5600.0, 0.6)))
+    n, v = _unit(256, 1), _unit(256, 2)
+    albedo = np.array([0.9, 0.85, 0.8])
+    ones, zeros = np.ones(256), np.zeros(256)
+    lit = lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, values, ones, area=True)
+    want = (lo.srgb_decode(albedo) * lo.ld_diffuse_area(n, 0.0, values)
+            + lo.ld_specular(n, v, 0.08, 0.025, values))
+    assert np.allclose(lit, want)
+    assert np.array_equal(lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, values, ones),
+                          lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, values, ones, area=False))
+    dark = lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, values, zeros, area=True)
+    no_key = lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, lo.eye_key_dimmed(values, 0.0), ones, area=True)
+    assert np.allclose(dark, no_key)
+    point = dict(values, u_ld_light_size=[0.0, 0.0, 0.0])
+    assert np.abs(lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, point, ones, area=True)
+                  - lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, point, ones)).max() < 1e-4
+    assert np.any(lit - lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, values, ones) > 1e-3)
+    assert np.all(lit - lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, values, ones) >= -1e-12)
+
+
 @pytest.mark.parametrize("dual", [False, True])
 def test_the_shadowed_key_with_the_soft_light(dual):
     """`ld_key_shadowed(..., area=True)`: lit = the plain sum with `ld_diffuse_area`; in the key's full shadow the key's

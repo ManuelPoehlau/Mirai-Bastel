@@ -29,7 +29,12 @@ every earlier pin; its practical test and the probe row (§23.4–§23.5) are op
 [PCSS assessment](../research/LOOKDEV_PCSS_KEY_SHADOW_ASSESSMENT_2026-11-24.md) and two reference-PC runs): the key's
 penumbra from the receiver-to-blocker distance (PCSS, the map at full resolution), default off; effect off = every
 earlier pin; costs +1.4 to +6 ms at 1024 × 768 on the reference PC (a deliberate budget exception for quality); its
-practical test and the production probe row (§24.4–§24.5) are open.
+practical test and the production probe row (§24.4–§24.5) are open. **§26 „Weiches Licht“ on the eye built
+2026-12-01** (A1; Manu: Q-EYE-2 „The S8 diffuse area-light model should affect both skin and eye diffuse lighting“,
+Q-EYE-1 eye wrap independent, Q-EYE-3 cornea / film unchanged): the eye's diffuse terms take the lights' sizes as the
+skin's do (the skin's `LD_AREA_SRC`), the iris's key table is the mean over the key's disc; effect off = every eye pin;
+the controlled comparison (§26.5) and three remaining differences (§26.6); practical test (§26.8) and the reference-PC
+row open.
 **Why now:** Manu, 2026-11-21: „LookDev P3 vor LD-3 vorziehen“
 ([proposal §0.1](../design/LOOKDEV_P2_ARCHITECTURE_UX_PROPOSAL_2026-11-19.md), [AD-038](AD-038-LOOKDEV-ROOM-M1.md)
 §13.6). P3 needs its own AD before any `src/` change and fixes the order of the P3 items.
@@ -2190,3 +2195,170 @@ shadow, thickness), not only where the eyeball happens to cover the opening, and
 **Practical test (2 minutes):** `Gollum_Head_08`, LookDev, as saved: the patch beside the left eye is gone with
 „Weicher Schatten“ on and off; the eyes look as before; key azimuth 0 … 90°: no new dark crescents on the eyeballs.
 
+
+## 26. S8 on the eye — one diffuse light model for skin and eye (A1, 2026-12-01)
+
+**Decisions (Manu, 2026-12-01, after the eye / face lighting audit):** „A1 — Eye/Face Lighting Parity … as a new
+section in AD-039 (§26)“; **Q-EYE-2:** „Yes. The S8 diffuse area-light model should affect both skin and eye diffuse
+lighting. The light source is shared; its diffuse lighting model should not arbitrarily differ between the two.“
+**Q-EYE-1:** „Do not automatically copy the skin wrap value to the eyes. Keep eye wrap as an independent material
+property. First, use the suggested controlled comparison …“ (§26.5). **Q-EYE-3:** „Leave [the cornea and tear film's]
+existing eye-look controls unchanged in A1.“ And: „Do not interpret lighting consistency as forcing every eye component
+to use identical shading parameters to the skin.“ This revises §23.1's „Not touched: … the eye shaders (`lit()` keeps
+`ld_diffuse`)“ and answers §23.5's open point „the eye (`lit`, …) on the same meaning“ for the diffuse term.
+
+**Kurzfassung (Deutsch):** „Weiches Licht“ gilt jetzt auch für das Auge. Sklera, Limbusgewebe und Iris nehmen die
+Lichter (Key, Fill, Rim) mit ihrer Weichheit als ausgedehnte Lichtquellen, mit derselben Formel wie die Haut, aber mit
+dem Wrap des Auges (0, unverändert). Bei der Iris wirkt die Weichheit vor allem auf den Schatten des Limbus im Auge
+(die Kante, an der der Key nicht mehr durch die Hornhaut auf die Iris kommt): Die Key-Tabelle der Iris ist dafür der
+Mittelwert über 16 Richtungen der Lichtscheibe. Hornhaut-Reflex, Tränenfilm und der Glanz der Sklera bleiben, wie sie
+sind. Ohne „Weiches Licht“ ist jedes Auge Zeichen für Zeichen das von vorher (alle Pins unverändert). Neue
+Programmvarianten werden vor dem Bild kompiliert. Der Vergleich am Gollum (§26.5) zeigt: Der größere Teil des
+sichtbaren Unterschieds zwischen Gesicht und Auge ist der Wrap der Haut, nicht das weiche Licht; und zwei Befunde
+gehören nicht zu A1 (§26.6).
+
+### 26.1 What the audit found [V] (state `111b7f9`)
+
+| Eye component | Diffuse light before §26 | Light size used? |
+|---|---|---|
+| sclera, limbal tissue, the iris without its key table (`lit`) | `ld_diffuse(n, vec3(0.0))`, the key's Lambert part under `ld_key_vis` | no |
+| iris (`iris_lit`) | the key through the Worklight names (`u_key_dir` / `u_key_color`, `wrap_light`), the refracted key from the table (`u_key_local`), fill by `u_fill_*`, rim Lambert | no |
+| sclera GGX highlight (`ld_specular(_vis)`) | — | yes (`ld_lobe`) |
+| cornea / film key reflection | — | the eye look's own soft highlight only |
+
+The skin's terminator under „Weiches Licht“ is `ld_area_wrap(n·l, u_wrap, size)`; the eye's diffuse term ignored the
+size entirely, and `LD_AREA_SRC` was appended to the skin program only. Sharing `LD_COMMON_SRC` did not share the
+light model.
+
+### 26.2 What is built
+
+| Layer | Built |
+|---|---|
+| Eye shader | `eye_shaders.shell_sources(..., area_diffuse=False)`: with `lookdev` and `area_diffuse` the define `AREA_DIFFUSE` and the skin's `lookdev_shaders.LD_AREA_SRC`, appended right after `LD_COMMON_SRC` (before `LD_SHADOW_SRC`, the skin's order). `lit`: `ld_diffuse_area(n, vec3(0.0))`; with `LD_SHADOW` the key's **whole** term `ld_area_wrap(n·l, 0, size₀)` under `ld_key_vis` (rule „surface“, §26.3). `iris_lit`: the direct key `ld_area_wrap(n·l, u_key_wrap, size₀)`, fill and rim with their own sizes; the refracted key reads the table as before (`wrap_light` toward its direction). Every block is an `#ifdef AREA_DIFFUSE` whose `#else` is the text of before; `_without` resolves it when off. No new uniform in the shell program |
+| Iris key table | `eye_shaders.iris_table_sources(area=False)`; `area=True` bakes `IRIS_TABLE_AREA_FRAGMENT_BODY` (`#define IRIS_AREA_SAMPLES 16`, uniform `u_key_cap[16]`): per texel the mean over the key's disc - the direction weighted by transmission × factor and renormalised, the factor's mean, T = mean(T × factor) / mean(factor), so `iris_lit`'s `t.z × t.w` is the disc's mean. `eye_pass.iris_area_uniforms(key_local, size)` (GL-free): the disc as `eye_optics.cap_directions` (Vogel spiral, sin σ = size × `AREA_SIN_MAX`, the skin's mapping); none at size 0 (the plain bake). The table's cache key holds the disc; the second bake program comes from `EyePass.table_program(area=True)` |
+| Twins | `lookdev_optics.eye_sclera_shadowed(..., area=False)`; `eye_optics.cap_directions`, `IRIS_AREA_SAMPLES` (`PROVISIONAL`), `iris_light_table_area` |
+| Pass / viewport | `EyePass.program_key(..., area_diffuse)`: the marker `"AREA_DIFFUSE"` inserted before `sclera` (after the shadow's `True`) only with the effect - every key before as it was (S2-1 pattern; a string, so a 10-value key stays unambiguous); `program(...)` / `draw(..., area_diffuse=False)`. `Viewport._render_lookdev` passes `effects.area_diffuse` to the eye pass; `_lookdev_programs` lists the eye variants as 7-tuples (`+ area_diffuse`) over every reachable configuration, so `prepare_lookdev` / `lookdev_prepare_needed` compile the AREA eye programs - and, for an eye with an iris, the disc-mean bake - before the frame (I-10, no compile pause) |
+| GUI | none: the existing „Weiches Licht“ switch now drives skin and eye (Q-EYE-2) |
+| Experiment | `experiments/lookdev_diffuse_area/eye_parity_compare.py` (§26.5) |
+
+Not touched: `LD_COMMON_SRC`, `LD_AREA_SRC`, `LD_SHADOW_SRC`, the skin's sources (every skin pin), the eye's
+reflections (`cornea_reflection`, `key_reflection`, `film_reflection`, `ld_specular(_vis)`, `blinn_phong` - the test
+compares their text), the eye look and its controls (Q-EYE-3), the eye's wrap (0, AD-038 I-6; Q-EYE-1), refraction,
+anatomy, the Worklight and the Eye Lab (no `lookdev` → the define is never set), the scene format, `config/keymap.json`.
+
+### 26.3 Where the build differs from the audit's proposal, and why
+
+| # | Proposal | Built | Why |
+|---|---|---|---|
+| A1-1 | the refracted key in `iris_lit` with `ld_area_wrap(·, size / N_EFFECTIVE)` [H] | the table averaged over the key's disc instead; the refracted term stays `wrap_light` | measured [M-C] against the mean of 256 point keys over the disc (2,000-4,000 iris points, key 10-80° off the eye's axis, sizes 0.25-1): the band on the refracted direction changes nothing - the refracted key lies well above the iris's surface - while the central table misses the reference on 3-14 % of the points at sizes 0.25-0.5 and 35-39 % at size 1 (error > 0.05). The miss is the limbus's shadow inside the eye: where the key's path through the cornea ends. The 16-direction mean: 0-2 % at 0.25-0.5, 1.4-5.5 % at size 1 (one Lambert normalisation; the first run multiplied it twice). Gate: `test_eye_iris.py::test_the_disc_mean_table_lights_the_iris_as_the_dense_mean_over_the_disc` |
+| A1-2 | one new define | plus a bake variant of the iris table | the table is the iris's key; without it the iris's visible hard edge stays |
+| A1-3 | program key "longer only with the effect" | the marker is a string | `True` would make an AREA key and an LD_SHADOW key of the same length indistinguishable |
+
+**Rule „surface“ for the eye's band (as proposed):** the eyeball casts shrunk to 0.9 (§25), so a ball point with
+n·l > −0.44 sees past it; the band reaches n·l = −s (s = size × sin 40°) and passes −0.44 only above size 0.68, where
+the band's light is ≤ 1.6 % of the key. The lifted lookup would cost a second 3 × 3 PCF and break the S2 invariant
+(every key term scales with the key's colour, `eye_key_dimmed`); with the surface rule it holds with the band
+(`test_the_eyes_sclera_twin_with_the_soft_light`, T26-4).
+
+### 26.4 Tests (container, llvmpipe, 2026-12-01)
+
+| # | Test |
+|---|---|
+| T26-1 sources / pins | `test_gl_eye_pass.py::test_the_soft_light_off_keeps_every_eye_pin_and_on_appends_the_skins_area_string`: Worklight (1,030 sources, incl. the plain table bake), LOOKDEV and LD_SHADOW pins unchanged with `area_diffuse=False`; `area_diffuse` without `lookdev` = the Worklight source; new pins `PINNED_AREA_SOURCES_SHA256` / `PINNED_LD_SHADOW_AREA_SOURCES_SHA256` (1,024 each); `LD_AREA_SRC` once, right after `LD_COMMON_SRC`, before `LD_SHADOW_SRC`; `lit` calls `ld_diffuse_area`; the same `uniform` lines; the five reflection functions character-identical; the area bake defines `IRIS_AREA_SAMPLES` and reads `u_key_cap`. Before the new pins: all 2,048 earlier shell sources compared character for character, 0 differing |
+| T26-2 sclera, three keys × two sizes | `test_the_soft_light_lights_the_sclera_as_the_twin_and_softens_only_its_terminator[frontal / diagonal / lateral × 0.5 / 1.0]`: the GPU sclera = `eye_sclera_shadowed(..., area=True)` (p99 ≤ 3/255, mean < 1); against the frame without the effect the lit side (n·l ≥ s) is unchanged (≤ 1/255), nothing darker, and with the terminator in view > 30 % of the band's pixels > 3/255 brighter |
+| T26-3 point key | `test_a_point_key_with_the_soft_light_is_the_eye_of_before`: every light at size 0 - the whole eye (look, iris, film) with the effect = without it within 1/255; the plain table bake |
+| T26-4 shadow | `test_the_soft_lights_band_lies_under_the_keys_shadow_on_the_eye[0.5 / 1.0]`: under a plate the eye = the eye under a key of intensity 0 (≤ 2/255; the band goes with the key); without a blocker the sclera with the eye shadow = without it (p99.5 ≤ 1/255 for n·l > −0.40; p99 ≤ 3/255 over the whole sclera - the residual cut past −0.44) |
+| T26-5 iris table | `test_the_iris_table_under_the_soft_light_is_the_mean_over_the_keys_disc[0.0 / 0.5]`: the baked table = `iris_light_table_area` over `iris_area_uniforms` (> 99 % of texels; half floats), = the plain table at size 0 (no area program created); baked once (a still frame does not rebake), GL state as found; the iris differs from the frame without the effect at 0.5, not at 0 |
+| T26-6 precompile | `test_prepare_lookdev_compiles_the_soft_light_eye_and_a_frame_compiles_nothing`: with the effect `prepare_lookdev` compiles the eye's AREA program and the iris's disc-mean bake, the frame compiles nothing; switching the effect off compiles the program of before (one more) |
+| twins | `test_lookdev_optics.py::test_the_eyes_sclera_twin_with_the_soft_light` (lit = `ld_diffuse_area` at wrap 0 + the GGX; full shadow = `eye_key_dimmed(values, 0)`; size 0 = the twin of before; off unchanged; never darker); `test_eye_iris.py`: `cap_directions` (on the cap, uniform: the mean cosine (1 + cos σ) / 2 exactly, centred), the disc-mean table of one direction = the plain table, the 16-direction table against 128 point keys (≥ 95 % of the points within 0.05; key 35-80°, sizes 0.5 / 1) |
+
+Runs (GL files each in their own process under xvfb) — see §26.7.
+
+### 26.5 The controlled comparison (Q-EYE-1) [M-C]
+
+**Analytic (the twin `ld_area_wrap`, 10-90 % width of the diffuse transition):**
+
+| Key size | Skin wrap 0.43 (Gollum_Head_08) | Eye before §26 | Eye with §26 | Gap left = the wrap alone |
+|---|---|---|---|---|
+| 0 | 43.7° | 23.9° | 23.9° | 19.8° |
+| 0.16 | 43.7° | 23.9° | 24.4° | 19.3° |
+| 0.45 | 47.0° | 23.9° | 29.5° | 17.5° (was 23.2°) |
+| 1 | 59.7° | 23.9° | 42.5° | 17.2° (was 35.9°) |
+
+(With Creature Skin's preset wrap 0.3: 11.6-13.7° left.) At the sizes Manu uses (0.16-0.45) the soft light is the
+smaller part of the gap; the wrap is the larger one at every size.
+
+**Rendered** (`eye_parity_compare.py`, Gollum_Head_08, Dramatic, shadow + eye shadow + dual lobe, key size 0.45, the
+face view 720 × 540; mean linear luminance change against „S8 off“):
+
+| Key | State | Skin | Eyes |
+|---|---|---|---|
+| diagonal (45° / 20°) | S8 skin only (before §26) | +0.0006 | 0 |
+| | S8 + eye (§26) | +0.0008 | +0.0027 |
+| | S8 + eye, skin wrap 0 | −0.0401 | +0.0027 |
+| side (90° / 12°) | S8 skin only | +0.0052 | 0 |
+| | S8 + eye (§26) | +0.0055 | +0.0116 |
+| | S8 + eye, skin wrap 0 | −0.0651 | +0.0116 |
+| | S8 + eye, „Weicher Schatten“ on | +0.0039 | −0.0246 |
+
+By eye on the sheets: §26 brightens the eye's band past the terminator slightly (side key most), the face around it is
+unchanged; skin wrap 0 changes the whole face far more than §26 changes the eye. **Result for Q-EYE-1 [O]:** the
+wrap carries most of the difference; whether the eye should have its own small wrap stays Manu's decision as an eye
+material value (not the skin's).
+
+### 26.6 Remaining differences between skin and eye (found here, not changed by A1)
+
+1. **The skin's wrap** (above): a material property, Q-EYE-1.
+2. **The eye's received key shadow at a grazing key with „Weicher Schatten“ off [M-C]:** under the side key the nose's
+   shadow on the left eyeball shows large stair steps (rows 1-5 of the side sheet), the skin beside it does not. It is
+   the S1 map at its effective resolution (315 texels at size 0.45) read by the eye's 3 × 3 PCF at a grazing angle;
+   the skin hides the same texels under its lifted wrap lookup. With „Weicher Schatten“ on (the map at full
+   resolution) the steps are gone and face and eyes read as one lit head (row 6). No change here; for the practical
+   test S9 on.
+3. **The eye's own shadow on the iris's crescent (since §25) [M-C]:** with an iris look and a strongly lateral key
+   (110°, camera at 20°) the eye-shadow lookup darkens 12.7 % of the iris pixels by up to 25/255 - exactly the crescent
+   opposite the key, which the refracted key should light. Cause: the iris uses the visibility of its shell point
+   (§5's named approximation), and since §25 the shrunk eyeball shadows shell points that face away from the key
+   (n·l < −0.44). Same with „Weiches Licht“ off. A fix (e.g. the iris's lookup excluding the own eyeball, or at the
+   cornea's entry point) is a separate S2 / §25 correction, not part of A1.
+4. **Cornea and film highlights** keep their own controls (Q-EYE-3): the key highlight on the cornea does not grow
+   with the studio key's size; the eye look's „Weichheit“ of the highlight decides.
+
+### 26.7 Runs
+
+| Command | Result |
+|---|---|
+| `xvfb-run -a python -m pytest tests/test_gl_eye_pass.py -q` | 150 passed (137 before + 13 new) |
+| `xvfb-run -a python -m pytest tests/test_gl_lookdev_shadow.py` / `_parity` / `_pass` / `_quality` / `_stored` / `_accum` / `_cube` / `_maps` / `_regions` (each alone) | 47 / 9 / 13 / 20 / 18 / 15 / 13 / 9 / 9 passed |
+| `python -m pytest tests/test_lookdev_shaders.py tests/test_lookdev_optics.py tests/test_eye_iris.py tests/test_gui_lookdev_model.py tests/test_lookdev_persistence.py tests/test_lookdev_quality.py -q` | 216 passed |
+| `xvfb-run -a python -m pytest tests/test_lookdev_room.py tests/test_lookdev_session.py tests/test_view_state.py tests/test_gui_lookdev_window.py tests/test_application_eye.py -q` | 40 passed |
+| `xvfb-run -a python -m pytest experiments/lookdev_diffuse_area/tests experiments/drag_cost/tests/test_probe_lookdev_room.py experiments/lookdev_progressive/tests -q` | 95 passed |
+| `xvfb-run -a python -m pytest -q` (the default trees, `pytest.ini`) | 8,763 passed, 8 skipped (environment skips of the combined run; the GL files above each alone, all green) |
+
+**Cost [E]:** the shell's change is arithmetic on the eye's pixels only (no fetch, no uniform). The soft-light iris
+table bakes 16 × the paths of the plain one (64² texels × 16 directions × 3 paths with the crescent), only when the
+key, the eye or a value changes - during a light drag every frame. Reference-PC row open: `probe_lookdev_room.py`'s
+`lookdev +area` with eyes shown, and a key drag with an iris look (target: within §2.5's +0.5 ms).
+
+### 26.8 Practical test A1 (`scenes/Gollum_Head_08.mirai.json`, about 15 minutes)
+
+LookDev, studio **Dramatic**, Creature Skin as saved, „Schatten“, „Augen-Schatten“, „Doppel-Glanz“ an.
+
+1. **Key diagonal (≈ 45° / 20°) und seitlich (≈ 90° / 10°), Weichheit 0.16 / 0.45 / 1**, jeweils „Weiches Licht“
+   aus / an. Erwartet: an → der Übergang ins Dunkle auf dem Augapfel wird mit der Weichheit breiter, wie auf der Haut
+   daneben; auf der Lichtseite des Auges ändert sich nichts.
+2. **Iris bei seitlichem Key:** die Kante, an der der Limbus die Iris abschattet, wird mit der Weichheit weicher; die
+   Sichel gegenüber dem Key bleibt.
+3. **Hornhaut-Reflex und Tränenfilm:** unverändert gegenüber „Weiches Licht“ aus (Größe, Lage, Helligkeit).
+4. **„Weicher Schatten“ an** (seitlicher Key): keine Treppenstufen im Nasenschatten auf dem Auge; Gesicht und Augen
+   wirken wie ein beleuchteter Kopf (§26.6 Punkt 2).
+5. **Wrap-Vergleich (Q-EYE-1):** Creature Skin einmal mit Wrap 0.43, einmal mit 0 (Material, „Wrap“). Wirkt das Auge
+   mit Wrap 0 stimmiger zum Gesicht? Das entscheidet, ob das Auge einen eigenen Wrap-Wert bekommen soll.
+6. **Seitlicher Key, Iris-Look:** ist die Sichel gegenüber dem Key mit „Augen-Schatten“ an sichtbar dunkler als aus?
+   (§26.6 Punkt 3, ein getrennter Befund.)
+7. **Umschalten** von „Weiches Licht“: höchstens ein Bild mit der Statuszeile, kein Ruckeln danach.
+
+**Open questions for Manu [O]:**
+- **Q-A1-1:** A1 visuell angenommen? (Danach erst AD-040 Stufe 3, §15.12.)
+- **Q-A1-2 (= Q-EYE-1):** nach Punkt 5 - eigener Wrap für das Auge (ein Augen-Materialwert), oder Wrap 0 lassen?
+- **Q-A1-3:** §26.6 Punkt 3 (die Sichel im Eigenschatten) als eigene S2/§25-Korrektur vor Stufe 3?

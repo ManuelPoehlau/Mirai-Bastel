@@ -165,6 +165,18 @@ def iris_uniforms(draw: EyeDraw, model, key_dir, texture_width: int) -> dict:
     }
 
 
+def iris_area_uniforms(key_local, key_size: float) -> dict:
+    """AD-039 §26 (GL-free): the key's disc in the eye's local frame for the iris table under „Weiches Licht“ -
+    `IRIS_AREA_SAMPLES` directions (`eye_optics.cap_directions`, sin sigma = size x `AREA_SIN_MAX` as the skin's
+    `ld_area_wrap`); none for a point key (size 0: the table of before)."""
+    from .lookdev_shaders import AREA_SIN_MAX
+
+    if key_size <= 0.0:
+        return {}
+    cap = eo.cap_directions(key_local, float(key_size) * AREA_SIN_MAX, eo.IRIS_AREA_SAMPLES)
+    return {"u_key_cap": tuple(tuple(float(c) for c in d) for d in cap)}
+
+
 def rest_rotation(draw: EyeDraw, model) -> tuple[float, ...]:
     """The 3x3 rotation (column-major) from the eye's drawn local frame to its rest frame: inverse(rest) * model."""
     if draw.rest_matrix is None:
@@ -199,6 +211,7 @@ class EyePass:
         #: Phase 4: per eye (its variation) the key table: (cache key, texture, framebuffer).
         self._tables: dict = {}
         self._table_program = None
+        self._table_area_program = None  # AD-039 §26: the disc-mean bake, created on the first soft-light iris
         self._table_vao = None
         #: Test hook / probe: how often a table was baked.
         self.table_bakes = 0
@@ -218,23 +231,27 @@ class EyePass:
         self._sclera_filters: dict = {}
 
     def program_key(self, display: EyeDisplay, level: int, fit: bool, look: bool = False, iris: bool = False,
-                    sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False) -> tuple:
+                    sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False,
+                    area_diffuse: bool = False) -> tuple:
         """The program cache key. AD-038 §5.1: 9 values; `lookdev` sits before `sclera`, which stays the last.
         AD-039 §5: an `LD_SHADOW` program's key has 10, `True` inserted before `sclera`; without it the key is the one
-        before S2 (as its sources are)."""
+        before S2 (as its sources are). AD-039 §26: an `AREA_DIFFUSE` program's key has the marker `"AREA_DIFFUSE"`
+        inserted before `sclera` as well (after the shadow's `True`); without it the key is the one before."""
         shadow = (True,) if ld_shadow and lookdev else ()
+        area = ("AREA_DIFFUSE",) if area_diffuse and lookdev else ()
         return (display.refraction, int(level), display.reflection, bool(fit), self.debug_kind, bool(look),
-                bool(iris and look), bool(lookdev)) + shadow + (bool(sclera),)
+                bool(iris and look), bool(lookdev)) + shadow + area + (bool(sclera),)
 
     def program(self, display: EyeDisplay, level: int, fit: bool, look: bool = False, iris: bool = False,
-                sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False):
+                sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False, area_diffuse: bool = False):
         from pyglet.graphics.shader import Shader, ShaderProgram
 
         from .gl_render_store import GLRenderStore
 
         iris = bool(iris and look)
         ld_shadow = bool(ld_shadow and lookdev)
-        key = self.program_key(display, level, fit, look, iris, sclera, lookdev, ld_shadow)
+        area_diffuse = bool(area_diffuse and lookdev)
+        key = self.program_key(display, level, fit, look, iris, sclera, lookdev, ld_shadow, area_diffuse)
         program = self.programs.get(key)
         if program is None:
             if ld_shadow:
@@ -244,7 +261,7 @@ class EyePass:
             attributes = GLRenderStore.program().attributes
             locations = {"position": attributes["position"]["location"], "normal": attributes["normal"]["location"]}
             sources = es.shell_sources(locations, display.refraction, level, display.reflection, fit, self.debug_kind,
-                                       look, iris, sclera, lookdev, ld_shadow)
+                                       look, iris, sclera, lookdev, ld_shadow, area_diffuse)
             program = ShaderProgram(*(Shader(src, kind) for src, kind in sources))
             self.programs[key] = program
         return program
@@ -315,6 +332,23 @@ class EyePass:
             self._samplers[mipmapped] = sampler
         return sampler
 
+    def table_program(self, area: bool = False):
+        """The program that bakes the iris's key table (and the vertex array it draws with), compiled once; `area`
+        (AD-039 §26) the disc-mean bake. `Viewport.prepare_lookdev` calls it before the first soft-light frame."""
+        import ctypes
+
+        from pyglet import gl
+        from pyglet.graphics.shader import Shader, ShaderProgram
+
+        if self._table_vao is None:
+            vao = gl.GLuint()
+            gl.glGenVertexArrays(1, ctypes.byref(vao))
+            self._table_vao = vao.value
+        name = "_table_area_program" if area else "_table_program"
+        if getattr(self, name) is None:
+            setattr(self, name, ShaderProgram(*(Shader(src, kind) for src, kind in es.iris_table_sources(area=area))))
+        return getattr(self, name)
+
     def iris_table(self, draw: EyeDraw, values: dict):
         """Phase 4: the eye's key table (`eye_shaders.IRIS_LIGHT_SRC` / `eye_optics.iris_light_table`), baked into a
         64² RGBA16F texture when the key in the eye's frame, the anatomy or a key value changed since the last bake;
@@ -322,11 +356,12 @@ class EyePass:
         import ctypes
 
         from pyglet import gl
-        from pyglet.graphics.shader import Shader, ShaderProgram
 
         names = ("u_ant_centre_z", "u_ant_radius", "u_cap_z", "u_iris_a", "u_iris_b", "u_iris_radius",
                  "u_limbus_radius", "u_key_local", "u_crescent", "u_rim_shadow", "u_rim_width")
-        cache_key = tuple(values[n] for n in names)
+        # AD-039 §26: `u_key_cap` (the key's disc, eye-local) bakes the disc's mean with the area program
+        area = values.get("u_key_cap")
+        cache_key = tuple(values[n] for n in names) + (area,)
         entry = self._tables.get(draw.variation)
         if entry is not None and entry[0] == cache_key:
             return entry[1]
@@ -344,11 +379,7 @@ class EyePass:
             gl.glActiveTexture(gl.GL_TEXTURE0)
             gl.glGenFramebuffers(1, ctypes.byref(fbo))
             entry = (None, texture.value, fbo.value)
-        if self._table_program is None:
-            self._table_program = ShaderProgram(*(Shader(src, kind) for src, kind in es.iris_table_sources()))
-            vao = gl.GLuint()
-            gl.glGenVertexArrays(1, ctypes.byref(vao))
-            self._table_vao = vao.value
+        program = self.table_program(area is not None)
 
         def geti(name, count=1):
             buf = (gl.GLint * count)()
@@ -367,7 +398,6 @@ class EyePass:
             for cap in flags:
                 gl.glDisable(cap)
             gl.glViewport(0, 0, size, size)
-            program = self._table_program
             program.use()
             active = program.uniforms
             for name, value in values.items():
@@ -487,12 +517,14 @@ class EyePass:
         return (draw.spec.limbus_level, fit, look, iris, sclera is not None)
 
     def draw(self, render_mesh, draw: EyeDraw, light: dict, display: EyeDisplay, lighting: dict | None = None,
-             shadow=None) -> bool:
+             shadow=None, area_diffuse: bool = False) -> bool:
         """Draw one eye entry. False = nothing drawn (no VertexList / camera yet): the caller draws it as usual.
         AD-038 §5.1: `lighting` = a LookDev frame dict (`lookdev_optics.frame_uniforms`) draws the LOOKDEV variant with
         its values - the 7 Worklight names then carry the LookDev key and fill (D2); None is today's call.
         AD-039 §5: `shadow` = a rendered `KeyShadow` (with `lighting`) draws the LOOKDEV + LD_SHADOW variant: the
-        head's lids, brow and nose shadow the eye's key; its map on `SHADOW_UNIT` for the draw, freed after it."""
+        head's lids, brow and nose shadow the eye's key; its map on `SHADOW_UNIT` for the draw, freed after it.
+        AD-039 §26: `area_diffuse` (with `lighting`, S8 „Weiches Licht“) draws the AREA_DIFFUSE variant: the eye's
+        diffuse light from the lights as finite emitters, as the skin's."""
         from pyglet import gl
 
         from .gl_render_store import GLRenderStore
@@ -517,7 +549,7 @@ class EyePass:
         lookdev = lighting is not None
         shadow = shadow if lookdev and shadow is not None and shadow.ready else None
         program = self.program(display, draw.spec.limbus_level, "u_fit_lab" in values, look, iris, sclera is not None,
-                               lookdev, shadow is not None)
+                               lookdev, shadow is not None, area_diffuse)
         model = store.uniform_data("model_uniforms")
         model = list(model) if len(model) == 16 else [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
         if lookdev:
@@ -536,6 +568,8 @@ class EyePass:
         table = None
         if iris:
             values.update(iris_uniforms(draw, model, light["u_key_dir"], texture.width))
+            if lookdev and area_diffuse:
+                values.update(iris_area_uniforms(values["u_key_local"], light["u_ld_light_size"][0]))
             if values["u_iris_key"] > 0.0:
                 table = self.iris_table(draw, values)
                 if table is None:  # no float framebuffer: the Worklight's key, as without these values

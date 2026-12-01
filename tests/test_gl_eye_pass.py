@@ -1879,3 +1879,256 @@ def test_prepare_lookdev_compiles_the_eye_variant_the_effects_need(gl_window):
     lonely, _ = _s2_scene(spec, _s2_state(), None, floor=False)
     lonely.prepare_lookdev()
     assert [len(k) for k in lonely.eye_pass.programs] == [9]  # nothing casts: no shadow program for the eye
+
+
+# -- AD-039 §26: „Weiches Licht“ on the eye (only added; every test above runs unchanged) ------------------------------
+
+#: T26-1: every LOOKDEV + AREA_DIFFUSE shell source (`lookdev=True, area_diffuse=True`, all 8 other arguments), and the
+#: same with LD_SHADOW, normalised as `_source_digest`. Taken at their introduction (AD-039 §26): a later change of the
+#: eye's AREA_DIFFUSE GLSL (or of the shared `LD_AREA_SRC`) re-pins them deliberately.
+PINNED_AREA_SOURCES_SHA256 = "3d055293abf470343b7b9c6307d1a267fec529a4d33b82efb3be2e16313170a9"
+PINNED_LD_SHADOW_AREA_SOURCES_SHA256 = "f9b0fc12d5aa6d7bb2508c20468644658c836b968c1954bb779e1c148a13b8bb"
+#: The functions of the eye's reflections (cornea, wet film, the GGX highlights): §26 does not touch them.
+REFLECTION_FUNCTIONS = ("vec3 ld_specular_vis(", "vec3 cornea_reflection(", "vec3 key_reflection(",
+                        "vec3 film_reflection(", "float blinn_phong(")
+
+
+def _function_text(source: str, signature: str) -> str:
+    start = source.index(signature)
+    depth, i = 0, source.index("{", start)
+    while True:
+        depth += {"{": 1, "}": -1}.get(source[i], 0)
+        i += 1
+        if depth == 0:
+            return source[start:i]
+
+
+def test_the_soft_light_off_keeps_every_eye_pin_and_on_appends_the_skins_area_string():
+    """T26-1: with `area_diffuse` off (or without `lookdev`) every eye source is the one before - the Worklight,
+    LOOKDEV and LD_SHADOW pins and the iris table's bake; on, `LD_AREA_SRC` (the skin's string) follows `LD_COMMON_SRC`
+    once, before `LD_SHADOW_SRC`, `lit` calls `ld_diffuse_area`, no uniform is added and the reflections' functions
+    are the same text."""
+    from viewport import lookdev_shaders as ls
+
+    assert _all_sources_digest() == (1030, PINNED_WORKLIGHT_SOURCES_SHA256)
+    assert _all_sources_digest(lookdev=True, area_diffuse=False) == (1024, PINNED_LOOKDEV_SOURCES_SHA256)
+    assert _all_sources_digest(lookdev=True, ld_shadow=True, area_diffuse=False) == (1024,
+                                                                                      PINNED_LD_SHADOW_SOURCES_SHA256)
+    assert _all_sources_digest(lookdev=True, area_diffuse=True) == (1024, PINNED_AREA_SOURCES_SHA256)
+    assert _all_sources_digest(lookdev=True, ld_shadow=True, area_diffuse=True) == (
+        1024, PINNED_LD_SHADOW_AREA_SOURCES_SHA256)
+    locations = {"position": 0, "normal": 1}
+    for look, iris in ((False, False), (True, False), (True, True)):
+        args = (locations, "V2", 3, "studio", True)
+        worklight = es.shell_sources(*args, look=look, iris=iris)
+        assert es.shell_sources(*args, look=look, iris=iris, area_diffuse=True) == worklight
+        for shadow in (False, True):
+            before = es.shell_sources(*args, look=look, iris=iris, lookdev=True, ld_shadow=shadow)[1][0]
+            area = es.shell_sources(*args, look=look, iris=iris, lookdev=True, ld_shadow=shadow,
+                                    area_diffuse=True)[1][0]
+            assert "AREA_DIFFUSE" not in before and "ld_diffuse_area" not in before
+            assert "#define AREA_DIFFUSE 1\n" in area and area.count(ls.LD_AREA_SRC) == 1
+            after_common = area.index(ls.LD_COMMON_SRC) + len(ls.LD_COMMON_SRC)
+            assert area.index(ls.LD_AREA_SRC) == after_common
+            if shadow:
+                assert area.index(ls.LD_AREA_SRC) < area.index(ls.LD_SHADOW_SRC)
+            assert "ld_diffuse_area(" in _function_text(area, "vec3 lit(")
+            uniforms = lambda src: {line for line in src.splitlines() if line.startswith("uniform ")}  # noqa: E731
+            assert uniforms(area) == uniforms(before)
+            for signature in REFLECTION_FUNCTIONS:
+                if signature in before:
+                    assert _function_text(area, signature) == _function_text(before, signature), signature
+            if iris:
+                assert "ld_area_wrap(dot(n_world, u_key_dir)" in _function_text(area, "vec3 iris_lit(")
+    plain, area = es.iris_table_sources(), es.iris_table_sources(area=True)
+    assert plain == es.iris_table_sources(area=False)  # (part of the Worklight pin above)
+    assert f"#define IRIS_AREA_SAMPLES {eo.IRIS_AREA_SAMPLES}\n" in area[1][0] and "u_key_cap" in area[1][0]
+    assert "u_key_cap" not in plain[1][0]
+
+
+def _a1_state(azimuth, size, effects, elevation=10.0, intensity=1.6, fill=False, rim=False):
+    from viewport import lookdev_optics as lo
+
+    return _ld_state(key=lo.StudioLight(True, intensity, azimuth, elevation, 5600.0, size),
+                     fill=lo.StudioLight(True, 0.5, -60.0, 5.0, 6500.0, 0.25) if fill else lo.StudioLight(False),
+                     rim=lo.StudioLight(True, 1.0, -150.0, 25.0, 7500.0, 0.05) if rim else lo.StudioLight(False),
+                     effects=effects)
+
+
+def _sclera_pixels(gl_window, camera, spec, state):
+    """The plain sclera's pixels (CPU ray classes, eroded by one pixel, no plate) and their eye-local normals / rays."""
+    kinds = _cpu_kinds(camera, "V2")
+    sclera = kinds == -1
+    for axis in (0, 1):
+        sclera &= np.roll(kinds, 1, axis) == -1
+        sclera &= np.roll(kinds, -1, axis) == -1
+    eye, d = _camera_rays(camera)
+    _hit, t = eo.sphere_entry(np.broadcast_to(eye, d.shape), d, np.zeros(3), 1.0)
+    return sclera, eo.normalize(eye + t[..., None] * d), d
+
+
+#: T26-2: the key frontal (toward the camera), diagonal and strongly lateral, camera yaw 20°.
+A1_KEYS = {"frontal": 20.0, "diagonal": 65.0, "lateral": 110.0}
+
+
+@pytest.mark.parametrize("key", list(A1_KEYS))
+@pytest.mark.parametrize("size", [0.5, 1.0])
+def test_the_soft_light_lights_the_sclera_as_the_twin_and_softens_only_its_terminator(gl_window, key, size):
+    """T26-2: the plain sclera with „Weiches Licht“ equals `eye_sclera_shadowed(..., area=True)` (the skin's
+    `ld_diffuse_area` at wrap 0); against the frame without the effect the lit side (n.l >= sin sigma) is unchanged
+    and the band past the terminator brighter, never darker."""
+    from viewport import lookdev_optics as lo
+    from viewport.eye_pass import LOOKDEV_SCLERA_ROUGHNESS
+    from viewport.lookdev_shaders import AREA_SIN_MAX
+
+    spec = dataclasses.replace(DEFAULT_EYE, limbus_level=0)
+    frames = {}
+    for area in (False, True):
+        state = _a1_state(A1_KEYS[key], size, lo.LookdevEffects(shadow=False, area_diffuse=area))
+        viewport, camera = _s2_scene(spec, state, None, floor=False)
+        frames[area] = _render(gl_window, viewport)
+        if area:
+            assert any("AREA_DIFFUSE" in k for k in viewport.eye_pass.programs)
+    frame = viewport.lookdev_frame()
+    sclera, n, d = _sclera_pixels(gl_window, camera, spec, state)
+    assert sclera.sum() > 2000
+    values = eye_uniforms(viewport._eye_entries["eye"])
+    colour = lo.eye_sclera_shadowed(np.asarray(values["u_sclera_albedo"]), n, -d, LOOKDEV_SCLERA_ROUGHNESS,
+                                    values["u_cornea_f0"], frame, np.ones(n.shape[:2]), area=True)
+    expected = np.round(lo.lookdev_output(colour, frame["u_ld_exposure"]) * 255.0)
+    delta = np.abs(frames[True] - expected)[sclera]
+    assert np.percentile(delta, 99) <= 3 and delta.mean() < 1.0, delta.max()
+    s = size * AREA_SIN_MAX
+    ndl = n @ np.asarray(frame["u_ld_light_dir"][0])
+    lit_side = sclera & (ndl >= s + 0.02)
+    band = sclera & (np.abs(ndl) < s - 0.02)
+    assert lit_side.sum() > 200
+    assert np.abs(frames[True] - frames[False])[lit_side].max() <= 1  # the lit side as before
+    assert (frames[True] - frames[False])[sclera].min() >= -1  # never darker
+    if key != "frontal":  # the terminator crosses the visible sclera
+        assert band.sum() > 200
+        assert np.mean((frames[True] - frames[False]).max(-1)[band] > 3) > 0.3
+
+
+def test_a_point_key_with_the_soft_light_is_the_eye_of_before(gl_window):
+    """T26-3: every light at size 0 - the eye (sclera, limbus, iris through its table, the film) with „Weiches Licht“
+    equals the eye without it within 1/255 (the band's floor sin sigma 1e-4), and the iris bakes the table of before."""
+    from viewport import lookdev_optics as lo
+
+    spec = _s2_eye("soft")
+    frames = {}
+    for area in (False, True):
+        state = _a1_state(A1_KEYS["lateral"], 0.0, lo.LookdevEffects(area_diffuse=area))
+        state = dataclasses.replace(state, fill=lo.StudioLight(True, 0.5, -60.0, 5.0, 6500.0, 0.0))
+        viewport, _ = _s2_scene(spec, state, None)
+        frames[area] = _render(gl_window, viewport)
+        assert all(entry[0][-1] is None for entry in viewport.eye_pass._tables.values())  # no disc: the plain bake
+        assert viewport.eye_pass._table_area_program is None
+    assert np.abs(frames[True] - frames[False]).max() <= 1
+
+
+@pytest.mark.parametrize("size", [0.5, 1.0])
+def test_the_soft_lights_band_lies_under_the_keys_shadow_on_the_eye(gl_window, size):
+    """T26-4 (the S2 invariant with the band, `lookdev_optics.eye_key_dimmed`): under a plate between the key and the
+    eye, the eye with „Weiches Licht“ equals the eye under a key of intensity 0 - the band goes with the key; without a
+    blocker the sclera with the eye shadow equals the sclera without it where the shrunk eyeball (§25) cannot shadow
+    itself (n.l > -0.44), and beyond that the band's residual cut stays within 3/255. (The cornea's pixels under a
+    side key are a separate, pre-existing finding: §26.6.)"""
+    from viewport import lookdev_optics as lo
+
+    spec = _s2_eye("soft")
+    key = (A1_KEYS["lateral"], 10.0)
+    on = lo.LookdevEffects(shadow=True, eye_shadow=True, area_diffuse=True)
+    off = lo.LookdevEffects(shadow=True, eye_shadow=False, area_diffuse=True)
+    state = _a1_state(key[0], size, on, fill=True, rim=True)
+    mask = _eye_mask(gl_window, spec, state)
+    viewport, _ = _s2_scene(spec, state, "full")
+    shadowed = _render(gl_window, viewport)
+    assert any(len(k) == 11 and k[8] is True and k[9] == "AREA_DIFFUSE" for k in viewport.eye_pass.programs)
+    dark = _render(gl_window, _s2_scene(spec, _a1_state(key[0], size, on, intensity=0.0, fill=True, rim=True),
+                                        "full")[0])
+    eye = mask & ~_plate_mask(gl_window, spec, state, "full")
+    delta = np.abs(shadowed - dark)[eye]
+    assert delta.max() <= 2 and delta.mean() < 0.05  # full shadow = no key, the band included
+    viewport, camera = _s2_scene(spec, state, None)
+    with_shadow = _render(gl_window, viewport)
+    without = _render(gl_window, _s2_scene(spec, _a1_state(key[0], size, off, fill=True, rim=True), None)[0])
+    frame = viewport.lookdev_frame()
+    sclera, n, _d = _sclera_pixels(gl_window, camera, spec, state)
+    ndl = n @ np.asarray(frame["u_ld_light_dir"][0])
+    sclera &= mask
+    diff = np.abs(with_shadow - without)
+    assert np.percentile(diff[sclera & (ndl > -0.40)], 99.5) <= 1
+    assert np.percentile(diff[sclera], 99) <= 3, np.percentile(diff[sclera], 99)
+
+
+@pytest.mark.parametrize("size", [0.0, 0.5])
+def test_the_iris_table_under_the_soft_light_is_the_mean_over_the_keys_disc(gl_window, size):
+    """T26-5: with „Weiches Licht“ and a key of size > 0 the iris's table is `eye_optics.iris_light_table_area` over
+    the key's disc (`iris_area_uniforms`), baked once per change; at size 0 it is the table of before. The iris then
+    differs from the frame without the effect (the limbus's shadow inside the eye softens), the sclera's lit side not."""
+    from pyglet import gl
+
+    from gui.imgui_layer import snapshot_gl_state
+    from viewport import lookdev_optics as lo
+    from viewport.eye_pass import iris_area_uniforms
+
+    spec = _iris(light=1.0, crescent=1.0, rim_shadow=0.8)
+    state = _a1_state(A1_KEYS["lateral"], size, lo.LookdevEffects(shadow=False, area_diffuse=True), elevation=0.0)
+    viewport, _camera = _scene(spec, yaw=20.0, distance=4.0)
+    viewport.set_eye_display(tier="full")
+    viewport.set_shading("lookdev", state)
+    soft = _render(gl_window, viewport)
+    passes = viewport.eye_pass
+    bakes = passes.table_bakes
+    gl.glUseProgram(0)
+    before = snapshot_gl_state()
+    _render(gl_window, viewport)
+    assert passes.table_bakes == bakes and snapshot_gl_state() == before and gl.glGetError() == gl.GL_NO_ERROR
+    (_key, texture, _fbo), = passes._tables.values()
+    table = eo.IRIS_TABLE_SIZE
+    out = np.zeros((table, table, 4), dtype=np.float32)
+    gl.glBindTexture(gl.GL_TEXTURE_2D, texture)
+    gl.glGetTexImage(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA, gl.GL_FLOAT, out.ctypes.data)
+    gl.glBindTexture(gl.GL_TEXTURE_2D, 0)
+    frame = viewport.lookdev_frame()
+    key = eo.normalize(np.asarray(frame["u_key_dir"]))  # the model is a uniform scale: the same direction locally
+    rim = spec.look.iris.rim_shadow_mm * eo.MM
+    if size == 0.0:
+        ref = eo.iris_light_table(key, rim, 1.0, 0.8, G)
+        assert passes._table_area_program is None
+    else:
+        cap = iris_area_uniforms(key, size)["u_key_cap"]
+        ref = eo.iris_light_table_area(cap, rim, 1.0, 0.8, G)
+    close = (np.abs(out[..., :3] - ref[..., :3]).max(-1) < 3e-3) & (np.abs(out[..., 3] - ref[..., 3]) < 2e-2)
+    assert close.mean() > 0.99, close.mean()
+    viewport.set_shading("lookdev", dataclasses.replace(state, effects=lo.LookdevEffects(shadow=False)))
+    plain = _render(gl_window, viewport)
+    iris = _iris_pixels(_camera)
+    changed = np.abs(soft - plain).max(-1)
+    if size == 0.0:
+        assert changed.max() <= 1
+    else:
+        assert np.mean(changed[iris] > 2) > 0.02
+
+
+def test_prepare_lookdev_compiles_the_soft_light_eye_and_a_frame_compiles_nothing(gl_window):
+    """T26-6 (I-10): with „Weiches Licht“ in force `prepare_lookdev` compiles the eye's AREA_DIFFUSE program (beside
+    the skin's) and, for an eye with an iris, the disc-mean table bake before the frame; the frame compiles nothing;
+    switching the effect off needs the program of before (already compiled when the room can reach both, AD-040 §5)."""
+    from viewport import lookdev_optics as lo
+
+    spec = _s2_eye("soft")
+    viewport, _ = _s2_scene(spec, _a1_state(A1_KEYS["diagonal"], 0.5, lo.LookdevEffects(area_diffuse=True)), None)
+    assert viewport.lookdev_prepare_needed()
+    viewport.prepare_lookdev()
+    keys = list(viewport.eye_pass.programs)
+    assert len(keys) == 1 and "AREA_DIFFUSE" in keys[0] and keys[0][-1] is False and not viewport.lookdev_prepare_needed()
+    area_bake = viewport.eye_pass._table_area_program
+    assert area_bake is not None  # the iris's bake, compiled before the frame
+    _render(gl_window, viewport)
+    assert list(viewport.eye_pass.programs) == keys  # the frame compiled nothing
+    assert viewport.eye_pass._table_area_program is area_bake
+    viewport.set_lookdev_effects(lo.LookdevEffects(area_diffuse=False))
+    assert viewport.lookdev_prepare_needed() and viewport.prepare_lookdev() >= 1
+    assert sum("AREA_DIFFUSE" in k for k in viewport.eye_pass.programs) == 1 and len(viewport.eye_pass.programs) == 2

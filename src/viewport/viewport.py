@@ -581,7 +581,7 @@ class Viewport:
     def _lookdev_programs(self) -> tuple[list, list]:
         """The programs the next LookDev frame draws: ([skin program keys (albedo map, env spec, shadow, dual lobe,
         thickness[, roughness map, normal map, translucency map[, cube env[, regions]]])], [eye program arguments +
-        (ld_shadow,)]).
+        (ld_shadow, area_diffuse)]).
         AD-039 §5:
         the eyes receive the key's shadow when `shadow` and `eye_shadow` are in force and something casts it. AD-039
         §10: a LookDraw's maps with `maps` in force on a mesh with UVs."""
@@ -612,7 +612,7 @@ class Viewport:
                                                         "roughness" in maps, "normal" in maps, "translucency" in maps,
                                                         cube, regions, effects.area_diffuse, effects.soft_shadow))
             eye_shadow = shadow and effects.eye_shadow and casts
-            eye_keys.extend(e + (eye_shadow,) for e in eyes)
+            eye_keys.extend(e + (eye_shadow, effects.area_diffuse) for e in eyes)
         return sorted(set(skin)), sorted(set(eye_keys))
 
     def _lookdev_masks(self) -> list:
@@ -859,8 +859,11 @@ class Viewport:
         eye_cache = self._eye_pass.programs if self._eye_pass is not None else {}
         display = self.eye_display
         return (any(k not in cached for k in skin)
-                or any(self.eye_pass.program_key(display, *e[:5], lookdev=True, ld_shadow=e[5]) not in eye_cache
+                or any(self.eye_pass.program_key(display, *e[:5], lookdev=True, ld_shadow=e[5], area_diffuse=e[6])
+                       not in eye_cache
                        for e in eyes)
+                or (any(e[3] and e[6] for e in eyes)  # AD-039 §26: the iris's disc-mean bake
+                    and (self._eye_pass is None or self._eye_pass._table_area_program is None))
                 or self._lookdev_cube_studio(skin) is not None)
 
     def lookdev_cube_needed(self) -> bool:
@@ -893,8 +896,11 @@ class Viewport:
             passes.env_cube().update(studio)
         for key in skin:
             passes.program(*key)
-        for level, fit, look, iris, sclera, ld_shadow in eyes:
-            self.eye_pass.program(self.eye_display, level, fit, look, iris, sclera, lookdev=True, ld_shadow=ld_shadow)
+        for level, fit, look, iris, sclera, ld_shadow, area_diffuse in eyes:
+            self.eye_pass.program(self.eye_display, level, fit, look, iris, sclera, lookdev=True, ld_shadow=ld_shadow,
+                                  area_diffuse=area_diffuse)
+            if iris and area_diffuse:  # AD-039 §26: the iris's disc-mean bake, before the frame
+                self.eye_pass.table_program(area=True)
         return len(passes.programs) + len(self.eye_pass.programs) - before
 
     def lookdev_frame(self) -> dict:
@@ -1750,7 +1756,7 @@ class Viewport:
         prefiltered cube, brought up to date before the background (prefiltered only on a studio content change).
         AD-039 S6: `regions` draws the objects' region materials (each drawn RenderMesh's triangle slots brought up to
         date first; off = one material per object, the slots freed). AD-039 S8: `area_diffuse` draws the lights' diffuse
-        term on the skin as finite emitters (the eyes keep theirs). AD-039 S9: `soft_shadow` gives the skin's key
+        term on the skin as finite emitters, and since §26 on the eyes as well. AD-039 S9: `soft_shadow` gives the skin's key
         lookups the penumbra of the key's disc and keeps the map at full resolution (the eyes keep their lookup on it).
         AD-040 (LD-3a): with the room's `RenderConfig` the frame draws its effects (within the ones in force), its map
         size and update policy and its cube's sample count - existing defines and instances only."""
@@ -1804,7 +1810,7 @@ class Viewport:
         for rm, look, eye_key in skins:
             if eye_key is not None:
                 if self.eye_pass.draw(self.object_entries[eye_key], look, light, self.eye_display, lighting=frame,
-                                      shadow=eye_shadow):
+                                      shadow=eye_shadow, area_diffuse=effects.area_diffuse):
                     continue
                 rm = self.entry_surface_render_meshes.get(eye_key, self.object_entries[eye_key])
                 look = self._entry_looks.get(eye_key)

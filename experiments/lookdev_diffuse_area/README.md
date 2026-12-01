@@ -24,6 +24,7 @@ AD-039 §16.6–16.7 annähern?
 | `analyze.py` | Zahlen pro Region (Nase, Mundwinkel, Schattenwange, Augenhöhlen; Kugel, Zylinder, Schale, Rinne) und Ausschnitte |
 | `curves.py` | Kurven der Modelle über den Terminator + Fehlertabelle (matplotlib nur für das Bild, keine Repo-Abhängigkeit) |
 | `bench.py` | GPU-Zeit der Varianten im echten LookDev-Frame, für den Referenz-PC |
+| `eye_parity_compare.py` | AD-039 §26 (A1, „Weiches Licht“ am Auge): Gollum_Head_08 mit Augen, Key diagonal / seitlich, S8 aus / nur Haut / Haut + Auge / Wrap 0 / mit S9 - der kontrollierte Wrap-Vergleich (Q-EYE-1); Bögen nach `out/` |
 | `tests/` | kopflos: Modelleigenschaften (Punktlicht = Production, Lichtseite unverändert, Größe ≠ Wrap) und dass jeder Patch-Anker in allen Effekt-Kombinationen gefunden wird |
 | `out/` | (gitignored) alle Bilder und Zahlen; ausgewählte, verkleinerte Bilder liegen in `docs/research/lookdev_diffuse_area_assets_2026-11-24/` |
 

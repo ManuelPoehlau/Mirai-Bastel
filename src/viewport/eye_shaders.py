@@ -626,8 +626,16 @@ vec3 to_world(vec3 n_local) { return normalize(mat3(u_model) * n_local); }
 // highlight in `ld_specular_vis`; ambient (SH9), fill and rim as they are
 vec3 lit(vec3 albedo, vec3 n_local) {
     vec3 n = to_world(n_local);
+#ifdef AREA_DIFFUSE
+    // AD-039 §26: the lights as finite emitters (the skin's `ld_diffuse_area`, wrap 0); the key's whole term, its band
+    // past the terminator included, under the surface lookup (the eyeball casts shrunk, §25: no self-shadow in the band)
+    return srgb_decode(albedo) * (ld_diffuse_area(n, vec3(0.0))
+                                  - (1.0 - ld_key_vis) * u_ld_light_color[0]
+                                    * ld_area_wrap(dot(n, u_ld_light_dir[0]), vec3(0.0), u_ld_light_size[0]));
+#else
     return srgb_decode(albedo) * (ld_diffuse(n, vec3(0.0))
                                   - (1.0 - ld_key_vis) * u_ld_light_color[0] * max(dot(n, u_ld_light_dir[0]), 0.0));
+#endif
 }
 vec3 ld_specular_vis(vec3 n, vec3 v, float roughness, float f0) {
     vec3 c = vec3(0.0);
@@ -637,7 +645,12 @@ vec3 ld_specular_vis(vec3 n, vec3 v, float roughness, float f0) {
     return c;
 }
 #else
+#ifdef AREA_DIFFUSE
+// AD-039 §26: the lights as finite emitters (the skin's `ld_diffuse_area`, wrap 0)
+vec3 lit(vec3 albedo, vec3 n_local) { return srgb_decode(albedo) * ld_diffuse_area(to_world(n_local), vec3(0.0)); }
+#else
 vec3 lit(vec3 albedo, vec3 n_local) { return srgb_decode(albedo) * ld_diffuse(to_world(n_local), vec3(0.0)); }
+#endif
 #endif
 #else
 vec3 lit(vec3 albedo, vec3 n_local) { return albedo * worklight_light(to_world(n_local)); }
@@ -660,9 +673,27 @@ vec3 iris_lit(vec3 albedo, vec3 hit, vec3 n_local) {
     vec3 n_world = to_world(n_local);
     vec4 t = textureLod(u_iris_table, vec2(0.5) + hit.xy / (2.0 * u_iris_radius), 0.0);
     vec3 d = vec3(t.xy, sqrt(max(1.0 - dot(t.xy, t.xy), 0.0)));
+#ifdef AREA_DIFFUSE
+    // AD-039 §26: the direct key as a finite emitter; the refracted one needs no band - its table is the mean over the
+    // key's disc (`iris_table_sources(area=True)`: direction, transmission, crescent and rim shadow averaged), so the
+    // limbus's shadow inside the eye softens with the key's size
+    float k = ld_area_wrap(dot(n_world, u_key_dir), vec3(u_key_wrap), u_ld_light_size[0]).x;
+    k = mix(k, t.z * wrap_light(dot(n_local, d), u_key_wrap), u_iris_light) * t.w;
+#else
     float k = wrap_light(dot(n_world, u_key_dir), u_key_wrap);
     k = mix(k, t.z * wrap_light(dot(n_local, d), u_key_wrap), u_iris_light) * t.w;
+#endif
 #ifdef LOOKDEV
+#ifdef AREA_DIFFUSE
+    // AD-039 §26: fill and rim as finite emitters too, each with its own size
+    vec3 others = u_fill_color * ld_area_wrap(dot(n_world, u_fill_dir), vec3(u_fill_wrap), u_ld_light_size[1])
+                + u_ld_light_color[2] * ld_area_wrap(dot(n_world, u_ld_light_dir[2]), vec3(0.0), u_ld_light_size[2]);
+#ifdef LD_SHADOW
+    return srgb_decode(albedo) * (ld_env_diffuse(n_world) + u_key_color * (ld_key_vis * k) + others);
+#else
+    return srgb_decode(albedo) * (ld_env_diffuse(n_world) + u_key_color * k + others);
+#endif
+#else
 #ifdef LD_SHADOW
     return srgb_decode(albedo) * (ld_env_diffuse(n_world) + u_key_color * (ld_key_vis * k)
                                   + u_fill_color * wrap_light(dot(n_world, u_fill_dir), u_fill_wrap)
@@ -671,6 +702,7 @@ vec3 iris_lit(vec3 albedo, vec3 hit, vec3 n_local) {
     return srgb_decode(albedo) * (ld_env_diffuse(n_world) + u_key_color * k
                                   + u_fill_color * wrap_light(dot(n_world, u_fill_dir), u_fill_wrap)
                                   + u_ld_light_color[2] * max(dot(n_world, u_ld_light_dir[2]), 0.0));
+#endif
 #endif
 #else
     return albedo * (vec3(u_ambient) + u_key_color * k
@@ -1111,6 +1143,35 @@ void main() {
 }
 """
 
+#: AD-039 §26: the key's table under „Weiches Licht“ - the mean over `IRIS_AREA_SAMPLES` directions on the key's disc
+#: (`u_key_cap`, eye-local, `eye_optics.cap_directions`): the direction weighted by transmission x factor and
+#: renormalised (the disc's centre where no path reaches the point), the factor's mean, the transmission as
+#: mean(T x factor) / mean(factor) (so `iris_lit`'s t.z x t.w is the disc's mean). Twin: `eye_optics.iris_light_table_area`.
+IRIS_TABLE_AREA_FRAGMENT_BODY = """
+uniform int u_table_size;
+uniform vec3 u_key_cap[IRIS_AREA_SAMPLES];
+layout(location = 0) out vec4 out_value;
+void main() {
+    vec2 xy = (gl_FragCoord.xy / float(u_table_size) * 2.0 - 1.0) * u_iris_radius;
+    vec3 dsum = vec3(0.0);
+    vec3 centre = vec3(0.0);
+    float tf = 0.0;
+    float f = 0.0;
+    for (int i = 0; i < IRIS_AREA_SAMPLES; ++i) {
+        centre += u_key_cap[i];
+        vec3 d;
+        vec3 terms = iris_key_terms(vec3(xy, 0.0), u_key_cap[i], d);
+        float factor = mix(1.0, terms.y, u_crescent) * (1.0 - u_rim_shadow * terms.z);
+        dsum += (terms.x > 0.0 ? d : u_key_cap[i]) * (terms.x * factor);
+        tf += terms.x * factor;
+        f += factor;
+    }
+    float len = length(dsum);
+    vec3 d = len > 1e-9 ? dsum / len : normalize(centre);
+    out_value = vec4(d.xy, f > 0.0 ? tf / f : 0.0, f / float(IRIS_AREA_SAMPLES));
+}
+"""
+
 PARITY_FUNCS = {"trace_hit": 0, "trace_entry": 1, "iris_st": 2, "coords": 3, "weights": 4, "normal_blend": 5,
                 "sclera_through": 6, "td_env": 7, "worklight_light": 8, "film_uv": 9, "film_normal": 10,
                 "film_roughness_shadow": 11, "lid_occlusion": 12, "area_key": 13, "iris_key_terms": 14,
@@ -1131,7 +1192,8 @@ def _header(**defines) -> str:
 
 def shell_sources(locations: dict[str, int], variant: str, level: int, reflection: str, fit: bool,
                   debug_kind: bool = False, look: bool = False, iris: bool = False,
-                  sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False) -> list[tuple[str, str]]:
+                  sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False,
+                  area_diffuse: bool = False) -> list[tuple[str, str]]:
     """The shell program's sources. Without `look` the fragment source is the one before phase 3, character for
     character (`test_gl_eye_pass.py` pins that), so the "fast" tier and an eye without a look draw and cost as before;
     without `iris` it is the one of phase 3. `iris` needs `look` (the iris values live in the look). Without `sclera`
@@ -1140,20 +1202,25 @@ def shell_sources(locations: dict[str, int], variant: str, level: int, reflectio
     `lookdev_shaders.lookdev_output`; without it every source is the one before AD-038, character for character
     (`PINNED_WORKLIGHT_SOURCES_SHA256`). With `ld_shadow` (AD-039 §5, needs `lookdev`) the key's shadow map
     (`lookdev_shaders.LD_SHADOW_SRC`, the skin's string) scales every key term of the eye; without it the LOOKDEV
-    sources are the ones before, character for character (`PINNED_LOOKDEV_SOURCES_SHA256`)."""
+    sources are the ones before, character for character (`PINNED_LOOKDEV_SOURCES_SHA256`). With `area_diffuse`
+    (AD-039 §26, S8 „Weiches Licht“ on the eye, needs `lookdev`) the skin's `lookdev_shaders.LD_AREA_SRC` follows
+    `LD_COMMON_SRC` and the eye's diffuse terms (`lit`, `iris_lit`) treat the three lights as finite emitters; without
+    it every source is the one before, character for character (all pins above)."""
     iris = bool(iris and look)
     ld_shadow = bool(ld_shadow and lookdev)
+    area_diffuse = bool(area_diffuse and lookdev)
     header = _header(VARIANT=VARIANT_IDS[variant], LIMBUS_LEVEL=int(level), REFLECTION=REFLECTIONS[reflection],
                      IRIS_FIT=1 if fit else None, DEBUG_KIND=1 if debug_kind else None, LOOK=1 if look else None,
                      IRIS=1 if iris else None, SCLERA_MAP=1 if sclera else None, LOOKDEV=1 if lookdev else None,
-                     LD_SHADOW=1 if ld_shadow else None)
+                     LD_SHADOW=1 if ld_shadow else None, AREA_DIFFUSE=1 if area_diffuse else None)
     library = (EYE_LIB_SRC + (LOOK_LIB_SRC if look else "") + (IRIS_LIB_SRC if iris else "")
                + (SCLERA_LIB_SRC if sclera else ""))
     if lookdev:
-        from .lookdev_shaders import LD_COMMON_SRC, LD_SHADOW_SRC
+        from .lookdev_shaders import LD_AREA_SRC, LD_COMMON_SRC, LD_SHADOW_SRC
 
-        library += LD_COMMON_SRC + (LD_SHADOW_SRC if ld_shadow else "")
+        library += LD_COMMON_SRC + (LD_AREA_SRC if area_diffuse else "") + (LD_SHADOW_SRC if ld_shadow else "")
     body = SHELL_FRAGMENT_BODY if iris else _without(SHELL_FRAGMENT_BODY, "IRIS")
+    body = body if area_diffuse else _without(body, "AREA_DIFFUSE")
     body = body if look else _without(body, "LOOK")
     body = body if sclera else _without(body, "SCLERA_MAP")
     body = body if ld_shadow else _without(body, "LD_SHADOW")
@@ -1196,7 +1263,13 @@ def parity_sources(fit: bool) -> list[tuple[str, str]]:
              "fragment")]
 
 
-def iris_table_sources() -> list[tuple[str, str]]:
-    """Phase 4: the program that bakes an eye's key table (`IRIS_LIGHT_SRC`, one fragment per texel)."""
+def iris_table_sources(area: bool = False) -> list[tuple[str, str]]:
+    """Phase 4: the program that bakes an eye's key table (`IRIS_LIGHT_SRC`, one fragment per texel). AD-039 §26:
+    `area` bakes the mean over the key's disc (`IRIS_TABLE_AREA_FRAGMENT_BODY`); without it the source is the one
+    before, character for character."""
+    if area:
+        return [(IRIS_TABLE_VERTEX_SRC, "vertex"),
+                (_header(IRIS_AREA_SAMPLES=eo.IRIS_AREA_SAMPLES) + EYE_LIB_SRC + IRIS_LIGHT_SRC
+                 + IRIS_TABLE_AREA_FRAGMENT_BODY, "fragment")]
     return [(IRIS_TABLE_VERTEX_SRC, "vertex"),
             (_header() + EYE_LIB_SRC + IRIS_LIGHT_SRC + IRIS_TABLE_FRAGMENT_BODY, "fragment")]
