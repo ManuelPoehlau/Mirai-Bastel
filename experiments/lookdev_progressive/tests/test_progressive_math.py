@@ -117,3 +117,25 @@ def test_summaries_and_verdicts():
     assert math.isnan(pm.p50([])) and math.isnan(pm.p95([]))
     assert pm.verdict(True) == "GO" and pm.verdict(False) == "NO-GO"
     assert pm.bubble_ms(21.0, 8.0, 1.0) == pytest.approx(12.0)
+
+
+def test_tone_is_production_reinhard_and_untone_inverts_it():
+    from viewport.lookdev_optics import tone
+
+    rng = np.random.default_rng(5)
+    c = rng.random((400, 3)) * 4.0
+    assert np.allclose(pm.tone(c), tone(c, "reinhard"))
+    held = c[pm.tone(c).max(axis=1) <= 1.0]  # what an encoded frame holds (sRGB encode clamps each channel at 1)
+    assert len(held) > 100
+    assert np.allclose(pm.untone(pm.tone(held)), held, rtol=1e-9)
+
+
+def test_inverse_tone_averaging_gives_the_mean_of_the_light():
+    """Two samples of light 0 and 2 (one pixel): "inv" shows tone(1), the mean of the light; "post" the mean of the
+    tone-mapped values, which is darker (the curve is concave)."""
+    black = np.zeros(3)
+    bright = np.full(3, 2.0)
+    samples = [pm.to8(pm.srgb_encode(pm.tone(x)))[None, None] for x in (black, bright)]
+    want = pm.to8(pm.srgb_encode(pm.tone(np.ones(3))))
+    assert abs(int(pm.average_display(samples, "inv")[0, 0, 0]) - int(want[0])) <= 2
+    assert pm.average_display(samples, "post")[0, 0, 0] < pm.average_display(samples, "inv")[0, 0, 0]

@@ -6,7 +6,9 @@ nothing in `src/` changes.
   `glCopyTexSubImage2D` ("copytex") or blitted into a depth FBO ("blit"); E-2 measures both.
 - `Accumulator` (§9.2): a running mean in linear light - each RGBA8 frame sRGB-decoded, mixed in with weight
   1 / (n + 1), encoded on the composite - in `GL_RGBA16` (unorm) or `GL_RGBA16F`, by constant-alpha blending into one
-  target ("blend") or through two targets ("pingpong"). E-3 measures the four.
+  target ("blend") or through two targets ("pingpong"). `averaging="inv"` also undoes production's tone curve per
+  frame and applies it on the composite (the mean of the light, E-5's `-inv`); its values exceed 1, so it needs
+  `GL_RGBA16F`. E-3 measures the combinations.
 - `Stamps`: `GL_TIMESTAMP` queries (`glQueryCounter`), so a frame and the depth pass inside it can both be timed (two
   `GL_TIME_ELAPSED` queries cannot nest) - R-4.
 - `timed(query, fn)`: GPU ms (`GL_TIME_ELAPSED`) and wall ms (+ `glFinish`) of `fn`, without clearing.
@@ -26,12 +28,13 @@ import time
 
 import numpy as np
 
-from progressive_math import jitter_projection
+from progressive_math import UNTONE_MAX, jitter_projection
 
 #: Texture units used here: above every unit the LookDev and eye passes bind (3-12).
 UNIT_A, UNIT_B = 13, 14
 
 SRGB_GLSL = """
+const float UNTONE_MAX = """ + repr(UNTONE_MAX) + """;
 vec3 srgb_decode(vec3 c) {
     c = clamp(c, 0.0, 1.0);
     return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, vec3(lessThanEqual(c, vec3(0.04045))));
@@ -40,6 +43,10 @@ vec3 srgb_encode(vec3 c) {
     c = clamp(c, 0.0, 1.0);
     return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, 12.92 * c, vec3(lessThanEqual(c, vec3(0.0031308))));
 }
+// production's luminance Reinhard and its inverse (progressive_math.tone / untone)
+const vec3 ACC_LUMA = vec3(0.2126, 0.7152, 0.0722);
+vec3 acc_tone(vec3 c) { c = max(c, 0.0); return c / (1.0 + dot(c, ACC_LUMA)); }
+vec3 acc_untone(vec3 t) { t = clamp(t, 0.0, 1.0); return t / (1.0 - min(dot(t, ACC_LUMA), UNTONE_MAX)); }
 """
 
 STORED_FS = """#version 330 core
@@ -64,6 +71,9 @@ out vec4 out_color;
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec3 frame = srgb_decode(texelFetch(u_frame, p, 0).rgb);
+#ifdef UNTONE
+    frame = acc_untone(frame);
+#endif
 #ifdef PINGPONG
     out_color = vec4(mix(texelFetch(u_prev, p, 0).rgb, frame, u_weight), 1.0);
 #else
@@ -79,7 +89,11 @@ out vec4 out_color;
 """ + SRGB_GLSL + """
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
-    out_color = vec4(srgb_encode(texelFetch(u_acc, p, 0).rgb), 1.0);
+    vec3 c = texelFetch(u_acc, p, 0).rgb;
+#ifdef UNTONE
+    c = acc_tone(c);
+#endif
+    out_color = vec4(srgb_encode(c), 1.0);
 #ifdef DEPTH
     gl_FragDepth = texelFetch(u_depth, p, 0).r;
 #endif
@@ -327,14 +341,17 @@ class Accumulator:
 
     FORMATS = ("rgba16", "rgba16f")
     MODES = ("blend", "pingpong")
+    AVERAGING = ("post", "inv")
 
-    def __init__(self, size, fmt: str = "rgba16", mode: str = "blend") -> None:
+    def __init__(self, size, fmt: str = "rgba16", mode: str = "blend", averaging: str = "post") -> None:
         from pyglet import gl
 
-        if fmt not in self.FORMATS or mode not in self.MODES:
-            raise ValueError(f"Accumulator: format one of {self.FORMATS}, mode one of {self.MODES}")
+        if fmt not in self.FORMATS or mode not in self.MODES or averaging not in self.AVERAGING:
+            raise ValueError(f"Accumulator: format one of {self.FORMATS}, mode one of {self.MODES}, averaging one "
+                             f"of {self.AVERAGING}")
         self.size = (int(size[0]), int(size[1]))
-        self.fmt, self.mode = fmt, mode
+        self.fmt, self.mode, self.averaging = fmt, mode, averaging
+        tone = ("UNTONE",) if averaging == "inv" else ()
         self.n = 0
         w, h = self.size
         internal, kind = ((gl.GL_RGBA16, gl.GL_UNSIGNED_SHORT) if fmt == "rgba16" else (gl.GL_RGBA16F, gl.GL_FLOAT))
@@ -349,7 +366,8 @@ class Accumulator:
                 self.complete = self.complete and ok
         self.current = 0  # the target holding the mean
         self.frame = _texture(gl.GL_RGBA8, w, h, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE)
-        self._add = _program(ADD_FS, ("PINGPONG",) if mode == "pingpong" else ())
+        self._add = _program(ADD_FS, (("PINGPONG",) if mode == "pingpong" else ()) + tone)
+        self._tone = tone
         self._add.use()
         self._add["u_frame"] = UNIT_A
         if mode == "pingpong":
@@ -408,7 +426,7 @@ class Accumulator:
 
         depth = depth_texture is not None
         if depth not in self._show:
-            prog = _program(SHOW_FS, ("DEPTH",) if depth else ())
+            prog = _program(SHOW_FS, (("DEPTH",) if depth else ()) + self._tone)
             prog.use()
             prog["u_acc"] = UNIT_A
             if depth:

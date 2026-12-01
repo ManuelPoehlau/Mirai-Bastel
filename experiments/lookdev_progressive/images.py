@@ -22,8 +22,10 @@ Per set (variants = columns of the sheet):
             off, the shading unchanged; averaged in linear light before the tone curve (the ideal accumulator);
 - `JK<n>-post`  the same samples, each tone-mapped and encoded to 8 bit as the LookDev frame is, then decoded,
             averaged and encoded again - what the proposed GL accumulator computes (reassessment §9.2);
+- `JK<n>-inv`   the same 8-bit samples decoded with the tone curve undone, averaged, tone-mapped again - the light's
+            mean from 8-bit frames (needs a float accumulator);
 - `JK<n>-enc`   the same 8-bit samples averaged as encoded values - the error L-1 names;
-- `JKF<n>`  (+ `-post` / `-enc` for the largest n below --ref) the whole key on n directions of the cap - REF's
+- `JKF<n>`  (+ `-post` / `-inv` / `-enc` for the largest n below --ref) the whole key on n directions of the cap - REF's
             construction, so only counts below --ref are rendered (n = --ref is REF itself);
 - `REF`     the whole key (shading and shadow) moved over `--ref` directions of the cap, key size 0, averaged in linear
             light (`compare.render_reference`).

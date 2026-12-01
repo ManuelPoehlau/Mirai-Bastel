@@ -80,18 +80,43 @@ def to8(c) -> np.ndarray:
     return np.clip(np.round(np.asarray(c, dtype=np.float64) * 255.0), 0, 255).astype(np.uint8)
 
 
-AVERAGING = ("post", "enc")
+#: Production's luminance weights of the Reinhard curve (`lookdev_optics.LUMA`, `LD_LUMA`).
+LUMA = np.array([0.2126, 0.7152, 0.0722])
+#: The largest tone-mapped luminance `untone` inverts (8-bit white is not invertible: L / (1 + L) -> 1 at infinity).
+UNTONE_MAX = 0.996
+
+
+def tone(c) -> np.ndarray:
+    """Production's luminance Reinhard (`lookdev_optics.tone`, "reinhard"): c / (1 + L(c))."""
+    c = np.maximum(np.asarray(c, dtype=np.float64), 0.0)
+    return c / (1.0 + c @ LUMA)[..., None]
+
+
+def untone(t) -> np.ndarray:
+    """The inverse of `tone`: t / (1 - L(t)), with L(t) capped at `UNTONE_MAX`. Values above 1 come out - an
+    accumulator holding them needs a float format (RGBA16F), not 16-bit unorm."""
+    t = np.clip(np.asarray(t, dtype=np.float64), 0.0, 1.0)
+    lum = np.minimum(t @ LUMA, UNTONE_MAX)
+    return t / (1.0 - lum)[..., None]
+
+
+AVERAGING = ("post", "inv", "enc")
 
 
 def average_display(samples8, mode: str) -> np.ndarray:
     """The mean of 8-bit display samples (each tone-mapped and encoded, as the LookDev frame is):
-    - "post": decoded to linear, averaged, encoded again - what the proposed accumulator does (reassessment §9.2);
+    - "post": decoded to linear, averaged, encoded again - the accumulator of the reassessment §9.2 (the tone curve
+      stays applied per sample, so the mean is the mean of tone-mapped values);
+    - "inv": decoded and the tone curve undone (`untone`), averaged, tone-mapped and encoded again - the mean of the
+      light itself, as a linear capture gives it, from 8-bit frames (needs a float accumulator);
     - "enc": the encoded values averaged as they are - the error L-1 names (penumbrae and edges too dark)."""
     if mode not in AVERAGING:
         raise ValueError(f"average_display: mode one of {AVERAGING}")
     stack = np.stack([np.asarray(s, dtype=np.float64) / 255.0 for s in samples8])
     if mode == "enc":
         return to8(stack.mean(axis=0))
+    if mode == "inv":
+        return to8(srgb_encode(tone(untone(srgb_decode(stack)).mean(axis=0))))
     return to8(srgb_encode(srgb_decode(stack).mean(axis=0)))
 
 

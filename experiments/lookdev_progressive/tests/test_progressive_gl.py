@@ -151,6 +151,33 @@ def test_the_accumulator_holds_the_linear_mean(window, fmt, mode):
     acc.release()
 
 
+@pytest.mark.parametrize("mode", pg.Accumulator.MODES)
+def test_the_float_accumulator_holds_the_mean_of_the_light(window, mode):
+    """averaging="inv": the tone curve undone per frame (values above 1 kept in RGBA16F), applied on the composite -
+    the display equals `average_display(..., "inv")`."""
+    from pyglet import gl
+
+    images = frames(6, seed=9)
+    images[0][:8, :8, :3] = 254  # near white: large values after undoing the tone curve
+    textures = [pg.upload_rgba8(img) for img in images]
+    acc = pg.Accumulator(SIZE, "rgba16f", mode, averaging="inv")
+    for tex in textures:
+        acc.add(tex)
+    expected = pm.running_mean([pm.untone(pm.srgb_decode(img[..., :3] / 255.0)) for img in images])
+    assert expected.max() > 1.0
+    got = acc.read()
+    assert np.abs(got - expected).max() <= 5e-3 * max(1.0, float(expected.max()))  # half floats, 6 blended adds
+    target_tex, target_fbo, ok = pg.colour_target(SIZE)
+    acc.composite(target_fbo=target_fbo)
+    shown = pg.read_rgba8(SIZE, target_fbo)[..., :3].astype(int)
+    want = pm.average_display([i[..., :3] for i in images], "inv").astype(int)
+    assert np.abs(shown - want).max() <= 1
+    assert gl.glGetError() == 0
+    pg.delete_target(target_tex, target_fbo)
+    pg._delete(textures)
+    acc.release()
+
+
 def test_the_accumulator_of_the_window_frame_and_its_depth(window):
     """The probe's path: copy the drawn frame, add it, composite the mean with the stored depth."""
     from pyglet import gl

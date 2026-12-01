@@ -25,7 +25,8 @@ Rows:
   of its depth (`glCopyTexSubImage2D` and the blit into a depth FBO), the composite of both, and a check that the
   composite gives back the frame (colour max difference, depth in units of 2^-24, GL errors).
 - **E-3 accumulator stability** (offscreen, `--e3-sizes`, 1024x768 and 1920x1080 - no window resize): `GL_RGBA16` and
-  `GL_RGBA16F`, by constant-alpha blending and by ping-pong; `--e3-frames` frames of add (render into the target) ->
+  `GL_RGBA16F`, by constant-alpha blending and by ping-pong, averaging "post" (decoded frames); and `GL_RGBA16F` with
+  "inv" (the tone curve undone per frame, values above 1 - E-5's best form); `--e3-frames` frames of add (render into the target) ->
   composite (sample it) -> flip, a new mean every 64 frames; GL errors, the first failing frame, the mean against NumPy
   (linear max error, display max difference), the GPU ms of an add and a composite, free VRAM before / after.
 - **E-4 one refinement sample** (Mittel = Hoch minus S9): `sample cam` - a Halton camera offset, the frame, its copy,
@@ -493,13 +494,14 @@ def e3(room: Room, frames: int, sizes) -> None:
             if not ok:
                 say(f"  E-3 {size[0]}x{size[1]}: the RGBA8 display target is incomplete - skipped")
                 continue
-            for fmt in pg.Accumulator.FORMATS:
-                for mode in pg.Accumulator.MODES:
-                    label = f"E-3 {fmt:<7} {mode:<8} {size[0]}x{size[1]}"
+            combos = [(f, m, "post") for f in pg.Accumulator.FORMATS for m in pg.Accumulator.MODES]
+            combos += [("rgba16f", m, "inv") for m in pg.Accumulator.MODES]  # values above 1: float only
+            for fmt, mode, averaging in combos:
+                    label = f"E-3 {fmt:<7} {mode:<8} {averaging:<4} {size[0]}x{size[1]}"
 
                     def row():
                         before = vram_free()
-                        acc = pg.Accumulator(size, fmt, mode)
+                        acc = pg.Accumulator(size, fmt, mode, averaging)
                         try:
                             if not acc.complete:
                                 say(f"  {label}: FBO incomplete   [NO-GO]")
@@ -517,14 +519,17 @@ def e3(room: Room, frames: int, sizes) -> None:
                                     first = first or (f, code)
                             k = (frames - 1) % E3_SAMPLES + 1
                             linear = [pm.srgb_decode(images[j % 2][..., :3] / 255.0) for j in range(k)]
+                            if averaging == "inv":
+                                linear = [pm.untone(x) for x in linear]
                             expected = pm.running_mean(linear)
-                            lin_err = float(np.abs(acc.read() - expected).max())
+                            lin_err = float(np.abs(acc.read() - expected).max() / max(1.0, float(expected.max())))
                             shown = pg.read_rgba8(size, target_fbo)[..., :3].astype(int)
-                            disp = int(np.abs(shown - pm.to8(pm.srgb_encode(expected)).astype(int)).max())
+                            want = pm.tone(expected) if averaging == "inv" else expected
+                            disp = int(np.abs(shown - pm.to8(pm.srgb_encode(want)).astype(int)).max())
                             ok_row = errors == 0 and disp <= 1
                             where = f", first at frame {first[0]} (0x{first[1]:04X})" if first else ""
                             say(f"  {label}: GL errors in {errors} of {frames} frames{where}; mean of {k}: linear max "
-                                f"err {lin_err:.2e}, display max diff {disp}/255; add GPU {ms(adds)} ms, composite "
+                                f"rel err {lin_err:.2e}, display max diff {disp}/255; add GPU {ms(adds)} ms, composite "
                                 f"GPU {ms(shows)} ms; {before} -> {vram_free()}   [{pm.verdict(ok_row)}]")
                         finally:
                             acc.release()
