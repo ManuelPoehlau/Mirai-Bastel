@@ -987,6 +987,7 @@ Runs:
 | `xvfb-run -a python -m pytest tests/test_gl_eye_pass.py -q`, `python -m pytest tests/test_lookdev_shaders.py -q` | 135 / 19 passed (every pin unchanged) |
 | `python -m pytest tests/test_lookdev_quality.py tests/test_lookdev_room.py tests/test_gui_lookdev_model.py tests/test_lookdev_optics.py tests/test_live_texture.py tests/test_lookdev_session.py tests/test_lookdev_persistence.py tests/test_room_rule.py tests/test_lookdev_shaders.py -q` | 204 passed |
 | `python -m pytest experiments/lookdev_progressive/tests experiments/drag_cost/tests/test_probe_lookdev_room.py -q`; with xvfb `experiments/lookdev_progressive/tests` | 38 passed, 11 skipped (GL without display); 39 passed |
+| `xvfb-run -a python -m pytest tests -q --ignore=tests/test_gl_eye_pass.py` | 8,531 passed, 8 skipped; 3 failed - the 3 pre-existing failures of §14.3 (`test_box_paint_and_lasso_select_and_esc_cancels_a_box` and its purity twin, `test_probe_menu_wiring`), failing identically on `ba253ed` |
 
 **Container probe (function check, no valid times):** `xvfb-run -a python experiments/lookdev_progressive/probe.py
 --quick --rows e1,e2` - the plain „lookdev still“ row now composites (main work 8.1 % vs the „stored“ row's 8.6 %;
