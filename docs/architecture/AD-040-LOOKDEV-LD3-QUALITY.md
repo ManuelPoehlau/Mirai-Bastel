@@ -5,7 +5,9 @@ built 2026-11-25** (§14: quality manager, block „Qualität“, machine settin
 without refinement bit-identical to `1e5d751`); **reference-PC run done 2026-11-25 (§14.6):** E16 holds, S1–S9 each
 ≤ +0.7 ms, Maximal +0.2 ms; Mittel is not a real tier, Auto's 12 ms is too strict, `every_2nd` gains nothing -
 proposals R-1 … R-4 (§14.6) and Manu's practical test (§14.5) are next; Q-LD3-1 … Q-LD3-3 open. LD-3b only after
-§12.1 point 3.
+§12.1 point 3. **§15 addendum PROPOSED 2026-12-01: LD-3b revised** after the Stage-0 probe (§12.1 point 3 done) -
+stored frame first, then an RGBA16F accumulator with the tone curve undone, then the whole jittered key; replaces §6;
+Q-LD3B-1 … 5 open; R-4 dropped (no bubble).
 Proposed 2026-11-25 (Architecture Gate). The number AD-040 follows
 AD-039. New class, file and panel names stay `PROVISIONAL` until built.
 **Decisions taken into it** (Manu, 2026-11-25, verbatim): „F-R1 bis F-R4 wie vorgeschlagen, F-R5 Bild speichern
@@ -747,3 +749,164 @@ swap. `glGetError` 0 at the end.
 timed the key's depth pass inside the frame with `GL_TIMESTAMP` marks: the frame grows by the pass and nothing more
 (+0.03 … +0.12 ms) - **no idle bubble**. Finding 6's hypothesis does not hold, and R-4 (Auto skips map frames) is not
 needed. The same run measured LD-3a's Converged state as the source of the idle GPU load (§14.1 there).
+
+---
+
+## 15. Addendum — LD-3b revised: stored frame, linear accumulator, whole jittered key (PROPOSED 2026-12-01)
+
+**Status:** PROPOSED (Architecture Gate). Written on Manu's „Go, schreib den AD-Nachtrag und rechne --spec“
+(2026-12-01). **No `src/` change before Manu accepts this addendum** (§15.9). It replaces §6 (LD-3b) and amends §2.2,
+§3.1, §7 and §11.2; LD-3a (§14) stays as built.
+**Basis:** the [progressive-rendering reassessment](../research/LOOKDEV_PROGRESSIVE_RENDERING_GPU_CPU_REASSESSMENT_2026-12-01.md)
+(§9, revised in §13; reference-PC evaluation §14) and its Stage-0 probe
+[`experiments/lookdev_progressive/`](../../experiments/lookdev_progressive/README.md)
+([reference-PC results](../../experiments/lookdev_progressive/RESULTS_REFERENCE_PC_2026-12-01.md)).
+**State inspected:** `ca3fb3bf` (`src/` tree `512f8631e6`). [V] statements below were checked there.
+
+### Kurzfassung (Deutsch)
+
+- **Warum:** Ein ruhendes LookDev-Bild hält die GPU heute dauerhaft 38 % (Kopf im Bild) bis 86 % (Nahansicht)
+  beschäftigt und etwa einen halben CPU-Kern; LD-3a rechnet auch im Zustand „Fertig“ jedes Frame neu
+  [M-RPC, Bewertung §14.1]. Und LD-3a verfeinert nicht: Es schaltet nur später um.
+- **Stufe 1 – Standbild:** Ändert sich die Frame-Signatur nicht, blendet der Raum das gespeicherte Bild ein (Farbe und
+  Tiefe) statt neu zu rechnen. Gemessen: 1,3–1,4 % GPU, 13–14 % CPU, das Bild bit-gleich, der Wire pixelgleich. Keine
+  Shader-Änderung, immer an (es ändert kein Pixel).
+- **Stufe 2 – echte Verfeinerung** (nur mit „In Ruhe verfeinern“): Proben mit Kamera-Versatz (Kantenglättung) werden
+  in einem RGBA16F-Puffer gemittelt, **mit rückgängig gemachter Tonkurve**. Mit einem Lastbudget: höchstens etwa ein
+  Viertel der GPU-Zeit, stoppt nach N Proben.
+- **Stufe 3 – weicher Schatten durch den wandernden Key** (Ruhe-Qualität „Maximal“): Pro Probe steht der ganze Key auf
+  einem Punkt seiner Lichtscheibe (Größe 0, eigene harte Karte). Das ist die 32-Key-Referenz selbst. Gemessen besser als
+  S9 in 24 von 24 Bildsätzen (Fehler 0,75 statt 1,83/255). Auch hier keine Shader-Änderung.
+- **Nicht mehr geplant:** die gedrehten Abfragen (`ACCUM_JITTER`), der wandernde Key nur für die Karte (zu dunkel),
+  R-4 (es gibt keine Leerlaufblase).
+- **Gebaut wird stufenweise:** jede Stufe eine eigene Scheibe mit Tests, Referenz-PC-Lauf und deinem Praxistest.
+- **Offen für dich (§15.8):** vor allem der Glanzpunkt mit wanderndem Key (die `--spec`-Bilder) und ob „Hoch“ in Ruhe
+  nur glättet und „Maximal“ zusätzlich den wandernden Key bekommt.
+
+### 15.1 What the measurements decided [M-RPC unless marked]
+
+| Question (§6 / §11.2) | Answer | Source |
+|---|---|---|
+| idle cost of a still image | LD-3a's Converged redraws every tick: 6.4 / 18.3 ms GPU per frame (framed / close, SubD 1), 38 / 86 % GPU busy, 56 / 47 % process CPU | reassessment §14.1 |
+| stored colour + depth | copy 0.13–0.18 ms each (`glCopyTexSubImage2D`), composite 0.20–0.22 ms; colour 0/255, depth 0 units of 2^-24, the wire pixel-identical | §14.2 |
+| `accum_rgba16f` (the §6.6 risk) | stable: 0 GL errors in 600 render → sample frames at 1024×768 and 1920×1080; `GL_RGBA16` + blending unusable (1.8–5.1 s per add) | §14.3 |
+| §6.5 (i) S9 rotated vs (ii) jittered key | neither as written: the map-only key converges too dark (3.03 vs S9 1.83 /255); **the whole key moved per sample: 0.75, better than S9 in 24 / 24 sets** [M-C] | reassessment §13 |
+| accumulate encoded or linear (L-1) | encoded 5.54, decoded 1.69, **decoded + inverse tone 0.75** (= a linear capture) [M-C] | §13 |
+| one sample's cost | whole key: render 7.5–18.1 ms GPU; with the RGBA16F overhead ≈ 1.1 ms: ≈ 9–20 ms [E]; every measured p50 ≤ 30.3 ms wall | §14.4 |
+| R-4 | no idle bubble (+0.03 … +0.12 ms) | §14.4 |
+
+### 15.2 Stage 1 — the stored frame [P]
+
+**Behaviour:** while the frame signature (§3.1) and the `RenderConfig` are the ones the stored frame was taken under,
+the LookDev step composites the stored colour and depth instead of drawing the meshes. Any change renders in the same
+tick (the signature is built before the draw, §3.2). The overlays, gizmo, HUD and panels draw every tick as today.
+
+- **Always on** (Q3 holds: it changes no pixel). It needs no setting.
+- **Where:** `Viewport._render_meshes`, LookDev branch (`viewport.py:1486` ff.) [V]. The render path: `_render_lookdev`,
+  then copy colour + depth from the read framebuffer. The composite path: one full-screen draw that writes colour and
+  `gl_FragDepth` (depth test on, `GL_ALWAYS`, depth mask on), state restored (I-4).
+- **The key:** the app hands the viewport the tick's signature with the configuration (`set_lookdev_config(config,
+  reachable, tag, key=...)` [P]; `_quality_step` already builds both, `application.py:2443–2448` [V]). No key = never
+  composite (every caller without the quality manager - probes, tests, the Worklight - draws as today).
+- **Signature completeness (§3.1, gate G-6):** the AD-042 backdrop photo is drawn inside `_render_lookdev`
+  (`viewport.py:1610`) but is **not** in the signature today [V]. It joins as `(image_serial, corners, opacity,
+  placement, wipe)` of the `BEHIND` placement (`backdrop.py:23–32`; the image array itself is not hashed, its serial is).
+  G-6 gets the rows; a new input of `_render_lookdev` without a signature row fails G-6 (the build rule of §3.1 stays).
+- **Resources:** `viewport/lookdev_stored.py` [P, new]: an RGBA8 colour and a `DEPTH_COMPONENT24` texture at
+  framebuffer size (3 + 3 MiB at 1024×768, 7.9 + 7.9 MiB at 1080p), reallocated on a resize; texture units 13 / 14
+  (free: the passes use 1–12, `lookdev_shaders.py:91–102`, `eye_pass.py:38–44` [V]). Owned by `LookdevPass`, deleted
+  in `release()`; never created for the Worklight (Q4).
+- **Feature check:** `stored_frame` joins `FeatureReport` - copy a depth texture from the default framebuffer and
+  composite it without a GL error. Missing → no stored frame (today's behaviour) and no status line change.
+- **Timer and Auto:** a composited tick is not timed (the room's timer brackets `_render_lookdev` only). Auto feeds on
+  Interactive frames, which always render; nothing changes for it.
+- **Capture („Bild speichern“, §7):** unchanged in Stage 1 - one extra render of the configuration in force.
+
+### 15.3 Stage 2 — the linear accumulator [P] (with „In Ruhe verfeinern“)
+
+- **Target:** one `GL_RGBA16F` texture + FBO at framebuffer size (6 / 15.8 MiB), constant-alpha blending
+  (`acc = mix(acc, sample, 1 / (n + 1))`), cleared on n = 0. `GL_RGBA16` is not used (§15.1).
+- **Per sample:** draw the frame (jittered, §15.4); copy it into an RGBA8 texture; add it **sRGB-decoded and with the
+  tone curve undone** (`t / (1 − L(t))`, L the luminance of `LD_LUMA`, capped at 0.996); the composite applies the
+  tone curve and the encode, and writes the depth of sample 0. With the diagnostic tone curve „clamp“ the inverse is
+  not defined above 1: decode-only there.
+- **Sample 0** is unjittered: the stored frame of Stage 1. Its depth serves the overlays for the whole refinement.
+- **Camera jitter:** Halton(2, 3) sub-pixel offsets on the projection. **It is set on the stores' `camera_uniforms` for
+  the sample's draw only and restored right after:** the GPU picker (`gpu_picker.py:172`) and the signature
+  (`viewport.py:663`) read those uniforms [V], so a jitter left there would move a pick by a sub-pixel and change the
+  signature every sample. The overlays build their own uniforms from the camera (`overlay_camera_uniforms`,
+  `viewport.py:923`) and never see it.
+- **Scheduler** (`RefineScheduler`, pure, beside `ActivityTracker`): a sample is due when `now − last ≥ clamp(sample_ms
+  / D, 1 tick, 300 ms)`; `sample_ms` = the p50 of the last measured samples (the room's `GpuTimer`, tag Refine), `D` =
+  0.25 [P, `PROVISIONAL`]. Other Refine ticks composite the current mean. The 50 ms ceiling (§4.2) stays and drops the
+  jittered key first.
+- **N and stop:** camera jitter only N = 8; with the whole jittered key N = 16 up to key size 0.45 and 32 above [P,
+  `PROVISIONAL`; the 16-sample steps at size 1 are visible, reassessment §13]. At n = N: Converged, composite only.
+- **Crossfade (F-R4):** `shown = mix(last interactive frame, tone(acc), min(1, n / F))`, F ≈ 0.2 s worth of samples;
+  the last interactive frame is the Stage-1 stored colour (no extra texture).
+- **Memory at 1024×768:** stored colour + depth 6, frame copy 3, accumulator 6, the key's sample map 4 = **19 MiB**
+  (1080p: 43 MiB) of 155–361 MiB measured free [M-RPC].
+
+### 15.4 Stage 3 — the whole jittered key [P] (idle tier „Maximal“)
+
+- **Per sample** the frame dict (`lookdev_frame()`) is copied with the key's entries replaced: `u_ld_light_dir[0]` =
+  the sample's direction on the key's cap (sin σ = size · sin 40°, Vogel spiral as the reference,
+  `lookdev_optics.key_cap_directions` [P, the twin of `area_math.cap_directions`]); `u_ld_light_size[0]` = 0;
+  `u_ld_light_color[0]` × 2 / (1 + cos σ). Skin and eyes read the same dict, so both follow. No shader source changes;
+  every pin stays.
+- **The map:** a dedicated 1024² `KeyShadow` rendered from the sample's direction at full resolution (key size 0); the
+  room's own map stays cached (L-8, measured). S9 is off in these samples; fill and rim keep their analytic area terms.
+- **The environment cube does not depend on the key** (0 prefilters on a key move, [M-C]); the per-sample change is
+  CPU-side uniforms and one depth pass (≈ 2 ms [M-RPC]).
+- **The highlight:** with size 0 per sample the key's highlight becomes the mean of point highlights over the disc -
+  the area light's own highlight, not today's widened lobe (`ld_lobe`). Manu judges it on the `--spec` images (§15.8).
+
+### 15.5 Capture at any time (§7, amended)
+
+| State | „Bild speichern“ saves |
+|---|---|
+| Interactive / Settling | one render of the configuration in force (today) |
+| Refine(n) / Converged, no backdrop photo behind | the current composite (the mean of n samples, crossfade included), read back - no extra render |
+| Refine / Converged with a backdrop photo behind | one render of the idle configuration without the photo (AD-042 §7.4: the capture leaves the photo out, and the accumulated samples contain it); the status line says „ohne Verfeinerung“ [P] |
+
+### 15.6 What is dropped from §6 [P]
+
+- `ACCUM_JITTER` (rotated S1 / S9 taps) and its pin: the whole key needs no lookup change.
+- §6.5 (i) S9 rotated and (ii) the map-only jittered key: both measured worse than the whole key.
+- The RGBA8 accumulation fallback: RGBA16F holds on the reference card; without it, refinement is off with the status
+  line of §6.6.
+- R-4 (§14.6): no bubble.
+- Maximal's 2048² map (§2.2) once Stage 3 exists: the sample maps are full resolution already [O: Q-LD3B-3].
+
+### 15.7 Gates [P] (container; GL files in their own xvfb processes)
+
+| # | Gate |
+|---|---|
+| S1-1 | composite == rendered frame: colour bit-identical, depth within 2 units of 2^-24 (llvmpipe; 0 on the reference PC), with and without the wire and the hover overlays |
+| S1-2 | Converged and Settling with an unchanged signature: zero skin / eye / depth draws per tick (counters) |
+| S1-3 | G-6 extended: every input of `_render_lookdev` - the backdrop's serial, corners, opacity, placement, wipe included - changes the signature; the next tick renders |
+| S1-4 | no key (no quality manager) → no stored frame is created or used; the Worklight path creates nothing (Q4, E16 rows unchanged) |
+| S1-5 | resize → reallocated, rendered; the feature check forced off → today's frame |
+| S1-6 | GL state after a composite tick as found (I-4); every pin unchanged |
+| S2-1 | the accumulator's mean of N jittered frames == the NumPy mean in linear light with the inverse tone (tolerance as the probe's tests) |
+| S2-2 | after a sample, the stores' `camera_uniforms` are the unjittered ones: a pick and the signature during Refine equal those of Interactive |
+| S2-3 | the scheduler: duty, interval bounds, the ceiling's drop order; a change in Refine returns to Interactive in the same tick |
+| S3-1 | the frame dict override: only the key's direction / size / colour change; the eye pass receives the same; the room's map renders 0 times during refinement |
+| S3-2 | the image: the experiment's E-5 metric against REF on a container set (≤ S9's error) |
+
+### 15.8 Open questions for Manu [O], with proposals
+
+| # | Question | Proposal |
+|---|---|---|
+| Q-LD3B-1 | Accept this addendum and build Stage 1 (the stored frame) as the next slice? | yes - it carries the measured load gain alone |
+| Q-LD3B-2 | Idle tiers: „Hoch“ in Ruhe = smoothing only (camera jitter, N = 8); „Maximal“ = smoothing + the whole jittered key + the 256-sample cube? | yes |
+| Q-LD3B-3 | Drop Maximal's 2048² map once Stage 3 exists? | yes (16 MiB, the first-frame hitch) |
+| Q-LD3B-4 | The highlight with the whole jittered key (§15.4): acceptable as the area light's highlight? | decide on the `--spec` images |
+| Q-LD3B-5 | Stored frame also for the Worklight (29–57 % GPU when still, reassessment §14.1)? | a separate decision outside LD-3 |
+
+### 15.9 Stop points
+
+1. **This addendum:** Manu's acceptance before any `src/` change.
+2. **After Stage 1:** the gates S1-*, `probe.py --rows e1` on the reference PC (the plain „lookdev still“ row must fall
+   to the „stored“ row's ≈ 1.4 % GPU), Manu's practical test (fan, a still close-up, overlays, „Bild speichern“).
+3. **After Stage 2 and after Stage 3:** their gates, a reference-PC run of the sample cost, Manu's practical test.
