@@ -14,7 +14,8 @@ the samples of E-4), views framed (3/4) and close (the face filling the frame), 
 Rows:
 - **E-1 the real loop** (`--loop-surface`, SubD 1): `--loop-seconds` of the app's own sequence per tick - `update_viewport
   (dt)`, clear, `Viewport.sync`, `Viewport.render`, `flip` (vsync as the window has it), events - measured after a 1 s
-  pre-roll: ticks per second, the tick interval, the GPU ms per frame (a non-blocking query ring, as the room's own
+  pre-roll, at most `--loop-hz` (60) ticks per second as the app's clock (the first reference-PC run, 2026-12-01, showed
+  that vsync alone does not hold the loop: 480 ticks/s): ticks per second, the tick interval, the GPU ms per frame (a non-blocking query ring, as the room's own
   timer), the GPU busy share (GPU ms x ticks / wall), the main thread's work share (the tick without the swap wait) and
   the process CPU (`process_time` / wall; above 100 % = more than one core, the driver's threads included). The HUD
   and the ImGui panels are not drawn (the app adds them). Modes: `modelling still` (the room closed), `lookdev orbit`
@@ -27,7 +28,7 @@ Rows:
 - **E-3 accumulator stability** (offscreen, `--e3-sizes`, 1024x768 and 1920x1080 - no window resize): `GL_RGBA16` and
   `GL_RGBA16F`, by constant-alpha blending and by ping-pong, averaging "post" (decoded frames); and `GL_RGBA16F` with
   "inv" (the tone curve undone per frame, values above 1 - E-5's best form); `--e3-frames` frames of add (render into the target) ->
-  composite (sample it) -> flip, a new mean every 64 frames; GL errors, the first failing frame, the mean against NumPy
+  composite (sample it) -> flip, a new mean every 64 frames, a row stopped after `--e3-row-seconds` (60) as too slow; GL errors, the first failing frame, the mean against NumPy
   (linear max error, display max difference), the GPU ms of an add and a composite, free VRAM before / after.
 - **E-4 one refinement sample** (Mittel = Hoch minus S9): `sample cam` - a Halton camera offset, the frame, its copy,
   the add, the composite with the stored depth; `sample key` - the same with the jittered key (a dedicated 1024² map
@@ -63,6 +64,8 @@ SURFACES = ("cage", "subd1")
 WARMUP = 5
 DEFAULT_DRAWS = 30
 LOOP_SECONDS = 8.0
+LOOP_HZ = 60.0           # E-1: the app's clock (`main.run`: `schedule_interval(_tick, 1 / 60)`)
+E3_ROW_SECONDS = 60.0    # E-3: RGBA16 + blending ran at 1.8 s per add on the 9800 GTX (2026-12-01): 600 frames = 18 min
 PREROLL_SECONDS = 1.0
 E3_SAMPLES = 64          # a new mean every this many frames (even: the frames alternate A / B)
 E4_SAMPLES = 32          # the jitter cycle: REF's count of key directions
@@ -80,9 +83,13 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--views", default=",".join(VIEWS))
     parser.add_argument("--loop-surface", default="subd1", choices=SURFACES)
     parser.add_argument("--loop-seconds", type=float, default=LOOP_SECONDS)
+    parser.add_argument("--loop-hz", type=float, default=LOOP_HZ,
+                        help="E-1: at most this many ticks per second, as the app's 1/60 s clock (0 = as fast as it goes)")
     parser.add_argument("--e3-frames", type=int, default=pm.E3_FRAMES)
     parser.add_argument("--e3-sizes", default="1024x768,1920x1080")
-    parser.add_argument("--e4-format", default="rgba16", choices=("rgba16", "rgba16f"))
+    parser.add_argument("--e3-row-seconds", type=float, default=E3_ROW_SECONDS,
+                        help="stop an E-3 row after this many seconds (a combination the driver runs in software)")
+    parser.add_argument("--e4-format", default="rgba16f", choices=("rgba16", "rgba16f"))
     parser.add_argument("--quick", action="store_true", help="container function check: tiny counts, cage, framed")
     args = parser.parse_args(argv)
     args.rows = tuple(r for r in args.rows.lower().split(",") if r)
@@ -197,7 +204,7 @@ class Room:
 
 # -- E-1: the real loop -----------------------------------------------------------------------------------------------
 
-def loop_row(room: Room, seconds: float, draw=None, step=None) -> dict:
+def loop_row(room: Room, seconds: float, draw=None, step=None, hz: float = 0.0) -> dict:
     """`seconds` of ticks as `main.run` / `on_draw` do them (no HUD, no ImGui), after a pre-roll."""
     from pyglet import gl
 
@@ -226,6 +233,10 @@ def loop_row(room: Room, seconds: float, draw=None, step=None) -> dict:
         window.flip()
         window.dispatch_events()
         state["i"] += 1
+        if hz > 0:  # the app ticks on a 1/60 s clock (`main.run`): wait out the rest of the period, as pyglet does
+            rest = now + 1.0 / hz - time.perf_counter()
+            if rest > 0:
+                time.sleep(rest)
         return work
 
     end = time.perf_counter() + PREROLL_SECONDS
@@ -282,9 +293,10 @@ def e1(room: Room, args) -> None:
     from drag_cost.probe_lookdev_room import nudge
     from progressive_gl import StoredFrame
 
-    window, seconds = room.window, args.loop_seconds
-    say(f"E-1 the real loop ({args.loop_surface}, {seconds:g} s per row after {PREROLL_SECONDS:g} s; window vsync "
-        f"{window.vsync}; no HUD / ImGui)")
+    window, seconds, hz = room.window, args.loop_seconds, args.loop_hz
+    cap = f"at most {hz:g} ticks/s as the app" if hz > 0 else "uncapped"
+    say(f"E-1 the real loop ({args.loop_surface}, {seconds:g} s per row after {PREROLL_SECONDS:g} s; {cap}; window "
+        f"vsync {window.vsync}; no HUD / ImGui)")
     window.set_visible(True)
     try:
         room.close()
@@ -294,24 +306,24 @@ def e1(room: Room, args) -> None:
         for view in args.views:
             room.view(view)
             guarded(f"E-1 modelling still {view}",
-                    lambda: say(loop_line("modelling still", view, loop_row(room, seconds), "room closed")))
+                    lambda: say(loop_line("modelling still", view, loop_row(room, seconds, hz=hz), "room closed")))
         say(f"  {room.open()}")
         room.set_quality(tier="hoch", refine=False)
         for view in args.views:
             room.view(view)
 
             def orbit():
-                r = loop_row(room, seconds, step=lambda i: nudge(room.app))
+                r = loop_row(room, seconds, hz=hz, step=lambda i: nudge(room.app))
                 say(loop_line("lookdev orbit", view, r, room.state()))
 
             def still():
-                r = loop_row(room, seconds)
+                r = loop_row(room, seconds, hz=hz)
                 say(loop_line("lookdev still", view, r, room.state()))
 
             def maximal():
                 room.set_quality(refine=True, idle_tier="maximal")
                 try:
-                    r = loop_row(room, seconds)
+                    r = loop_row(room, seconds, hz=hz)
                     say(loop_line("lookdev still maximal", view, r, room.state()))
                 finally:
                     room.set_quality(refine=False, idle_tier="hoch")
@@ -320,7 +332,7 @@ def e1(room: Room, args) -> None:
                 stored = StoredFrame(room.size)
                 counts = {"rendered": 0, "composited": 0}
                 try:
-                    r = loop_row(room, seconds, draw=stored_draw(room, stored, counts))
+                    r = loop_row(room, seconds, hz=hz, draw=stored_draw(room, stored, counts))
                     say(loop_line("lookdev still stored", view, r, f"{room.state()}; rendered {counts['rendered']}, "
                                                                  f"composited {counts['composited']}"))
                 finally:
@@ -475,7 +487,7 @@ def synthetic(size, which: int):
     return img
 
 
-def e3(room: Room, frames: int, sizes) -> None:
+def e3(room: Room, frames: int, sizes, row_seconds: float = 60.0) -> None:
     import numpy as np
 
     import progressive_gl as pg
@@ -484,8 +496,8 @@ def e3(room: Room, frames: int, sizes) -> None:
     window = room.window
     vsync = window.vsync
     window.set_vsync(False)
-    say(f"E-3 accumulator stability: {frames} frames of add -> composite -> flip per row, a new mean every "
-        f"{E3_SAMPLES} frames, offscreen")
+    say(f"E-3 accumulator stability: {frames} frames of add -> composite -> flip per row (at most {row_seconds:g} s "
+        f"per row), a new mean every {E3_SAMPLES} frames, offscreen")
     try:
         for size in sizes:
             images = [synthetic(size, 0), synthetic(size, 1)]
@@ -507,7 +519,10 @@ def e3(room: Room, frames: int, sizes) -> None:
                                 say(f"  {label}: FBO incomplete   [NO-GO]")
                                 return
                             errors, first, adds, shows = 0, None, [], []
+                            started, done = time.perf_counter(), 0
                             for f in range(frames):
+                                if time.perf_counter() - started > row_seconds:
+                                    break
                                 if f % E3_SAMPLES == 0:
                                     acc.reset()
                                 adds.append(pg.timed(room.query, lambda: acc.add(textures[f % 2]))[0])
@@ -517,7 +532,9 @@ def e3(room: Room, frames: int, sizes) -> None:
                                 if code:
                                     errors += 1
                                     first = first or (f, code)
-                            k = (frames - 1) % E3_SAMPLES + 1
+                                done = f + 1
+                            slow = done < frames
+                            k = (done - 1) % E3_SAMPLES + 1
                             linear = [pm.srgb_decode(images[j % 2][..., :3] / 255.0) for j in range(k)]
                             if averaging == "inv":
                                 linear = [pm.untone(x) for x in linear]
@@ -526,9 +543,11 @@ def e3(room: Room, frames: int, sizes) -> None:
                             shown = pg.read_rgba8(size, target_fbo)[..., :3].astype(int)
                             want = pm.tone(expected) if averaging == "inv" else expected
                             disp = int(np.abs(shown - pm.to8(pm.srgb_encode(want)).astype(int)).max())
-                            ok_row = errors == 0 and disp <= 1
+                            ok_row = errors == 0 and disp <= 1 and not slow
                             where = f", first at frame {first[0]} (0x{first[1]:04X})" if first else ""
-                            say(f"  {label}: GL errors in {errors} of {frames} frames{where}; mean of {k}: linear max "
+                            cut = (f" - STOPPED after {time.perf_counter() - started:.0f} s (budget {row_seconds:g} s): "
+                                   f"too slow" if slow else "")
+                            say(f"  {label}: GL errors in {errors} of {done} frames{cut}{where}; mean of {k}: linear max "
                                 f"rel err {lin_err:.2e}, display max diff {disp}/255; add GPU {ms(adds)} ms, composite "
                                 f"GPU {ms(shows)} ms; {before} -> {vram_free()}   [{pm.verdict(ok_row)}]")
                         finally:
@@ -717,7 +736,7 @@ def main(argv=None) -> int:
                     guarded(f"E-4 {label}", lambda: e4(room, label, args.draws, args.e4_format))
             say()
     if "e3" in args.rows:
-        guarded("E-3", lambda: e3(room, args.e3_frames, args.e3_sizes))
+        guarded("E-3", lambda: e3(room, args.e3_frames, args.e3_sizes, args.e3_row_seconds))
         say()
     if app.lookdev.open:
         app.close_lookdev()

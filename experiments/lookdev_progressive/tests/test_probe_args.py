@@ -17,6 +17,9 @@ def test_probe_defaults_cover_every_row_at_the_reference_settings():
     assert args.loop_surface == "subd1" and args.loop_seconds == probe.LOOP_SECONDS
     assert args.e3_frames == pm.E3_FRAMES and args.e3_sizes == ((1024, 768), (1920, 1080))
     assert probe.E3_SAMPLES % 2 == 0  # the frames alternate A / B within a mean
+    # after the first reference-PC run (2026-12-01): the app's 60 Hz clock, a time budget per E-3 row, and E-4 on the
+    # float target (RGBA16 + blending ran in software there)
+    assert args.loop_hz == 60.0 and args.e3_row_seconds == 60.0 and args.e4_format == "rgba16f"
 
 
 def test_probe_quick_is_small_and_rows_can_be_chosen():
