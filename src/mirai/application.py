@@ -2445,7 +2445,8 @@ class Application:
         config = resolve(tier, room.studio.effects, viewport.lookdev_features(), q.refine, state, q.idle_tier,
                          self._lookdev.ceiling.drops, q.drag_updates)
         self._lookdev.quality_frame = (state, tier)
-        viewport.set_lookdev_config(config, tag=(state, tier, q.refine))
+        # AD-040 §15.2: the signature as the key turns the stored frame on (a still room composites it)
+        viewport.set_lookdev_config(config, tag=(state, tier, q.refine), key=signature)
 
     @property
     def lookdev_activity(self) -> str | None:

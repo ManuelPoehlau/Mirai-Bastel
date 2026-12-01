@@ -28,6 +28,8 @@
 - AD-040 (LD-3a): the quality manager's resources - Maximal's second `KeyShadow(2048)` and `EnvCube(samples=256)`
   (`key_shadow(size)`, `env_cube(samples)`, created when first drawn) and the `GpuTimer` (`timer()`), all deleted in
   `release()`; no shader source changes (a configuration selects among the existing defines and instances).
+  AD-040 §15.2 (LD-3b Stage 1): the stored frame (`stored_frame()`, `viewport.lookdev_stored.StoredFrame`), created
+  when the room's quality manager first hands a key and the context has `stored_frame`, deleted in `release()`.
 - The background (§8): a full-screen triangle (one empty VAO), depth test and write off, the colours as picked; the
   depth test, depth mask and program are left as found.
 
@@ -155,6 +157,8 @@ class LookdevPass:
         self.cube_max = None
         #: AD-040 §4.1: the GPU timer, created when the room asks for timing (`timer()`); None if unavailable.
         self.gpu_timer = None
+        #: AD-040 §15.2: the stored frame, created when the room's quality manager first hands a key (`stored_frame()`).
+        self.stored = None
 
     def feature_report(self):
         """The context's P3 features, probed once (AD-039 §2.2); a missing one queues its status line once."""
@@ -210,6 +214,14 @@ class LookdevPass:
 
             self.gpu_timer = GpuTimer()
         return self.gpu_timer
+
+    def stored_frame(self):
+        """AD-040 §15.2: the stored frame, created on first use when this context has `stored_frame`; None without."""
+        if self.stored is None and self.feature_report().stored_frame:
+            from .lookdev_stored import StoredFrame
+
+            self.stored = StoredFrame()
+        return self.stored
 
     @staticmethod
     def program_key(albedo_map: bool, env_spec: bool, shadow: bool = False, dual_lobe: bool = False,
@@ -411,7 +423,7 @@ class LookdevPass:
         if self.cube is not None:
             self.cube.release()
             self.cube = None
-        for name in ("shadow_max", "cube_max", "gpu_timer"):  # AD-040 §5 / §4.1
+        for name in ("shadow_max", "cube_max", "gpu_timer", "stored"):  # AD-040 §5 / §4.1 / §15.2
             resource = getattr(self, name)
             if resource is not None:
                 resource.release()

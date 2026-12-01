@@ -13,7 +13,10 @@ materials need it too. S5 adds `cube_rgba16f`: an RGBA16F cube of the production
 allocated, each face of each level attached to an FBO in turn - every attachment `GL_FRAMEBUFFER_COMPLETE`, `glGetError`
 0 (the LD-0 (c) check; it does not detect the reference PC's defect with sampling an FBO-rendered cube, which
 `viewport.lookdev_cube.EnvCube` works around by copying the cube, AD-039 §11.1 run 4 / 5). AD-040 §4.1 (LD-3a) adds
-`timer_query`: a `GL_TIME_ELAPSED` query begun and ended without a GL error (missing: Auto holds Mittel).
+`timer_query`: a `GL_TIME_ELAPSED` query begun and ended without a GL error (missing: Auto holds Mittel). AD-040 §15.2
+(LD-3b Stage 1) adds `stored_frame`: a colour + depth copy from the default framebuffer composited into a scratch
+framebuffer without a GL error (`lookdev_stored.check`); missing = the room draws every frame (today's behaviour) and,
+unlike the others, no status line (`SILENT`): nothing the artist sees changes.
 """
 
 from __future__ import annotations
@@ -26,6 +29,8 @@ FEATURE_STATUS = {"depth_texture": "LookDev: Schatten aus – Tiefentextur nicht
                   "cube_rgba16f": "LookDev: Umgebungs-Cube aus – Cube-Ziel nicht verfügbar",
                   "texture_units": "LookDev: Maps und Region-Materialien aus – zu wenige Textureinheiten",
                   "timer_query": "Qualität: Auto aus – Zeitmessung nicht verfügbar"}
+#: Features whose absence changes no pixel and needs no status line (AD-040 §15.2: the stored frame).
+SILENT = frozenset({"stored_frame"})
 
 
 @dataclass(frozen=True)
@@ -37,12 +42,14 @@ class FeatureReport:
     cube_rgba16f: bool = True
     texture_units: bool = True
     timer_query: bool = True
+    stored_frame: bool = True
 
     def missing(self) -> tuple[str, ...]:
         return tuple(f.name for f in fields(self) if not getattr(self, f.name))
 
     def status_lines(self) -> tuple[str, ...]:
-        return tuple(FEATURE_STATUS.get(name, f"LookDev: {name} nicht verfügbar") for name in self.missing())
+        return tuple(FEATURE_STATUS.get(name, f"LookDev: {name} nicht verfügbar") for name in self.missing()
+                     if name not in SILENT)
 
 
 def _depth_texture() -> bool:
@@ -180,9 +187,16 @@ def _timer_query() -> bool:
     return gl.glGetError() == gl.GL_NO_ERROR
 
 
+def _stored_frame() -> bool:
+    """AD-040 §15.2: the stored frame's copy and composite (`lookdev_stored.check`)."""
+    from .lookdev_stored import check
+
+    return check()
+
+
 #: The checks, by feature (a test replaces one with a stub to force its failure, AD-039 §2.2).
 CHECKS = {"depth_texture": _depth_texture, "sampler_objects": _sampler_objects, "cube_rgba16f": _cube_rgba16f,
-          "texture_units": _texture_units, "timer_query": _timer_query}
+          "texture_units": _texture_units, "timer_query": _timer_query, "stored_frame": _stored_frame}
 
 
 def probe() -> FeatureReport:

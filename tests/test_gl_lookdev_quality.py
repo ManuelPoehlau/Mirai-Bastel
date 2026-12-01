@@ -1,5 +1,6 @@
 """AD-040 LD-3a in the real GL path (§10.1): Hoch without refinement is the AD-039 frame pixel for pixel (G-1), the
-frame signature changes for every input of `_render_lookdev` and for nothing else (G-6), the GL state after a frame of
+frame signature changes for every input of `_render_lookdev` and for nothing else (G-6; AD-040 §15.2 adds the backdrop
+photo behind and the Worklight draw's values, S1-3), the GL state after a frame of
 each configuration (G-8), `shadow_updates` while a caster is dragged (G-9), the precompiled union (G-10), the capture in
 each state (G-11), the Worklight creating nothing (G-13), and the GPU timer (§4.1).
 
@@ -198,6 +199,40 @@ def test_every_input_of_the_frame_changes_the_signature_and_nothing_else_does(gl
     changed("quality settings", quality=("mittel", False, "hoch", "every"))
     viewport.lookdev_pass.features = lookdev_features.FeatureReport(cube_rgba16f=False)
     changed("feature report")
+    # AD-040 §15.2 (S1-3): the backdrop photo behind the meshes - each of its values; the gate alone and a photo in
+    # front are overlays
+    from viewport.backdrop import FRONT, Backdrop, gate_corners
+
+    gate = (0.8, 0.6)
+    viewport.set_backdrop(Backdrop(gate))
+    assert sig() == seen[-1], "the gate alone"
+    no_photo_behind = seen[-1]
+    photo = Backdrop(gate, image=np.zeros((4, 4, 4), np.uint8), image_serial=1, corners=gate_corners(gate))
+    viewport.set_backdrop(photo)
+    changed("backdrop photo behind")
+    for field, value in (("image_serial", 2), ("corners", gate_corners((0.7, 0.5))), ("opacity", 0.5),
+                         ("wipe", 0.1), ("passepartout", 0.2)):
+        photo = dataclasses.replace(photo, **{field: value})
+        viewport.set_backdrop(photo)
+        if field == "passepartout":  # drawn over the meshes with the gate
+            assert sig() == seen[-1], field
+        else:
+            changed(f"backdrop {field}")
+    photo = dataclasses.replace(photo, placement=FRONT)
+    viewport.set_backdrop(photo)  # in front: the LookDev step draws what it draws without a photo
+    assert sig() != seen[-1] and sig() == no_photo_behind, "backdrop placement"
+    seen.append(sig())
+    viewport.set_backdrop(dataclasses.replace(photo, opacity=0.25))
+    assert sig() == seen[-1], "a photo in front"
+    # the Worklight draw of the objects without a LookDraw (References): rig, finish, flat, region tint
+    viewport.set_light(dataclasses.replace(viewport.light_rig, key_azimuth=viewport.light_rig.key_azimuth + 15.0))
+    changed("worklight rig")
+    viewport.set_surface_finish(dataclasses.replace(viewport.surface_finish, glossiness=0.123))
+    changed("worklight finish")
+    viewport.set_display(viewport.show_faces, viewport.show_edges, not viewport.flat)
+    changed("worklight flat")
+    viewport.set_region_tint(not viewport.region_tint)
+    changed("region tint")
     viewport.show_faces = False
     changed("edit object shown")
     # nothing else: a frame, a capture, the overlays
@@ -436,6 +471,8 @@ def test_the_timer_skips_a_frame_inside_another_query(gl_window, head_app):
     skipped = timer.skipped
     query = gl.GLuint()
     gl.glGenQueries(1, ctypes.byref(query))
+    app.camera.set_view(app.camera.yaw + 0.01, app.camera.pitch)  # a change: the frame renders (§15.2: a still one
+    app._camera_changed()                                          # composites, untimed)
     app.update_viewport(1 / 60)
     gl.glBeginQuery(gl.GL_TIME_ELAPSED, query.value)
     _draw(gl_window, app)

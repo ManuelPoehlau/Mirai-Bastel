@@ -8,6 +8,10 @@ wandernder Key existieren nur im eigenen Prozess.
 S9 in 24 von 24 Sätzen, die Karte allein (JK) nicht**; gemittelt werden muss mit rückgängig gemachter Tonkurve. E-1
 bis E-4 als Funktionsprüfung. Ergebnis unten. **Referenz-PC gelaufen (2026-12-01):** alle Schwellen erreicht -
 [`RESULTS_REFERENCE_PC_2026-12-01.md`](RESULTS_REFERENCE_PC_2026-12-01.md), Auswertung in der Bewertung §14.
+**Stufe 1 in Production (2026-12-01, AD-040 §15.10):** das Standbild lebt jetzt in `src/viewport/lookdev_stored.py`;
+der Raum setzt den Key in jedem Tick. Seitdem blendet schon die Zeile „lookdev still“ (und E-2 „frame“) das
+Production-Standbild ein; „lookdev still stored“ legt nur noch das Experiment-Standbild darüber. Für §15.9 Punkt 2 reicht
+`probe.py --rows e1`: „lookdev still“ muss auf den Wert von „stored“ fallen.
 
 ## Was jede Zeile entscheidet
 

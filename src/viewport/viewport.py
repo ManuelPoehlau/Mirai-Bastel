@@ -278,6 +278,9 @@ class Viewport:
         self._lookdev_reachable = None
         self._lookdev_tag = None
         self.lookdev_timing = False
+        # AD-040 §15.2 (LD-3b Stage 1): the room's frame signature for this tick (`set_lookdev_config(key=...)`); None =
+        # no stored frame (every caller without the quality manager draws as before).
+        self._lookdev_key = None
         # Optional (None = headless/TraceStore: es entsteht kein GL-Objekt).
         self.point_overlay = (
             point_overlay_type() if point_overlay_type is not None else None
@@ -620,15 +623,22 @@ class Viewport:
                 masks.append(mask)
         return masks
 
-    def set_lookdev_config(self, config, reachable=None, tag=None) -> None:
+    def set_lookdev_config(self, config, reachable=None, tag=None, key=None) -> None:
         """AD-040 (LD-3a): the quality manager's `lookdev_quality.RenderConfig` for the next LookDev frame (None = the
         frame of AD-039), the configurations the room can reach for `prepare_lookdev`'s union (None = unchanged; ()
         = the effects in force only), and the tag the frame's GPU time is returned with (`take_lookdev_gpu_times`).
-        Render state only: the frame draws `config.effects` within the effects in force (never one switched off, Q2)."""
+        Render state only: the frame draws `config.effects` within the effects in force (never one switched off, Q2).
+        AD-040 §15.2: `key` = this tick's `lookdev_signature(size, quality)` turns the stored frame on: while the
+        signature and `config` are the ones the stored frame was taken under, the LookDev step composites it instead of
+        drawing the meshes. None (every caller without the quality manager) = never composite; the stored frame is
+        dropped."""
         self._lookdev_config = config
         if reachable is not None:
             self._lookdev_reachable = tuple(reachable)
         self._lookdev_tag = tag
+        self._lookdev_key = key
+        if key is None and self._lookdev_pass is not None and self._lookdev_pass.stored is not None:
+            self._lookdev_pass.stored.invalidate()
 
     def set_lookdev_reachable(self, reachable) -> None:
         """AD-040 §5: the configurations the room can reach (`prepare_lookdev` compiles their union; () = the effects
@@ -656,7 +666,10 @@ class Viewport:
         the revision of a live paint texture it shows, or its EyeDraw; the studio state (lights, effects), the eye
         display, the effects in force, the feature report and `quality` - the room's key of its quality settings (the
         tier in force, refinement, ...), never the activity state: the state is derived from this key, so it must not
-        feed it. O(objects), no GL. Overlays (wire, hover, HUD, panels) are not part of it."""
+        feed it. AD-040 §15.2: also the backdrop photo drawn behind the meshes (`_backdrop_signature`) and the Worklight
+        draw's values for the objects the room draws without a LookDraw (light rig, finish, flat, region tint).
+        O(objects), no GL. Overlays (wire, hover, HUD, panels) are not part of it. Layout: `size` is element 1 and
+        `quality` the last (`_stored_frame_key` rebuilds the signature from them)."""
         store = self.render_mesh.store
         camera = self.render_mesh.camera
         if hasattr(store, "uniform_data"):
@@ -678,8 +691,36 @@ class Viewport:
             objects.append((key, self._mesh_signature(rm), self._look_signature(self._entry_looks.get(key)),
                             self._entry_display.get(key)))
         env_spec = self._lookdev_pass.env_spec if self._lookdev_pass is not None else True
+        worklight = (self.light_rig, self.surface_finish, self.flat, self.region_tint)
         return (view, size, tuple(objects), self.lookdev_state, self._lookdev_effects, self.eye_display,
-                self.show_faces, env_spec, self.lookdev_features(), quality)
+                self.show_faces, env_spec, self._backdrop_signature(), worklight, self.lookdev_features(), quality)
+
+    def _backdrop_signature(self):
+        """AD-040 §15.2: the backdrop photo `_render_lookdev` draws behind the meshes (AD-042 §7.2) - its serial (never
+        the pixels), corners, opacity, placement and wipe; None when no photo is drawn there (none, or in front: an
+        overlay)."""
+        backdrop = self._backdrop
+        if backdrop is None or backdrop.image is None or backdrop.placement != BACKDROP_BEHIND:
+            return None
+        return (backdrop.image_serial, backdrop.corners, backdrop.opacity, backdrop.placement, backdrop.wipe)
+
+    def _lookdev_stored(self):
+        """AD-040 §15.2: the stored frame this LookDev step may use - None without the room's key, in a capture's extra
+        render, headless, or without the `stored_frame` feature."""
+        if self._lookdev_key is None or self._capturing or not self._backdrop_gl():
+            return None
+        return self.lookdev_pass.stored_frame()
+
+    def _stored_frame_key(self, drawn) -> tuple:
+        """AD-040 §15.2: what a stored frame must have been taken under: the frame signature rebuilt now from the
+        room's size and quality (a draw may follow input after the tick that built the room's key: pyglet schedules
+        the redraw apart from the app's tick), the `RenderConfig`, and the stores' polygon offset - not a render input
+        of the signature (the wire and an edge highlight switch it), but it moves the stored depth the overlays test
+        against."""
+        key = self._lookdev_key
+        stores = (drawn, *self.object_entries.values(), *self.entry_surface_render_meshes.values())
+        offsets = tuple(bool(getattr(rm.store, "polygon_offset", False)) for rm in stores)
+        return (self.lookdev_signature(key[1], key[-1]), self._lookdev_config, offsets)
 
     @staticmethod
     def _mesh_signature(rm) -> tuple:
@@ -1484,8 +1525,17 @@ class Viewport:
         # Reihenfolge (E40, E45, B7, H1): Mesh, Wire, Face-Highlight,
         # Edge-Highlight, Tool-Linien, Zusatz-Overlays, Punkte.
         if self.shading == "lookdev":
+            # AD-040 §15.2: unchanged signature and configuration - the stored colour and depth instead of the meshes
+            stored = self._lookdev_stored()
+            if stored is not None:
+                from .lookdev_stored import viewport_rect
+
+                key, rect = self._stored_frame_key(drawn), viewport_rect()
+                if stored.holds(key, rect):
+                    stored.composite()
+                    return True
             # AD-040 §4.1: the room times the LookDev step (the meshes, not the overlays); a capture's extra render is
-            # not timed (it is not a frame the room shows)
+            # not timed (it is not a frame the room shows); a composited step is not timed either
             timer = self.lookdev_pass.timer() if self.lookdev_timing and not self._capturing else None
             timed = timer is not None and timer.begin(self._lookdev_tag)
             try:
@@ -1493,6 +1543,8 @@ class Viewport:
             finally:
                 if timed:
                     timer.end()
+            if stored is not None:
+                stored.store(key, rect)
         else:
             self._draw_backdrop_image()  # AD-042 §7.2: behind every mesh
             if self.show_faces:

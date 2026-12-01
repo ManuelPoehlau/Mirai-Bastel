@@ -202,6 +202,8 @@ class EyePass:
         self._table_vao = None
         #: Test hook / probe: how often a table was baked.
         self.table_bakes = 0
+        #: Test hook / probe: how many eyes the last frames drew (AD-040 §15.7 S1-2).
+        self.draws = 0
         #: Test hook: draw the ray classes (red iris, green pupil, blue limbal tissue, yellow sclera).
         self.debug_kind = False
         #: Test hook: in the "full" tier, draw an eye with any look (also one at amount 0) with the LOOK program - the
@@ -597,6 +599,7 @@ class EyePass:
             shadow.unbind(SHADOW_UNIT)
         gl.glActiveTexture(gl.GL_TEXTURE0)
         program.stop()
+        self.draws += 1
         return True
 
     def release(self) -> None:

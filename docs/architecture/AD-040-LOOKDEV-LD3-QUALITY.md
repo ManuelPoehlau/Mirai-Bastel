@@ -7,8 +7,9 @@ without refinement bit-identical to `1e5d751`); **reference-PC run done 2026-11-
 proposals R-1 … R-4 (§14.6) and Manu's practical test (§14.5) are next; Q-LD3-1 … Q-LD3-3 open. LD-3b only after
 §12.1 point 3. **§15 addendum ACCEPTED 2026-12-01 (Manu): „Q-LD3B-1 bis 3 wie vorgeschlagen, Nachtrag angenommen“ - LD-3b
 revised** after the Stage-0 probe (§12.1 point 3 done): stored frame first, then an RGBA16F accumulator with the tone
-curve undone, then the whole jittered key; replaces §6; R-4 dropped (no bubble). **Next: Stage 1 (§15.2) as its own
-slice.** Q-LD3B-4 (the highlight, after Stage 3) and Q-LD3B-5 (Worklight, outside LD-3) open.
+curve undone, then the whole jittered key; replaces §6; R-4 dropped (no bubble). **Stage 1 (§15.2, the stored frame)
+built 2026-12-01 (§15.10)**; reference-PC run (`probe.py --rows e1`) and Manu's practical test (§15.9 point 2) open,
+then Stage 2. Q-LD3B-4 (the highlight, after Stage 3) and Q-LD3B-5 (Worklight, outside LD-3) open.
 Proposed 2026-11-25 (Architecture Gate). The number AD-040 follows
 AD-039. New class, file and panel names stay `PROVISIONAL` until built.
 **Decisions taken into it** (Manu, 2026-11-25, verbatim): „F-R1 bis F-R4 wie vorgeschlagen, F-R5 Bild speichern
@@ -909,6 +910,105 @@ tick (the signature is built before the draw, §3.2). The overlays, gizmo, HUD a
 ### 15.9 Stop points
 
 1. **This addendum:** Manu's acceptance before any `src/` change - **done 2026-12-01.**
-2. **After Stage 1:** the gates S1-*, `probe.py --rows e1` on the reference PC (the plain „lookdev still“ row must fall
+2. **After Stage 1** (built 2026-12-01, §15.10; gates green in the container): the gates S1-*, `probe.py --rows e1` on the reference PC (the plain „lookdev still“ row must fall
    to the „stored“ row's ≈ 1.4 % GPU), Manu's practical test (fan, a still close-up, overlays, „Bild speichern“).
 3. **After Stage 2 and after Stage 3:** their gates, a reference-PC run of the sample cost, Manu's practical test.
+
+### 15.10 Implementation note — Stage 1 built (2026-12-01)
+
+**Decision:** Manu, 2026-12-01: „Baue AD-040 §15.2 (Stufe 1, gespeichertes Standbild) … Umfang nur Stufe 1: Signatur um
+das Hintergrundfoto erweitern, StoredFrame in viewport/lookdev_stored.py, Key über set_lookdev_config, Feature-Check
+stored_frame, Gates S1-1 bis S1-6. Keine Shader-Änderung an bestehenden Programmen, alle Pins bleiben.“ Built on
+`ba253ed`.
+
+**Kurzfassung (Deutsch):**
+- Steht der LookDev-Raum still (Frame-Signatur und Konfiguration unverändert), blendet er jetzt das gespeicherte Bild
+  ein (Farbe + Tiefe) statt Haut, Augen, Schattenkarte und Hintergrundfoto neu zu zeichnen. Wire, Hover, Gizmo, HUD
+  und Panels zeichnen weiter jedes Frame darüber und sitzen exakt wie vorher.
+- Immer an, keine Einstellung, kein neuer Shader an bestehenden Programmen (ein neues, eigenes Einblend-Programm),
+  alle Pins unverändert. Fehlt die Fähigkeit (Feature-Check), zeichnet der Raum wie bisher – ohne Statuszeile.
+- Die Signatur kennt jetzt das Hintergrundfoto hinter dem Kopf (Serie, Ecken, Deckkraft, Platzierung, Wischlinie) und
+  die Worklight-Werte der Referenzen ohne LookDraw (Licht, Glanz, Flat, Regionsfarben).
+- Für dich zum Testen (§15.9 Punkt 2): Lüfter / GPU-Last bei stillem Close-up, Overlays (Wire an/aus im Stillstand,
+  Hover), „Bild speichern“, Hintergrundfoto hinter dem Kopf ändern.
+
+#### 15.10.1 What is built
+
+| Layer | Built |
+|---|---|
+| `viewport/lookdev_stored.py` (new, GL) | `StoredFrame`: RGBA8 + `DEPTH_COMPONENT24` textures at the viewport rectangle's size (reallocated on a new size), `store(key, rect)` (`glCopyTexSubImage2D` from the read framebuffer, the probe's "copytex"), `holds(key, rect)`, `composite()` (one full-screen triangle: `texelFetch` colour + `gl_FragDepth`, depth test `GL_ALWAYS`, depth mask on, blend / cull / scissor off, in the rectangle it was taken from), `invalidate()`, `release()`; counters `stores` / `composites` / `allocations`; units 13 / 14; every call restores what it changes (I-4). `check()`: the feature check |
+| `viewport/lookdev_features.py` | `FeatureReport.stored_frame` + `_stored_frame` (a 4×4 colour + depth copy from the default framebuffer composited into a scratch RGBA8 + DEPTH24 framebuffer: complete, no GL error; the default framebuffer is not written); `SILENT`: a missing `stored_frame` adds no status line |
+| `viewport/lookdev_pass.py` | `stored_frame()` (created on first use when the feature is present), `stored` deleted in `release()` |
+| `viewport/viewport.py` | `set_lookdev_config(..., key=None)` (`_lookdev_key`; None drops the stored frame); `lookdev_signature` + `_backdrop_signature()` (the photo behind: `(image_serial, corners, opacity, placement, wipe)`, None without a photo behind) + the Worklight draw's values `(light_rig, surface_finish, flat, region_tint)`; `_lookdev_stored()` (None without a key, in a capture's extra render, headless, without the feature); `_stored_frame_key(drawn)`; `_render_meshes`' LookDev branch: composite when the stored frame holds the key and the viewport rectangle, else render (timed as before) and store |
+| `viewport/eye_pass.py` | `draws` (a counter for S1-2; no shader change) |
+| `mirai/application.py` | `_quality_step` hands its signature: `set_lookdev_config(config, tag=..., key=signature)` |
+
+Not touched: every shader source and pin (`lookdev_shaders.py`, the eye shaders), Core, the scene format, the capture
+(„Bild speichern“: still one extra render, §15.2), Auto and the timer code, the Worklight path, `main.py`,
+`config/keymap.json`.
+
+#### 15.10.2 Where the build differs from §15.2, and why
+
+| # | §15.2 | Built | Why |
+|---|---|---|---|
+| S-1 | the key = the app's signature for the tick | the app's key switches the stored frame on and names `size` and `quality`; at the draw the viewport **rebuilds** the signature from them and compares that (`_stored_frame_key`) | pyglet 2.1 schedules the redraw (`app.run`'s `_redraw_windows`) apart from `main.run`'s `_tick`: input can arrive between the tick that built the key and the draw (`on_draw` calls `Viewport.sync` again). Compared with the tick's key, the first orbit frame would composite the old image under overlays drawn at the new camera. Cost: one more signature per drawn frame (O(objects), no GL; the probe's „stored“ row measured exactly this path) |
+| S-2 | key = signature + `RenderConfig` | + the drawn stores' polygon offset | the offset is no render input of the signature (the wire and an edge highlight switch it; the room must stay still) but it moves the depth the overlays test against: a stored frame taken without it would let the wire z-fight. A change takes the frame again (one render), the room stays Converged |
+| S-3 | the backdrop's rows | also the Worklight draw's values (`light_rig`, `surface_finish`, `flat`, `region_tint`) | objects without a LookDraw (References, LD-D15) are drawn by the Worklight path inside `_render_lookdev`; with LD-3a a missing row only delayed the idle state, with the stored frame it would freeze an old image |
+| S-4 | the build rule of §3.1 | `test_every_input_of_the_lookdev_step_has_a_signature_row` (AST): every `self.` name `_render_lookdev` and its backdrop slot read is listed with the row (or the reason) that covers it; a new one fails until it is added | makes the rule a test instead of a reminder |
+| S-5 | the feature check composites "without a GL error" | it composites into a scratch framebuffer | the check may run in the middle of a frame (the first time an effect asks for the report); writing back into the default framebuffer could move a 4×4 corner's depth by the llvmpipe round trip |
+
+Consequences checked, no change needed:
+- **The idle ceiling (§4.2, L4)** now sees one timed idle frame per settle (the Refine frame; Converged composites), so
+  its p50 over 5 frames spans 5 settles. That is what it should judge now: an idle frame over 50 ms costs once per
+  settle, no longer every tick.
+- **Settling** composites the last Interactive frame (same configuration); a lagging map (`shadow_updates` frozen /
+  every 2nd) still renders once in the first Settling frame, because the configuration changes there (G-9 unchanged).
+- **Auto** feeds on Interactive frames; a held-but-unchanged Interactive tick (a slow drag) composites and is not timed.
+- **The capture** renders its extra frame without the stored frame and leaves it as it is (G-11 unchanged).
+
+#### 15.10.3 Tests (container, llvmpipe, 2026-12-01)
+
+| Gate | Test (`tests/test_gl_lookdev_stored.py` unless named) |
+|---|---|
+| S1-1 | `test_the_composite_is_the_rendered_frame[none / wire / hover / wire+hover]` (the head in the room, Converged): colour **0/255**, depth **2.0 units** of 2^-24 (llvmpipe; ≤ 2 allowed); `test_the_overlays_meet_the_composited_depth_after_the_wire_switches`, `test_a_polygon_offset_change_takes_the_stored_frame_again` (S-2); `test_gl_lookdev_quality.py`'s G-1 (Converged composited = the AD-039 frame, bit-identical) |
+| S1-2 | `test_a_still_frame_draws_no_skin_eye_or_depth` (skin with shadow + cube, an eye, the photo behind: 0 skin / eye / map / cube / photo draws, 1 composite per frame); `test_settling_and_converged_composite_in_the_room[refine-off / refine-maximal]` (Settling and Converged composite; Maximal's Refine renders once) |
+| S1-3 | G-6 extended (`test_gl_lookdev_quality.py`): the photo behind, its serial, corners, opacity, wipe and placement each change the signature, the gate alone, the passepartout and a photo in front do not; the Worklight rig, finish, flat and region tint change it; `test_a_backdrop_change_renders_the_next_frame`; `test_a_change_after_the_tick_renders_the_draw` (S-1); `test_every_input_of_the_lookdev_step_has_a_signature_row` (S-4) |
+| S1-4 | `test_without_a_key_no_stored_frame_is_created_or_used`; `test_the_worklight_and_a_closed_room_create_and_use_no_stored_frame` (G-13 unchanged) |
+| S1-5 | `test_a_resize_reallocates_and_renders` (smaller, offset, back: stored again, reallocated on a new size, the composite in an offset rectangle = its render); `test_without_the_feature_the_room_draws_every_frame_without_a_status_line`; `test_the_feature_check_passes_and_leaves_the_framebuffer_and_state` |
+| S1-6 | `test_a_composite_leaves_the_gl_state_as_found` (program, VAO, framebuffers, viewport, depth / blend / scissor, units 0–7 and 13 / 14); every pin: `test_lookdev_shaders.py`, `test_gl_eye_pass.py` |
+
+Runs:
+
+| Command | Result |
+|---|---|
+| `xvfb-run -a python -m pytest tests/test_gl_lookdev_stored.py -q` | 18 passed |
+| `xvfb-run -a python -m pytest tests/test_gl_lookdev_quality.py -q` | 20 passed (G-6 extended; the timer-skip test now orbits first: a still frame composites and is not timed) |
+| `xvfb-run -a python -m pytest tests/test_gl_lookdev_shadow.py -q` / `…pass` / `…cube` / `…regions` / `…maps` / `…parity`, `tests/test_gl_likeness_backdrop.py` | 47 / 13 / 13 / 9 / 9 / 9, 9 passed |
+| `xvfb-run -a python -m pytest tests/test_gl_eye_pass.py -q`, `python -m pytest tests/test_lookdev_shaders.py -q` | 135 / 19 passed (every pin unchanged) |
+| `python -m pytest tests/test_lookdev_quality.py tests/test_lookdev_room.py tests/test_gui_lookdev_model.py tests/test_lookdev_optics.py tests/test_live_texture.py tests/test_lookdev_session.py tests/test_lookdev_persistence.py tests/test_room_rule.py tests/test_lookdev_shaders.py -q` | 204 passed |
+| `python -m pytest experiments/lookdev_progressive/tests experiments/drag_cost/tests/test_probe_lookdev_room.py -q`; with xvfb `experiments/lookdev_progressive/tests` | 38 passed, 11 skipped (GL without display); 39 passed |
+
+**Container probe (function check, no valid times):** `xvfb-run -a python experiments/lookdev_progressive/probe.py
+--quick --rows e1,e2` - the plain „lookdev still“ row now composites (main work 8.1 % vs the „stored“ row's 8.6 %;
+llvmpipe GPU/frame 0.90 vs 0.50 ms); E-2 checks colour 0/255, depth 2.0 units, the wire 0/255; `glGetError` 0.
+
+#### 15.10.4 Reference-PC run and practical test (§15.9 point 2, open)
+
+NVIDIA „Maximale Leistung bevorzugen“, repository root, `.venv312`:
+
+```
+python experiments\lookdev_progressive\probe.py --rows e1 | Tee-Object -FilePath lookdev_stage1.txt
+```
+
+Expected: the plain „lookdev still“ (framed and close) falls from 38 / 86 % GPU busy to about the „stored“ row's
+1.3–1.4 %, process CPU from 56 / 47 % to about 13–14 %. Since Stage 1 the E-2 „frame“ row measures the production
+composite too (the room's key is set by the probe's ticks); E-2 is not needed for this stop point.
+
+Practical test (`scenes/Gollum_Head_05.mirai.json`, about 10 minutes): LookDev, Dramatic, SubD 1, „Weicher Schatten“ an.
+1. **Stillstand nah am Gesicht:** Lüfter / GPU-Last (Task-Manager) gegen gestern; das Bild ist unverändert.
+2. **Overlays:** im Stillstand Wire an / aus, über Kanten hovern, ein Objekt anklicken - alles sitzt wie vorher auf
+   dem Kopf, kein Flackern, kein „gestricheltes“ Wire.
+3. **Bewegen:** orbitieren, Kiefer- oder Morph-Drag, Material-Slider - jede Änderung sofort, kein altes Bild.
+4. **Hintergrundfoto hinter dem Kopf** (Likeness): Deckkraft, Wischlinie, Foto wechseln - sofort sichtbar.
+5. **„Bild speichern“** im Stillstand: das gespeicherte Bild ist das gezeigte.
+6. **Fenster verkleinern / vergrößern** im Stillstand: kein verzerrtes oder schwarzes Bild.
