@@ -13,6 +13,8 @@ need pyglet's window module; it is imported headless as in
 from __future__ import annotations
 
 import importlib.util
+import os
+import sys
 
 import pytest
 
@@ -37,7 +39,10 @@ from scene_menu import (
 )
 
 pyglet = pytest.importorskip("pyglet")
-pyglet.options["headless"] = True
+# Headless (EGL) only without a display: with one (xvfb, Windows, macOS) the window module imports as usual. Set always,
+# the module was skipped wherever EGL is missing - in the container and on the reference PC (2026-12-01).
+if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+    pyglet.options["headless"] = True
 try:
     from pyglet.window import key, mouse  # noqa: E402
 except Exception as exc:  # pragma: no cover - environment-dependent (no EGL)

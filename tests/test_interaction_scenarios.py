@@ -266,7 +266,9 @@ def test_box_paint_and_lasso_select_and_esc_cancels_a_box() -> None:
     d.press(modifiers=("shift",))
     d.motion(face[0] + 30, face[1] + 10)
     d.motion(face[0] + 60, face[1] + 5)
-    assert d.release() and app.status_message == "Paint: 5 vertices selected"
+    # nearest-on-face hover (Manu 2026-11-24, AD-022 §11): the stroke starts at the face centre, so its nearest corner
+    # is painted too (radius only: 5)
+    assert d.release() and app.status_message == "Paint: 6 vertices selected"
     assert d.key_down(Q) and app.status_message == "Lasso: drag with LMB (Shift adds, Esc cancels)"
     d.motion(100, 100)
     d.press()
