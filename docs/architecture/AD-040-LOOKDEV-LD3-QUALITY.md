@@ -901,7 +901,7 @@ tick (the signature is built before the draw, §3.2). The overlays, gizmo, HUD a
 | Q-LD3B-1 | Accept this addendum and build Stage 1 (the stored frame) as the next slice? | yes - it carries the measured load gain alone |
 | Q-LD3B-2 | Idle tiers: „Hoch“ in Ruhe = smoothing only (camera jitter, N = 8); „Maximal“ = smoothing + the whole jittered key + the 256-sample cube? | yes |
 | Q-LD3B-3 | Drop Maximal's 2048² map once Stage 3 exists? | yes (16 MiB, the first-frame hitch) |
-| Q-LD3B-4 | The highlight with the whole jittered key (§15.4): acceptable as the area light's highlight? | decide on the `--spec` images |
+| Q-LD3B-4 | The highlight with the whole jittered key (§15.4): acceptable as the area light's highlight? | **`--spec` run 2026-12-01 [M-C]:** with the highlight on, JKF16 0.79 vs S9 2.30 against REF (24 / 24 sets); on Creature Skin* the key's highlight is weak and shows no visible difference ([figure](../research/lookdev_progressive_assets_2026-12-01/highlight_creature_skin_spec.png)). A clearly glossy material is not covered - judge it in the Stage-3 practical test |
 | Q-LD3B-5 | Stored frame also for the Worklight (29–57 % GPU when still, reassessment §14.1)? | a separate decision outside LD-3 |
 
 ### 15.9 Stop points

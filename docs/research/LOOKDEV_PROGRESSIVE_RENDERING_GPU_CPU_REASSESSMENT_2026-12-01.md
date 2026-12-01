@@ -641,9 +641,13 @@ Skin*, sizes 0.25 / 0.45 / 1, diffuse only, against REF = 32 directions; S9 repr
 3. **N follows the key's size.** The mean error favours JKF16 everywhere, but at key size 1 the image shows faint steps
    in broad penumbrae (16 hard shadows on top of each other) that REF's 32 do not have. Proposal: 16 samples up to size
    ≈ 0.45, 32 above; the reference-PC cost per sample (E-4 `sample whole`) decides whether 32 is affordable.
-4. **Not yet known:** the highlight. E-5 is diffuse only; with the whole key moving, the key's highlight becomes the mean
-   of point highlights over the disc (the area light's own highlight) instead of today's widened lobe - physically more
-   right, visibly different. `images.py --spec` renders it; Manu judges the look.
+4. **The highlight** (`images.py --spec`, 2026-12-01 [M-C]): with the specular on in every image and in REF, JKF16-inv
+   0.79 vs S9 2.30 /255, better in 24 / 24 sets (decode-only 1.75, encoded 5.59; the map-only key still too dark,
+   3.53). REF moves the whole key too, so it is the area light's physical highlight: today's widened lobe is the farther
+   one. On Creature Skin* the key's highlight is weak and the images show no visible difference there; a clearly glossy
+   material is not covered and stays for the Stage-3 practical test (AD-040 Q-LD3B-4).
+
+![Creature Skin*, highlight on: „face“ 0.45 / 1, „manu“ 0.45 / 1 (rows); P, S9, JKF16-inv, REF (columns)](lookdev_progressive_assets_2026-12-01/highlight_creature_skin_spec.png)
 
 **Found on the way:**
 - **LD-3a's Auto silently changes image studies.** The machine setting defaults to Auto; in llvmpipe every 1024×768

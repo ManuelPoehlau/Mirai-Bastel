@@ -98,6 +98,10 @@ sinken. Das ist kein Muss; E-1 misst die GPU- und CPU-Anteile selbst.
 - **Sichtbar, aber nicht im Mittelwert:** JKF16 zeigt bei großem Key (Größe 1) in breiten Halbschatten leichte Stufen
   (16 harte Schatten übereinander); REF mit 32 ist glatt. Für große Keys braucht es eher 32 Proben.
 
+**Mit Glanz (`--spec`, 24 Sätze, 2026-12-01):** P 3.30, S9 2.30, JK32-inv 3.53, JKF8 1.50, **JKF16-inv 0.79**
+(24 von 24 besser als S9), JKF16-post 1.75, JKF16-enc 5.59. Auf Creature Skin* ist der Glanz des Keys schwach und im
+Bild kein Unterschied zu sehen; ein deutlich glänzendes Material ist nicht dabei. Bilder in `out_spec/`.
+
 ![Manus Ansicht, Creature Skin*, Größe 0.45 (oben) und 1 (unten): P, S9, JK32, JKF16-inv, REF](../../docs/research/lookdev_progressive_assets_2026-12-01/manu_creature_skin_jittered_key.png)
 
 **E-1 bis E-4 (Funktionsprüfung, `--quick`; keine gültigen Zeiten):** alle 25 Zeilen laufen, `glGetError` 0.
