@@ -2,6 +2,9 @@
 
 **Status:** **PROPOSED (2026-12-02)** — docs only; nothing built. Stops here for Manu's decisions (§13) and, because
 the recommendation needs a `src/core` field and a format bump (§3.5), for the main project's second opinion (§14).
+**Review 2026-12-02 (planning project, not the independent second opinion):** §14 points 1–5 agreed as recommended,
+with conditions A–C for slices 1/2 and a Praxistest note (§14.1). Still open: Manu's L1–L8 and the independent second
+opinion.
 **Mode (M5):** Architecture Gate (Type C). One throw-away probe in the scratchpad (§7.1; not committed).
 **Baseline:** `main` @ `4d33701` ("gollum scene file") = the working branch, clean tree. Every code fact below was read
 there (file:line).
@@ -182,8 +185,9 @@ Rig.lid_controls: tuple[LidControl, ...] = ()   # ascending by `eye`
   control's eye; a closed rotation only with its bone; each closed rotation orthonormal with det +1 (the
   `ObjectTransform` check), not the identity, angle < 180° (the interpolation's axis is unique, §4.2).
 - **Rig methods:** `with_lid_control(control)` (insert or replace by `eye`), `without_lid_control(eye)`. Every existing
-  `with_*` keeps `lid_controls` (they build `Rig(bones, counter)` today, F-6 — the build switches them to carry the
-  field; a contract test pins each). **`without_bone(b)`**: a control whose `eye` is `b` is dropped; a control whose
+  `with_*` keeps `lid_controls`: they build `Rig(bones, counter)` today (F-6); the build switches **every**
+  `Rig.with_*` and `without_bone` to `dataclasses.replace(self, ...)`, so a later rig field is carried structurally
+  instead of by hand (review condition A, §14.1); a contract test per method still pins the carry. **`without_bone(b)`**: a control whose `eye` is `b` is dropped; a control whose
   `upper` / `lower` is `b` loses that side (bone and closed rotation). The re-parenting rule is unchanged. So a bone
   delete stays one `RigCommand` and Undo brings the setup back with the bone.
 - **Not touched:** `Bone`, `Mesh`, the weights kind, `BonePose`, every operation, `HistoryStack`, every existing
@@ -278,6 +282,13 @@ sources compose onto lid bones. The user's `pose` / `last_pose` are never writte
   100 % — the eye stays exactly as it was (f = 1 is the stored matrix, §4.2). **One Undo step:** the `RigCommand` plus a
   companion that restores the user channels and the slider (the morph bake's precedent, F-10). This amends AD-028 §6
   "Undo never touches the pose" for this one command (§9).
+- **Undo / Redo semantics (bake semantics, review condition C):** the companion stores the capture-time values —
+  `before` = the captured bones' user channels and that eye's lid values just before the capture, `after` = those
+  channels at rest and `Blinzeln <Seite>` at 100 % (the other values as before). Undo puts `before` back, Redo puts
+  `after` back, **whatever the sliders or channels show at that moment**: slider moves made after the capture (view
+  state, no History) are overwritten by Undo, exactly as `MorphWeightsCommand` does after a bake. Test: capture → move
+  the sliders → Undo shows the capture-time sliders and manual channels (the picture before the capture) → Redo shows
+  the post-capture state (`Blinzeln <Seite>` = 100, channels at rest), bit-exact.
 - Assign / clear bones and „Rechts aus Links“ are one Undo step each (`RigCommand`), at rest or in a pose, refused
   during an interaction.
 
@@ -402,7 +413,9 @@ keys of the manual channel compose by the same "add" rule (§4.4). The panel wou
 - **Panel:** a section „Lider“ in the Bone panel (`gui/bone_panel.py`, model in `gui/bone_model.py`): the seven sliders
   (`Strg`+Klick = Zahl, clamped), a button „Lider auf 0“; under „Einrichten“ per eye: Augenknochen, Ober- / Unterlid
   (choose from the rig's bones), „Geschlossen übernehmen“, the captured angles („Oberlid 38°, Unterlid 9°“ or „noch
-  nicht übernommen“), „Rechts aus Links“, and warnings: a lid bone's head off the eye centre; lid points with weight on
+  nicht übernommen“), „Rechts aus Links“; per controlled lid bone whose user channel is not identity a row
+  „Handdrehung aktiv“ with a reset (= „Reset bone“ for that bone) — under „add“ (§4.4) a manual turn silently offsets
+  every blink, so the panel names it (review condition B); and warnings: a lid bone's head off the eye centre; lid points with weight on
   the eye bone (F-13; a count, not a fix). Layout owned by Mirai UX later. **No keys** (`config/keymap.json`
   untouched).
 - **Policies (stage 7):** the slider is view state and runs in any mode, like the morph slider; the setup commands are
@@ -420,9 +433,9 @@ weighted; the blink looks right once the lid weights are finished (AD-041: Subtr
 
 | Slice | Content | Tests |
 |---|---|---|
-| 1 Core | `LidControl`, `Rig.lid_controls`, methods, `without_bone` rule, `with_*` carry, v18 (§3.4–§3.5); CORE_V1_FREEZE §7.1 | `tests/test_lid_control_format.py` (§3.5 point 5) |
-| 2 App | `lid_controls.py`; values, posed, toggle, `shown_pose` order; `Application` API; capture / assign / clear / mirror with their Undo; `"view"."lids"` | unit tests per function; refusals; mirror bit-exactness (`F·C·F` twice = `C`) |
-| 3 Panel + acceptance | the „Lider“ section; scenario test; probe row §7.3; implementation note here; ATELIER; Praxistest | below |
+| 1 Core | `LidControl`, `Rig.lid_controls`, methods, `without_bone` rule, `with_*` / `without_bone` via `dataclasses.replace` (condition A), v18 (§3.4–§3.5); CORE_V1_FREEZE §7.1 | `tests/test_lid_control_format.py` (§3.5 point 5) |
+| 2 App | `lid_controls.py`; values, posed, toggle, `shown_pose` order; `Application` API; capture / assign / clear / mirror with their Undo; `"view"."lids"`; `lid_state()` names lid bones with a non-identity user channel | unit tests per function; refusals; mirror bit-exactness (`F·C·F` twice = `C`); capture → sliders moved → Undo / Redo (condition C, §4.5) |
+| 3 Panel + acceptance | the „Lider“ section incl. „Handdrehung aktiv“ + reset (condition B); scenario test; probe row §7.3; implementation note here; ATELIER; Praxistest | below |
 
 **Scenario test** (`tests/test_lid_scenario.py`, the `test_jaw_scenario` / `test_rigid_parts_scenario` pattern, headless,
 on `Gollum_Head_09_rigging_02`): load → assign the left control (refusal for a lid bone off the eye centre, then the
@@ -469,6 +482,30 @@ Je eine Zeile; „ja“ = Empfehlung.
 4. **Undo touching view state** in the capture (§4.5; the bake precedent) and a load opening posed (§5.3).
 5. **The eye bone required** in every control (a cartoon rig with lids but no eye bones would need it optional).
 
+### 14.1 Review by the planning project (2026-12-02)
+
+Not the independent second opinion; that one is still open.
+
+| Point | Verdict | Reason given |
+|---|---|---|
+| 1 A over C | agree | — |
+| 2 `without_bone` cleans the controls | agree | the Rig's own validation forbids dangling references; the delete stays the same `RigCommand`, Undo restores the setup |
+| 3 „add“ | agree | — |
+| 4 Undo touching view state; load opening posed | agree | — |
+| 5 eye bone required | agree | loosening it later is non-breaking |
+
+**Conditions for slices 1 / 2 (binding for the build):**
+
+- **A** — every `Rig.with_*` and `without_bone` builds its result with `dataclasses.replace(self, ...)`, so new fields
+  carry structurally; the per-method contract test stays (§3.4, slice 1).
+- **B** — the panel shows per controlled lid bone „Handdrehung aktiv“ (+ reset) when its user channel is not identity,
+  since under „add“ it silently offsets every blink (§10, slice 3; the state comes from `lid_state()`, slice 2).
+- **C** — a test: capture → move the sliders → Undo restores the capture-time sliders and channels (bake semantics),
+  Redo re-applies; documented in §4.5 (slice 2).
+
+**Praxistest note:** L5 „opens posed“ — ask Manu explicitly whether the locked-on-open state bothers him (fallback:
+load the saved values into `last_lid_values`, §5.3); the question is in the Praxistest, step 8.
+
 ## 15. Risks and guards
 
 | Risk | Guard |
@@ -504,7 +541,9 @@ what one rotation gives.
    `6`. `6`: Lider offen, Regler auf 0; `6` wieder: die Lider sind zurück.
 7. **Loop Insert über ein Lid:** in Ruhe (`6`) einen Loop quer über das Oberlid; `6` zurück: die neuen Punkte gehen mit.
 8. **Undo, Speichern / Laden:** `Strg+Z` / `Strg+Y` über Einrichten, Übernehmen, Spiegeln; Speichern, neu laden: die
-   Einrichtung ist da, die Regler stehen wie gespeichert.
+   Einrichtung ist da, die Regler stehen wie gespeichert. **Frage an dich:** die Szene öffnet mit halb geschlossenen
+   Lidern als Pose — Verschieben und Topologie sind gesperrt, bis du `6` drückst. Stört dich das? (Sonst: die Szene
+   öffnet in Ruhe, und `6` holt die gespeicherten Lider.)
 9. **Flüssig?** Den Regler „Blinzeln“ schnell hin und her ziehen. Fühlt es sich auf deinem PC flüssig an? Dazu der
    Messlauf `python experiments/drag_cost/probe_morph_gl.py --only-lids` (§7.3) und die Ausgabe in den Chat.
 
@@ -513,5 +552,5 @@ what one rotation gives.
 1. **Verständlich?** die Kurzfassung oben.
 2. **Optionen:** §3.3 (wo die Einrichtung wohnt), §4.3 (was „geschlossen“ heißt), §4.4 (Hand + Regler).
 3. **Nur deine Fragen:** L1–L8 (§13); alles andere ist als Standard festgelegt und `PROVISIONAL`.
-4. **Nächster Schritt:** deine Antworten zu L1–L8, dann die Zweitmeinung im Hauptprojekt (§14) zur Core-Änderung, dann
-   der Bau in drei Scheiben (§12).
+4. **Nächster Schritt:** deine Antworten zu L1–L8 und die unabhängige Zweitmeinung (§14; das Planungsprojekt hat die
+   Punkte 1–5 schon bejaht, mit drei Bedingungen für den Bau, §14.1), dann der Bau in drei Scheiben (§12).
