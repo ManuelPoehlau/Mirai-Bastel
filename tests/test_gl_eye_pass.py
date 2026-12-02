@@ -1573,8 +1573,9 @@ def test_lookdev_off_draws_the_worklight_eye(gl_window):
 
 #: T2-2: every LOOKDEV + LD_SHADOW shell source (`lookdev=True, ld_shadow=True`, all 8 other arguments), normalised as
 #: `_source_digest`. Taken at its introduction (AD-039 S2): a later change of the eye's LD_SHADOW GLSL (or of the
-#: shared `LD_SHADOW_SRC`) re-pins it deliberately.
-PINNED_LD_SHADOW_SOURCES_SHA256 = "de3510eaf6944dd8893d59315c993b248bec1d1d47fdb4f704954f43c7d17931"
+#: shared `LD_SHADOW_SRC`) re-pins it deliberately. Re-pinned for AD-039 §27 (was "de3510ea..."): the iris's key is
+#: looked up where it enters the cornea (`ld_iris_key_visibility`) - only the variants with IRIS changed (T27-4).
+PINNED_LD_SHADOW_SOURCES_SHA256 = "01b88ef35eaae0e1eebffbaeac3e03d213f68b2591fdda8130ce0fee64fc5a10"
 S2_KEY = (30.0, 65.0)
 
 
@@ -1887,7 +1888,8 @@ def test_prepare_lookdev_compiles_the_eye_variant_the_effects_need(gl_window):
 #: same with LD_SHADOW, normalised as `_source_digest`. Taken at their introduction (AD-039 §26): a later change of the
 #: eye's AREA_DIFFUSE GLSL (or of the shared `LD_AREA_SRC`) re-pins them deliberately.
 PINNED_AREA_SOURCES_SHA256 = "3d055293abf470343b7b9c6307d1a267fec529a4d33b82efb3be2e16313170a9"
-PINNED_LD_SHADOW_AREA_SOURCES_SHA256 = "f9b0fc12d5aa6d7bb2508c20468644658c836b968c1954bb779e1c148a13b8bb"
+#: Re-pinned for AD-039 §27 (was "f9b0fc12..."), as `PINNED_LD_SHADOW_SOURCES_SHA256`.
+PINNED_LD_SHADOW_AREA_SOURCES_SHA256 = "f42273e28d9ab107ea4b1cc123050f959ee2f8bf8c59fde173913d3912df76ad"
 #: The functions of the eye's reflections (cornea, wet film, the GGX highlights): §26 does not touch them.
 REFLECTION_FUNCTIONS = ("vec3 ld_specular_vis(", "vec3 cornea_reflection(", "vec3 key_reflection(",
                         "vec3 film_reflection(", "float blinn_phong(")
@@ -2132,3 +2134,162 @@ def test_prepare_lookdev_compiles_the_soft_light_eye_and_a_frame_compiles_nothin
     viewport.set_lookdev_effects(lo.LookdevEffects(area_diffuse=False))
     assert viewport.lookdev_prepare_needed() and viewport.prepare_lookdev() >= 1
     assert sum("AREA_DIFFUSE" in k for k in viewport.eye_pass.programs) == 1 and len(viewport.eye_pass.programs) == 2
+
+
+# -- AD-039 §27: the iris's key looked up where it enters the cornea (§26.6 point 3; every test above runs unchanged) ---
+
+#: T27-1: the strongly lateral keys under which the eyeball's own shadow (§25, shrunk) covers the cornea's shell points
+#: over the crescent; elevation 10°, camera yaw 20° (§26.6 point 3 measured 12.7 % of the iris darker at 110°).
+A27_KEYS = (90.0, 110.0)
+
+
+@pytest.mark.parametrize("azimuth", A27_KEYS)
+@pytest.mark.parametrize("area", [False, True])
+def test_the_eyes_own_shadow_leaves_the_iris_crescent_lit(gl_window, azimuth, area):
+    """T27-1 (AD-039 §27): no blocker, only the floor casting, a strongly lateral key - the iris and the limbus with
+    the eye shadow on equal the frame with it off (the eyeball's shrunk shadow, §25, does not reach the cornea where the
+    key enters it), and the crescent (the iris side opposite the key) stays brighter than the near side, as without the
+    shadow; with „Weiches Licht“ as well (the AREA_DIFFUSE variants, §26)."""
+    from viewport import lookdev_optics as lo
+
+    spec = _s2_eye("soft")
+    size = 0.5 if area else 0.1
+    on = _a1_state(azimuth, size, lo.LookdevEffects(shadow=True, eye_shadow=True, area_diffuse=area))
+    off = _a1_state(azimuth, size, lo.LookdevEffects(shadow=True, eye_shadow=False, area_diffuse=area))
+    viewport, camera = _s2_scene(spec, on, None)
+    with_shadow = _render(gl_window, viewport)
+    assert any(len(k) >= 10 and k[8] is True for k in viewport.eye_pass.programs)  # the LD_SHADOW program drew
+    light = viewport.lookdev_frame()
+    without = _render(gl_window, _s2_scene(spec, off, None)[0])
+    mask = _eye_mask(gl_window, spec, on)
+    kinds = _cpu_kinds(camera, "V2")
+    iris, limbus = (kinds == eo.IRIS) & mask, (kinds == eo.LIMBUS) & mask
+    assert iris.sum() > 1500 and limbus.sum() > 30
+    diff = np.abs(with_shadow - without).max(-1)
+    assert diff[iris].max() <= 2 and diff[limbus].max() <= 2
+    cols = np.argwhere(iris)[:, 1]
+    centre, half = 0.5 * (cols.min() + cols.max()), 0.5 * (cols.max() - cols.min())
+    x = np.where(iris, np.arange(SIZE)[None, :] - centre, 0.0) * _key_side(camera, light)
+    far, near = iris & (x < -0.15 * half) & (x > -0.75 * half), iris & (x > 0.15 * half) & (x < 0.75 * half)
+    for img in (without, with_shadow):
+        value = img.astype(float).mean(-1)
+        assert value[far].mean() > value[near].mean() + 3.0, (value[far].mean(), value[near].mean())
+
+
+def _lid_scene(spec, state, lid: bool):
+    """The eye in the room, the floor below it and, with `lid`, a plate over the cornea's upper half - the upper lid's
+    overhang - that a high key's shadow throws onto the upper iris."""
+    from viewport.lookdev_pass import LookDraw
+
+    viewport, camera = _s2_scene(spec, state, None)
+    if lid:
+        grey = LookDraw((0.5, 0.5, 0.5), roughness=1.0, specular=0.0)
+        viewport.set_object_entry("lid", _plate((0.0, 0.8, 0.8), (0.0, 1.0, 0.0), 0.5), (0.5, 0.5, 0.5), look=grey)
+    return viewport, camera
+
+
+@pytest.mark.parametrize("area", [False, True])
+def test_a_lid_over_the_cornea_still_shadows_the_iris(gl_window, area):
+    """T27-2 (AD-039 §27): the iris's key is looked up where it enters the cornea - a lid between the key and the cornea
+    (a plate over its upper half, the key high) still darkens the upper iris, the lower iris not; with the eye shadow
+    off the lid leaves the iris as it is (S1). With „Weiches Licht“ as well."""
+    from viewport import lookdev_optics as lo
+
+    spec = _s2_eye("soft")
+    effects = lo.LookdevEffects(shadow=True, eye_shadow=True, area_diffuse=area)
+    state = _s2_state(effects=effects)
+    frames = {lid: _render(gl_window, _lid_scene(spec, state, lid)[0]) for lid in (False, True)}
+    viewport, camera = _lid_scene(spec, state, True)
+    viewport.set_eye_display(preview=False)
+    viewport.remove_object_entry("eye")
+    viewport.remove_object_entry("floor")
+    plate = _render(gl_window, viewport).max(-1) > 0
+    plate = plate | np.roll(plate, 1, 0) | np.roll(plate, -1, 0) | np.roll(plate, 1, 1) | np.roll(plate, -1, 1)
+    iris = _iris_pixels(camera) & ~plate
+    rows = np.argwhere(iris)[:, 0]
+    centre = 0.5 * (rows.min() + rows.max())
+    upper = iris & (np.arange(SIZE)[:, None] < centre)
+    lower = iris & (np.arange(SIZE)[:, None] > centre)
+    drop = (frames[False].astype(int) - frames[True].astype(int)).max(-1)
+    assert np.mean(drop[upper] > 8) > 0.3, np.mean(drop[upper] > 8)  # the lid's shadow lies on the upper iris
+    assert np.mean(drop[lower] > 8) < 0.05
+    off = dataclasses.replace(state, effects=lo.LookdevEffects(shadow=True, eye_shadow=False, area_diffuse=area))
+    s1 = {lid: _render(gl_window, _lid_scene(spec, off, lid)[0]) for lid in (False, True)}
+    assert np.abs(s1[True].astype(int) - s1[False].astype(int))[iris].max() <= 1
+
+
+def _edge_scene(spec, state, eye=True):
+    """The eye in the room, the floor and a plate between the key and the eye whose straight edge runs through the
+    eye's front (world (0, 0, 1)) across the key's direction: its shadow covers one half of the cornea."""
+    from viewport.lookdev_pass import LookDraw
+
+    viewport, camera = _s2_scene(spec, state, None)
+    k = _key_dir(state)
+    a = eo.normalize(np.cross(k, np.array([0.0, 0.0, 1.0])))  # `_plate`'s first axis: the edge runs along the second
+    front = np.array([0.0, 0.0, 1.0])
+    centre = 3.2 * k + (front - (front @ k) * k) + 2.2 * a
+    grey = LookDraw((0.5, 0.5, 0.5), roughness=1.0, specular=0.0)
+    viewport.set_object_entry("edge", _plate(centre, k, 2.2), (0.5, 0.5, 0.5), look=grey)
+    if not eye:
+        viewport.set_eye_display(preview=False)
+        viewport.remove_object_entry("eye")
+    return viewport, camera
+
+
+@pytest.mark.parametrize("azimuth", A27_KEYS)
+def test_a_plate_edge_under_a_lateral_key_crosses_the_iris_cleanly(gl_window, azimuth):
+    """T27-3 (AD-039 §27): under the lateral key a plate whose edge crosses the cornea still puts a shadow edge across
+    the iris - each iris pixel between the lit and the dark frame, some near each - and the edge is clean: no iris pixel
+    keeps a share of the key, (edge - dark) / (lit - dark), that steps by more than 0.5 from every neighbour (no
+    speckle from the lookup's screen derivatives, taken in the cornea's per-triangle branch)."""
+    from viewport import lookdev_optics as lo
+
+    spec = _s2_eye("soft")
+    on = _a1_state(azimuth, 0.1, lo.LookdevEffects(shadow=True, eye_shadow=True))
+    lit = _render(gl_window, _s2_scene(spec, on, None)[0]).astype(float)
+    dark = _render(gl_window, _edge_scene(spec, _a1_state(azimuth, 0.1, on.effects, intensity=0.0))[0]).astype(float)
+    viewport, camera = _edge_scene(spec, on)
+    edge = _render(gl_window, viewport).astype(float)
+    plate = _render(gl_window, _edge_scene(spec, on, eye=False)[0]).max(-1) > 0
+    plate = plate | np.roll(plate, 1, 0) | np.roll(plate, -1, 0) | np.roll(plate, 1, 1) | np.roll(plate, -1, 1)
+    iris = _iris_pixels(camera) & ~plate
+    assert np.all(edge[iris] >= np.minimum(lit, dark)[iris] - 2) and np.all(edge[iris] <= np.maximum(lit, dark)[iris] + 2)
+    span = (lit - dark).mean(-1)
+    keyed = iris & (span > 12)
+    assert keyed.sum() > 300
+    share = np.where(keyed, (edge - dark).mean(-1) / np.where(keyed, span, 1.0), np.nan)
+    assert np.mean(share[keyed] < 0.1) > 0.05 and np.mean(share[keyed] > 0.9) > 0.05, (
+        np.mean(share[keyed] < 0.1), np.mean(share[keyed] > 0.9))
+    steps = np.stack([np.abs(share - np.roll(share, shift, axis)) for axis in (0, 1) for shift in (1, -1)])
+    finite = ~np.isnan(steps)
+    # a speckle steps by > 0.5 from every keyed neighbour; a pixel at the edge steps from one side only
+    isolated = finite.any(0) & np.all(np.where(finite, steps, np.inf) > 0.5, 0)
+    assert np.sum(isolated & keyed) <= 2, np.sum(isolated & keyed)
+
+
+def test_only_the_iris_shadow_variants_change_and_the_lookup_sits_before_any_per_pixel_branch():
+    """T27-4 (AD-039 §27): the LD_SHADOW sources differ from the LOOKDEV ones by the S2 blocks; the §27 lookup exists
+    only with IRIS (without it the source has no `ld_iris`), once, in the cornea branch after the trace and before the
+    first per-pixel branch (`if (kind == KIND_LIMBUS)`), gated by the uniform `u_iris_key`; the shell point's lookup stays
+    once at the start of main(); `iris_lit` reads `ld_iris_vis`, every other key term `ld_key_vis`."""
+    locations = {"position": 0, "normal": 1}
+    for area in (False, True):
+        for look, iris in ((False, False), (True, False), (True, True)):
+            src = es.shell_sources(locations, "V2", 3, "studio", True, look=look, iris=iris, lookdev=True,
+                                   ld_shadow=True, area_diffuse=area)[1][0]
+            assert src.count("ld_key_vis = ld_key_visibility(") == 1
+            if not iris:
+                assert "ld_iris" not in src
+                continue
+            # one call per arm of `#if LIMBUS_LEVEL >= 3` (the iris behind the limbal tissue: its deep point)
+            deep = "        if (u_iris_key > 0.0) ld_iris_vis = ld_iris_key_visibility(kind == KIND_LIMBUS ? deep_hit : hit);"
+            flat = "        if (u_iris_key > 0.0) ld_iris_vis = ld_iris_key_visibility(hit);"
+            assert src.count("ld_iris_key_visibility(") == 3 and src.count(deep) == 1 and src.count(flat) == 1
+            block = src[src.index(deep) - len("#if LIMBUS_LEVEL >= 3\n"):src.index(flat) + len(flat)]
+            assert block == "#if LIMBUS_LEVEL >= 3\n" + deep + "\n#else\n" + flat
+            at = src.index(deep)
+            assert src.index("bool cornea =") < src.index("int kind = trace_cornea(") < at
+            assert at < src.index("if (kind == KIND_LIMBUS) {") and at < src.index("float u = cornea_u(entry);")
+            body = _function_text(src, "vec3 iris_lit(")
+            assert "ld_iris_vis * k" in body and "ld_key_vis" not in body
+            assert "ld_key_visibility(" in _function_text(src, "float ld_iris_key_visibility(")

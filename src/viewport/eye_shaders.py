@@ -612,6 +612,9 @@ uniform float u_sclera_roughness;
 #endif
 #ifdef LD_SHADOW
 float ld_key_vis = 1.0;  // AD-039 §5: the key's visibility at this fragment's shell point, set once in main()
+#ifdef IRIS
+float ld_iris_vis = 1.0;  // AD-039 §27: the key's visibility where it enters the cornea toward the iris (iris_lit)
+#endif
 #endif
 #endif
 out vec4 out_color;
@@ -664,6 +667,23 @@ vec3 sclera_albedo(vec3 p) {
 }
 #endif
 #ifdef IRIS
+#ifdef LD_SHADOW
+
+// AD-039 §27: the key's visibility for the iris at `hit` (eye-local) where its key enters the cornea: `hit` followed
+// along the table's refracted direction (toward the key, as `iris_lit` reads it) to the cornea's anterior sphere, with
+// the cornea's normal there. That point faces the key, so the eyeball's own shrunk shadow (§25) never covers it, while a
+// lid or any other caster between the key and the cornea still does. Takes screen derivatives (the receiver plane):
+// called in the cornea branch before any per-pixel branch (the branch is per triangle, `gl_PrimitiveID`).
+float ld_iris_key_visibility(vec3 hit) {
+    vec4 t = textureLod(u_iris_table, vec2(0.5) + hit.xy / (2.0 * u_iris_radius), 0.0);
+    vec3 d = vec3(t.xy, sqrt(max(1.0 - dot(t.xy, t.xy), 0.0)));
+    vec3 ant = vec3(0.0, 0.0, u_ant_centre_z);
+    float s;
+    sphere_entry(hit, d, ant, u_ant_radius, s);  // from inside the sphere: its far root, where the key enters
+    vec3 e = hit + max(s, 0.0) * d;
+    return ld_key_visibility((u_model * vec4(e, 1.0)).xyz, to_world(normalize(e - ant)), u_ld_light_dir[0]);
+}
+#endif
 
 // Phase 4: the iris's diffuse light - the Worklight's (`lit`), its key traced through the cornea (roadmap #4): the
 // refracted direction (`u_iris_light`), the cornea's focusing and the rim's shadow (the table's factor).
@@ -689,13 +709,13 @@ vec3 iris_lit(vec3 albedo, vec3 hit, vec3 n_local) {
     vec3 others = u_fill_color * ld_area_wrap(dot(n_world, u_fill_dir), vec3(u_fill_wrap), u_ld_light_size[1])
                 + u_ld_light_color[2] * ld_area_wrap(dot(n_world, u_ld_light_dir[2]), vec3(0.0), u_ld_light_size[2]);
 #ifdef LD_SHADOW
-    return srgb_decode(albedo) * (ld_env_diffuse(n_world) + u_key_color * (ld_key_vis * k) + others);
+    return srgb_decode(albedo) * (ld_env_diffuse(n_world) + u_key_color * (ld_iris_vis * k) + others);
 #else
     return srgb_decode(albedo) * (ld_env_diffuse(n_world) + u_key_color * k + others);
 #endif
 #else
 #ifdef LD_SHADOW
-    return srgb_decode(albedo) * (ld_env_diffuse(n_world) + u_key_color * (ld_key_vis * k)
+    return srgb_decode(albedo) * (ld_env_diffuse(n_world) + u_key_color * (ld_iris_vis * k)
                                   + u_fill_color * wrap_light(dot(n_world, u_fill_dir), u_fill_wrap)
                                   + u_ld_light_color[2] * max(dot(n_world, u_ld_light_dir[2]), 0.0));
 #else
@@ -799,6 +819,12 @@ void main() {
     // at the shell point with the eyeball's normal; the iris and the limbal tissue behind the cornea use the shell
     // point's answer (a named approximation: they lie a few mm behind it)
     ld_key_vis = ld_key_visibility(v_world_pos, to_world(normalize(p)), u_ld_light_dir[0]);
+#ifdef IRIS
+    // AD-039 §27: the iris's key with its table is looked up where it enters the cornea instead (in the cornea branch,
+    // `ld_iris_key_visibility`): the shell point over the crescent faces away from a side key and lies in the eyeball's
+    // own shrunk shadow (§25). The iris seen through the sclera's band keeps the shell point's answer.
+    ld_iris_vis = ld_key_vis;
+#endif
 #endif
     vec3 dir = normalize(p - eye);
     vec3 v = -dir;
@@ -845,6 +871,14 @@ void main() {
             float hy = textureGrad(u_iris_texture, iris_st(hit.xy + vec2(0.0, u_relief_step)), st_dx, st_dy).a;
             relief_grad = vec2(hx - h0, hy - h0) * (2.0 * u_relief_depth / u_relief_step);
         }
+#ifdef LD_SHADOW
+        // AD-039 §27: the iris's key where it enters the cornea (the iris behind the limbal tissue: its deep point)
+#if LIMBUS_LEVEL >= 3
+        if (u_iris_key > 0.0) ld_iris_vis = ld_iris_key_visibility(kind == KIND_LIMBUS ? deep_hit : hit);
+#else
+        if (u_iris_key > 0.0) ld_iris_vis = ld_iris_key_visibility(hit);
+#endif
+#endif
 #else
         vec3 iris_albedo = texture(u_iris_texture, iris_st(hit.xy)).rgb;
 #endif
@@ -1201,11 +1235,13 @@ def shell_sources(locations: dict[str, int], variant: str, level: int, reflectio
     (AD-038 §5: the LookDev room) the blocks B1-B8 light the eye with the LookDev studio in linear light and end in
     `lookdev_shaders.lookdev_output`; without it every source is the one before AD-038, character for character
     (`PINNED_WORKLIGHT_SOURCES_SHA256`). With `ld_shadow` (AD-039 §5, needs `lookdev`) the key's shadow map
-    (`lookdev_shaders.LD_SHADOW_SRC`, the skin's string) scales every key term of the eye; without it the LOOKDEV
-    sources are the ones before, character for character (`PINNED_LOOKDEV_SOURCES_SHA256`). With `area_diffuse`
-    (AD-039 §26, S8 „Weiches Licht“ on the eye, needs `lookdev`) the skin's `lookdev_shaders.LD_AREA_SRC` follows
-    `LD_COMMON_SRC` and the eye's diffuse terms (`lit`, `iris_lit`) treat the three lights as finite emitters; without
-    it every source is the one before, character for character (all pins above)."""
+    (`lookdev_shaders.LD_SHADOW_SRC`, the skin's string) scales every key term of the eye - the iris's key (with `iris`)
+    by the visibility where the refracted key enters the cornea (AD-039 §27), every other term by the shell point's;
+    without it the LOOKDEV sources are the ones before, character for character (`PINNED_LOOKDEV_SOURCES_SHA256`).
+    With `area_diffuse` (AD-039 §26, S8 „Weiches Licht“ on the eye, needs `lookdev`) the skin's
+    `lookdev_shaders.LD_AREA_SRC` follows `LD_COMMON_SRC` and the eye's diffuse terms (`lit`, `iris_lit`) treat the
+    three lights as finite emitters; without it every source is the one before, character for character (all pins
+    above)."""
     iris = bool(iris and look)
     ld_shadow = bool(ld_shadow and lookdev)
     area_diffuse = bool(area_diffuse and lookdev)
