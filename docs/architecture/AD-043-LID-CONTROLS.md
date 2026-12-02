@@ -1,6 +1,7 @@
 # AD-043 — Lid controls: lid bones driven by sliders between rest and a captured "closed" pose
 
-**Status:** **PROPOSED (2026-12-02)** — docs only; nothing built. Stops here for Manu's decisions (§13) and, because
+**Status:** **PROPOSED (2026-12-02)** — docs only; nothing built. **L1 answered** (Manu 2026-12-02, §13: option M, the
+relaxed closed eye; squeezing = 100 % + a morph, §4.3.1); L2–L8 open. Stops here for Manu's decisions (§13) and, because
 the recommendation needs a `src/core` field and a format bump (§3.5), for the main project's second opinion (§14).
 **Mode (M5):** Architecture Gate (Type C). One throw-away probe in the scratchpad (§7.1; not committed).
 **Baseline:** `main` @ `4d33701` ("gollum scene file") = the working branch, clean tree. Every code fact below was read
@@ -62,7 +63,7 @@ Oberlid-Punkten je Seite haben nur 4 den vollen Wert; die übrigen haben einen R
 stehen). Das blockiert nichts — die Regler drehen, was gewichtet ist —, aber das Blinzeln sieht erst gut aus, wenn die
 Lidgewichte fertig sind.
 
-**Deine Entscheidungen** (je eine Zeile; „ja“ = Empfehlung) stehen in §13: L1 was „geschlossen“ heißt, L2 die Regler,
+**Deine Entscheidungen** (je eine Zeile; „ja“ = Empfehlung) stehen in §13: L1 was „geschlossen“ heißt (**entschieden 2026-12-02:** entspannt zu; Kneifen = 100 % + Morph), L2 die Regler,
 L3 Handdrehung + Regler, L4 Pose und Ruhe-Taste, L5 Speichern, L6 Spiegeln, L7 die Core-Änderung, L8 das Panel.
 
 ---
@@ -255,6 +256,24 @@ tune. S keeps a closing-by-one-lid look (a sleepy upper lid that shuts the eye o
 `upper_share: float` to `LidControl` and the joint clamp (divide both fractions by their sum when both are positive and
 it exceeds 1), nothing else changes.
 
+#### 4.3.1 L1 decided: "closed" is the relaxed closed eye; squeezing is closed + a morph (Manu 2026-12-02)
+
+Manu's question: blinking or sleeping is not the same as squeezing the eyes shut — „wäre zusammen kneifen dann einfach
+100 % schließen + Morph?“ Answer, confirmed by Manu („Bestätige ich so“): **yes.**
+
+- **"Closed" (100 %)** = the relaxed closed eye as in a blink or sleep (the levator lets go, the lids slide over the
+  eyeball) — a turn about the eye centre, i.e. what a lid bone does. Captured once per eye (option M).
+- **Squeezing** = `Blinzeln` 100 % **plus** a morph target (e.g. „Kneifen“, per side if wanted) for what the ring
+  muscle does around the closed eye: cheek and lower lid pushed up, brow down, crow's feet, the lid margins pressed
+  together — skin compressing and folding, not a rotation. It is mixed with the existing morph sliders today. (In FACS
+  terms — general knowledge, not verified here — eyes closed / blink are their own units, a squint combines the lid
+  tightener with the cheek raiser.)
+- **Limit:** a morph is shaped beside the base **at rest** (AD-025 H4; AD-028 §7.1: the editing view is an unbound copy
+  at rest), i.e. with the eye open, and is then carried by the lid bone. Cheek, brow and crow's feet are unaffected; the
+  lid margin itself is shaped "blind". Shaping in the pose is the later corrective topic (§8.2).
+- **Later, not now:** a slider „Kneifen L / R“ that drives the morph weight and holds the lids at closed — the same kind
+  of "a value drives a morph weight" as the correctives (§8.2).
+
 ### 4.4 Combination with the manual rotation and the gaze (L3)
 
 | Source on a lid bone | Recommended rule | Alternatives |
@@ -375,7 +394,10 @@ keys of the manual channel compose by the same "add" rule (§4.4). The panel wou
 - **Lids follow the gaze up/down:** an optional per-control fraction (e.g. `follow_up`, `follow_down`; a later additive
   `LidControl` field) turns the lid bones by that fraction of the eye bone's **shown** pitch (the gaze-derived channel
   of F-3) — composed before the slider: `L_shown = L_slider ∘ L_follow ∘ L_user`. Same lid bones, same entry point in
-  `shown_pose`, which already computes the eye bones' channels first (§4.4's order).
+  `shown_pose`, which already computes the eye bones' channels first (§4.4's order). **The follow must fade as the lid
+  closes** (2026-12-02, from L1): in sleep the eyeball usually rolls up while the lid stays shut, so a closed lid must
+  not open with the gaze — e.g. the follow fraction scaled by `(1 − f)` of the lid's closing fraction (to be designed
+  with the follow).
 - **Correctives per gaze angle** (the cornea bulge under the lid): morph targets on the head whose weights are driven
   by the eye bone's shown angle — a driver on morph weights read after `shown_pose`; morph first, skin second
   (AD-028 §5.1) keeps the bulge riding the lid. Its data (which target, which angle range) is its own AD; nothing here
@@ -443,6 +465,8 @@ Je eine Zeile; „ja“ = Empfehlung.
 
 - **L1 Was „geschlossen“ heißt:** Du schließt das Auge einmal mit beiden Lidern so, wie sie sich treffen, und übernimmst
   das; „Blinzeln 100 %“ ist genau das. — *ja / wie angenommen: jedes Lid schließt allein, plus Treffpunkt 75 / 25*
+  **→ Entschieden (Manu, 2026-12-02): „Bestätige ich so“** — „geschlossen“ = entspannt zu (Blinzeln / Schlafen),
+  Zusammenkneifen = 100 % + Morph (§4.3.1).
 - **L2 Regler:** Blinzeln (beide), Blinzeln L / R, Oberlid L / R, Unterlid L / R; addieren sich, Schluss bei
   geschlossen, −100 … 100 % (negativ = weiter offen). — *ja / anders (welche, welcher Bereich)*
 - **L3 Handdrehung + Regler:** Drehst du einen Lidknochen im Pose-Modus von Hand, kommt der Regler obendrauf. —
