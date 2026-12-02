@@ -462,6 +462,36 @@ per-point occlusion cache. Two routes would fit Mirai's hardware if a measured n
 Neither belongs in the first stages. A cheap image experiment (an experiment-only shader patch, compared against a
 REF-style accumulation) should come first [P].
 
+#### 8.3.1 Addendum (2026-12-02): the image experiment (Q-PR-6) [M-C]
+
+Experiment [`experiments/lookdev_occlusion/`](../../experiments/lookdev_occlusion/README.md) (German README with the
+boards and tables; nothing in `src/`). Trigger: Manu (2026-12-02), "large forms read over-lit: nostrils, eye sockets,
+mouth corners, inner ear". Scene `Gollum_Head_08` as saved (SubD 1, every P3 effect on, eyes shown), studios „Manu“
+(the saved Dramatic variant: key 2.2 at 54° / 20°, **fill and rim off**), Dramatic and Soft Studio; key size 0.16 / 0.45;
+Creature Skin* wrap 0.43 / 0. Per-term linear images from production's shaders (frame-dict masks, term sum exact to
+2·10⁻⁶); OCC_REF = today − Σ (1 − V) · term for fill, rim and environment only, V from 768 hard 2048² depth maps (512
+sphere directions radiance-weighted, 64 per fill / rim disc). With empty maps OCC_REF equals today exactly (test).
+
+- **The §8.1 hypothesis holds for the presets, not for Manu's own setting.** In Manu's studio the key carries 98–99 %
+  of the light in nostril, eye socket and mouth corner; the reference darkens them by ≤ 3.8/255. Only the inner ear
+  (unreached by the key, 100 % environment) drops by 5.6/255. In Dramatic the rim (17–22 %, inner ear 61 %) and fill
+  (11–12 %) make the reference darken by 5–15/255; in Soft Studio the environment (38–42 %) and fill (≈ 20 %) make it
+  darken by 4–13/255. The eye socket stays ≤ 2.3/255 everywhere.
+- **In Manu's setting the lever is the key's lifted lookup** (AD-039 §16.7; with S9 its band lift). It carries 4.4 %
+  (nostril) and 4.9 % (mouth corner) of the light, 11 % and 20 % in his view. It vanishes with wrap 0 (it only carries
+  wrap light). Taking it out darkens his mouth corner by 18.5/255, though that bound brings back the §16.7 blotches. At
+  key 0.45 the lift share in the nostril grows to 6.1 %: the AD-039 §23.2 nostril finding, reported here, not fixed.
+  Wrap 0.43 brightens the whole head by ×1.13–1.19, evenly, not specifically in the cavities.
+- **Candidates:** per-vertex visibility on the displayed SubD surface (per term, interpolated) matches OCC_REF in every
+  region and setting (≤ 0.5/255, 94–114 % of its darkening). One scalar openness per vertex over- or under-darkens
+  (−9.4/255 in Soft Studio's ear). Large-radius SSAO reaches only 13–62 % where the reference darkens by ≥ 3/255: no
+  occluder behind the visible surface, and the rim comes from behind. It shows no halos to speak of (≤ 0.3 % of pixels
+  more than 8/255 too dark).
+- **Consequence [P]:** fill / environment occlusion is not the first answer to Manu's "over-lit" in his own setting;
+  his boards decide between the key's lift (column 2) and occlusion (column 3). If occlusion is pursued (for lit presets),
+  route (a) of the list above (per-vertex, per light, after a pose change) is the one that matches. Screen-space AO is
+  out. Not costed; the reference PC measures only the chosen route. No AD change.
+
 ### 8.4 What can move into a preparation stage
 
 - **Already there:** the map pass and the cube prefilter (event cost) [V].
@@ -600,7 +630,7 @@ E-1 … E-4 fit in one reference-PC run of ≈ 5 minutes [E]; E-5 needs no refer
 | Q-PR-3 | The duty budget D: an internal constant (0.25) or a panel control? | constant first; a control only after the practical test |
 | Q-PR-4 | Keep Maximal's 2048² map once the jittered key exists? | drop it (memory, first-frame hitch); keep the 256-sample cube |
 | Q-PR-5 | R-1 … R-4 (AD-040 §14.6) | decide them with Stage 1; **R-4 answered by E-4 (§14.4): no bubble - drop R-4** |
-| Q-PR-6 | Fill / environment occlusion (§8.3): worth an image experiment after Stage 3? | yes, as research |
+| Q-PR-6 | Fill / environment occlusion (§8.3): worth an image experiment after Stage 3? | yes, as research. **Run 2026-12-02 (§8.3.1):** in Manu's own setting the key (its lifted lookup) dominates the cavities, occlusion matters for the lit presets; per-vertex matches, SSAO does not. Open: Manu's boards |
 
 ---
 
