@@ -1,8 +1,9 @@
 # AD-043 — Lid controls: lid bones driven by sliders between rest and a captured "closed" pose
 
-**Status:** **PROPOSED (2026-12-02)** — docs only; nothing built. **L1 answered** (Manu 2026-12-02, §13: option M, the
-relaxed closed eye; squeezing = 100 % + a morph, §4.3.1); L2–L8 open. Stops here for Manu's decisions (§13) and, because
-the recommendation needs a `src/core` field and a format bump (§3.5), for the main project's second opinion (§14).
+**Status:** **DECIDED by Manu (2026-12-02), build waiting for the second opinion** — docs only; nothing built. L1 (2026-12-02, §13: option M, the
+relaxed closed eye; squeezing = 100 % + a morph, §4.3.1); **L2–L8 „ja, wie empfohlen“** (Manu 2026-12-02: „L2 bis L8 ja, wie
+empfohlen“), L7 = go for the Core change (format 18). Before slice 1 the main project's second opinion (§14) is
+required by the handoff's stop point (a `src/core` field and a format bump, §3.5).
 **Mode (M5):** Architecture Gate (Type C). One throw-away probe in the scratchpad (§7.1; not committed).
 **Baseline:** `main` @ `4d33701` ("gollum scene file") = the working branch, clean tree. Every code fact below was read
 there (file:line).
@@ -63,7 +64,7 @@ Oberlid-Punkten je Seite haben nur 4 den vollen Wert; die übrigen haben einen R
 stehen). Das blockiert nichts — die Regler drehen, was gewichtet ist —, aber das Blinzeln sieht erst gut aus, wenn die
 Lidgewichte fertig sind.
 
-**Deine Entscheidungen** (je eine Zeile; „ja“ = Empfehlung) stehen in §13: L1 was „geschlossen“ heißt (**entschieden 2026-12-02:** entspannt zu; Kneifen = 100 % + Morph), L2 die Regler,
+**Deine Entscheidungen** (je eine Zeile; „ja“ = Empfehlung) stehen in §13: L1 was „geschlossen“ heißt (**entschieden 2026-12-02:** entspannt zu; Kneifen = 100 % + Morph), L2–L8 (**entschieden 2026-12-02: „ja, wie empfohlen“**) — L2 die Regler,
 L3 Handdrehung + Regler, L4 Pose und Ruhe-Taste, L5 Speichern, L6 Spiegeln, L7 die Core-Änderung, L8 das Panel.
 
 ---
@@ -481,6 +482,8 @@ Je eine Zeile; „ja“ = Empfehlung.
   älterer Build verliert die Einrichtung beim Speichern still)*
 - **L8 Panel:** Abschnitt „Lider“ im Bone-Panel (vorläufig, Mirai UX gestaltet später). — *ja / eigenes Panel*
 
+**→ L2–L8 entschieden (Manu, 2026-12-02): „L2 bis L8 ja, wie empfohlen“** — L7 = go (Core-Feld im Rig, Dateiformat 18).
+
 **Zur Kenntnis (keine Frage):** die Funde in §11 (Augenknochen-Gewichte links am Lid, rechtes Unterlid ohne Punkte).
 
 ## 14. Points for the second opinion (main project)
@@ -537,5 +540,5 @@ what one rotation gives.
 1. **Verständlich?** die Kurzfassung oben.
 2. **Optionen:** §3.3 (wo die Einrichtung wohnt), §4.3 (was „geschlossen“ heißt), §4.4 (Hand + Regler).
 3. **Nur deine Fragen:** L1–L8 (§13); alles andere ist als Standard festgelegt und `PROVISIONAL`.
-4. **Nächster Schritt:** deine Antworten zu L1–L8, dann die Zweitmeinung im Hauptprojekt (§14) zur Core-Änderung, dann
+4. **Nächster Schritt:** ~~deine Antworten zu L1–L8~~ (2026-12-02 alle entschieden), dann die Zweitmeinung im Hauptprojekt (§14) zur Core-Änderung, dann
    der Bau in drei Scheiben (§12).
