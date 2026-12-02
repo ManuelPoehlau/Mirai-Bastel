@@ -352,10 +352,10 @@ def test_weights_under_symmetry_need_a_bone_on_the_plane() -> None:
     d.tap(BONE_ADD)
     state = _state(app)
     d.key_down(FALLOFF)
-    assert "off the symmetry plane - it needs its mirror bone (not yet)" in app.status_message
+    assert "braucht Spiegel-Knochen – ‚Knochen spiegeln‘ im Bone-Panel" in app.status_message  # AD-041 §6
     d.key_up("7")
     d.key_down(WEIGHT)
-    assert "off the symmetry plane" in app.status_message
+    assert "braucht Spiegel-Knochen" in app.status_message
     d.key_up("8")
     assert _state(app) == state
 

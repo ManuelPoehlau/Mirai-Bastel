@@ -1,7 +1,7 @@
 """The Weight Room panel (AD-041 §7, slice 2; layout `PROVISIONAL`): the bones (the active one highlighted, a click makes a
 bone current), the operation (Add / Subtract / Replace / Smooth, Replace's value), radius, strength, opacity, hardness,
-curve, "nur zusammenhängend", "nur Vorderseite", the symmetry and Ruhe / Pose, "Füllen aus Auswahl" with its width, "Aufräumen" with its threshold, and
-"Raum schließen". While painting is refused the reason stands at the top.
+curve, "nur zusammenhängend", "nur Vorderseite", the symmetry and Ruhe / Pose, "Füllen aus Auswahl" with its width, "Aufräumen" with its threshold, the active bone's L/R pair status with
+„Gewichte spiegeln (L → R)“ (slice 4), and "Raum schließen". While painting is refused the reason stands at the top.
 
 Drawn while `app.weight_room_open` (like the Paint Room); the logic is `gui.weight_model` (headless). Every brush value goes
 through `Application.set_weight_brush` (view state: not saved, no Undo step); "Aufräumen" is one Undo step.
@@ -49,6 +49,7 @@ class WeightPanel:
             self.layer.last_note = app.status_message
         if imgui.is_item_hovered():
             imgui.set_tooltip("Taste 6: Ruhe <-> letzte Pose; in der Pose bewegt sich das Mesh beim Malen mit")
+        self._pairs(st)
         imgui.separator()
         self._fill(st)
         imgui.separator()
@@ -70,6 +71,31 @@ class WeightPanel:
         imgui.separator()
         if imgui.button("Raum schließen"):
             app.close_weight_room()
+
+    def _pairs(self, st: wm.WeightPanelState) -> None:
+        """AD-041 §6: the active bone's L/R pair status, and „Gewichte spiegeln (L → R)“ (the right bone of the pair becomes
+        the mirror image of the left one; one Strg+Z)."""
+        imgui, app = self.imgui, self.app
+        if st.pair_text:
+            imgui.push_text_wrap_pos(imgui.get_font_size() * 22.0)
+            imgui.text_disabled(st.pair_text)
+            imgui.pop_text_wrap_pos()
+        hint = ("Der rechte Knochen des Paars wird das Spiegelbild des linken (Punkte an der Naht teilen sich den Wert); "
+                "ein Strg+Z")
+        for label, kind, blocker, all_pairs in (("Gewichte spiegeln (L → R)", "weight_mirror", st.mirror_blocker, False),
+                                                ("Alle Paare", "weight_mirror_all", st.mirror_all_blocker, True)):
+            enabled = blocker is None and not st.stroking
+            imgui.begin_disabled(not enabled)
+            pressed = imgui.button(f"{label}##{kind}")
+            imgui.end_disabled()
+            self.layer._remember(kind, 0)
+            if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+                imgui.set_tooltip(blocker or hint)
+            if pressed and enabled:
+                wm.mirror_weights(app, all_pairs)
+                self.layer.last_note = app.status_message
+            if not all_pairs:
+                imgui.same_line()
 
     def _fill(self, st: wm.WeightPanelState) -> None:
         """„Füllen aus Auswahl“ (AD-041 §3.4): the selected points seed a falloff of this width for the current bone."""

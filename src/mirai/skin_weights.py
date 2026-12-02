@@ -125,6 +125,21 @@ class WeightStroke:
             if mesh.layer_value(layer, v) != new:
                 mesh.set_layer_value(layer, v, new)
 
+    def step_pair(self, pair, direct: Mapping, mirrored: Mapping, seam: Mapping) -> None:
+        """`step` for an off-centre pair (`bone_mirror.PairWrite`, AD-041 §6): `direct[v]` = the bone's target at `v`,
+        `mirrored[v]` = the partner bone's target at `v` (a mirrored write), `seam[v]` = the pair's total at a seam vertex
+        (W-12). Every value comes from the press value (a pure function of the targets); a pressed vertex named nowhere
+        goes back to its press value."""
+        mesh, layer = self.mesh, self.layer
+        for v, value in self.press.items():
+            if v in seam:
+                new = pair.write_seam(value, seam[v])
+            else:
+                xd, xm = direct.get(v), mirrored.get(v)
+                new = value if xd is None and xm is None else pair.write(value, v, xd, xm)
+            if mesh.layer_value(layer, v) != new:
+                mesh.set_layer_value(layer, v, new)
+
 
 def delete_bone_weights(mesh: Mesh, layer, bone: int, rig: Rig) -> int:
     """Lowers `bone` to 0 at every vertex that has it (its share to its parent or the object, §3.4),
@@ -145,7 +160,9 @@ CLEAN_THRESHOLD = 0.01
 
 
 def clean_value(value, threshold: float, parent_of: Callable[[int], Optional[int]]) -> tuple:
-    """The value with every share below `threshold` lowered to 0 by the write rule (module docstring; pure)."""
+    """The value with every share below `threshold` lowered to 0 by the write rule (module docstring; pure). Mirror-safe
+    without a pair rule (AD-041 §6): a cut only lowers, the cuts of a vertex commute, so the order of two equal shares - the
+    smaller key first - does not show; `tests/test_bone_mirror.py` fuzzes it against mirrored hierarchies."""
     while True:
         small = [(w, k) for k, w in value if 0.0 < w < threshold]
         if not small:

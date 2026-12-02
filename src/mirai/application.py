@@ -3345,6 +3345,35 @@ class Application:
         """Delete a bone (default: the current one) like `BONE_DELETE`: its weights go to its parent, one Undo step."""
         return self._skeleton.delete_bone(bone_id)
 
+    # -- AD-041 §6 (slice 4): L/R bone pairs, "Knochen spiegeln", "Gewichte spiegeln (L → R)" ------------------------
+
+    def mirror_bones(self, bone_id=None) -> bool:
+        """"Knochen spiegeln" (AD-041 W-8): the bone (default: the current one) and its descendants mirrored across the edit
+        mesh's symmetry plane (the world YZ plane without one) - new partners (`Wange_Links` -> `Wange_Rechts`), an existing
+        partner updated; one Undo step, no weights written, at rest only. See `SkeletonController.mirror_bones`."""
+        return self._skeleton.mirror_bones(bone_id)
+
+    @property
+    def bone_mirror_blocker(self) -> str | None:
+        """Why "Knochen spiegeln" cannot run now for the current bone (None = it can); pure, for the panel."""
+        return self._skeleton.mirror_blocker()
+
+    @property
+    def bone_pair_text(self) -> str | None:
+        """The current bone's L/R pair status in words ("Paar: 'Lid_Oben_Rechts'", "liegt auf der Symmetrie-Ebene", or why
+        it has no partner); None without a bone. Derived, no state."""
+        return self._skeleton.pair_text()
+
+    def mirror_weights_value(self, all_pairs: bool = False) -> bool:
+        """"Gewichte spiegeln (L → R)" (AD-041 §6): the right-token bone of the current bone's pair (every pair with
+        `all_pairs`) becomes the mirror image of the left-token bone over the whole edit mesh; one Undo step. See
+        `SkeletonController.mirror_weights`."""
+        return self._skeleton.mirror_weights(None, all_pairs)
+
+    def weights_mirror_blocker(self, all_pairs: bool = False) -> str | None:
+        """Why "Gewichte spiegeln (L → R)" cannot run now (None = it can); pure, for the panels."""
+        return self._skeleton.weights_mirror_blocker(None, all_pairs)
+
     # -- AD-036: rigid parts follow a bone (Bone panel; no key) ------------------------------------------------------
 
     def link_selected_to_bone(self, bone_id=None) -> bool:

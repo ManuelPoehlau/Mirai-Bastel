@@ -57,6 +57,9 @@ class WeightPanelState:
     posed: bool
     selected_points: int = 0  # the fill's seeds (AD-041 §3.4)
     fill_percent: float = 15.0  # the fill's start width: the Soft radius step, as the key
+    pair_text: str | None = None  # AD-041 §6: the active bone's L/R pair status in words
+    mirror_blocker: str | None = None  # why „Gewichte spiegeln (L → R)“ cannot run now (None = it can)
+    mirror_all_blocker: str | None = None  # the same for „Alle Paare“
 
     @property
     def radius_label(self) -> str:
@@ -100,6 +103,9 @@ def state(app) -> WeightPanelState:
         posed=app.posed,
         selected_points=bm.selected_point_count(app),
         fill_percent=float(SOFT_RADIUS_STEPS_PERCENT[app.soft_settings.radius_step]),
+        pair_text=app.bone_pair_text,
+        mirror_blocker=app.weights_mirror_blocker(False),
+        mirror_all_blocker=app.weights_mirror_blocker(True),
     )
 
 
@@ -151,6 +157,12 @@ def clean(app, threshold: float = CLEAN_THRESHOLD) -> bool:
     return app.clean_weights_value(threshold)
 
 
+def mirror_weights(app, all_pairs: bool = False) -> bool:
+    """„Gewichte spiegeln (L → R)“ (AD-041 §6): the right bone of the active bone's pair (every pair with `all_pairs`)
+    becomes the mirror image of the left one; one Undo step."""
+    return app.mirror_weights_value(all_pairs)
+
+
 __all__ = ["BONE_BUTTON", "CLEAN_RANGE", "CURVES", "MENU_CLOSE", "MENU_OPEN", "OPERATION_HINTS", "OPERATION_ROWS",
            "TITLE", "WeightPanelState", "choose_bone", "clean", "curve_label", "cycle_symmetry", "fill", "menu_label",
-           "radius_label", "set_operation", "state", "toggle", "toggle_rest"]
+           "mirror_weights", "radius_label", "set_operation", "state", "toggle", "toggle_rest"]

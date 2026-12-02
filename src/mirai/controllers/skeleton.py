@@ -37,7 +37,7 @@ from core.operations import MeshDeltaCommand, record_mesh_change
 from core.operations.transform import SEAM_TOLERANCE
 from core.rig import Rig, rest_frame
 
-from .. import bone_links, eye_gaze, object_space, transform_space
+from .. import bone_links, bone_mirror, eye_gaze, object_space, transform_space
 from ..interaction import commands
 from ..interaction.dial import DialAngle
 from ..interaction.session import Refusal, RunContext
@@ -51,9 +51,9 @@ from ..mask import FULL as MASK_FULL
 from ..mesh_geometry import mesh_center_and_radius
 from ..morph_targets import WEIGHT_COMMANDS as MORPH_WEIGHT_COMMANDS
 from ..scene_objects import CompositeCommand, group_leaves
-from ..skin_weights import WeightStroke, bone_share, delete_bone_weights, soft_target
+from ..skin_weights import WeightStroke, bone_share, delete_bone_weights, parent_function, soft_target
 from ..skinning import REST, BonePose, is_posed, skin_layer, skin_transforms
-from ..soft_selection import RADIUS_STEPS_PERCENT, SoftSymmetryRefusal
+from ..soft_selection import RADIUS_STEPS_PERCENT, SoftSymmetryRefusal, compute_influence
 from ..subdivision import SUBD_COMMANDS
 from ..subdivision.preview import key_label
 from ..symmetry import vertex_correspondence
@@ -384,7 +384,10 @@ class _WeightsGesture(_RigGesture):
         #: slot alone) and shows no face shading over the heatmap
         self.detached = False
         self.partners = {}
-        if self.mesh.symmetry_definition is not None:
+        #: AD-041 §6: an off-centre bone with a partner under symmetry writes the partner bone at the partner vertices
+        #: (`bone_mirror.PairWrite`); a bone on the plane writes itself there (`partners`)
+        self.pair = skeleton.pair_write(self.mesh, bone)
+        if self.mesh.symmetry_definition is not None and self.pair is None:
             self.partners = {
                 v: c.partner for v, c in vertex_correspondence(self.mesh).items()
                 if getattr(c, "partner", None) is not None
@@ -429,8 +432,56 @@ class _WeightsGesture(_RigGesture):
             out[v] = x
         return out
 
+    def pair_goals(self) -> dict:
+        """`{vertex: (goal, strength)}` of the gesture now - the target of a vertex is `soft_target(old, goal, strength)`
+        (what a pair needs to apply the same operation to the partner bone)."""
+        raise NotImplementedError
+
+    def _write_pair(self) -> None:
+        """An off-centre pair under symmetry (AD-041 §6): the operation on the bone at `v` and, the same operation, on the
+        partner bone at `partner(v)`; a seam vertex gets the pair's total (W-12). Every value from the press values."""
+        pair, stroke, mesh = self.pair, self.stroke, self.mesh
+        a, b = pair.bone, pair.partner
+        goals = self.pair_goals()
+        every = pair.affected(goals)
+        for u in every:
+            if u not in stroke.press and mesh.is_valid_vertex(u):
+                stroke.press[u] = mesh.layer_value(stroke.layer, u)
+        mask = self.services.mask_values(set(every))
+        direct, mirrored, seam = {}, {}, {}
+
+        def target(u, old: float, goal: float, strength: float) -> float | None:
+            m = mask.get(u, 0.0)
+            if m >= MASK_FULL:
+                return None
+            x = max(0.0, min(1.0, soft_target(old, goal, strength)))
+            return x if m <= 0.0 else soft_target(old, x, 1.0 - m)
+
+        for v, (goal, strength) in goals.items():
+            if v not in stroke.press:
+                continue
+            if v in pair.seam:
+                x = target(v, bone_mirror.pair_total(stroke.press[v], a, b), goal, strength)
+                if x is not None:
+                    seam[v] = x
+                continue
+            x = target(v, bone_share(stroke.press[v], a), goal, strength)
+            if x is not None:
+                direct[v] = x
+            p = pair.mirror.get(v)
+            if p is not None and p in stroke.press:
+                x = target(p, bone_share(stroke.press[p], b), goal, strength)
+                if x is not None:
+                    mirrored[p] = x
+        stroke.step_pair(pair, direct, mirrored, seam)
+        self._show_share()
+        self.services.status(self.describe())
+
     def _write(self) -> None:
         self._record()
+        if self.pair is not None:
+            self._write_pair()
+            return
         stroke = self.stroke
         mesh = self.mesh
         targets = self.targets()
@@ -538,7 +589,7 @@ class FalloffGesture(_WeightsGesture):
             return self._cache[1]
         soft = self.services.soft_settings
         settings = dataclasses.replace(soft, world_radius=self.bounding_radius * percent / 100.0)
-        weights = self._controller.smooth_soft_weights(self.seeds, settings)
+        weights = self.skeleton.soft_field(self.seeds, settings, plain=self.pair is not None)
         self._cache = (percent, weights)
         return weights
 
@@ -548,10 +599,14 @@ class FalloffGesture(_WeightsGesture):
         targets = {v: field.get(v, 0.0) for v in set(field) | set(self.had_bone)}
         return targets
 
+    def pair_goals(self) -> dict:
+        return {v: (x, 1.0) for v, x in self.targets().items()}
+
     def describe(self) -> str:
         name = self.skeleton.bone_name(self.bone)
         n = len(self.seeds)
-        return f"{FILL_LABEL} ({n} point{'s' if n != 1 else ''}) -> {name!r}: falloff {self.percent:.0f} %"
+        mirror = f" (+ {self.skeleton.bone_name(self.pair.partner)!r} gespiegelt)" if self.pair is not None else ""
+        return f"{FILL_LABEL} ({n} point{'s' if n != 1 else ''}) -> {name!r}{mirror}: falloff {self.percent:.0f} %"
 
     def release(self) -> None:
         if self.before is None:  # a tap: the start width
@@ -577,11 +632,21 @@ class WeightGesture(_WeightsGesture):
             self.soft = self.services.soft_settings
             self.soft_reference = self.soft.world_radius * 100.0 / self.soft.radius_percent
 
-    def targets(self) -> dict:
+    def _value_now(self) -> float:
         x = max(0.0, min(1.0, self.start + self.travel / WEIGHT_PX_PER_UNIT))
         if self.snap_held():
             x = round(x / WEIGHT_SNAP) * WEIGHT_SNAP
         self.value = x
+        return x
+
+    def pair_goals(self) -> dict:
+        x = self._value_now()
+        if self.field_weights is None:
+            return {v: (x, 1.0) for v in self.seeds}
+        return {v: (x, s) for v, s in self.field_weights.items()}
+
+    def targets(self) -> dict:
+        x = self._value_now()
         stroke = self.stroke
         mesh = self.mesh
         layer = stroke.layer
@@ -596,7 +661,8 @@ class WeightGesture(_WeightsGesture):
     def describe(self) -> str:
         name = self.skeleton.bone_name(self.bone)
         soft = " (Soft)" if self.field_weights is not None else ""
-        return f"Set weight {name!r}: {self.value:.2f} on {len(self.seeds)} points{soft}"
+        mirror = f" (+ {self.skeleton.bone_name(self.pair.partner)!r} gespiegelt)" if self.pair is not None else ""
+        return f"Set weight {name!r}{mirror}: {self.value:.2f} on {len(self.seeds)} points{soft}"
 
     def soft_live(self) -> bool:
         return self.field_weights is not None and self.soft is not None
@@ -604,7 +670,7 @@ class WeightGesture(_WeightsGesture):
     def reweight(self, settings) -> None:
         self.soft = settings
         try:
-            self.field_weights = self._controller.smooth_soft_weights(self.seeds, settings)
+            self.field_weights = self.skeleton.soft_field(self.seeds, settings, plain=self.pair is not None)
         except SoftSymmetryRefusal:
             return
         if self.begun:
@@ -680,6 +746,9 @@ class SkeletonController:
         #: the chain tool's constraint for the tip (`bone_chain.AXIS_MODES`; view state, not saved; the panel's switch)
         self.chain_axis = "free"
         self._bound: dict = {}  # id(mesh) -> [mesh, watch, bound]
+        #: the edit mesh's bounding radius for the seam tolerance, [mesh, watch, radius] (the O(n) read is redone only when
+        #: the topology changed - the tolerance needs the radius to a few digits, not after every vertex move)
+        self._radius: list | None = None
         #: AD-036 §5.2: the pose the skin stage and the links are shown - the user's `pose` with the gaze-driven eye
         #: bones' channels replaced (`ObjectController.shown_pose`); `pose` / `last_pose` stay the user's. Wired by the app.
         self.pose_filter = lambda pose: pose
@@ -778,6 +847,9 @@ class SkeletonController:
         for entry in self._bound.values():
             entry[1].close()
         self._bound.clear()
+        if self._radius is not None:
+            self._radius[1].close()
+            self._radius = None
         self.services.skin.provider.set_pose({})
 
     def _prune(self) -> None:
@@ -1436,7 +1508,7 @@ class SkeletonController:
 
     def _weights_refusal(self, label: str) -> tuple | None:
         """(bone, mesh) the weight gestures act on, or None with the refusal posted: a current bone, component work
-        on the base, and under symmetry a bone on the plane (§8.4: off-centre needs its mirror bone)."""
+        on the base, and under symmetry a bone on the plane or with an L/R partner (AD-041 §6)."""
         services = self.services
         bone = self.current_bone
         if bone is None:
@@ -1453,12 +1525,9 @@ class SkeletonController:
                 f" weighted, not both (unlink it first: Bone panel)"
             )
             return None
-        definition = mesh.symmetry_definition
-        if definition is not None and not self._on_plane(bone, definition):
-            services.status(
-                f"{label}: {self.bone_name(bone)!r} is off the symmetry plane - it needs its mirror bone (not yet);"
-                f" Shift+S turns symmetry off"
-            )
+        reason = self.symmetry_refusal(bone)
+        if reason is not None:
+            services.status(f"{label}: {reason}")
             return None
         return bone, mesh
 
@@ -1466,16 +1535,245 @@ class SkeletonController:
         """Head and tail of `bone` lie on the edit mesh's symmetry plane `definition` (§8.4; the Weight Room asks too)."""
         return self._on_plane(bone, definition)
 
+    def _seam_radius(self, mesh) -> float:
+        """The mesh's bounding radius, read again only after a topology change (see `_radius`)."""
+        entry = self._radius
+        if entry is None or entry[0] is not mesh:
+            if entry is not None:
+                entry[1].close()
+            entry = self._radius = [mesh, mesh.watch(), mesh_center_and_radius(mesh)[1]]
+            return entry[2]
+        change = entry[1].take()
+        if change.edges or change.faces:
+            entry[2] = mesh_center_and_radius(mesh)[1]
+        return entry[2]
+
     def _on_plane(self, bone, definition) -> bool:
         edit = self.services.scene.edit_object
         b = self.rig.bone(bone)
-        _, radius = mesh_center_and_radius(edit.mesh)
-        tolerance = SEAM_TOLERANCE * max(1.0, radius)
+        tolerance = SEAM_TOLERANCE * max(1.0, self._seam_radius(edit.mesh))
         n, o = definition.plane_normal, definition.plane_point
         for p in (b.head, b.tail):
             q = object_space.to_object(edit, p)
             if abs(sum((q[i] - o[i]) * n[i] for i in range(3))) > tolerance:
                 return False
+        return True
+
+    # -- AD-041 §6, slice 4: L/R pairs, mirrored writes, "Knochen spiegeln", "Gewichte spiegeln (L → R)" ------------------
+
+    def soft_field(self, seeds, settings, plain: bool = False) -> dict:
+        """The Soft field of `seeds` for a weight gesture: as every Soft gesture computes it (the symmetric field under
+        a symmetry definition), or - `plain`, for an off-centre pair, whose mirror side is written by the pair - the plain
+        field of the seeds alone."""
+        if not plain:
+            return self.gestures.smooth_soft_weights(seeds, settings)
+        return compute_influence(
+            self.services.scene.mesh, set(seeds), settings.world_radius, metric=settings.metric, curve=settings.curve,
+            curve_power=settings.curve_power, flow_ratio=settings.flow_ratio,
+        )
+
+    def mirror_plane(self) -> bone_mirror.MirrorPlane:
+        """The plane bones mirror across: the edit mesh's symmetry plane in world space, else the world YZ plane."""
+        edit = self.services.scene.edit_object
+        definition = edit.mesh.symmetry_definition
+        return bone_mirror.WORLD_YZ if definition is None else bone_mirror.world_plane(edit, definition)
+
+    def mirror_tolerance(self) -> float:
+        """The seam tolerance in world units (`_on_plane`'s, scaled by the edit object's placement)."""
+        edit = self.services.scene.edit_object
+        return SEAM_TOLERANCE * max(1.0, self._seam_radius(edit.mesh)) * edit.transform.scale
+
+    def pair_info(self, bone: Optional[BoneId] = None) -> Optional[bone_mirror.PairInfo]:
+        """`bone`'s (default: the current one's) L/R pairing against the mirror plane (`bone_mirror.pair_info`), None
+        without a bone. Derived each time - no state."""
+        rig = self.rig
+        if bone is None:
+            bone = self.current_bone
+        if rig is None or bone is None or not rig.has_bone(bone):
+            return None
+        return bone_mirror.pair_info(rig, bone, self.mirror_plane(), self.mirror_tolerance())
+
+    def pair_text(self, bone: Optional[BoneId] = None) -> Optional[str]:
+        """The pair status of a bone for the panels ("Paar: 'Lid_Rechts'", "liegt auf der Symmetrie-Ebene", why not)."""
+        info = self.pair_info(bone)
+        return None if info is None else info.note
+
+    def symmetry_refusal(self, bone) -> Optional[str]:
+        """Why a weight write of `bone` is refused under the edit mesh's symmetry (None = it can write; always None with
+        symmetry off): a bone on the plane or in an L/R pair writes, anything else needs its mirror bone (AD-041 §6)."""
+        definition = self.services.scene.mesh.symmetry_definition
+        if definition is None or self._on_plane(bone, definition):
+            return None
+        info = self.pair_info(bone)
+        return bone_mirror.symmetry_refusal_text(info)
+
+    def _pair_partner(self, mesh, bone) -> Optional[BoneId]:
+        """The partner of an off-centre `bone` that writes mirrored under `mesh`'s symmetry, else None (no symmetry, a bone
+        on the plane, no valid partner). Cheap: no vertex correspondence."""
+        definition = mesh.symmetry_definition
+        rig = self.rig
+        if definition is None or rig is None or not rig.has_bone(bone) or self._on_plane(bone, definition):
+            return None
+        info = self.pair_info(bone)
+        return info.partner if info is not None and info.state is bone_mirror.PairState.PAIR else None
+
+    def pair_write(self, mesh, bone) -> Optional[bone_mirror.PairWrite]:
+        """The mirrored write of an off-centre bone with a partner under `mesh`'s symmetry (AD-041 §6), None for a bone
+        on the plane, without symmetry or without a partner."""
+        partner = self._pair_partner(mesh, bone)
+        if partner is None:
+            return None
+        definition, rig = mesh.symmetry_definition, self.rig
+        return bone_mirror.PairWrite(
+            mesh, definition, bone, partner, self._bone_side(bone, definition), parent_function(rig)
+        )
+
+    def _bone_side(self, bone, definition) -> int:
+        """+1 / -1: the side of the symmetry plane (mesh space) the bone's middle lies on."""
+        edit = self.services.scene.edit_object
+        b = self.rig.bone(bone)
+        mid = object_space.to_object(edit, tuple((b.head[i] + b.tail[i]) / 2.0 for i in range(3)))
+        d = sum((mid[i] - definition.plane_point[i]) * definition.plane_normal[i] for i in range(3))
+        return 1 if d >= 0.0 else -1
+
+    def mirror_blocker(self, bone: Optional[BoneId] = None) -> Optional[str]:
+        """Why "Knochen spiegeln" cannot run now (None = it can; pure, the panel greys its button): at rest only, no
+        bone, or a plan that refuses (a bone on the plane, a name without a side)."""
+        reason = self.edit_blocker()
+        if reason is not None:
+            return reason
+        rig = self.rig
+        if bone is None:
+            bone = self.current_bone
+        if rig is None or bone is None or not rig.has_bone(bone):
+            return "kein Knochen"
+        return bone_mirror.plan_mirror(rig, bone, self.mirror_plane(), self.mirror_tolerance()).refusal
+
+    def mirror_bones(self, bone: Optional[BoneId] = None) -> bool:
+        """"Knochen spiegeln" (AD-041 W-8): `bone` (default: the current one) and its descendants mirrored across the
+        edit mesh's symmetry plane (the world YZ plane without one) - a new partner per bone, an existing partner updated;
+        one Undo step (`RigCommand`), no weights written, at rest only (`edit_blocker`)."""
+        services = self.services
+        label = "Knochen spiegeln"
+        rig = self.rig
+        if bone is None:
+            bone = self.current_bone
+        if rig is None or bone is None or not rig.has_bone(bone):
+            services.status(f"{label}: kein Knochen")
+            return False
+        reason = self.edit_blocker()
+        if reason is not None:
+            services.status(f"{label}: {reason}")
+            return False
+        plan = bone_mirror.plan_mirror(rig, bone, self.mirror_plane(), self.mirror_tolerance())
+        if plan.refusal is not None:
+            services.status(f"{label}: {plan.refusal}")
+            return False
+        try:
+            result = bone_mirror.apply_plan(rig, plan)
+        except (ValueError, KeyError) as exc:
+            services.status(f"{label}: {exc}")
+            return False
+        if not result.created and not result.updated:
+            services.status(f"{label}: {', '.join(map(repr, result.unchanged))} ist schon gespiegelt")
+            return False
+        guard = self._eye_link_guard(rig, result.rig)
+        if guard is not None:
+            services.status(f"{label}: {guard}")
+            return False
+        name = rig.bone(bone).name
+        self._push_rig(result.rig, f"Mirror bone {name!r}")
+        notes = []
+        if result.created:
+            notes.append("neu: " + ", ".join(map(repr, result.created)))
+        if result.updated:
+            notes.append("aktualisiert: " + ", ".join(map(repr, result.updated)))
+        if plan.shared_parents:
+            notes.append(f"Parent {', '.join(map(repr, plan.shared_parents))} hat keinen Spiegel – die Gegenseite hängt am selben Parent")
+        services.status(f"{label} {name!r}: {'; '.join(notes)} (Gewichte nicht angefasst; Strg+Z nimmt es zurück)")
+        return True
+
+    def _eye_link_guard(self, before: Rig, after: Rig) -> Optional[str]:
+        """AD-036 §5.1: an eye follows its eye bone only while the bone's head is the eyeball's centre. A mirror that
+        updates such a bone and would move its head off the centre is refused as a whole (None = fine)."""
+        for obj in self.services.scene.objects.values():
+            bone = obj.bone
+            if obj.eye is None or bone is None or not before.has_bone(bone) or not after.has_bone(bone):
+                continue
+            if before.bone(bone) != after.bone(bone) and bone_links.eye_fits_bone(obj, before, bone) \
+                    and not bone_links.eye_fits_bone(obj, after, bone):
+                return (f"{before.bone(bone).name!r} ist der Augenknochen von {obj.name!r} (Kopf in der Augapfelmitte) - der "
+                        f"Spiegel würde den Kopf von der Mitte wegsetzen; erst das Auge oder den Knochen angleichen")
+        return None
+
+    def weights_mirror_blocker(self, bone: Optional[BoneId] = None, all_pairs: bool = False) -> Optional[str]:
+        """Why "Gewichte spiegeln (L → R)" cannot run now (None = it can; pure): no interaction, a rig and a bone, the
+        edit mesh's symmetry on, skin weights present, and a pair (the current bone's, or any with `all_pairs`)."""
+        services = self.services
+        owner = services.interaction_owner
+        if owner is not None and owner != "weight":
+            return f"not while the {owner} interaction runs"
+        if services.weight_stroking:
+            return "nicht während eines Strichs"
+        if services.selection.mode is SelectionMode.OBJECT:
+            return "in 1/2/3"
+        rig = self.rig
+        if rig is None or not rig.bones:
+            return "kein Knochen"
+        mesh = services.scene.mesh
+        if mesh.symmetry_definition is None:
+            return "Symmetrie einschalten (Shift+S) – sie bestimmt die Spiegel-Punkte"
+        if skin_layer(mesh) is None:
+            return f"{services.scene.edit_object.name!r} hat keine Gewichte"
+        if all_pairs:
+            if not bone_mirror.all_pairs(rig, self.mirror_plane(), self.mirror_tolerance()):
+                return "kein L/R-Paar (Knochen spiegeln legt die Gegenseite an)"
+            return None
+        info = self.pair_info(bone)
+        if info is None:
+            return "kein Knochen"
+        if info.state is bone_mirror.PairState.ON_PLANE:
+            return f"{self.bone_name(bone if bone is not None else self.current_bone)!r} liegt auf der Symmetrie-Ebene – kein Gegenstück"
+        if info.state is not bone_mirror.PairState.PAIR:
+            return info.note
+        return None
+
+    def mirror_weights(self, bone: Optional[BoneId] = None, all_pairs: bool = False) -> bool:
+        """"Gewichte spiegeln (L → R)" (AD-041 §6): the right-token bone of the pair of `bone` (default: the current
+        one; with `all_pairs` every pair) becomes the mirror image of the left-token one over the whole edit mesh - the
+        mirrored write of the left bone's weights, seam vertices shared equally (W-12); one recording, one Undo step,
+        masked points keep theirs."""
+        services = self.services
+        label = "Gewichte spiegeln"
+        reason = self.weights_mirror_blocker(bone, all_pairs)
+        if reason is not None:
+            services.status(f"{label}: {reason}")
+            return False
+        rig = self.rig
+        plane, tol = self.mirror_plane(), self.mirror_tolerance()
+        if all_pairs:
+            pairs = bone_mirror.all_pairs(rig, plane, tol)
+        else:
+            info = self.pair_info(bone)
+            current = self.current_bone if bone is None else bone
+            pairs = [bone_mirror.left_right(rig, current, info.partner)]
+        mesh = services.scene.mesh
+        lid = skin_layer(mesh)
+        parent_of = parent_function(rig)
+        correspondence = vertex_correspondence(mesh)
+        mask = services.mask_values(mesh.all_vertex_ids())
+        before = services.selection_snapshot()
+        delta, (count, unpaired) = record_mesh_change(
+            mesh, lambda: bone_mirror.mirror_weights(mesh, lid, pairs, parent_of, correspondence, mask)
+        )
+        names = ", ".join(f"{self.bone_name(l)!r} → {self.bone_name(r)!r}" for l, r in pairs)
+        if not count:
+            services.status(f"{label}: {names} – nichts zu ändern (schon gespiegelt)")
+            return False
+        services.history.push(MeshDeltaCommand(mesh=mesh, delta=delta, description=f"Mirror weights {names}"))
+        services.record_selection_history(before, mesh_step=False, focus=False)
+        note = f"; {unpaired} Punkte ohne Spiegel-Partner blieben" if unpaired else ""
+        services.status(f"{label}: {names}, {count} Punkt{'e' if count != 1 else ''}{note} (Strg+Z nimmt es zurück)")
         return True
 
     def _falloff_gesture(self, label: str, key, origin) -> Optional[FalloffGesture]:
@@ -1536,7 +1834,7 @@ class SkeletonController:
         field = None
         if soft.enabled:
             try:
-                field = self.gestures.smooth_soft_weights(seeds, soft)
+                field = self.soft_field(seeds, soft, plain=self._pair_partner(mesh, bone) is not None)
             except SoftSymmetryRefusal as exc:
                 services.status(f"{label}: refused - {exc}")
                 return None

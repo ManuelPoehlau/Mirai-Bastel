@@ -22,10 +22,11 @@ never reset (AD-038 R-1). While it is open one **exclusive session** runs (`Weig
 - **Wheel**: Shift+wheel = radius (the Soft radius steps of the Paint Room), Alt+wheel = strength (the Paint Room's
   opacity wheel, `paint` context); the plain wheel zooms. Orbit / pan / zoom stay free (Alt+LMB).
 - **Symmetry**: with the edit mesh's symmetry on, a bone on the plane paints both sides at once - every footprint
-  vertex's partner gets the same coverage (`max` of both sides, exactly symmetric). An off-centre bone is refused under
-  symmetry until slice 4 brings L/R pairs (AD-028 §8.4, as the `7` / `8` gestures).
+  vertex's partner gets the same coverage (`max` of both sides, exactly symmetric). An off-centre bone with an L/R
+  partner (`bone_mirror`, slice 4) paints itself on the dab and its partner bone on the mirror image of the dab (two
+  stroke buffers, a seam vertex jointly, W-12); one without a partner is refused (AD-041 §6).
 - **Refusals** (`paint_blocker`, shown in the HUD and the status line): no bone; the edit object follows a bone (linked);
-  an off-centre bone under symmetry. The room still opens - the heatmap shows what is there.
+  an off-centre bone under symmetry without an L/R partner. The room still opens - the heatmap shows what is there.
 
 **Allowed while the room is open** (`WEIGHT_ALLOWS`): Undo / Redo (one step per stroke; not while a stroke runs), Esc,
 the views and display state, the SubD keys, the symmetry cycle, rest <-> pose (`6`, Alt+`6`) and the bone keys (next /
@@ -318,6 +319,7 @@ class WeightRoomController:
         self._rays: CageRays | None = None
         self._settings: WeightBrushSettings | None = None
         self._partners: dict = {}
+        self._pair = None  # AD-041 §6: the running stroke's mirrored write of an off-centre pair (bone_mirror.PairWrite)
         self._toward: np.ndarray | None = None
         self._written = 0
         self._touched = 0  # footprint vertices of the stroke (0: the brush caught no vertex - too small for the cage)
@@ -375,7 +377,7 @@ class WeightRoomController:
 
     def paint_blocker(self) -> Optional[str]:
         """Why a stroke would be refused now (None = it can paint): no bone, a linked edit object, an off-centre bone
-        under symmetry (slice 4 lifts the last one with L/R pairs)."""
+        under symmetry that has no L/R partner (AD-041 §6: with one, the partner bone is written at the mirror vertices)."""
         skeleton = self.skeleton
         bone = skeleton.current_bone
         if bone is None:
@@ -384,11 +386,7 @@ class WeightRoomController:
         if edit.bone is not None:
             return (f"{edit.name!r} folgt dem Knochen {skeleton.bone_name(edit.bone)!r} – ein Teil folgt einem Knochen"
                     f" oder hat Gewichte, nicht beides (im Bone-Panel lösen)")
-        definition = self.services.scene.mesh.symmetry_definition
-        if definition is not None and not skeleton.bone_on_plane(bone, definition):
-            return (f"{skeleton.bone_name(bone)!r} liegt nicht auf der Symmetrie-Ebene – braucht einen Spiegel-Knochen"
-                    f" (kommt mit den L/R-Paaren); Shift+S schaltet Symmetrie aus")
-        return None
+        return skeleton.symmetry_refusal(bone)
 
     def hud_text(self) -> str:
         """The HUD's entry: "Weight Room · <bone> · <operation>" (or the reason it cannot paint)."""
@@ -577,10 +575,11 @@ class WeightRoomController:
         brush = self.brush
         radius = self.radius()
         self._settings = settings = brush.settings(self._bounding_radius)
-        self._stroke = BrushWeightStroke(mesh, lid, bone, services.scene.rig, settings)
+        self._pair = self.skeleton.pair_write(mesh, bone) if self._mirror_definition() is not None else None
+        self._stroke = BrushWeightStroke(mesh, lid, bone, services.scene.rig, settings, pair=self._pair)
         self._cloud, self._rays = cloud, rays
         self._partners = {}
-        if self._mirror_definition() is not None:
+        if self._pair is None and self._mirror_definition() is not None:  # a bone on the plane: its dab and its mirror image
             self._partners = {v: c.partner for v, c in vertex_correspondence(mesh).items()
                               if getattr(c, "partner", None) is not None}
         camera = services.edit_camera
@@ -622,7 +621,7 @@ class WeightRoomController:
         if not len(fp):
             return
         self._touched += len(fp)
-        mask = self.services.mask_values(fp.vertices)
+        mask = self.services.mask_values(self._stroke.affected(fp))
         self._written += len(self._stroke.dab(fp, mask))
 
     def frame(self) -> int:
@@ -673,6 +672,7 @@ class WeightRoomController:
         self._stroke = self._queue = self._before = None
         self._settings = None
         self._partners = {}
+        self._pair = None
         self._screen = None
         return before
 

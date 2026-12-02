@@ -645,7 +645,7 @@ panel, no new key. No `src/core` or scene-format change.
 The following parts of this AD no longer apply, each as AD-041's slices build its replacement:
 - **§0**, „No weight brush in this phase“: the weight brush lives in the Weight Room (AD-041 §3–§4).
 - **§8.4**, the seeds of `FalloffGesture`: they become the selection, not the active group (AD-041 §3.4, „Füllen aus Auswahl“). The group stays a way to select.
-- **§8.4**, symmetry: an off-centre bone is refused only if it has no L/R partner. With a partner, both weight gestures and the brush write the mirror bone at the partner vertices (AD-041 §6).
+- **§8.4**, symmetry: an off-centre bone is refused only if it has no L/R partner. With a partner, both weight gestures and the brush write the mirror bone at the partner vertices (AD-041 §6). *(Built 2026-12-02, AD-041 slice 4: the refusal text is now „braucht Spiegel-Knochen – ‚Knochen spiegeln‘ im Bone-Panel“; a pair is derived from the names and the mirrored positions, `mirai.bone_mirror`; „Knochen spiegeln“ and „Gewichte spiegeln (L → R)“ are in the Bone and Weight Room panels.)*
 - **§15**, the items „Weight brush“ and „bone mirroring (L/R) and symmetric weights of off-centre bones“.
 
 Everything else in this AD is unchanged: the data model §3, the write rule §3.4, the evaluation §5, and §7.1. AD-041 does not change the Core.

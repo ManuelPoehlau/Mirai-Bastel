@@ -52,6 +52,7 @@ from core.rig import Rig
 from .mask import FULL as MASK_FULL
 from .paint.brush import CURVE_ARRAYS, falloff
 from .paint.surface import _clusters
+from .bone_mirror import pair_total
 from .skin_weights import bone_share, parent_function, set_bone_weight, soft_target
 
 OP_ADD = "add"
@@ -205,16 +206,23 @@ class BrushWeightStroke:
     """One brush stroke's weight writes (module docstring): the press value of a vertex is cached at its first touch,
     each dab reads and writes only its footprint. Runs inside the caller's open recording."""
 
-    def __init__(self, mesh: Mesh, layer, bone: int, rig: Optional[Rig], settings: WeightBrushSettings) -> None:
+    def __init__(self, mesh: Mesh, layer, bone: int, rig: Optional[Rig], settings: WeightBrushSettings,
+                 pair=None) -> None:
         self.mesh = mesh
         self.layer = layer
         self.bone = int(bone)
         self.settings = settings
         self._parent_of = parent_function(rig)
+        #: AD-041 §6: an off-centre bone's mirrored write (`bone_mirror.PairWrite`); None = the bone alone (on the plane
+        #: the room merges the dab's footprint with its mirror image instead)
+        self.pair = pair
         #: vertex -> its value at its first touch in this stroke
         self.press: dict = {}
-        #: vertex -> accumulated coverage C (the stroke buffer)
+        #: vertex -> accumulated coverage C (the stroke buffer); with a pair: the bone's own (direct) dabs, and at a seam
+        #: vertex the joint pair's
         self.cover: dict = {}
+        #: with a pair: vertex -> accumulated coverage of the partner bone's mirrored dabs
+        self.cover_mirror: dict = {}
         self.dabs = 0
 
     def press_share(self, v) -> float:
@@ -229,9 +237,18 @@ class BrushWeightStroke:
         if not len(fp):
             return ()
         self.dabs += 1
+        if self.pair is not None:
+            if self.settings.operation == OP_SMOOTH:
+                return self._pair_smooth(fp, mask or {})
+            return self._pair_press_op(fp, mask or {})
         if self.settings.operation == OP_SMOOTH:
             return self._smooth(fp, mask or {})
         return self._press_op(fp, mask or {})
+
+    def affected(self, fp: Footprint) -> tuple:
+        """The vertices a dab over `fp` can write: the footprint, and with a pair its mirror vertices too (what the
+        caller reads the mask for)."""
+        return fp.vertices if self.pair is None else self.pair.affected(fp.vertices)
 
     def _press_op(self, fp: Footprint, mask: Mapping) -> tuple:
         mesh, layer, bone, settings = self.mesh, self.layer, self.bone, self.settings
@@ -289,6 +306,108 @@ class BrushWeightStroke:
                 written.append(v)
         return tuple(written)
 
+
+    # -- an off-centre pair: the dab and its mirror image (AD-041 §6) ------------------------------------------------
+
+    def _roles(self, fp: Footprint, mask: Mapping, covers: bool) -> dict:
+        """`{vertex: (direct, mirrored, seam)}` coverages of this dab at every vertex it writes (a role the dab does not
+        reach is 0): the footprint's own coverage for the bone, its mirror image for the partner bone, one joint coverage
+        at a seam vertex. A fully masked vertex is left out. With `covers` the stroke buffers `C <- C + (1 - C)·flow·c` are
+        updated (the press ops; Smooth has no buffer)."""
+        pair, flow = self.pair, self.settings.flow
+        out: dict = {}
+        for v, c in zip(fp.vertices, fp.coverage.tolist()):
+            if v in pair.seam:
+                if mask.get(v, 0.0) >= MASK_FULL:
+                    continue
+                role = out.setdefault(v, [0.0, 0.0, 0.0])
+                role[2] = c
+                if covers:
+                    C = self.cover.get(v, 0.0)
+                    self.cover[v] = C + (1.0 - C) * flow * c
+                continue
+            if mask.get(v, 0.0) < MASK_FULL:
+                out.setdefault(v, [0.0, 0.0, 0.0])[0] = c
+                if covers:
+                    C = self.cover.get(v, 0.0)
+                    self.cover[v] = C + (1.0 - C) * flow * c
+            p = pair.mirror.get(v)
+            if p is not None and mask.get(p, 0.0) < MASK_FULL:
+                out.setdefault(p, [0.0, 0.0, 0.0])[1] = c
+                if covers:
+                    C = self.cover_mirror.get(p, 0.0)
+                    self.cover_mirror[p] = C + (1.0 - C) * flow * c
+        return out
+
+    def _pair_press_op(self, fp: Footprint, mask: Mapping) -> tuple:
+        mesh, layer, pair, settings = self.mesh, self.layer, self.pair, self.settings
+        a, b = pair.bone, pair.partner
+        goal = settings.value if settings.operation == OP_REPLACE else _GOALS[settings.operation]
+        opacity, press = settings.opacity, self.press
+        written = []
+        for u in self._roles(fp, mask, True):
+            value = press.get(u)
+            if value is None:
+                value = press[u] = mesh.layer_value(layer, u)
+            m = mask.get(u, 0.0)
+            if u in pair.seam:
+                S = opacity * self.cover.get(u, 0.0) * (1.0 - m)
+                x = min(1.0, max(0.0, soft_target(pair_total(value, a, b), goal, S)))
+                new = pair.write_seam(value, x)
+            else:
+                Sd = opacity * self.cover.get(u, 0.0) * (1.0 - m)
+                Sm = opacity * self.cover_mirror.get(u, 0.0) * (1.0 - m)
+                xd = min(1.0, max(0.0, soft_target(bone_share(value, a), goal, Sd))) if Sd > 0.0 else None
+                xm = min(1.0, max(0.0, soft_target(bone_share(value, b), goal, Sm))) if Sm > 0.0 else None
+                new = value if xd is None and xm is None else pair.write(value, u, xd, xm)
+            if mesh.layer_value(layer, u) != new:
+                mesh.set_layer_value(layer, u, new)
+                written.append(u)
+        return tuple(written)
+
+    def _pair_smooth(self, fp: Footprint, mask: Mapping) -> tuple:
+        mesh, layer, pair, flow = self.mesh, self.layer, self.pair, self.settings.flow
+        a, b = pair.bone, pair.partner
+        current: dict = {}
+
+        def value_of(u):
+            value = current.get(u)
+            if value is None:
+                value = current[u] = mesh.layer_value(layer, u)
+            return value
+
+        def mean(u, share) -> float | None:
+            ring = _neighbours(mesh, u)
+            return sum(share(value_of(w)) for w in ring) / len(ring) if ring else None
+
+        def toward(cur: float, avg, c: float, m: float) -> float:
+            return min(1.0, max(0.0, cur + c * flow * (1.0 - m) * (avg - cur)))
+
+        plan = []
+        for u, (cd, cm, cs) in self._roles(fp, mask, False).items():
+            value = value_of(u)
+            if u not in self.press:
+                self.press[u] = value
+            m = mask.get(u, 0.0)
+            if u in pair.seam:
+                avg = mean(u, lambda val: pair_total(val, a, b))
+                if avg is not None:
+                    plan.append((u, value, None, None, toward(pair_total(value, a, b), avg, cs, m)))
+                continue
+            xd = xm = None
+            if cd > 0.0 and (avg := mean(u, lambda val: bone_share(val, a))) is not None:
+                xd = toward(bone_share(value, a), avg, cd, m)
+            if cm > 0.0 and (avg := mean(u, lambda val: bone_share(val, b))) is not None:
+                xm = toward(bone_share(value, b), avg, cm, m)
+            if xd is not None or xm is not None:
+                plan.append((u, value, xd, xm, None))
+        written = []
+        for u, value, xd, xm, total in plan:  # every target from the values before this dab (Jacobi)
+            new = pair.write_seam(value, total) if total is not None else pair.write(value, u, xd, xm)
+            if value != new:
+                mesh.set_layer_value(layer, u, new)
+                written.append(u)
+        return tuple(written)
 
 
 #: The ray-triangle test's tolerance (as `paint.surface`).

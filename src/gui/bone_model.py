@@ -2,7 +2,8 @@
 
 Kein pyglet, kein imgui: nur Lesen über die öffentlichen `Application`-Zugriffe. Das Panel zeichnet `state(app)` und ruft bei
 einer Eingabe dieselben Wege wie die Tasten bzw. das Werkzeug (`start_bone_chain`, `edit_bone`, `rename_bone`,
-`select_bone`, `set_bones_hidden`, `delete_bone`, `fill_weights_value`, `set_weight_value`); es hält keinen
+`select_bone`, `set_bones_hidden`, `delete_bone`, `fill_weights_value`, `set_weight_value`, `mirror_bones`,
+`mirror_weights_value`); es hält keinen
 Dokumentzustand (AD-030). Jede Änderung ist ein Undo-Schritt, jede Ablehnung steht in der Statuszeile; `*_blocker` sagt
 vorab, warum etwas gerade nicht geht (das Panel graut den Knopf aus).
 
@@ -65,6 +66,10 @@ class BonePanelState:
     link_blocker: str | None = None  # AD-036: warum „folgt Knochen“ / „Lösen“ gerade nicht gehen (None = sie gehen)
     weight_room_open: bool = False  # AD-041: der Weight Room ist offen
     weight_room_blocker: str | None = None  # AD-041: warum „Gewichte malen …“ gerade nicht geht (None = es geht)
+    pair_text: str | None = None  # AD-041 §6: Paar-Status des aktuellen Knochens („Paar: 'Lid_Rechts'“, warum nicht)
+    mirror_blocker: str | None = None  # warum „Knochen spiegeln“ gerade nicht geht (None = es geht)
+    weights_mirror_blocker: str | None = None  # warum „Gewichte spiegeln (L → R)“ nicht geht (None = es geht)
+    weights_mirror_all_blocker: str | None = None  # dasselbe für „Alle Paare“
 
     @property
     def has_bones(self) -> bool:
@@ -163,6 +168,10 @@ def state(app) -> BonePanelState:
         link_blocker=app.bone_link_blocker,
         weight_room_open=app.weight_room_open,
         weight_room_blocker=None if app.weight_room_open else app.weight_room_refusal(),
+        pair_text=app.bone_pair_text,
+        mirror_blocker=app.bone_mirror_blocker,
+        weights_mirror_blocker=app.weights_mirror_blocker(False),
+        weights_mirror_all_blocker=app.weights_mirror_blocker(True),
     )
 
 
@@ -223,6 +232,16 @@ def align_to_object_axis(app, bone) -> bool:
 def open_weight_room(app) -> bool:
     """„Gewichte malen …“ (AD-041 W-1): der Weight Room öffnet (offen: er schließt)."""
     return app.close_weight_room() if app.weight_room_open else app.open_weight_room()
+
+
+def mirror_bones(app) -> bool:
+    """„Knochen spiegeln“ (AD-041 W-8): der aktuelle Knochen und seine Kinder auf die andere Seite (ein Undo-Schritt)."""
+    return app.mirror_bones()
+
+
+def mirror_weights(app, all_pairs: bool = False) -> bool:
+    """„Gewichte spiegeln (L → R)“ (AD-041 §6): der rechte Knochen des Paars wird das Spiegelbild des linken (ein Undo-Schritt)."""
+    return app.mirror_weights_value(all_pairs)
 
 
 def toggle_weight_view(app) -> bool:

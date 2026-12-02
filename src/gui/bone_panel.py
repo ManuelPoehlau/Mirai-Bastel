@@ -134,7 +134,22 @@ class BonePanel:
         self._button(f"Knochen {cur.name!r} löschen", st.edit_blocker is None, "delete", 0,
                      blocker or "Gewichte gehen an den Parent; Strg+Z holt alles zurück",
                      lambda: app.delete_bone(cur.id))
+        self._mirror(st, cur)
         self._links(st, cur)
+
+    def _mirror(self, st: bm.BonePanelState, cur: bm.BoneDetail) -> None:
+        """AD-041 §6 (`PROVISIONAL`): L/R-Paar-Status und „Knochen spiegeln“ (der Knochen und seine Kinder; Name braucht eine
+        Seite, z. B. _Links); die Gewichte der Gegenseite kommen mit „Gewichte spiegeln (L → R)“ im Skinning-Abschnitt."""
+        imgui, app = self.imgui, self.app
+        if st.pair_text:
+            imgui.push_text_wrap_pos(imgui.get_font_size() * 24.0)
+            imgui.text_disabled(st.pair_text)
+            imgui.pop_text_wrap_pos()
+        self._button(f"Knochen spiegeln ({cur.name})", st.mirror_blocker is None, "mirror", 0,
+                     st.mirror_blocker or "Der Knochen und seine Kinder werden an der Symmetrie-Ebene gespiegelt (Name _Links -> "
+                     "_Rechts, Kopf, Spitze, Roll, Parent); ein vorhandener Partner wird aktualisiert; keine Gewichte; ein "
+                     "Undo-Schritt, nur in der Ruhe-Pose",
+                     lambda: bm.mirror_bones(app))
 
     def _links(self, st: bm.BonePanelState, cur: bm.BoneDetail) -> None:
         """AD-036 §4.4 (`PROVISIONAL`): starre Teile (Augen, Zähne) folgen einem Knochen; kein Gewicht, keine Taste."""
@@ -238,6 +253,14 @@ class BonePanel:
         self._button(f"Auf Auswahl ({points})", enabled and st.selected_points > 0, "weight", 0,
                      "Gewicht des aktuellen Knochens auf der Auswahl (1/2/3), mit Soft auf dem Soft-Feld; ein Undo-Schritt",
                      lambda: app.set_weight_value(self.weight))
+        hint = ("Der rechte Knochen des Paars wird das Spiegelbild des linken (Punkte an der Naht teilen sich den Wert); "
+                "ein Undo-Schritt, Symmetrie muss an sein")
+        self._button("Gewichte spiegeln (L → R)", st.weights_mirror_blocker is None, "weights_mirror", 0,
+                     st.weights_mirror_blocker or hint, lambda: bm.mirror_weights(app, False))
+        imgui.same_line()
+        self._button("Alle Paare", st.weights_mirror_all_blocker is None, "weights_mirror_all", 0,
+                     st.weights_mirror_all_blocker or hint + "; hier für jedes L/R-Paar des Rigs",
+                     lambda: bm.mirror_weights(app, True))
         changed, on = imgui.checkbox("Gewichtsansicht", st.weight_view)
         self.layer._remember("bone_weightview", 0)
         if changed:

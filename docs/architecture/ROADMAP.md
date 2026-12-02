@@ -579,6 +579,7 @@ every bound object shows the pose, and in a pose the gaze drives the eye bones �
 [AD-036](AD-036-EYES-TEETH-AND-LIDS-ON-THE-RIG.md) slices 1–2; slice 3 (the "unbound" view, the panel's "follows" rows,
 the reference-PC probe) open.
 **2026-11-26:** weight painting decided — [AD-041](AD-041-WEIGHT-PAINTING.md): a Weight Room with a weight brush, fill from a selection instead of from a group, clean, L/R bone pairs with mirrored weights; no Core change; ACCEPTED (W-1 … W-12 as recommended); slices 1 (the brush arithmetic) and 2 (the Weight Room, heatmap, panel) built the same day, slice 3 (fill from a selection) next.
+**2026-12-02:** AD-041 slice 4 built — L/R bone pairs (derived from names plus the mirrored position, no Core field), mirrored brush / fill / set weight (seam vertices share the pair's total), „Knochen spiegeln“ and „Gewichte spiegeln (L → R)“; Praxistest in [AD-041](AD-041-WEIGHT-PAINTING.md); slice 5 (measurement) next.
 
 ---
 

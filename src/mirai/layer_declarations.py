@@ -312,6 +312,13 @@ METHOD_CLASSES: Mapping[str, str] = MappingProxyType(
         # AD-041 (slice 2): "Aufräumen" rewrites the weights layer itself (one recording, the write rule), as the weight
         # values do; the Weight Room's strokes come through the pointer paths ("commands"), its brush is view state
         "clean_weights_value": RIG,
+        # AD-041 slice 4: "Knochen spiegeln" changes the rig only (a `RigCommand`); "Gewichte spiegeln" rewrites the weights
+        # layer itself (one recording, the write rule), as "Aufräumen" does; the blockers and the pair text only read
+        "mirror_bones": "non-mesh",
+        "bone_mirror_blocker": "non-mesh",
+        "bone_pair_text": "non-mesh",
+        "mirror_weights_value": RIG,
+        "weights_mirror_blocker": "non-mesh",
         # AD-036: links of rigid parts change `SceneObject.bone` only (an `ObjectLinkCommand`, no mesh change); the
         # blocker reads only
         "link_selected_to_bone": "non-mesh",

@@ -8,7 +8,8 @@ Was PROPOSED the same day. Direction decided by Manu on 2026-11-26 (Development 
 - „Gleich mit L/R-Paaren“.
 
 Slice 1 (the brush arithmetic), slice 2 (the Weight Room, heatmap, panel) and slice 3 (fill from a selection) are built
-(2026-11-26, §13); slice 4 (L/R pairs) is next.
+(2026-11-26, §13); slice 4 (L/R pairs, mirrored writes, „Knochen spiegeln“, „Gewichte spiegeln (L → R)“) is built
+(2026-12-02, §13, Praxistest at the end); slice 5 (measurement, Manu's test) is next.
 
 **Mode:** Production, in fresh sessions with this AD as the handoff (§11).
 **Baseline:** `claude/serene-dirac-9sue6z` @ `3c9c80c`.
@@ -420,3 +421,128 @@ Deine Entscheidungen brauche ich zu W-1 … W-12 in §10. Die Empfehlung steht j
   Targeted set (the DoD files plus the above): all green except
   `test_interaction_structure.py::test_iv_can_run_is_pure[test_box_paint_and_lasso_select_and_esc_cancels_a_box]`
   (5 vs 6 vertices), which fails identically without this change (one of the known pre-existing failures).
+
+
+### Slice 4 — L/R pairs, mirrored writes, „Knochen spiegeln“, „Gewichte spiegeln (L → R)“ (2026-12-02)
+
+- **Built:** `src/mirai/bone_mirror.py` (pure, headless): the side tokens and the partner's name (`split_side`,
+  `partner_name`), `MirrorPlane` / `world_plane` / `WORLD_YZ`, `pair_info` / `all_pairs` (§6: `PairState` ON_PLANE / PAIR /
+  NO_SIDE / NO_PARTNER / MISPLACED with the German texts), `mirror_bone_geometry`, `plan_mirror` / `apply_plan` (W-8),
+  `set_pair_weight` and `PairWrite` (W-12 and the mirrored write), `mirror_weights` (the L → R operation).
+  `skin_weights.WeightStroke.step_pair`; `weight_paint.BrushWeightStroke(pair=…)`; the room's stroke, the two weight
+  gestures and the panels (`SkeletonController.pair_info` / `symmetry_refusal` / `pair_write` / `mirror_bones` /
+  `mirror_weights`, `Application.mirror_bones` / `mirror_weights_value` / `bone_pair_text` / `bone_mirror_blocker` /
+  `weights_mirror_blocker`; `gui.bone_model` / `bone_panel` / `weight_model` / `weight_panel`). **No change under
+  `src/core/`, no file format change, no `config/keymap.json` entry, no key** (the stop point of the handoff did not
+  trigger: a pair is derived from the rig and the plane each time).
+- **Pairs, as built (§6, W-7).** The partner keeps the token's case style (`Wange_Links` → `Wange_Rechts`, `Eye.L` → `Eye.R`,
+  `LID_LEFT` → `LID_RIGHT`); a name needs a stem (`Left`, `Links` alone have no side). The geometric check is symmetric in
+  the two bones (`max(seam tolerance, 1 % of the longer bone)`); the seam tolerance is the mesh's (`1e-9 · max(1, radius)`,
+  scaled by the object's placement; the radius is read again only after a topology change - the panels ask every frame).
+  Which bone is "left" is the name's business: in `Gollum_Head_rigging_test` `Auge_Links` sits at -X. The plane is the edit
+  mesh's symmetry plane in world space, else the world YZ plane; the **weight** operations need the mesh's symmetry *on* (its
+  vertex correspondence is what maps a vertex to its partner), „Knochen spiegeln“ does not.
+- **Mirrored brush, fill, set weight (§6).** A pair is written as two roles: the bone on the dab / the selection / the field
+  (*direct*), the partner bone on its mirror image (*mirrored*: `partner(v)` with the same operation applied to the *partner
+  bone's own* share there - for a symmetric weight set the same number as copying `x`). The brush keeps two stroke buffers
+  per vertex (`cover`, `cover_mirror`; the §3.2 rule each), so Add / Subtract / Replace stay functions of the press values
+  and the buffers, path-independent; Smooth mirrors its Jacobi targets. Fill and set weight under a pair take the **plain**
+  Soft field of the selection (`SkeletonController.soft_field(plain=True)`): the symmetric field would write the left bone on
+  the right side too; the other side comes from the mirrored write. A selection on one side is therefore fine under symmetry
+  (no `SoftSymmetryRefusal` for an off-centre pair); a bone on the plane keeps the symmetric field as before.
+- **Order at a vertex that gets both roles (`PairWrite.order`) - an agent choice, `PROVISIONAL`.** A brush across the plane, or
+  a selection of both lids, writes both bones at the same vertex, and the write rule is order dependent (the second raise
+  scales the first down). The vertex's **own side's bone is applied last**, so a vertex on the left keeps `Lid_Links` and a
+  vertex on the right keeps `Lid_Rechts`, and the right-hand order is the mirror of the left-hand one: the dab is exactly its
+  own mirror image (tested). §6 did not fix the order.
+- **Seam (W-12), as built.** The pair is one virtual bone: its share is the **total** `b + b′`, the operation (Add /
+  Subtract / Replace / Soft target) acts on that total from the old total, and the result is split equally
+  (`set_pair_weight`: raise scales the others, lower gives the freed share to the parents of `b` and `b′`, half each - the
+  one parent if they share it, up to four keys with the pair keeping two). Reading "the pair's sum is set to `x`" with `x`
+  computed from `b`'s share alone would halve a seam share on every run (Subtract twice from 0.25 + 0.25 gives 0.0625 each);
+  with the total the operation feels as elsewhere. Painting Add at full strength on a seam vertex gives `b = b′ = 0.5`.
+- **„Aufräumen“ needs no pair rule - an agent reading of „clean“ in §6.** A cut only lowers, so the cuts of one vertex
+  commute and a vertex and its partner clean to mirror images whatever the keys' order is (a fuzz over 20,000 mirrored
+  hierarchies with many equal small shares, `test_clean_is_mirror_equivariant_on_mirrored_hierarchies`; the application test
+  cleans a weak symmetric stroke). Clean decides per vertex on its own shares; it does not cut a share because its mirror
+  image is small (that would destroy asymmetric weights).
+- **„Knochen spiegeln“ (W-8), as built.** The bone and its descendants, at rest only (`edit_blocker`), one `RigCommand`. The
+  mirrored frame is the mirror image of the source's with **`y` and `z` mirrored and `x` flipped** (`x′ = −M x`, Blender's
+  convention - the handedness of a frame cannot mirror in all three axes). For a bone not along X across the world YZ plane
+  this is `roll′ = −roll` (roll 0 → roll 0), so the same local pose values on both lids move them as mirror images; a bone
+  along X references the world Z axis and gets `roll′ = π − roll`. Twice is the original (tested, also on tilted planes).
+  A bone on the plane as the starting bone is refused (nothing to mirror to); a descendant on the plane is its own mirror and
+  left alone (its children hang under it); a branch that holds a bone and its partner is refused; a name without a side
+  refuses („Name braucht eine Seite (_Links …)“) as a whole. The parent is the partner of the parent when the pair exists,
+  else the same parent; the status line names a parent without a mirror. An existing partner is updated (head, tail, roll,
+  parent; its id stays), a second run says „schon gespiegelt“. The panel's button is greyed with the reason. The current bone
+  does not change. No weights are written. **Eye links (AD-036 §5.1):** an eye follows its eye bone only while the bone's head is
+  the eyeball's centre; a mirror that would update such a bone and move its head off the centre is refused as a whole
+  („… ist der Augenknochen von 'Auge_Rechts' …“), nothing is touched. The scene's two eye bones are an exact pair, so
+  mirroring one of them says „schon gespiegelt“ and the links stay (tested).
+- **„Gewichte spiegeln (L → R)“, as built.** Acts on the pair of the current bone, or on every pair („Alle Paare“), left token
+  → right token whichever of the two is current: the **right bone becomes the mirror image of the left one** over the whole
+  edit mesh (`R(u) := L(partner(u))`, a replace: where the left bone has nothing the right one goes to 0 and its share to its
+  parent by the write rule), left bones untouched; at a seam vertex the pair's total is shared equally, which is idempotent
+  (a second run changes nothing); masked points keep theirs, a partial mask scales the change; weighted points without a
+  partner (an unpaired vertex of an asymmetric mesh) stay and are counted in the status line. One recording, one Undo step. It
+  gives exactly the result of painting the same stroke under symmetry where the footprints do not meet the plane
+  (`test_mirroring_the_weights_gives_the_result_of_painting_under_symmetry_in_one_undo_step`). Several pairs are written one
+  after the other by the write rule (path dependent, AD-028 §3.4): vertices that carry one pair bone each come out as exact
+  mirror images, a vertex with two pair bones takes them in turn.
+- **Refusals** (texts `PROVISIONAL`): an off-centre bone under symmetry without a valid partner is refused by the room, the
+  fill and the set weight with the AD text („… braucht Spiegel-Knochen – ‚Knochen spiegeln‘ im Bone-Panel; Shift+S
+  schaltet Symmetrie aus“; a partner that does not lie mirrored: „'Wange_Rechts' liegt nicht gespiegelt zu 'Wange_Links'“);
+  with symmetry off every bone writes by itself. The panels show the pair status of the current bone.
+- **Known limits.** (1) The four-keys rule of the write rule drops ties by the smaller key: a seam vertex holding equal halves
+  `b = b′` plus two more keys that gets a fifth key can lose `b′` instead of `b` - an asymmetry on the seam row only, not
+  guarded. (2) A vertex with two pair bones written in turn is path dependent. (3) Pairs are found by exact names (no `.001`
+  suffix handling). (4) Pose symmetry and the mirror copy of weighted meshes (AD-028 S8) stay out of scope (§12).
+- **Tests:** `tests/test_bone_mirror.py` (73): names, pair states and the geometric check, mirroring a bone (frames, twice =
+  original, tilted planes), the plan (chains, parents, an existing partner, the refusals), `set_pair_weight` (W1-W4 on random
+  values, examples), and on `Gollum_Head_rigging_test`: the eye bones as a pair; `Lid_Oben_Links` (head snapped to the left
+  eyeball's centre by the chain tool, parent `Hals`) mirrors to `Lid_Oben_Rechts` (head on the right eyeball's centre, parent
+  `Hals`, mirrored roll, one Undo step, again = update); brush strokes (Add / Subtract / Replace / Smooth, across the plane, the
+  seam) exactly mirrored, Esc exact, one Undo step; fill, set weight (with Soft, on the seam), clean; „Gewichte spiegeln“ equals
+  painting under symmetry, idempotent, all pairs, refusals; the panels' models; and the scenario (Undo / Redo to the start and
+  the end, save / load bit-exact, a Loop Insert across the left lid with symmetry: the new points carry both lids as the edge
+  blend, exactly mirrored; also under the `can_run`-purity driver of AD-027 E5 (iv)); the held keys `7` / `8` on a pair; the eye links
+  (below). `test_gui_weight_room_window.py` (xvfb, imgui-bundle) draws the new rows. Targeted set (the DoD
+  files plus the above): green.
+
+## Praxistest Scheibe 4 für Manu (Deutsch, ca. 20 Minuten; Windows 10, Referenz-PC)
+
+Ein Durchgang, keine Abhakliste: melde dich, wenn etwas hakt. Szene `Gollum_Head_rigging_test` laden; Panel „Bone“ (Leiste
+oben links) öffnen. Keine neue Taste. Alles `PROVISIONAL` (Texte, Layout, Reihenfolge-Regeln).
+
+1. **Lid-Knochen links.** „Hals“ als aktuellen Knochen wählen, „Kette starten“, den Kopf auf die Augapfelmitte des Auges
+   klicken, das die Szene „Auge_Links“ nennt (cyan Kreuz, „pivot of 'Auge_Links'“), die Spitze an den Rand des Oberlids
+   klicken, `Esc`. Im Panel umbenennen: „Lid_Oben_Links“ (Enter). Darunter steht, dass der Knochen einen Spiegel-Knochen
+   braucht; bei „Auge_Links“ steht „Paar: 'Auge_Rechts'“.
+2. **„Knochen spiegeln“.** Knopf drücken: es entsteht „Lid_Oben_Rechts“ mit dem Kopf auf der rechten Augapfelmitte und dem Parent
+   „Hals“; das Panel zeigt „Paar: 'Lid_Oben_Rechts'“. Prüfe Kopf und Spitze als Zahlen (Spiegelbild an der Mittelebene) und den
+   Roll (bei Roll 15° links steht rechts −15°). `Strg+Z` nimmt den Knochen zurück, ein zweites „Knochen spiegeln“ sagt „schon
+   gespiegelt“; verschiebst du den linken Knochen und spiegelst noch einmal, folgt der rechte (kein dritter Knochen).
+3. **Malen mit Symmetrie.** „Gewichte malen …“, Symmetrie an (`Shift+S`, X), „Lid_Oben_Links“ als Knochen, Add, kleiner Radius,
+   über das linke Oberlid malen: die Heatmap von „Lid_Oben_Links“ zeigt den Strich links; im Panel „Lid_Oben_Rechts“ wählen:
+   dort liegt das Spiegelbild auf dem rechten Lid. Ein Strich ist ein `Strg+Z`. Probiere Subtract, Replace und Smooth auf dem
+   schon gemalten Lid.
+4. **Über die Mitte malen.** Mit großem Pinsel über die Nasenwurzel / die Mitte: links bleibt „Lid_Oben_Links“ der stärkere
+   Knochen, rechts „Lid_Oben_Rechts“; Punkte genau auf der Mittelnaht teilen sich den Wert je zur Hälfte (bei vollem Add je 0,5).
+5. **Knochen ohne Partner.** Einen weiteren Knochen „Wange_Links“ anlegen, ohne ihn zu spiegeln: das Malen ist gesperrt (HUD
+   „gesperrt“, Panel-Text „braucht Spiegel-Knochen – ‚Knochen spiegeln‘ im Bone-Panel“). `Shift+S` bis „Symmetrie aus“: er malt
+   einseitig.
+6. **„Gewichte spiegeln (L → R)“.** Symmetrie aus, das linke Lid malen, Symmetrie wieder an (`Shift+S`), im Panel „Gewichte
+   spiegeln (L → R)“: das rechte Lid wird das Spiegelbild des linken, ein `Strg+Z` nimmt es zurück; „Alle Paare“ macht es für jedes
+   Paar (z. B. auch die Augen).
+7. **Füllen, Gewicht setzen, Aufräumen.** Punkte am linken Lid wählen (`1`), „Füllen“ mit Breite und „Auf Auswahl“: das rechte Lid
+   folgt gespiegelt. „Aufräumen“ lässt ein symmetrisches Ergebnis symmetrisch.
+8. **Loop Insert quer über das Lid** (`2`, Kante am Lid, `I`, mit Symmetrie): die neuen Punkte tragen beide Lid-Gewichte als
+   Spiegelbild. Danach `Strg+S`, neu laden: Knochen, Namen und Gewichte unverändert; `Strg+Z` / `Strg+Y` durch alles.
+9. **Pose.** Pose-Modus (`5`), „Lid_Oben_Links“ mit `E`, `X` um einen Winkel drehen, dann „Lid_Oben_Rechts“ um denselben Winkel
+   (auch mit `K` = Knochen-lokal): beide Lider sollen sich spiegelbildlich bewegen, also zum Beispiel beide nach unten klappen.
+   Wenn eines davon nach oben geht, sag es: die Roll-Regel („x kippt, y und z spiegeln“) ist die Annahme, die ich nicht am echten
+   Lid prüfen konnte. (Gleichzeitiges Posen beider Seiten kommt nicht in dieser Scheibe: Pose-Symmetrie ist ausgenommen.)
+
+Nicht geprüft und offen für deinen PC: das Aussehen im echten Fenster (Fenster-Test nur unter xvfb), die Dauer eines Strichs auf dem
+87,5k-Körper (Scheibe 5), eine Rig mit mehr als einem Paar auf demselben Punkt (die Paare werden nacheinander geschrieben).
