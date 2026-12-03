@@ -324,6 +324,16 @@ METHOD_CLASSES: Mapping[str, str] = MappingProxyType(
         "link_selected_to_bone": "non-mesh",
         "unlink_selected": "non-mesh",
         "bone_link_blocker": "non-mesh",
+        # AD-043 slice 2: lid controls change the rig only (a `RigCommand`; the capture's companion writes view state) and
+        # the sliders are view state; the blockers and the state only read
+        "set_lid_value": "non-mesh",
+        "assign_lid_bones": "non-mesh",
+        "clear_lid_control": "non-mesh",
+        "capture_lid_closed": "non-mesh",
+        "mirror_lid_control": "non-mesh",
+        "lid_capture_blocker": "non-mesh",
+        "lid_mirror_blocker": "non-mesh",
+        "lid_state": "non-mesh",
         # AD-025 Phase 3: the target lifecycle (one layer-only Undo step each) and the editing view
         "create_morph_target": MORPH,
         "rename_morph_target": MORPH,

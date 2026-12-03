@@ -590,7 +590,8 @@ Built as §4–§6 and §10 say; `src/core` untouched. Where the AD left a choic
   skipped as a whole), rows of eyes without a control left out.
 - **`Application`:** `set_lid_value`, `lid_value`, `lid_values`, `lid_state`, `assign_lid_bones`, `clear_lid_control`,
   `capture_lid_closed`, `lid_capture_blocker`, `mirror_lid_control`, `lid_mirror_blocker`. Texts German,
-  `PROVISIONAL`. No keys, no panel.
+  `PROVISIONAL`. No keys, no panel. In the layer gate (`layer_declarations.METHOD_CLASSES`) all of them are
+  `non-mesh` (rig and view state only).
 - **Docs amended:** AD-028 §6 (lid values saved, the capture's Undo touches the pose) and §7.1 ("posed"); AD-036 §5.2
   (the extended order) and §6 (superseded for this method).
 - **Tests:** `tests/test_lid_controls.py` (74, pure), `tests/test_application_lids.py` (16, on
