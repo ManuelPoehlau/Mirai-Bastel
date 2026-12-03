@@ -5,7 +5,8 @@ the recommendation needs a `src/core` field and a format bump (§3.5), for the m
 **Review 2026-12-02 (planning project, not the independent second opinion):** §14 points 1–5 agreed as recommended,
 with conditions A–C for slices 1/2 and a Praxistest note (§14.1).
 **Decided (Manu, 2026-12-03): L1–L8 „ja“** — every recommendation in §13, including L7 (the Core field, format 18).
-Still open before slice 1: the independent second opinion (§14).
+**Build order (Manu, 2026-12-03: „Slice 1 in neuer Session bauen“):** slice 1 goes ahead without waiting for the
+independent second opinion; the planning-project review (§14.1) with conditions A–C is the review of record for it.
 **Mode (M5):** Architecture Gate (Type C). One throw-away probe in the scratchpad (§7.1; not committed).
 **Baseline:** `main` @ `4d33701` ("gollum scene file") = the working branch, clean tree. Every code fact below was read
 there (file:line).
