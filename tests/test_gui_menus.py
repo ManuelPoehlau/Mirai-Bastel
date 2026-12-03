@@ -305,13 +305,13 @@ def test_space_opens_the_panel_menu_and_swallows_clicks_and_keys_until_closed(en
     assert layer.popup_open
     window.dispatch_event("on_key_press", key.W, 0)  # modal: keine Taste erreicht Application
     assert calls["key"] == 0
-    window.dispatch_event("on_mouse_press", 700, 600, mouse.LEFT, 0)  # Klick daneben schließt, erreicht den Viewport nie
+    window.dispatch_event("on_mouse_press", 500, 600, mouse.LEFT, 0)  # Klick daneben schließt, erreicht den Viewport nie
     _frame(window, 1)
-    window.dispatch_event("on_mouse_release", 700, 600, mouse.LEFT, 0)
+    window.dispatch_event("on_mouse_release", 500, 600, mouse.LEFT, 0)
     _frame(window, 3)
     assert calls["press"] == 0
     assert not layer.popup_open
-    window.dispatch_event("on_mouse_press", 700, 400, mouse.LEFT, 0)  # danach läuft der Viewport wieder
+    window.dispatch_event("on_mouse_press", 500, 400, mouse.LEFT, 0)  # danach läuft der Viewport wieder
     window.dispatch_pending_events()
     assert calls["press"] == 1
 
@@ -542,9 +542,9 @@ def test_open_browser_lists_the_whole_system_and_opens_the_picked_scene(env, tmp
     assert browser.is_open and menus.popup_open
     assert browser.model.directory == other  # beginnt im zuletzt benutzten Ordner
     assert [e.name for e in browser.model.visible()] == [scene.name]  # Dateityp-Filter: `notiz.txt` fehlt
-    window.dispatch_event("on_mouse_press", 700, 100, mouse.LEFT, 0)  # das Fenster hat die Maus: der Viewport nicht
+    window.dispatch_event("on_mouse_press", 500, 100, mouse.LEFT, 0)  # das Fenster hat die Maus: der Viewport nicht
     assert calls["press"] == 0
-    window.dispatch_event("on_mouse_release", 700, 100, mouse.LEFT, 0)
+    window.dispatch_event("on_mouse_release", 500, 100, mouse.LEFT, 0)
     browser.model.select(browser.model.visible()[0])
     _frame(window, 3)
     browser.pick(browser.model.choice())  # wie „Öffnen“

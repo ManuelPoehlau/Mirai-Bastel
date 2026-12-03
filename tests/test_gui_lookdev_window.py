@@ -51,7 +51,7 @@ def test_lookdev_room_in_the_window():
         assert compiled[0] >= 1 and any(k[7] for k in app.viewport.eye_pass.programs)
         _tick(app, window, 2)
         assert (len(passes.programs), len(app.viewport.eye_pass.programs)) == compiled  # nothing compiled in a frame
-        assert passes.draws > 0 and len(layer.panel_rects) == rects + 1
+        assert passes.draws > 0 and "lookdev" in layer._drawn and len(layer.panel_rects) == rects
         px, py = _center(layer.panel_rects[-1])
         assert layer._over_panel(px, window.height - py)
         before = snapshot_gl_state()

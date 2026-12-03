@@ -143,7 +143,7 @@ Nur eine Frage blockiert den Start (E1); alles andere klärt ein Praxistest mit 
 | E3 | Achslinie im Viewport: wie auffällig? (dünn durch den Pivot, bis zum Rand, farbig nach Achse) | Product Truth | Varianten im Praxistest A |
 | E4 | HUD A (Leiste) gegen B (Ecke) | Product Truth | geht in Phase A auf: die neue Leiste wird wieder in beiden Lagen umschaltbar getestet; das alte Urteil kann dann geschlossen werden |
 | E5 | Aktive Transformationsachse: einmaliges gegen dauerhaftes Feedback (Praxistest K1–K4 vom 2026-10-28, noch ohne Eintrag) | Product Truth | betrifft nur die aktive Werkzeugachse/Achslinie, **nicht** das permanente XYZ-Orientierungs-Gizmo |
-| E6 | Panel fest am Rand oder schwebend über dem Viewport? | Product Truth | Varianten im Praxistest C |
+| E6 | Panel fest am Rand oder schwebend über dem Viewport? | Product Truth | Varianten im Praxistest C. **2026-12-03 (Manu): fest in Zonen zuerst** (links Outliner, rechts Properties, Varianten T/S/T+M, `PROVISIONAL`, Urteil nach dem Praxistest offen): [AD-030 §15](../architecture/AD-030-GUI-FRAMEWORK.md#15-feste-zonen-statt-schwebender-panels-2026-12-03-manu-provisional-discovery-m5-ein-praxistest-von-20-40-min) |
 | E7 | Elternknochen umhängen und Knochen frei benennen: wann nötig? | Priorität / Intent | später; Umhängen geht vorher als zweite Meinung ins Projekt „Mirai Bastel“ |
 | E8 | Permanente Raumorientierung: Größe, Platzierung und visuelle Form des XYZ-Gizmos | Product Truth | Ausgangshypothese: klein und unaufdringlich in einer Viewport-Ecke; im Praxistest beurteilen |
 

@@ -249,7 +249,7 @@ dabei (später): Umsortieren per Ziehen, Filter. Löst Bestandsaufnahme L6 / L9 
 
 | Element | Verhalten |
 | --- | --- |
-| Fenster „Morph“ (`gui/morph_panel.py`, Logik `gui/morph_model.py`) | links unter dem Outliner, Standard offen; Kopf „Objekt · Basis“ bzw. „· Ziel 'X' daneben“ |
+| Fenster „Morph“ (`gui/morph_panel.py`, Logik `gui/morph_model.py`) | Standard offen, **seit §15 in der rechten Zone** (Manu 2026-12-03; war „links unter dem Outliner“); Kopf „Objekt · Basis“ bzw. „· Ziel 'X' daneben“ |
 | Name | Klick = aktuelles Ziel (`Application.select_morph_target`, wie `Shift+N`; in der Ansicht zeigt sie das neue Ziel); Doppelklick = Textfeld (dasselbe wie im Outliner, `rename_morph_target(name, lid)`, 1-64 druckbare Zeichen, belegter Name abgelehnt, ein Undo-Schritt) |
 | Regler 0-100 % | `set_morph_weight(w, lid, quiet=True)` je Frame (keine Statuszeile), eine Statuszeile beim Loslassen; Strg+Klick = Zahl tippen. Ansicht: kein Undo, nicht gespeichert (F-11) |
 | `S` (Solo) | `solo_morph_target(lid)`: nur dieses Ziel (bei 0 % auf seinen A/B-Wert, sonst 100 %), alle anderen 0 %; nochmal = Gewichte wie vorher. Jede andere Gewichtsänderung, Löschen oder Szenenwechsel verwirft den Merker (`MorphController.solo_restore`) |
@@ -276,4 +276,35 @@ irgendeine Session läuft, gehört `Application` die ganze Maus) macht das Panel
 beenden“ und das Einrasten-Häkchen wären genau dann tot. `PANEL_USABLE_OWNERS = {"bonechain"}` nimmt nur diese Session aus (sie
 nimmt nur Viewport-Klicks, keine gehaltene Taste, kein Cursor-Wrap); ein im Panel begonnener Klick erreicht den Viewport und die
 Kette weiter nie (`InputGate` unverändert), jede andere Interaktion behält den Vorrang. Test: `tests/test_gui_bone_panel_window.py`.
+
+
+## 15. Feste Zonen statt schwebender Panels (2026-12-03, Manu; `PROVISIONAL`, Discovery M5, ein Praxistest von 20-40 Min.)
+
+**Entscheidung Manu (2026-12-01):** feste Zonen zuerst, Panels sind nicht frei verschiebbar; Umsortieren und „wann welche Einstellungen sichtbar sind“
+kommt danach (eigene Discovery). **2026-12-03:** das Morph-Panel gehört in die rechte Zone (ersetzt „links unter dem Outliner“ in §13). Beantwortet
+Bestandsaufnahme E6 für den ersten Test: *fest am Rand*. Der Rest ist Engineering-Annahme und `PROVISIONAL`.
+
+| Was | Umsetzung |
+|---|---|
+| Zonen | links **Outliner** allein (volle Zonenhöhe), rechts ein Fenster **„Properties“** mit allen übrigen Panels; die Mitte bleibt der Viewport. Eigener Layout-Code mit gewöhnlichen ImGui-Fenstern (`no_move`, `no_resize`, `no_collapse`, ohne Titelleiste), **kein ImGui-Docking**. Die Zonen überlagern den Viewport (kein Viewport-Inset: das ist eine Render-/Kamera-Änderung, nicht Teil dieses Schritts) |
+| Breiten | Konstanten `LEFT_WIDTH = 260`, `RIGHT_WIDTH = 340` px (`gui/zone_layout.py`); beide zusammen höchstens 55 % der Fensterbreite (sonst im selben Verhältnis kleiner; bei 1024 px: 244 und 319). Inhalt scrollt in der Zone (senkrecht und, wenn ein Panel breiter ist, waagerecht). Oben beginnen sie unter der Menüleiste und der Knopfreihe, unten über dem HUD-Streifen (`ImguiLayer.hud_insets`, `install_handlers` setzt es je Frame) |
+| Inhalt der rechten Zone | Raum (Eye Lab / Paint Room / Weight Room / LookDev, schließen einander in `Application`; ein geöffneter steht vorn und wird gewählt), Brush Mode, Morph, Bone/Skin, Auge, Kamera, GoZ. `draw()` jedes Panels unverändert; Räume und Brush Mode behalten ihren Schließen-Knopf (am Reiter bzw. Abschnittskopf, derselbe `Application.close_*`-Weg wie vorher) |
+| Brush Mode und Räume | geprüft: der Modus ist eine Session (`owner "brush"`); Paint-, Weight-, LookDev-Raum verweigern, solange sie läuft, und er verweigert bei offenem LookDev/Eye Lab bzw. Paint/Weight (Session). Er teilt also faktisch den Raum-Platz; im Layer ist er ein eigener Eintrag, ohne Sonderlogik |
+| Varianten (Sitzung, nicht gespeichert, Knöpfe **T / S / T+M** im Zonenkopf) | **T** Reiterleiste (ein Panel sichtbar); **S** gestapelte, einklappbare Abschnitte (alle offenen Panels untereinander, ein neu geöffneter wird in Sicht gerollt); **T+M** wie T, aber **Morph oben angeheftet** (höchstens 40 % der Zonenhöhe, scrollt in sich) und kein Reiter. Gleicher Inhalt in allen. Ein neu geöffnetes Panel (Knopf, Raum) wird gewählt bzw. aufgeklappt; Standard: T |
+| Einklappen | jede Zone mit ihrem Knopf `[-]` im Kopf; die Knopfreihe bleibt der Öffner (`Outliner [+]`, neu `Properties [+]` nur solange rechts etwas offen ist); ein neu geöffnetes Panel klappt die rechte Zone aus. Keine neue Taste, `config/keymap.json` unverändert |
+| Bleibt schwebend | Datei-Browser, Weld-/Attach-Dialoge, Pinsel-Picker-Karte und Paint-Import-Karte, SPACE-Popup, Menüleiste |
+| Eingabe | `InputGate` und Gesten-Vorrang unverändert (`_gesture_running`, `PANEL_USABLE_OWNERS`). `panel_rects` = Menüleiste, Knopfreihe, die zwei Zonen (+ schwebende Karten); es gibt kein Rechteck je Panel mehr. Ein ausgeblendetes Panel (anderer Reiter) fängt nichts; ein offener Pinsel-Picker hält seinen Raum gewählt und sperrt die Maus nur, solange sein Panel gezeichnet wird |
+
+**Nicht in diesem Schritt:** Docking oder gespeicherte Layouts, Umsortieren/Zusammenlegen von Panels, schlankere Panels, Outliner-Erweiterungen (Morph-Ziele, Regions),
+Zustandskopf, Theme/Farben/Schrift, Raum-Zusammenspiel, Viewport-Inset (das XYZ-Dreibein unten links liegt jetzt unter dem Outliner), neue Tasten.
+
+**Breite der Panels (gemessen, Standardzustand, Zone 319 px bei 1024 px Fensterbreite, `ImguiLayer.zone_overflow`):** Morph, Auge, Brush Mode passen;
+Weight Room +12 px, LookDev +53 px, Bone/Skin +152 px (+166 mit Lider), Eye Lab +201 px, Kamera +355 px (vor allem eine nicht umbrochene Hinweiszeile) breiter als
+die Zone - sie bleiben über die waagerechte Bildlaufleiste erreichbar, sind aber so nicht angenehm. Die Zone wurde nicht still verbreitert; Entscheidung
+(Zonenbreite, Umbruch, Umsortieren) bei Manu nach dem Praxistest. Auge wurde nur im Standardzustand gemessen.
+
+**Tests:** `tests/test_gui_zone_layout.py` (Geometrie, Auswahl, Varianten, headless), `tests/test_gui_zones_window.py` (Fenster unter `xvfb-run -a`:
+Zonen und Rechtecke, T/S/T+M, Einklappen, Raum öffnet in die rechte Zone, Schließen-Knopf, Gate am Zonenrand). Die bestehenden Fenstertests sind auf die Zonen
+umgestellt (Klick in der Mitte statt bei x=700, ein Panel wird nach dem ersten Frame geöffnet wie vom Nutzer). Nicht geprüft: echte GPU, HiDPI, Manus Arbeitsfenster.
+Praxistest Manu offen; kein Artist-Urteil.
 

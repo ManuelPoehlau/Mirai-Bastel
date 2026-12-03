@@ -4,6 +4,10 @@
 `layer.draw()` am Ende von `on_draw`, unter einem offenen Menü. Imports von imgui und pyglet.gl sind lazy (Muster
 `hud.py`), damit Tests ohne GL und ohne imgui laufen.
 
+Layout (AD-030 §15, Manu 2026-12-03, `PROVISIONAL`): feste Zonen statt schwebender Fenster - links der Outliner, rechts ein Fenster
+„Properties“ mit allen anderen Panels (Geometrie und Zustand in `zone_layout`, getestet ohne imgui); schwebend bleiben nur Menüs,
+Dialoge, Karten und das SPACE-Popup.
+
 Eingabe: `InputGate` entscheidet pro Ereignis, wer es bekommt (Kriterium 1). Zeichnen: nach dem Viewport und der HUD,
 mit Sicherung und Wiederherstellung des GL-Zustands (Kriterium 2).
 """
@@ -14,6 +18,7 @@ import time
 from typing import Callable
 
 from . import outliner_model as om
+from . import zone_layout as zl
 from .input_gate import InputGate, rect_hit
 from .menus import ATTACH_ENTRIES, attach_request
 
@@ -91,9 +96,6 @@ class ImguiLayer:
     """Das Panel-System. `attach()` einmal nach `install_handlers`; `open_panel` schaltet den Outliner (kein Key:
     ein kleiner Knopf links oben, der Layer belegt keine Taste, Manus Freigabe fehlt)."""
 
-    PANEL_POS = (12.0, 60.0)
-    PANEL_SIZE = (280.0, 360.0)
-
     def __init__(self, window, app, guard_gl: bool = True, open_panel: bool = True,
                  blocked: Callable[[], bool] | None = None, services=None) -> None:
         """`blocked()`: True, solange etwas Modales (ein Menü) die Eingabe hat; das Panel fängt dann nichts.
@@ -109,7 +111,6 @@ class ImguiLayer:
         self.eye_open = False
         self.bone = None  # Bone tool 01 (2026-11-17): das Bone- und Skin-Panel (Knopf „Bone“, Standard zu)
         self.bone_open = False
-        self._bone_top: float | None = None  # die Oberkante des Bone-Fensters im letzten Frame (seine Höhengrenze)
         self.likeness = None  # AD-042 §8.2: das Panel „Kamera“ (Knopf „Kamera“, Standard zu)
         self.likeness_open = False
         self.eye_lab = None  # Eye LookDev Phase 2 (I-1): das Eye-Lab-Fenster, offen solange `app.eye_lab_open`
@@ -117,6 +118,13 @@ class ImguiLayer:
         self.weight = None  # AD-041 §7: das Weight-Room-Panel, offen solange `app.weight_room_open`
         self.brush = None  # Brush Mode M1: das Brush-Mode-Panel, offen solange `app.brush_mode_open` (Knopf „Brush“ schaltet)
         self.lookdev = None  # AD-038: das LookDev-Fenster, offen solange `app.lookdev_open`
+        self.zone = zl.RightZone()  # AD-030 §15: Variante, gewählter Reiter, eingeklappt (Sitzungszustand)
+        self.zone_rect_now: dict = {"left": None, "right": None}  # die Zonenrechtecke des letzten Frames (Tests)
+        self.zone_overflow: dict[str, float] = {}  # Panel -> Pixel, um die es im letzten Frame breiter als die Zone war (0 = passt)
+        self.hud_insets = (0, 0)  # (oben, unten): was der HUD-Streifen deckt; `install_handlers` setzt es je Frame
+        self._pending_select: str | None = None  # ein neu geöffneter Reiter, der noch gewählt werden muss
+        self._pin_height = 160.0  # Höhe des angehefteten Morph (T+M), vom letzten Frame
+        self._drawn: set[str] = set()
         self.popup_open = False  # ein Menü/Dialog des Layers ist offen: ihm gehört die ganze Maus (letzter Frame)
 
         self._blocked = blocked or (lambda: False)
@@ -154,6 +162,7 @@ class ImguiLayer:
         self._last_time = time.perf_counter()
         self._style()
         self._dpi_scale()
+        self._CHILD_FLAGS = imgui.WindowFlags_.horizontal_scrollbar | imgui.WindowFlags_.no_nav
         from .morph_panel import MorphPanel
 
         self.morph = MorphPanel(imgui, self.app, self)
@@ -392,6 +401,11 @@ class ImguiLayer:
             bar = self.menus.bar()
             rects.append(bar)
             bar_h = bar[3]
+        listed = zl.entries(self._right_keys())
+        keep = "paint" if (self.paint is not None and self.app.paint_room_open and self.paint.popup_open) else None
+        view = self.zone.update(listed, keep)
+        if view.force_selected:
+            self._pending_select = view.selected
         imgui.set_next_window_pos(imgui.ImVec2(8, bar_h + 6), imgui.Cond_.always)
         flags = (imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.no_background
                  | imgui.WindowFlags_.always_auto_resize | imgui.WindowFlags_.no_move
@@ -412,6 +426,7 @@ class ImguiLayer:
             imgui.same_line()
             if imgui.small_button("Auge " + ("[-]" if self.eye_open else "[+]")):
                 self.eye_open = not self.eye_open
+            self._remember("toggle", "eye")
         if self.bone is not None:
             imgui.same_line()
             if imgui.small_button("Bone " + ("[-]" if self.bone_open else "[+]")):
@@ -428,138 +443,184 @@ class ImguiLayer:
                 self.app.toggle_brush_mode()  # the chip is the mode's switch (Alt+B, the SPACE row)
                 self.last_note = self.app.status_message
             self._remember("toggle", "brush")
+        if listed:  # the right zone's own opener (it folds with its header button, like the Outliner)
+            imgui.same_line()
+            if imgui.small_button("Properties " + ("[-]" if self.zone.open else "[+]")):
+                self.zone.open = not self.zone.open
+            self._remember("toggle", "properties")
         pos, size = imgui.get_window_pos(), imgui.get_window_size()
         rects.append((pos.x, pos.y, size.x, size.y))
+        row_bottom = pos.y + size.y
         imgui.end()
-        # Getrennte Rechtecke (Leiste, Knöpfe, Panels): was dazwischen liegt, gehört dem Viewport.
-        if self.open_panel:
-            imgui.set_next_window_pos(imgui.ImVec2(*self.PANEL_POS), imgui.Cond_.first_use_ever)
-            imgui.set_next_window_size(imgui.ImVec2(*self.PANEL_SIZE), imgui.Cond_.first_use_ever)
-            imgui.set_next_window_size_constraints(imgui.ImVec2(200, 120), imgui.ImVec2(600, 900))
-            imgui.begin("Outliner", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.no_saved_settings
-                        | imgui.WindowFlags_.no_nav)
-            self._outliner()
-            pos, size = imgui.get_window_pos(), imgui.get_window_size()
-            imgui.end()
-            rects.append((pos.x, pos.y, size.x, size.y))
-        if self.goz is not None and self.goz_open:
-            w = self.window.get_size()[0]
-            imgui.set_next_window_pos(imgui.ImVec2(w - 250.0, self.PANEL_POS[1]), imgui.Cond_.first_use_ever)
-            imgui.begin("GoZ", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
-                        | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
-            self.goz.draw()
-            pos, size = imgui.get_window_pos(), imgui.get_window_size()
-            imgui.end()
-            rects.append((pos.x, pos.y, size.x, size.y))
-        if self.morph is not None and self.morph_open:
-            # links unter dem Outliner: eine Panel-Spalte, die Mitte bleibt Viewport
-            below = self.PANEL_POS[1] + self.PANEL_SIZE[1] + 10.0
-            imgui.set_next_window_pos(imgui.ImVec2(self.PANEL_POS[0], below), imgui.Cond_.first_use_ever)
-            imgui.begin("Morph", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
-                        | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
-            self.morph.draw()
-            pos, size = imgui.get_window_pos(), imgui.get_window_size()
-            imgui.end()
-            rects.append((pos.x, pos.y, size.x, size.y))
-        if self.bone is not None and self.bone_open:
-            w = self.window.get_size()[0]
-            imgui.set_next_window_pos(imgui.ImVec2(max(8.0, w - 420.0), self.PANEL_POS[1]), imgui.Cond_.first_use_ever)
-            # AD-043 slice 3: mit dem Abschnitt „Lider“ wird das Panel länger als das Fenster - höchstens bis zum unteren
-            # Rand, der Rest scrollt (Mausrad über dem Panel)
-            top = self.PANEL_POS[1] if self._bone_top is None else self._bone_top
-            imgui.set_next_window_size_constraints(
-                imgui.ImVec2(0.0, 0.0), imgui.ImVec2(1.0e6, max(200.0, self.window.get_size()[1] - top - 8.0)))
-            imgui.begin("Bone / Skin", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
-                        | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
-            self.bone.draw()
-            pos, size = imgui.get_window_pos(), imgui.get_window_size()
-            self._bone_top = pos.y
-            imgui.end()
-            rects.append((pos.x, pos.y, size.x, size.y))
-        if self.eye is not None and self.eye_open:
-            w = self.window.get_size()[0]
-            imgui.set_next_window_pos(imgui.ImVec2(max(8.0, w - 400.0), self.PANEL_POS[1] + 220.0), imgui.Cond_.first_use_ever)
-            imgui.begin("Auge", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
-                        | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
-            self.eye.draw()
-            pos, size = imgui.get_window_pos(), imgui.get_window_size()
-            imgui.end()
-            rects.append((pos.x, pos.y, size.x, size.y))
-        if self.likeness is not None and self.likeness_open:
-            w = self.window.get_size()[0]
-            imgui.set_next_window_pos(imgui.ImVec2(max(8.0, w - 380.0), self.PANEL_POS[1] + 40.0),
-                                      imgui.Cond_.first_use_ever)
-            imgui.begin("Kamera", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
-                        | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
-            self.likeness.draw()
-            pos, size = imgui.get_window_pos(), imgui.get_window_size()
-            imgui.end()
-            rects.append((pos.x, pos.y, size.x, size.y))
-        if self.eye_lab is not None and self.app.eye_lab_open:
-            # links (über dem Outliner): die Mitte gehört dem eingerahmten Auge, rechts steht das Panel „Auge“
-            imgui.set_next_window_pos(imgui.ImVec2(8.0, self.PANEL_POS[1]), imgui.Cond_.first_use_ever)
-            _, keep = imgui.begin("Eye Lab", True, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
-                                  | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
-            self.eye_lab.draw()
-            pos, size = imgui.get_window_pos(), imgui.get_window_size()
-            imgui.end()
-            rects.append((pos.x, pos.y, size.x, size.y))
-            if keep is False:
-                self.app.close_eye_lab()
+        # AD-030 §15: the two zones (fixed windows). Between the bar, the chip row and the zones the centre is the viewport.
+        w, h = self.window.get_size()
+        inset_top, inset_bottom = self.hud_insets
+        left, right = zl.zone_rects(w, h, max(row_bottom, float(inset_top)) + 4.0, float(inset_bottom),
+                                    self.open_panel, bool(listed) and self.zone.open)
+        self.zone_rect_now = {"left": left, "right": right}
+        self._drawn = set()
+        if left is not None:
+            rects.append(self._zone_window("Outliner", left, self._left_zone))
+        if right is not None:
+            rects.append(self._zone_window("Properties", right, lambda: self._right_zone(view)))
         if self.paint is not None and self.app.paint_room_open:
-            # links oben (wie das Eye Lab): die Mitte gehört dem Kopf, der bemalt wird
-            imgui.set_next_window_pos(imgui.ImVec2(8.0, self.PANEL_POS[1]), imgui.Cond_.first_use_ever)
-            _, keep = imgui.begin("Paint Room", True, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
-                                  | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
-            self.paint.draw()
-            pos, size = imgui.get_window_pos(), imgui.get_window_size()
-            imgui.end()
-            rects.append((pos.x, pos.y, size.x, size.y))
-            rects.extend(self.paint.extra_rects)  # AD-037 §14: the import card
-            if keep is False:
-                self.app.close_paint_room()
+            rects.extend(self.paint.extra_rects)  # AD-037 §14: the import card (a floating window)
         elif self.paint is not None:
             self.paint.release()  # AD-037 §14: the picker's thumbnails live while the room is open
-        if self.weight is not None and self.app.weight_room_open:
-            # links oben (wie der Paint Room): die Mitte gehört dem Kopf, auf dem gemalt wird
-            imgui.set_next_window_pos(imgui.ImVec2(8.0, self.PANEL_POS[1]), imgui.Cond_.first_use_ever)
-            _, keep = imgui.begin("Weight Room", True, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
-                                  | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
-            self.weight.draw()
-            pos, size = imgui.get_window_pos(), imgui.get_window_size()
-            imgui.end()
-            rects.append((pos.x, pos.y, size.x, size.y))
-            if keep is False:
-                self.app.close_weight_room()
-        if self.brush is not None and self.app.brush_mode_open:
-            # rechts oben: die Mitte gehört dem Kopf, auf dem gezogen wird (kein Mausknopf im Strich)
-            w = self.window.get_size()[0]
-            imgui.set_next_window_pos(imgui.ImVec2(max(8.0, w - 350.0), self.PANEL_POS[1]), imgui.Cond_.first_use_ever)
-            _, keep = imgui.begin("Brush Mode", True, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
-                                  | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
-            self.brush.draw()
-            pos, size = imgui.get_window_pos(), imgui.get_window_size()
-            imgui.end()
-            rects.append((pos.x, pos.y, size.x, size.y))
-            if keep is False:
-                self.app.close_brush_mode()
-        if self.lookdev is not None and self.app.lookdev_open:
-            # links oben (wie der Paint Room): die Mitte gehört dem Kopf, der beurteilt wird
-            imgui.set_next_window_pos(imgui.ImVec2(8.0, self.PANEL_POS[1]), imgui.Cond_.first_use_ever)
-            _, keep = imgui.begin("LookDev", True, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
-                                  | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
-            self.lookdev.draw()
-            pos, size = imgui.get_window_pos(), imgui.get_window_size()
-            imgui.end()
-            rects.append((pos.x, pos.y, size.x, size.y))
-            if keep is False:
-                self.app.close_lookdev()
         self.panel_rects = rects
         if self.menus is not None:
             self.menus.popups()
-        # AD-037 §14: the brush picker owns the mouse while it is open, like a menu
+        # AD-037 §14: the brush picker owns the mouse while it is open, like a menu (only while its panel is drawn)
         self.popup_open = ((self.menus is not None and self.menus.popup_open)
-                           or (self.paint is not None and self.app.paint_room_open and self.paint.popup_open))
+                           or (self.paint is not None and self.app.paint_room_open and "paint" in self._drawn
+                               and self.paint.popup_open))
+
+    #: the zone bodies scroll in both directions (a panel wider than the zone is reachable, never cut off); no keyboard nav
+    #: in them: it would scroll a clicked wide item into view and shift the whole panel sideways
+    _CHILD_FLAGS = 0  # set in `_ensure` (imgui enums are lazy)
+
+    # -- Zonen (AD-030 §15) --------------------------------------------------------------------------------------------
+    def _right_keys(self) -> list[str]:
+        """Die offenen Panels der rechten Zone. Räume schließen einander in `Application`; hier steht jedes offene (kein
+        Zusatzzustand), die Ordnung `zone_layout.ORDER` stellt den Raum nach vorn."""
+        app = self.app
+        flags = {
+            "eye_lab": self.eye_lab is not None and app.eye_lab_open,
+            "paint": self.paint is not None and app.paint_room_open,
+            "weight": self.weight is not None and app.weight_room_open,
+            "lookdev": self.lookdev is not None and app.lookdev_open,
+            "brush": self.brush is not None and app.brush_mode_open,
+            "morph": self.morph is not None and self.morph_open,
+            "bone": self.bone is not None and self.bone_open,
+            "eye": self.eye is not None and self.eye_open,
+            "likeness": self.likeness is not None and self.likeness_open,
+            "goz": self.goz is not None and self.goz_open,
+        }
+        return [k for k, on in flags.items() if on]
+
+    def _panel(self, key: str):
+        return {"eye_lab": self.eye_lab, "paint": self.paint, "weight": self.weight, "lookdev": self.lookdev,
+                "brush": self.brush, "morph": self.morph, "bone": self.bone, "eye": self.eye, "likeness": self.likeness,
+                "goz": self.goz}[key]
+
+    def _close_entry(self, key: str) -> None:
+        """Der Schließen-Knopf eines Raums / des Brush Mode: derselbe Weg wie vor den Zonen."""
+        app = self.app
+        {"eye_lab": app.close_eye_lab, "paint": app.close_paint_room, "weight": app.close_weight_room,
+         "lookdev": app.close_lookdev, "brush": app.close_brush_mode}[key]()
+
+    def _zone_window(self, name: str, rect: tuple, body: Callable[[], None]) -> tuple:
+        imgui = self._imgui
+        imgui.set_next_window_pos(imgui.ImVec2(rect[0], rect[1]), imgui.Cond_.always)
+        imgui.set_next_window_size(imgui.ImVec2(rect[2], rect[3]), imgui.Cond_.always)
+        imgui.begin(name, None, imgui.WindowFlags_.no_title_bar | imgui.WindowFlags_.no_move
+                    | imgui.WindowFlags_.no_resize | imgui.WindowFlags_.no_collapse
+                    | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav
+                    | imgui.WindowFlags_.no_scrollbar | imgui.WindowFlags_.no_scroll_with_mouse)
+        body()
+        pos, size = imgui.get_window_pos(), imgui.get_window_size()
+        imgui.end()
+        return (pos.x, pos.y, size.x, size.y)
+
+    def _left_zone(self) -> None:
+        imgui = self._imgui
+        imgui.text_colored(imgui.ImVec4(0.55, 0.7, 0.95, 1.0), "Outliner")
+        imgui.same_line(imgui.get_window_width() - 36.0)
+        if imgui.small_button("[-]##left"):
+            self.open_panel = False
+        self._remember("zone_fold", "left")
+        imgui.separator()
+        self._outliner()
+
+    def _right_zone(self, view: zl.View) -> None:
+        imgui = self._imgui
+        imgui.text_colored(imgui.ImVec4(0.55, 0.7, 0.95, 1.0), "Properties")
+        for variant in zl.VARIANTS:
+            imgui.same_line()
+            on = self.zone.variant == variant
+            if on:
+                imgui.push_style_color(imgui.Col_.button, imgui.ImVec4(0.27, 0.4, 0.58, 1.0))
+            if imgui.small_button(f"{zl.VARIANT_LABELS[variant]}##variant") and not on:
+                self.zone.set_variant(variant)
+            if on:
+                imgui.pop_style_color()
+            self._remember("zone_variant", variant)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip({zl.TABS: "T: Reiter", zl.STACKED: "S: gestapelte Abschnitte",
+                                   zl.TABS_MORPH: "T+M: Reiter, Morph oben angeheftet"}[variant])
+        imgui.same_line(imgui.get_window_width() - 36.0)
+        if imgui.small_button("[-]##right"):
+            self.zone.open = False
+        self._remember("zone_fold", "right")
+        imgui.separator()
+        if view.pinned is not None:
+            self._pinned(view.pinned)
+        if not view.body:
+            return
+        if self.zone.variant == zl.STACKED:
+            self._stacked(view.body)
+        else:
+            self._tabs(view.body)
+
+    def _entry(self, key: str) -> None:
+        """Der Inhalt eines Panels, unverändert: `draw()`. Merkt, dass es in diesem Frame gezeichnet wurde und ob es für die
+        Zonenbreite zu breit ist (Pixel über die Breite; waagerechte Bildlaufleiste; Test und Bericht)."""
+        self._drawn.add(key)
+        self._panel(key).draw()
+        self.zone_overflow[key] = float(self._imgui.get_scroll_max_x())
+
+    def _pinned(self, entry: zl.Entry) -> None:
+        imgui = self._imgui
+        avail = imgui.get_content_region_avail().y
+        height = min(self._pin_height, avail * zl.PIN_MAX_FRACTION)
+        if imgui.begin_child("##pin", imgui.ImVec2(0, height), 0, self._CHILD_FLAGS):
+            self._entry(entry.key)
+            self._pin_height = imgui.get_cursor_pos_y() + imgui.get_style().window_padding.y
+        imgui.end_child()
+        imgui.separator()
+
+    def _tabs(self, body) -> None:
+        imgui = self._imgui
+        if not imgui.begin_tab_bar("##rz_tabs", imgui.TabBarFlags_.fitting_policy_scroll):
+            return
+        for e in body:
+            tflags = imgui.TabItemFlags_.set_selected if e.key == self._pending_select else imgui.TabItemFlags_.none
+            shown, keep = imgui.begin_tab_item(e.title, True if e.closable else None, tflags)
+            self._remember("zone_tab", e.key)
+            if shown:
+                if self._pending_select == e.key:
+                    self._pending_select = None
+                elif self._pending_select is None:
+                    self.zone.select(e.key)
+                if imgui.begin_child(f"##body_{e.key}", imgui.ImVec2(0, 0), 0, self._CHILD_FLAGS):
+                    self._entry(e.key)
+                imgui.end_child()
+                imgui.end_tab_item()
+            if e.closable and keep is False:
+                self._close_entry(e.key)
+        imgui.end_tab_bar()
+        if self._pending_select not in {e.key for e in body}:
+            self._pending_select = None
+
+    def _stacked(self, body) -> None:
+        imgui = self._imgui
+        if imgui.begin_child("##rz_stack", imgui.ImVec2(0, 0), 0, self._CHILD_FLAGS):
+            for e in body:
+                imgui.set_next_item_open(True, imgui.Cond_.appearing)
+                if e.closable:
+                    opened, visible = imgui.collapsing_header(e.title, True)
+                else:
+                    opened, visible = imgui.collapsing_header(e.title), True
+                self._remember("zone_section", e.key)
+                if e.key == self._pending_select:
+                    imgui.set_scroll_here_y(0.0)  # a panel that just opened is brought into view
+                if opened and visible:
+                    self._entry(e.key)
+                    imgui.spacing()
+                if not visible:
+                    self._close_entry(e.key)
+        imgui.end_child()
+        self._pending_select = None
 
     def _outliner(self) -> None:
         imgui = self._imgui

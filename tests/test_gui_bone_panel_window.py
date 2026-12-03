@@ -32,6 +32,7 @@ def env():
         window, app, layer = run.build(argv=["cube"])
     except Exception as exc:
         pytest.skip(f"kein GL/Display: {exc}")
+    run.render_frame(window)  # Morph is open at start; a panel the user opens afterwards is the selected one
     layer.bone_open = True
     for _ in range(3):
         run.render_frame(window)
@@ -175,25 +176,33 @@ def lids_env():
         pytest.skip(f"kein GL/Display: {exc}")
     app.load_scene("file", scene_path=SCENE, **production.GL_TYPES)
     app.set_viewport_size(window.width, window.height)
+    _frame(window, 1)
     layer.bone_open = True
     _frame(window, 3)
-    _click(window, _center(layer.item_rects[("bone_lids", 0)]))  # the section starts closed
+    _click(window, _center(_reveal(window, layer, ("bone_lids", 0))))  # the section starts closed
     _frame(window, 2)
     yield window, app, layer, _bones(app)
     layer.close()
     window.close()
 
 
-def _reveal(window, layer, item):
-    """Scroll the Bone window (mouse wheel over it; its height ends at the window's bottom edge) until `item` is in view."""
-    x = _center(layer.item_rects[("bone_lids", 0)])[0]
+def _reveal(window, layer, item, left=False):
+    """Scroll the Bone panel (mouse wheel over it; it scrolls inside the right zone, AD-030 §15, also sideways: the panel is
+    wider than the zone) until `item`'s middle is in the zone's visible part (below the tab bar, above the bottom scrollbar); `left`: its left end too."""
+    zx, zy, zw, zh = layer.zone_rect_now["right"]
+    mx = zx + 40.0  # the wheel goes to the window under the cursor: a spot inside the zone
     for _ in range(80):
         rect = layer.item_rects.get(item)
-        if rect is not None and 70.0 < rect[1] and rect[1] + rect[3] < window.height - 12.0:
-            return rect
-        down = rect is None or rect[1] + rect[3] >= window.height - 12.0
-        window.dispatch_event("on_mouse_motion", x, window.height - 300, 0, 0)
-        window.dispatch_event("on_mouse_scroll", x, window.height - 300, 0, -1 if down else 1)
+        if rect is not None:
+            cx, cy = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+            if zy + 70.0 < cy < zy + zh - 24.0 and zx + 4.0 < cx < zx + zw - 40.0 and (not left or rect[0] > zx + 4.0):
+                return rect
+        dy = 0 if rect is None else (-1 if cy >= zy + zh - 24.0 else 1 if cy <= zy + 70.0 else 0)
+        dx = 0 if rect is None else (-1 if cx >= zx + zw - 40.0 else 1 if cx <= zx + 4.0 or (left and rect[0] <= zx + 4.0) else 0)
+        if rect is None:
+            dy = -1
+        window.dispatch_event("on_mouse_motion", mx, window.height - 300, 0, 0)
+        window.dispatch_event("on_mouse_scroll", mx, window.height - 300, dx, dy)
         _frame(window, 2)
     raise AssertionError(f"{item} not in view: {layer.item_rects.get(item)}")
 
@@ -251,7 +260,7 @@ def test_lids_capture_greyed_then_capture_mirror_slider_and_zero_through_the_pan
     assert len(app.history) == depth + 2
     _frame(window, 2)
     # a slider: a click at its left end = -100 % (view state, no Undo step); release writes one status line
-    x, y, w, h = _reveal(window, layer, ("bone_lid_slider", (int(eye_r), "upper")))
+    x, y, w, h = _reveal(window, layer, ("bone_lid_slider", (int(eye_r), "upper")), left=True)
     _click(window, (x + 2, y + h / 2))
     _frame(window, 2)
     assert app.lid_value((eye_r, "upper")) == -100 and len(app.history) == depth + 2

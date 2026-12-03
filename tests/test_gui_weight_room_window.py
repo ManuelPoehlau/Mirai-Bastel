@@ -32,6 +32,7 @@ def env():
         window, app, layer = run.build(argv=["cube"])
     except Exception as exc:
         pytest.skip(f"kein GL/Display: {exc}")
+    run.render_frame(window)  # Morph is open at start; a panel the user opens afterwards is the selected one
     layer.bone_open = True
     from mirai.interaction.input import Input
 

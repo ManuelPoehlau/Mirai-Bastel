@@ -270,7 +270,8 @@ Scope (binding, see the handoffs):
 - Panels (AD-030, Manu 2026-11-07, `PROVISIONAL` look, `src/gui/`): Dear ImGui (`imgui-bundle`, Python 3.10+) on the window's own GL
   context. First panel: the Outliner (objects with group indent, click selects like the viewport, eye hides / shows one
   object; toggled by its button, no key). The mouse goes to a panel only over it (or for a drag that began there), keys only
-  to an active text field; all else reaches `Application` unchanged. `install_handlers(..., gui=None)` keeps the old wiring;
+  to an active text field; all else reaches `Application` unchanged. Since 2026-12-03 (AD-030 §15, `PROVISIONAL`) the panels sit in two
+  fixed zones (Outliner left, one "Properties" window right); `gui.hud_insets` keeps them clear of the HUD strip. `install_handlers(..., gui=None)` keeps the old wiring;
   without `imgui-bundle` the window starts without panels (`make_gui`).
 - Input truth (AD-013 addendum 2026-10-28): every key resolves through `app.bindings`, the one
   BindingSet - code defaults (`mirai.interaction.bindings`, engineering, `PROVISIONAL`) under Manu's
@@ -735,6 +736,7 @@ def install_handlers(
         if triad is not None:  # always: also during gestures, in pose mode and in snapped ortho views
             triad.draw(app.camera, window.width, window.height, inset_top, inset_bottom)
         if gui is not None:
+            gui.hud_insets = (inset_top, inset_bottom)  # the zones keep clear of the strip (AD-030 §15)
             gui.draw()
         shown = open_menu()
         if shown is not None:

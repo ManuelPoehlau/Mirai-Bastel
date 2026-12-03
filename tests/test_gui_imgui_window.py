@@ -128,13 +128,13 @@ def test_shift_click_adds_like_the_viewport(env):
 
 def test_click_outside_panel_goes_to_application(env):
     window, app, layer, calls = env
-    _click(window, (700.0, 300.0))
+    _click(window, (500.0, 300.0))  # the centre: no zone
     assert calls["press"] == 1 and calls["release"] == 1
 
 
 def test_drag_from_viewport_over_panel_stays_with_application(env):
     window, app, layer, calls = env
-    x0, y0 = 700, window.height - 300
+    x0, y0 = 500, window.height - 300
     window.dispatch_event("on_mouse_press", x0, y0, mouse.LEFT, key.MOD_ALT)
     px, py = _to_pyglet(window, _center(layer.item_rects[("row", _id_of(app, "Zahn 3"))]))
     window.dispatch_event("on_mouse_drag", px, py, -300, 0, mouse.LEFT, key.MOD_ALT)
@@ -401,7 +401,8 @@ def test_eye_panel_draws_an_eye_and_leaves_gl_state_as_found():
     try:
         eye = app.add_eye()
         app.set_eye_gaze(mode="camera")  # the eye pass with a gaze-turned matrix, the panel's gaze pad drawn
-        layer.eye_open = True
+        run.render_frame(window)
+        layer.eye_open = True  # opened after the first frame: Morph is open at start, the new panel is the selected one
         run.render_frame(window)  # first frame: the eye program, the procedural iris and the panel are created
         run.render_frame(window)
         before = snapshot_gl_state()
@@ -410,7 +411,7 @@ def test_eye_panel_draws_an_eye_and_leaves_gl_state_as_found():
         before = snapshot_gl_state()
         layer.draw()
         assert snapshot_gl_state() == before
-        assert any(r for r in layer.panel_rects)  # the eye window is among the panel rectangles
+        assert "eye" in layer._drawn  # the eye panel is drawn (in the right zone)
         assert app.viewport._eye_entries[eye.id].spec == eye.eye
         # Eye LookDev phase 2: the Eye Lab window opens beside the panel, draws, and leaves GL state as found.
         rects = len(layer.panel_rects)
@@ -420,7 +421,7 @@ def test_eye_panel_draws_an_eye_and_leaves_gl_state_as_found():
         before = snapshot_gl_state()
         run.render_frame(window)
         assert snapshot_gl_state() == before
-        assert len(layer.panel_rects) == rects + 1
+        assert "eye_lab" in layer._drawn and len(layer.panel_rects) == rects  # the room takes the right zone's slot
         # Eye LookDev phase 3: a look drawn in the "full" tier (LOOK program, noise texture on its unit) with the lab
         # window's "Reflexe" section; still the GL state as found.
         assert app.set_eye(**{"look.wet_sclera": 0.7, "look.irregularity_deg": 0.5, "look.lid_band": 0.6}) is True
