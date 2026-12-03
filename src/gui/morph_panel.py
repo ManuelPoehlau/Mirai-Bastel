@@ -2,7 +2,8 @@
 
 Zeile: Name (Klick = aktuell wie Shift+N; Doppelklick = Umbenennen im Textfeld des Layers), Regler -100..200 % (Ziehen =
 Gewicht live, Strg+Klick = Zahl tippen, geklemmt), `S` = Solo, „Bearbeiten“ = Tab für dieses Ziel („Zurück“ in der Ansicht). Oben
-„+ Neues Ziel“, „Alle 0 %“ und „In Basis backen“ (Mischung wird Ruheform, Regler auf 0; Manu 2026-11-16), unten „Löschen“ für das aktuelle Ziel. Ohne Ziele nur „+ Neues Ziel“. Jeder Knopf ruft
+„+ Neues Ziel“, „Alle 0 %“ und „In Basis backen“ (Mischung wird Ruheform, Regler auf 0; Manu 2026-11-16), darunter „Auswahl auf Basis“ (nur in
+der Bearbeitungsansicht) und „Auswahl abspalten“ (Teil des aktuellen Ziels in ein neues Ziel; Manu 2026-12-03), unten „Löschen“ für das aktuelle Ziel. Ohne Ziele nur „+ Neues Ziel“. Jeder Knopf ruft
 denselben `Application`-Weg wie die Taste, mit denselben Ablehnungen; das Panel hält keinen Dokumentzustand.
 """
 
@@ -39,6 +40,15 @@ class MorphPanel:
                      "nur an der Basis (Tab)" if st.view_open else
                      "Sichtbare Mischung wird die neue Ruheform, Regler auf 0 (Strg+Z holt beides zurück)",
                      app.bake_morph_mix)
+        self._button("Auswahl auf Basis", st.can_reset, "reset", 0,
+                     "Ziel daneben bearbeiten (Tab), Punkte wählen: sie gehen zurück in die Ruheform (Soft-Abfall; Maske schützt)"
+                     if not st.view_open else
+                     "Gewählte Punkte zurück in die Ruheform (Soft-Abfall; maskierte Punkte bleiben; Strg+Z)",
+                     app.reset_morph_selection)
+        imgui.same_line()
+        self._button("Auswahl abspalten", st.can_split, "split", 0,
+                     "Gewählte Punkte des aktuellen Ziels wandern in ein neues Ziel (Soft-Abfall; Maske schützt; Strg+Z)",
+                     app.split_morph_selection)
         imgui.separator()
         flags = imgui.TableFlags_.sizing_fixed_fit | imgui.TableFlags_.no_saved_settings
         if imgui.begin_table("##targets", 4, flags):

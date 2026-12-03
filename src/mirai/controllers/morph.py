@@ -17,8 +17,13 @@ from core import Mesh, PointLayerInfo, Scene, SceneObject, SelectionMode
 
 from ..interaction import commands
 from ..interaction.session import PASS, Motion, Outcome
+from ..interaction.tools import resolve_selection_vertices
 from ..layer_declarations import view_refusal
+from ..mask import mask_weights, unblocked
+from ..morph_isolate import reset_positions, split_name, split_offsets
 from ..scene_objects import clean_name
+from ..soft_selection import SoftSymmetryRefusal, soft_weights
+from ..symmetry import mirrored_selection
 from ..morph_targets import (
     DRAG_PIXELS_PER_PERCENT as MORPH_DRAG_PIXELS_PER_PERCENT,
     MAX_TARGETS as MORPH_MAX_TARGETS,
@@ -484,6 +489,144 @@ class MorphController:
             return False
         services.status(
             f"Morph mix baked into the base ({len(positions)} points; {names} -> 0 %). Ctrl+Z brings it back"
+        )
+        return True
+
+    # -- isolating a part of a target (Manu 2026-12-03; `mirai.morph_isolate`) --------------------------
+
+    def _isolate_weights(self, label: str) -> dict | None:
+        """The per-vertex weight an isolating action works with, from the edit object's component selection (same IDs
+        on the base and on the target's editing view): the explicit selection only - never the hover, the action is
+        destructive. Soft Selection on: its falloff (the field a W/E/R would use, symmetric under a definition); off:
+        the selection at 1.0 plus, under a symmetry definition, its mirror partners. The mask scales every weight by
+        `1 - m` (a fully masked or hidden point drops out). None = refused, status set."""
+        services = self.services
+        selection = services.selection
+        if selection.mode is SelectionMode.OBJECT:
+            services.status(f"{label}: select points / edges / faces first (1/2/3)")
+            return None
+        mesh = services.scene.mesh
+        seeds = set(resolve_selection_vertices(mesh, selection, selection.mode))
+        if not seeds:
+            services.status(f"{label}: nothing selected")
+            return None
+        mask = services.mask_values(seeds)
+        seeds = unblocked(seeds, mask)
+        if not seeds:
+            services.status(f"{label}: everything selected is masked or hidden")
+            return None
+        soft = services.soft_settings
+        if soft.enabled:
+            try:
+                weights = soft_weights(mesh, seeds, soft)
+            except SoftSymmetryRefusal as exc:
+                services.status(f"{label}: refused - {exc}")
+                return None
+        else:
+            # The partners come from the base (its rest shape is the symmetric one; a target's view is not, whenever the
+            # target is asymmetric, and a geometric pairing on it would lose the partner).
+            weights = {v: 1.0 for v in seeds | mirrored_selection(self.document_object.mesh, seeds)}
+        return mask_weights(weights, (), mask)
+
+    def reset_selection(self) -> bool:
+        """On the target's editing view: the selected points (with the Soft falloff, the mask protecting) go back to
+        the base shape - their offsets shrink by the weight, to exactly zero at weight 1. One Undo step on the base's
+        layer (the view's own history translation writes it, like any shape edit there)."""
+        services = self.services
+        label = "Reset to base"
+        view = self.view
+        if view is None:
+            services.status(f"{label}: open the target's editing view first (Tab)")
+            return False
+        owner = services.interaction_owner
+        if owner is not None:
+            services.status(f"{label}: not while the {owner} interaction runs")
+            return False
+        weights = self._isolate_weights(label)
+        if weights is None:
+            return False
+        positions = reset_positions(view.view_mesh, view.base_mesh, weights)
+        if not positions:
+            services.status(f"{label}: the selected points already sit on the base shape")
+            return False
+
+        def mutate(m: Mesh) -> None:
+            for vid, p in positions.items():
+                m.set_vertex_position(vid, p)
+
+        name = view.name
+        done = services.mesh_transaction(
+            f"Reset to base · target {name!r}", mutate, moved_of=lambda _: set(positions)
+        )
+        if not done.changed:
+            return False
+        soft = " with the Soft falloff" if services.soft_settings.enabled else ""
+        services.status(f"Target {name!r}: {len(positions)} points back on the base shape{soft} (Ctrl+Z undoes it)")
+        return True
+
+    def split_selection(self, name: str | None = None) -> bool:
+        """The selected part of the current target (Soft falloff, mask protecting - same weights as the reset) moves
+        into a new target; the source keeps the rest. At the same weight both give the mix the source gave, and the new
+        target takes the source's weight so the picture does not change. From the editing view this returns to the
+        base first (a layer step belongs to the base), then one Undo step with the weights. The new target becomes
+        the current one."""
+        services = self.services
+        label = "Split morph target"
+        owner = services.interaction_owner
+        if owner is not None:
+            services.status(f"{label}: not while the {owner} interaction runs")
+            return False
+        base = self.document_object
+        mesh = base.mesh
+        lid = self.current_target
+        if lid is None:
+            services.status(f"{label}: this mesh has no target (Ctrl+N makes one)")
+            return False
+        if len(morph_target_ids(mesh)) >= MORPH_MAX_TARGETS:
+            services.status(f"{label}: this mesh has {MORPH_MAX_TARGETS} targets, the most it can have")
+            return False
+        weights = self._isolate_weights(label)
+        if weights is None:
+            return False
+        kept, moved = split_offsets(mesh, lid, weights)
+        if not moved:
+            services.status(f"{label}: the selection has no offset in {mesh.point_layer_info(lid).name!r}")
+            return False
+        info = mesh.point_layer_info(lid)
+        taken = {mesh.point_layer_info(x).name for x in mesh.point_layer_ids()}
+        if name is None:
+            name = split_name(taken, info.name)
+        else:
+            name = clean_name(name)
+            if name is None or name in taken:
+                services.status(f"{label}: the name must be 1-64 printable characters and not taken")
+                return False
+        if self.view is not None and not self.leave_target():
+            return False
+        provider = self.display.provider
+        before = provider.object_weights(base.id)
+        description = f"Split morph target {info.name!r} -> {name!r}"
+        companion = MorphWeightsCommand(provider, base.id, before, before, self.display.refresh, description)
+
+        def mutate(m: Mesh):
+            new = m.add_point_layer(dataclasses.replace(info, name=name))
+            for vid, d in moved.items():
+                m.set_layer_value(new, vid, d)
+            for vid, d in kept.items():
+                m.set_layer_value(lid, vid, d)
+            if lid in before:  # the new target shows what the source showed: the picture stays
+                companion.after[new] = before[lid]
+            return new
+
+        done = services.mesh_transaction(description, mutate, moved_of=lambda _: set(), companion=companion)
+        if not done.changed:
+            return False
+        provider.set_current(base.id, done.result)
+        self.display.refresh()
+        soft = " with the Soft falloff" if services.soft_settings.enabled else ""
+        services.status(
+            f"Target {info.name!r}: {len(moved)} points split into {name!r}{soft} - now the current target"
+            " (Ctrl+Z undoes it)"
         )
         return True
 

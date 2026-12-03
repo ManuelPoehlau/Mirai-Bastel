@@ -5,6 +5,8 @@ und ruft bei einem Klick dieselben Wege wie die Tasten (`select_morph_target`, `
 ...); es hält keinen Dokumentzustand. Gewichte und Solo sind Ansicht (kein Undo, nicht gespeichert), Neu / Umbenennen /
 Löschen je ein Undo-Schritt. Seit 2026-11-16 (Manu): Gewichte -100..200 %, mit der Szene gespeichert (`view_state`);
 „In Basis backen“ macht die Mischung zur Ruheform (ein Undo-Schritt, der auch die Regler zurückholt).
+Seit 2026-12-03 (Manu): „Auswahl auf Basis“ (Bearbeitungsansicht) und „Auswahl abspalten“ isolieren einen Teil des
+aktuellen Ziels - Soft-Abfall und Maske gelten, je ein Undo-Schritt.
 """
 
 from __future__ import annotations
@@ -44,6 +46,16 @@ class MorphPanelState:
     def can_bake(self) -> bool:
         """„In Basis backen“: an der Basis, sobald ein Regler nicht auf 0 % steht (Manu 2026-11-16)."""
         return self.can_lifecycle and any(r.weight != REST_WEIGHT for r in self.rows)
+
+    @property
+    def can_reset(self) -> bool:
+        """„Auswahl auf Basis“: nur in der Bearbeitungsansicht eines Ziels, aus 1/2/3 (Manu 2026-12-03)."""
+        return self.view_open and self.has_targets and not self.object_mode
+
+    @property
+    def can_split(self) -> bool:
+        """„Auswahl abspalten“: aus der Basis oder der Ansicht (sie kehrt zur Basis zurück), aus 1/2/3, solange Platz ist."""
+        return self.has_targets and not self.object_mode and len(self.rows) < MAX_TARGETS
 
     @property
     def can_create(self) -> bool:

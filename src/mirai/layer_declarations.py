@@ -346,6 +346,10 @@ METHOD_CLASSES: Mapping[str, str] = MappingProxyType(
         # Manu 2026-11-16: "In Basis backen" - the shown mix becomes the rest shape and the weights go to 0 % in one Undo
         # step; the morph controller rewrites positions and layers itself (and refuses in a target's editing view)
         "bake_morph_mix": MORPH,
+        # Manu 2026-12-03: isolate a part of a target - reset runs on the editing view (positions written as offsets by the
+        # view's own translation), split writes a new layer and moves offsets on the base (it returns there first)
+        "reset_morph_selection": MORPH,
+        "split_morph_selection": MORPH,
     }
 )
 

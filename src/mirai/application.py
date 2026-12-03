@@ -7120,6 +7120,16 @@ class Application:
         Manu 2026-11-16)."""
         return self._morph.bake_mix()
 
+    def reset_morph_selection(self) -> bool:
+        """On a target's editing view: the selected points (Soft falloff, mask protecting) go back to the base shape
+        (one Undo step; Manu 2026-12-03)."""
+        return self._morph.reset_selection()
+
+    def split_morph_selection(self, name: str | None = None) -> bool:
+        """The selected part of the current target (Soft falloff, mask protecting) moves into a new target (one Undo
+        step; Manu 2026-12-03). From the editing view it returns to the base first."""
+        return self._morph.split_selection(name)
+
     def rename_morph_target(self, name: str | None = None, lid=None) -> bool:
         """Renames the edit object's target (one Undo step); without `name` the next name of
         `morph_targets.RENAME_CYCLE`; `lid` default = the current target."""

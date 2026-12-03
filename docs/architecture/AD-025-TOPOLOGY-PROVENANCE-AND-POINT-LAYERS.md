@@ -1069,6 +1069,33 @@ This amends F-11's "not saved"; the weight stays view state otherwise (a slider 
 - Tests: `tests/test_morph_bake_and_range.py`; the "not saved" assertions of `test_morph_targets` and
   `test_jaw_scenario` now assert the slider comes back.
 
+## 20. Addendum 2026-12-03: isolating a part of a target - reset to base, split (Manu)
+
+Manu 2026-12-03: a target shaped for the brows *and* the mouth should keep only the mouth. Options weighed (ZBrush Morph
+Brush, Maya's per-target weight maps): decided A + C first, "Ja, bau A und C, und die Maske soll maskierte Punkte
+schützen". Not built: a persistent per-target weight map (it changes the §17 evaluation rule, its drift guard and the
+file format - only when a regional slider per target is wanted) and the revert brush (next, in Brush Mode).
+
+- **The weight.** Both actions work on one per-vertex weight from the **explicit** component selection (never the hover:
+  destructive): Soft Selection on -> its falloff (`soft_weights`, symmetric under a definition, same function as a W/E/R);
+  off -> the selection at 1.0 plus its mirror partners (paired on the base's rest shape: an asymmetric target's view
+  would lose the partner). The mask scales every weight by `1 - m`; fully masked and hidden points drop out
+  (`MorphController._isolate_weights`). Seeds with a partial mask are scaled as well (unlike a W/E/R seed: nothing here
+  needs seed weight 1.0).
+- **A - „Auswahl auf Basis“** (`MorphController.reset_selection`, `Application.reset_morph_selection`; editing view
+  only). The view's points go to `p + w·(b - p)`, exactly `b` at `w = 1` (`morph_isolate.reset_positions`); the
+  view's own history translation writes the offsets, so it is one Undo step on the base's layer like every shape edit
+  there. A point back on `b` stores no value (default removes it, L2).
+- **C - „Auswahl abspalten“** (`MorphController.split_selection`, `Application.split_morph_selection`). The part
+  `w·d` moves into a new target `<name> (split)`, the source keeps `d - w·d` (`morph_isolate.split_offsets`; exact move at
+  `w = 1`, otherwise the two add up to `d` up to one rounding). The new target takes the source's weight, so the
+  picture stays, and becomes the current target. A layer step belongs to the base: from the editing view the action
+  returns to the base first (`leave_target`), the weights having been computed before. One Undo step with
+  `MorphWeightsCommand` as companion (Undo also drops the new slider). Refused with no offset under the selection.
+- **No keys.** Panel buttons and the `Application` methods only; a key follows Manu's practical test (`config/keymap.json`
+  stays his).
+- Tests: `tests/test_morph_isolate.py`.
+
 ---
 
 ## Kurzfassung für Manu (Deutsch)
