@@ -7,6 +7,8 @@ with conditions A–C for slices 1/2 and a Praxistest note (§14.1).
 **Decided (Manu, 2026-12-03): L1–L8 „ja“** — every recommendation in §13, including L7 (the Core field, format 18).
 **Build order (Manu, 2026-12-03: „Slice 1 in neuer Session bauen“):** slice 1 goes ahead without waiting for the
 independent second opinion; the planning-project review (§14.1) with conditions A–C is the review of record for it.
+**Slice 1 (Core) BUILT (2026-12-03)** — `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`
+(condition A), scene format 18; implementation note §17. Slices 2 (app) and 3 (panel, acceptance) open.
 **Mode (M5):** Architecture Gate (Type C). One throw-away probe in the scratchpad (§7.1; not committed).
 **Baseline:** `main` @ `4d33701` ("gollum scene file") = the working branch, clean tree. Every code fact below was read
 there (file:line).
@@ -525,6 +527,33 @@ load the saved values into `last_lid_values`, §5.3); the question is in the Pra
 Gaze follow of the lids; lid correctives; DQ skinning; the eye preview's lid shadow following the lid (Lookdev, main
 project); keymap entries; an animation system; automatic lid weights; the lower lid's sideways (nasal) travel beyond
 what one rotation gives.
+
+## 17. Implementation note — slice 1 (Core) built (2026-12-03)
+
+Built as §3.4 / §3.5 say; the deviations and the choices the AD left open:
+
+- **`src/core/rig.py`:** `LidControl` (frozen; validated on its own: types, `eye` / `upper` / `lower` distinct, a closed
+  rotation only with its bone and a proper one) and `Rig.lid_controls` (third field, default `()`, so `Rig(bones,
+  counter)` keeps working), validated against the rig in `Rig.__post_init__` (references exist, strictly ascending by eye
+  - an unordered tuple is refused like unordered bones, not sorted -, a lid bone in one control only and never an eye).
+  Readers `lid_control(eye) -> LidControl | None`, `LidControl.bone_ids()` / `lid_ids()`; `without_lid_control` of an
+  absent eye raises `KeyError` (the `with_bone` precedent). A control whose two lid sides were deleted stays as an
+  eye-only control (valid by §3.4; the app's clear removes it).
+- **Rotation tolerances (`PROVISIONAL`):** orthonormal within `LID_ROTATION_TOLERANCE` = 1e-9 (the `ObjectTransform`
+  value; not imported - `core.scene` imports `core.rig`), det > 0; "not the identity" = some entry differs from the
+  identity's by more than 1e-9; "angle < 180°" = `1 + trace > LID_HALF_TURN_TOLERANCE` = 1e-9, i.e. at least ~3e-5 rad
+  short of a half turn, so §4.2's axis is unique. The app's capture limit (179°, §4.5) is far inside.
+- **Condition A:** every `with_*` and `without_bone` returns `dataclasses.replace(self, ...)`; no `Rig(...)` is built by
+  hand any more in `src/` (checked by grep). The contract test lists `Rig`'s `with_*` / `without_*` methods by
+  reflection and requires a carry case for each, so a new update method without one fails. Mutation run by hand: one
+  method back to `Rig(bones, counter)` fails its carry case.
+- **File:** the control dict is written as `eye, upper, lower, upper_closed, lower_closed` (absent = None); on read an
+  unknown key, an explicit `null` and an empty `"lid_controls"` list are refused (one spelling, the `look_regions`
+  precedent). The below-18 check lives in `core.serialization` (the version is not `Rig.from_dict`'s concern).
+  `src/interop/goz/manifest.py` digests `rig.to_dict()`, so a control change counts as a rig change there (intended).
+- **Tests:** `tests/test_lid_control_format.py` (71); the seven "18 is the first unknown" pins moved to 19. Targeted runs
+  green: the lid, rig, bone, skinning, weight, link / paint / look / region format, gaze, jaw and rigid-parts tests.
+  `Gollum_Head_09_rigging_02` loads, round-trips byte-identical at v17 and with controls on both eyes at v18.
 
 ## Praxistest für Manu nach dem Bau (Deutsch, ca. 20 Minuten)
 

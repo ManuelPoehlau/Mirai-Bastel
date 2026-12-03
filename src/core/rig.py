@@ -18,6 +18,15 @@ behaviour - the pose, the evaluation, the commands - lives in `src/mirai` (`mira
   returned as rows like `ObjectTransform.rotation`; `h = head`.
 - The bind pose is the bones' rest frames plus the bound meshes' rest shape (AD-028 §3.2): no bind
   matrix per object.
+- `LidControl` (frozen, AD-043 §3.4, CORE_V1_FREEZE §7.1 2026-12-03): an eye bone's lid setup - the `upper` / `lower`
+  lid bone (each optional) and its captured closed rotation (`upper_closed` / `lower_closed`, a 3x3 in the lid bone's
+  rest frame, rows; only with its bone; orthonormal, det +1, not the identity, angle < 180°). `Rig.lid_controls`
+  holds at most one per eye, ascending by `eye`; every bone it names exists, `eye` / `upper` / `lower` are distinct
+  and a lid bone is in at most one control and never another control's eye. What a slider does with it lives in
+  `src/mirai` (AD-043 §4). `without_bone` keeps the references valid: a control whose eye goes is dropped, a lid side
+  whose bone goes is cleared (bone and closed rotation), so a bone delete stays one rig value and Undo restores both.
+- Every pure update builds its result with `dataclasses.replace(self, ...)`, so a rig field it does not touch is
+  carried structurally (AD-043 review condition A).
 """
 
 from __future__ import annotations
@@ -35,6 +44,12 @@ Mat3 = tuple[Vec3, Vec3, Vec3]
 MIN_BONE_LENGTH = 1e-9
 #: |X·y| above this uses the world Z axis as the reference for the bone's X (AD-028 §3.1).
 PARALLEL_LIMIT = 1.0 - 1e-6
+#: Orthonormality tolerance of a closed lid rotation: the `ObjectTransform` check (`core.scene.ROTATION_TOLERANCE`;
+#: not imported, `scene` imports this module). Also the identity test: every entry within it of the identity's.
+LID_ROTATION_TOLERANCE = 1e-9
+#: A closed lid rotation needs `1 + trace > this` (trace = 1 + 2 cos θ): angle below 180° by about 3e-5 rad, so the
+#: axis the slider turns about is unique (AD-043 §4.2). `PROVISIONAL`.
+LID_HALF_TURN_TOLERANCE = 1e-9
 
 
 def _vec3(values: Iterable[float], what: str) -> Vec3:
@@ -132,12 +147,112 @@ def _int(value: object, what: str) -> int:
     return int(value)
 
 
+def _lid_rotation(value: object, what: str) -> Mat3:
+    """A closed lid rotation (AD-043 §3.4): 3x3 rows, orthonormal, det +1, not the identity, angle < 180°."""
+    try:
+        rows = tuple(value)  # type: ignore[arg-type]
+    except TypeError:
+        raise ValueError(f"{what} muss eine 3x3-Matrix sein: {value!r}") from None
+    if len(rows) != 3:
+        raise ValueError(f"{what} muss eine 3x3-Matrix sein: {value!r}")
+    m = tuple(_vec3(row, f"{what}-Zeile") for row in rows)
+    for i in range(3):
+        for j in range(3):
+            dot = sum(m[i][k] * m[j][k] for k in range(3))
+            if abs(dot - (1.0 if i == j else 0.0)) > LID_ROTATION_TOLERANCE:
+                raise ValueError(f"{what} ist nicht orthonormal: {m!r}")
+    (a, b, c), (d, e, f), (g, h, i_) = m
+    det = a * (e * i_ - f * h) - b * (d * i_ - f * g) + c * (d * h - e * g)
+    if det <= 0.0:
+        raise ValueError(f"{what} ist eine Spiegelung (det {det!r}), keine Rotation")
+    if all(abs(m[i][j] - (1.0 if i == j else 0.0)) <= LID_ROTATION_TOLERANCE for i in range(3) for j in range(3)):
+        raise ValueError(f"{what} ist die Einheitsmatrix: ein geschlossenes Lid ist gedreht")
+    if 1.0 + a + e + i_ <= LID_HALF_TURN_TOLERANCE:
+        raise ValueError(f"{what} dreht um 180°: die Drehachse ist nicht eindeutig")
+    return m  # type: ignore[return-value]
+
+
+@dataclass(frozen=True)
+class LidControl:
+    """An eye bone's lid setup (module docstring, AD-043 §3.4). Validated on its own here; the references against the
+    rig in `Rig`."""
+
+    eye: BoneId
+    upper: BoneId | None = None
+    lower: BoneId | None = None
+    upper_closed: Mat3 | None = None
+    lower_closed: Mat3 | None = None
+
+    _KEYS = ("eye", "upper", "lower", "upper_closed", "lower_closed")
+
+    def __post_init__(self) -> None:
+        _require_bone_id(self.eye, "LidControl.eye")
+        for side in ("upper", "lower"):
+            bone = getattr(self, side)
+            closed = getattr(self, f"{side}_closed")
+            if bone is not None:
+                _require_bone_id(bone, f"LidControl.{side}")
+            if closed is not None:
+                if bone is None:
+                    raise ValueError(f"LidControl.{side}_closed ohne {side}-Lidknochen")
+                object.__setattr__(self, f"{side}_closed", _lid_rotation(closed, f"LidControl.{side}_closed"))
+        named = [b for b in (self.eye, self.upper, self.lower) if b is not None]
+        if len(set(named)) != len(named):
+            raise ValueError(f"LidControl: Auge, oberes und unteres Lid sind verschiedene Knochen: {self!r}")
+
+    def bone_ids(self) -> tuple[BoneId, ...]:
+        """The eye, then the assigned lid bones (upper before lower)."""
+        return tuple(b for b in (self.eye, self.upper, self.lower) if b is not None)
+
+    def lid_ids(self) -> tuple[BoneId, ...]:
+        return tuple(b for b in (self.upper, self.lower) if b is not None)
+
+    def without_side(self, bone_id: BoneId) -> "LidControl":
+        """This control with the lid side whose bone is `bone_id` cleared (bone and closed rotation)."""
+        if self.upper == bone_id:
+            return replace(self, upper=None, upper_closed=None)
+        if self.lower == bone_id:
+            return replace(self, lower=None, lower_closed=None)
+        return self
+
+    def to_dict(self) -> dict:
+        """`{"eye", ["upper"], ["lower"], ["upper_closed"], ["lower_closed"]}`; an absent key is None (AD-043 §3.5)."""
+        raw: dict = {"eye": int(self.eye)}
+        if self.upper is not None:
+            raw["upper"] = int(self.upper)
+        if self.lower is not None:
+            raw["lower"] = int(self.lower)
+        if self.upper_closed is not None:
+            raw["upper_closed"] = [list(row) for row in self.upper_closed]
+        if self.lower_closed is not None:
+            raw["lower_closed"] = [list(row) for row in self.lower_closed]
+        return raw
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> "LidControl":
+        if not isinstance(raw, dict):
+            raise ValueError(f"lid_control muss ein Objekt sein: {raw!r}")
+        unknown = sorted(set(raw) - set(cls._KEYS))
+        if unknown or "eye" not in raw:
+            raise ValueError(f"lid_control: fehlt 'eye' oder unbekannte Schlüssel {unknown}: {raw!r}")
+        if any(raw[key] is None for key in raw):
+            raise ValueError(f"lid_control: ein fehlender Wert fehlt als Schlüssel, nicht als null: {raw!r}")
+        values: dict = {"eye": BoneId(_int(raw["eye"], "lid_control.eye"))}
+        for side in ("upper", "lower"):
+            if side in raw:
+                values[side] = BoneId(_int(raw[side], f"lid_control.{side}"))
+            if f"{side}_closed" in raw:
+                values[f"{side}_closed"] = raw[f"{side}_closed"]
+        return cls(**values)
+
+
 @dataclass(frozen=True)
 class Rig:
     """The scene's bones (module docstring). `bones` is a tuple in ascending id order."""
 
     bones: tuple[Bone, ...] = ()
     bone_id_counter: int = 0
+    lid_controls: tuple[LidControl, ...] = ()
 
     def __post_init__(self) -> None:
         bones = tuple(self.bones)
@@ -169,8 +284,11 @@ class Rig:
                     raise ValueError(f"Zyklus in der Knochenhierarchie bei {bone.name!r}")
                 seen.add(p)
                 p = parents[p]
+        controls = tuple(self.lid_controls)
+        _check_lid_controls(controls, ids)
         object.__setattr__(self, "bones", bones)
         object.__setattr__(self, "bone_id_counter", counter)
+        object.__setattr__(self, "lid_controls", controls)
 
     # -- reading --------------------------------------------------------------------------------
 
@@ -218,6 +336,13 @@ class Rig:
     def next_bone_id(self) -> BoneId:
         return BoneId(self.bone_id_counter)
 
+    def lid_control(self, eye: BoneId) -> LidControl | None:
+        """The lid control of the eye bone `eye`, or None."""
+        for control in self.lid_controls:
+            if control.eye == eye:
+                return control
+        return None
+
     # -- pure updates ---------------------------------------------------------------------------
 
     def with_new_bone(
@@ -226,14 +351,14 @@ class Rig:
     ) -> tuple["Rig", BoneId]:
         """A new rig with one more bone under the next id (never reused), and that id."""
         bone = Bone(self.next_bone_id, name, parent, tuple(head), tuple(tail), roll)  # type: ignore[arg-type]
-        return Rig(self.bones + (bone,), self.bone_id_counter + 1), bone.id
+        return replace(self, bones=self.bones + (bone,), bone_id_counter=self.bone_id_counter + 1), bone.id
 
     def with_bone(self, bone: Bone) -> "Rig":
         """A new rig with `bone` replacing the bone of the same id (rename, re-parent, roll).
         A new id goes through `with_new_bone`: an absent id below the counter would be a reused one."""
         if not self.has_bone(bone.id):
             raise KeyError(f"Unbekannter Knochen {bone.id!r} (neue Knochen: with_new_bone)")
-        return Rig(tuple(bone if b.id == bone.id else b for b in self.bones), self.bone_id_counter)
+        return replace(self, bones=tuple(bone if b.id == bone.id else b for b in self.bones))
 
     def with_name(self, bone_id: BoneId, name: str) -> "Rig":
         b = self.bone(bone_id)
@@ -244,27 +369,47 @@ class Rig:
         ids = set(bone_ids)
         for bone_id in ids:
             self.bone(bone_id)
-        return Rig(tuple(replace(b, hidden=hidden) if b.id in ids else b for b in self.bones), self.bone_id_counter)
+        return replace(self, bones=tuple(replace(b, hidden=hidden) if b.id in ids else b for b in self.bones))
 
     def hidden_ids(self) -> frozenset:
         return frozenset(b.id for b in self.bones if b.hidden)
 
     def without_bone(self, bone_id: BoneId) -> "Rig":
         """A new rig without the bone; its children are re-parented to its parent with their rest
-        frames unchanged (AD-028 §3.4). The counter stays (the id is never reused)."""
+        frames unchanged (AD-028 §3.4). The counter stays (the id is never reused). A lid control whose
+        eye is the bone is dropped; a lid side whose bone it is is cleared (AD-043 §3.4)."""
         gone = self.bone(bone_id)
         bones = tuple(
             replace(b, parent=gone.parent) if b.parent == bone_id else b
             for b in self.bones
             if b.id != bone_id
         )
-        return Rig(bones, self.bone_id_counter)
+        controls = tuple(c.without_side(bone_id) for c in self.lid_controls if c.eye != bone_id)
+        return replace(self, bones=bones, lid_controls=controls)
+
+    def with_lid_control(self, control: LidControl) -> "Rig":
+        """A new rig with `control` inserted, or replacing the control of the same eye (AD-043 §3.4)."""
+        if not isinstance(control, LidControl):
+            raise TypeError(f"erwartet LidControl, nicht {control!r}")
+        others = [c for c in self.lid_controls if c.eye != control.eye]
+        controls = sorted(others + [control], key=lambda c: int(c.eye))
+        return replace(self, lid_controls=tuple(controls))
+
+    def without_lid_control(self, eye: BoneId) -> "Rig":
+        """A new rig without the lid control of the eye bone `eye` (none: `KeyError`)."""
+        if self.lid_control(eye) is None:
+            raise KeyError(f"Kein Lid-Regler für Knochen {eye!r}")
+        return replace(self, lid_controls=tuple(c for c in self.lid_controls if c.eye != eye))
 
     # -- file -----------------------------------------------------------------------------------
 
     def to_dict(self) -> dict:
-        """`{"bone_id_counter": n, "bones": [...]}`, bones in id order (AD-028 §3.6)."""
-        return {"bone_id_counter": self.bone_id_counter, "bones": [b.to_dict() for b in self.bones]}
+        """`{"bone_id_counter": n, "bones": [...]}`, bones in id order (AD-028 §3.6), plus
+        `"lid_controls": [...]` in eye order only when there is one (AD-043 §3.5)."""
+        raw: dict = {"bone_id_counter": self.bone_id_counter, "bones": [b.to_dict() for b in self.bones]}
+        if self.lid_controls:
+            raw["lid_controls"] = [c.to_dict() for c in self.lid_controls]
+        return raw
 
     @classmethod
     def from_dict(cls, raw: dict) -> "Rig":
@@ -273,9 +418,40 @@ class Rig:
             raise ValueError(f"rig muss ein Objekt sein: {raw!r}")
         try:
             bones = tuple(Bone.from_dict(b) for b in raw["bones"])
-            return cls(bones, _int(raw["bone_id_counter"], "bone_id_counter"))
+            controls: tuple[LidControl, ...] = ()
+            if "lid_controls" in raw:
+                listed = raw["lid_controls"]
+                if not isinstance(listed, list) or not listed:
+                    raise ValueError(f"lid_controls ist eine nicht leere Liste (leer wird nie geschrieben): {listed!r}")
+                controls = tuple(LidControl.from_dict(c) for c in listed)
+            return cls(bones, _int(raw["bone_id_counter"], "bone_id_counter"), controls)
         except (KeyError, TypeError, AttributeError) as exc:
             raise ValueError(f"Ungültiges rig: {exc!r}") from None
+
+
+def _check_lid_controls(controls: tuple, bone_ids: set) -> None:
+    """AD-043 §3.4: references exist, ascending by eye (one per eye), a lid bone in at most one control and never
+    another control's eye."""
+    eyes: list[int] = []
+    lids: set = set()
+    for control in controls:
+        if not isinstance(control, LidControl):
+            raise TypeError(f"Rig.lid_controls: erwartet LidControl, nicht {control!r}")
+        for bone_id in control.bone_ids():
+            if bone_id not in bone_ids:
+                raise ValueError(f"Lid-Regler von Knochen {int(control.eye)}: unbekannter Knochen {int(bone_id)}")
+        if int(control.eye) in eyes:
+            raise ValueError(f"Zwei Lid-Regler für Knochen {int(control.eye)}")
+        if eyes and int(control.eye) < eyes[-1]:
+            raise ValueError("Rig.lid_controls muss nach dem Augenknochen aufsteigend geordnet sein")
+        eyes.append(int(control.eye))
+        for lid in control.lid_ids():
+            if lid in lids:
+                raise ValueError(f"Lidknochen {int(lid)} gehört zu zwei Lid-Reglern")
+            lids.add(lid)
+    for lid in lids:
+        if int(lid) in eyes:
+            raise ValueError(f"Lidknochen {int(lid)} ist Augenknochen eines anderen Lid-Reglers")
 
 
 def _unit(v: Vec3) -> Vec3:

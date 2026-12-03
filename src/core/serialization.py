@@ -125,6 +125,16 @@ statt die Region-Materialien still zu verlieren. Gelesen werden 2-17. Ungültig 
 `"look_regions"` in einer Datei unter 17, eine leere Liste und jeder ungültige Eintrag. Ob die Region im Mesh existiert,
 entscheidet `src/mirai` (eine fehlende wird nicht gezeichnet, der Eintrag bleibt).
 
+Version 18 (Lid-Regler, AD-043 §3.5, Manu 2026-12-03 L7 „ja“, CORE_V1_FREEZE §7.1) ist additiv: ein Rig mit Lid-Reglern
+trägt `"rig": {..., "lid_controls": [{"eye", ["upper"], ["lower"], ["upper_closed"], ["lower_closed"]}, ...]}` (die Werte
+von `core.rig.LidControl`, aufsteigend nach `eye`; ein fehlender Schlüssel ist None, eine geschlossene Drehung ist eine
+3x3-Matrix in Zeilen; eine leere Liste wird nie geschrieben). Nur geschrieben, wenn das Rig einen Lid-Regler hat (sonst
+4-17 wie bisher, ein Rig ohne Lid-Regler bleibt Byte für Byte gleich), damit ein älterer Build die Datei ablehnt, statt
+die Regler still zu verlieren. Gelesen werden 2-18. Ungültig (die Datei wird abgelehnt): ein `"lid_controls"` in einer
+Datei unter 18 (ein älterer Leser würde den Schlüssel sonst still überlesen), eine leere Liste und jeder ungültige
+Regler (ein unbekannter Knochen, zwei Regler für ein Auge, ein Lidknochen in zwei Reglern oder als Auge eines anderen,
+eine geschlossene Drehung ohne ihren Knochen, keine echte Drehung, die Einheitsmatrix, 180°).
+
 Selection und History werden bewusst NICHT mitgespeichert - beides ist
 transienter UI-/Session-Zustand, kein persistenter Scene-Inhalt. Das
 Edit-Objekt dagegen ist Scene-Zustand und wird gespeichert (AD-021 §2).
@@ -167,6 +177,8 @@ LOOK_FORMAT_VERSION = 15
 LOOK_MAPS_FORMAT_VERSION = 16
 #: Written when any object has region materials (`SceneObject.look_regions`, AD-039 §9 S6).
 LOOK_REGIONS_FORMAT_VERSION = 17
+#: Written when the rig has lid controls (`Rig.lid_controls`, AD-043 §3.5).
+LID_CONTROL_FORMAT_VERSION = 18
 
 
 def scene_to_dict(scene: Scene) -> dict:
@@ -178,7 +190,9 @@ def scene_to_dict(scene: Scene) -> dict:
         obj.state is ObjectState.GROUP or obj.hidden or obj.parent is not None for obj in scene.objects.values()
     ) or (scene.rig is not None and bool(scene.rig.hidden_ids()))
     looks = [obj.eye.look for obj in objects if obj.eye is not None and obj.eye.look is not None]
-    if any(obj.look_regions for obj in objects):
+    if scene.rig is not None and scene.rig.lid_controls:
+        version = LID_CONTROL_FORMAT_VERSION
+    elif any(obj.look_regions for obj in objects):
         version = LOOK_REGIONS_FORMAT_VERSION
     elif any(obj.look is not None and obj.look.maps is not None for obj in objects):
         version = LOOK_MAPS_FORMAT_VERSION
@@ -226,7 +240,7 @@ def scene_from_dict(data: dict) -> Scene:
     if version in (2, 3, FORMAT_VERSION, LAYERS_FORMAT_VERSION, UV_FORMAT_VERSION, RIG_FORMAT_VERSION, GROUP_FORMAT_VERSION,
                    EYE_FORMAT_VERSION, EYE_LOOK_FORMAT_VERSION, EYE_IRIS_FORMAT_VERSION, EYE_SCLERA_FORMAT_VERSION,
                    BONE_LINK_FORMAT_VERSION, PAINT_FORMAT_VERSION, LOOK_FORMAT_VERSION, LOOK_MAPS_FORMAT_VERSION,
-                   LOOK_REGIONS_FORMAT_VERSION):
+                   LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION):
         scene = Scene.from_objects(
             (_object_from_dict(raw, version) for raw in data["objects"]),
             edit_object_id=ObjectId(data["edit_object"]),
@@ -244,6 +258,8 @@ def scene_from_dict(data: dict) -> Scene:
         raise ValueError(f"Unbekannte/nicht unterstützte Scene-Version: {version!r}")
     scene.morph_targets = data.get("morph_targets")
     raw_rig = data.get("rig")
+    if isinstance(raw_rig, dict) and "lid_controls" in raw_rig and version < LID_CONTROL_FORMAT_VERSION:
+        raise ValueError(f"rig: \"lid_controls\" erst ab Version {LID_CONTROL_FORMAT_VERSION}, Datei {version}")
     scene.rig = None if raw_rig is None else Rig.from_dict(raw_rig)
     _check_links(scene)
     scene.animation = data.get("animation")
