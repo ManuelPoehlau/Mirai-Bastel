@@ -9,6 +9,8 @@ with conditions A–C for slices 1/2 and a Praxistest note (§14.1).
 independent second opinion; the planning-project review (§14.1) with conditions A–C is the review of record for it.
 **Slice 1 (Core) BUILT (2026-12-03)** — `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`
 (condition A), scene format 18; implementation note §17. Slices 2 (app) and 3 (panel, acceptance) open.
+**Slice 2 ordered (Manu, 2026-12-03: „Slice 2 in neuer Session bauen“)** — the app part per §12 (conditions C binding,
+B prepared through `lid_state()`), in a fresh session.
 **Mode (M5):** Architecture Gate (Type C). One throw-away probe in the scratchpad (§7.1; not committed).
 **Baseline:** `main` @ `4d33701` ("gollum scene file") = the working branch, clean tree. Every code fact below was read
 there (file:line).
