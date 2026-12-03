@@ -11,6 +11,10 @@ independent second opinion; the planning-project review (§14.1) with conditions
 (condition A), scene format 18; implementation note §17. Slices 2 (app) and 3 (panel, acceptance) open.
 **Slice 2 ordered (Manu, 2026-12-03: „Slice 2 in neuer Session bauen“)** — the app part per §12 (conditions C binding,
 B prepared through `lid_state()`), in a fresh session.
+**Slice 2 (app) BUILT (2026-12-03)** — `mirai.lid_controls`, the sliders as saved view state, posed / rest toggle,
+the `shown_pose` order, the `Application` API with assign / clear / capture / mirror as one Undo step each (condition C
+tested), `lid_state()` (condition B's state); implementation note §18. Slice 3 (panel, scenario, probe row, Praxistest)
+open.
 **Mode (M5):** Architecture Gate (Type C). One throw-away probe in the scratchpad (§7.1; not committed).
 **Baseline:** `main` @ `4d33701` ("gollum scene file") = the working branch, clean tree. Every code fact below was read
 there (file:line).
@@ -556,6 +560,44 @@ Built as §3.4 / §3.5 say; the deviations and the choices the AD left open:
 - **Tests:** `tests/test_lid_control_format.py` (71); the seven "18 is the first unknown" pins moved to 19. Targeted runs
   green: the lid, rig, bone, skinning, weight, link / paint / look / region format, gaze, jaw and rigid-parts tests.
   `Gollum_Head_09_rigging_02` loads, round-trips byte-identical at v17 and with controls on both eyes at v18.
+
+## 18. Implementation note — slice 2 (app) built (2026-12-03)
+
+Built as §4–§6 and §10 say; `src/core` untouched. Where the AD left a choice open:
+
+- **`src/mirai/lid_controls.py`** (pure): `LidValues` (immutable; `blink` + rows `(eye, blink, upper, lower)` with a
+  non-zero value, clamped to −100…100; a slot is `BLINK = (None, "blink")` or `(eye, "blink" | "upper" | "lower")`),
+  `lid_rotation` (§4.2; axis / angle cached per matrix; near a half turn the axis comes from the symmetric part),
+  `compose` / `shown_pose` ("add"), `plan_capture`, `assigned`, `mirror_closed` / `mirrored_control`, `lid_state`.
+- **State** on `SkeletonController`: `lid_values` / `last_lid_values`; `lid_channels()` cached per (rig, values);
+  `posed()` = §5.1. `ObjectController.shown_pose` = user pose → gaze (its gate now §5.1's "posed") → lid channels;
+  wired through `ObjectController.lid_channels`. A lid value goes with its control (pruned like a pose channel, not
+  back on Undo). From rest, `6` restores the last lid values only when there are some (a non-driving value stays).
+- **Capture:** "f = 0" is read as **each** of `Blinzeln` and the eye's three sliders at 0 — a cancelling sum
+  (`Blinzeln` 20, `Oberlid` −20) is refused too, since `Blinzeln <Seite>` = 100 would not give f = 1 afterwards and the
+  picture would jump. Refused also when no assigned lid is turned („die Lider sind in Ruhe …“); a turn within the
+  Core's identity tolerance counts as rest. One step = `CompositeCommand([LidCaptureCommand, RigCommand])`; the
+  companion writes view state only, `after_history` shows it.
+- **Assign:** an eye-only control is allowed (Core-valid; the panel may pick the lids one at a time); an unchanged
+  assignment is refused without a History entry; a closed rotation stays only for the same bone on the same side.
+  Every refusal the Core raises (a lid bone of another control, an eye as a lid) comes back as the status line.
+- **Mirror:** the `F·C·F` branch applies when `R_r` equals `M·R_l·F` within `FRAME_TOLERANCE` = 1e-9 per entry
+  (`PROVISIONAL`; mirrored rest frames agree only to rounding, so exact equality would never take it); an eye or lid
+  bone on the plane is refused; a result identical to the existing partner control is refused („ist schon
+  gespiegelt“). `F·C·F` turns a zero entry into −0.0; the file keeps it, so the round trip stays exact.
+- **Sliders** (`set_lid_value`) are refused during an interaction (§10; the morph slider is not) and for an eye bone
+  without a control. `"view"."lids"` = `LidValues.to_dict()`, always written; read strictly (a malformed section is
+  skipped as a whole), rows of eyes without a control left out.
+- **`Application`:** `set_lid_value`, `lid_value`, `lid_values`, `lid_state`, `assign_lid_bones`, `clear_lid_control`,
+  `capture_lid_closed`, `lid_capture_blocker`, `mirror_lid_control`, `lid_mirror_blocker`. Texts German,
+  `PROVISIONAL`. No keys, no panel.
+- **Docs amended:** AD-028 §6 (lid values saved, the capture's Undo touches the pose) and §7.1 ("posed"); AD-036 §5.2
+  (the extended order) and §6 (superseded for this method).
+- **Tests:** `tests/test_lid_controls.py` (74, pure), `tests/test_application_lids.py` (16, on
+  `Gollum_Head_09_rigging_02`: refusals, one step each, condition C capture → sliders moved → Undo / Redo bit-exact on
+  the shown pose and `skinning.evaluate`, mirror `F·C·F` and twice = C, save / load opening posed). Mutations run by
+  hand, each fails a test: f = 1 through Rodrigues (with a captured product of two turns), override instead of add,
+  `6` leaving the lids, the mirror without the flips, the companion's Undo a no-op, the gaze gate without the lids.
 
 ## Praxistest für Manu nach dem Bau (Deutsch, ca. 20 Minuten)
 
