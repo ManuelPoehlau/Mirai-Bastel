@@ -7130,6 +7130,12 @@ class Application:
         step; Manu 2026-12-03). From the editing view it returns to the base first."""
         return self._morph.split_selection(name)
 
+    def import_morph_target(self, path: str | Path, name: str | None = None):
+        """An OBJ that is the edit object's mesh deformed (same points, same order) becomes a new target, named after
+        the file, current and shown at 100 % (one Undo step; Manu 2026-12-03). Returns the new `LayerId` or None
+        (status set)."""
+        return self._morph.import_target(path, name)
+
     def rename_morph_target(self, name: str | None = None, lid=None) -> bool:
         """Renames the edit object's target (one Undo step); without `name` the next name of
         `morph_targets.RENAME_CYCLE`; `lid` default = the current target."""

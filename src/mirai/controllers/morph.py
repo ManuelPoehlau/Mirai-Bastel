@@ -20,6 +20,8 @@ from ..interaction.session import PASS, Motion, Outcome
 from ..interaction.tools import resolve_selection_vertices
 from ..layer_declarations import view_refusal
 from ..mask import mask_weights, unblocked
+from .. import object_space
+from ..morph_import import MorphImportError, import_name, import_offsets
 from ..morph_isolate import reset_positions, split_name, split_offsets
 from ..scene_objects import clean_name
 from ..soft_selection import SoftSymmetryRefusal, soft_weights
@@ -270,6 +272,66 @@ class MorphController:
         services.status(
             f"Morph target {name!r} created (= the current shape, {count} on this mesh). Tab edits it beside the base,"
             " N / +/- set its weight, Shift+N / Alt+N switch targets"
+        )
+        return done.result
+
+    def import_target(self, path, name: str | None = None):
+        """An OBJ file becomes a new target (Manu 2026-12-03): its points minus the rest shape are the offsets (file in
+        world space like the export writes it; only points that moved). The file must be this mesh deformed (same
+        points in the same order, same faces) - anything else is refused with the reason, before the scene is touched.
+        The new target becomes the current one and shows at 100 % (weights are view state; Undo takes target and
+        weight back together). One Undo step, on the base only. Returns the new `LayerId` or None (status set)."""
+        from pathlib import Path
+
+        services = self.services
+        label = "Import morph target"
+        if self._lifecycle_refuses(label):
+            return None
+        base = self.document_object
+        mesh = base.mesh
+        if len(morph_target_ids(mesh)) >= MORPH_MAX_TARGETS:
+            services.status(f"{label}: this mesh has {MORPH_MAX_TARGETS} targets, the most it can have")
+            return None
+        path = Path(path)
+        try:
+            from loaders.obj_loader import load_obj  # lazy - `examples/` on sys.path, see `scene_factory`
+
+            data = load_obj(path)
+            offsets = import_offsets(mesh, data.vertices, data.faces, lambda p: object_space.to_object(base, p))
+        except (MorphImportError, OSError, ValueError) as exc:  # `ObjLoadError` is a ValueError
+            services.status(f"{label} {path.name!r}: {exc}")
+            return None
+        if not offsets:
+            services.status(f"{label} {path.name!r}: the file equals the base shape - nothing to take")
+            return None
+        taken = {mesh.point_layer_info(x).name for x in mesh.point_layer_ids()}
+        if name is None:
+            name = import_name(taken, path.stem)
+        else:
+            name = clean_name(name)
+            if name is None or name in taken:
+                services.status(f"{label}: the name must be 1-64 printable characters and not taken")
+                return None
+        provider = self.display.provider
+        before = provider.object_weights(base.id)
+        description = f"Import morph target {name!r}"
+        companion = MorphWeightsCommand(provider, base.id, before, before, self.display.refresh, description)
+
+        def mutate(m: Mesh):
+            new = m.add_point_layer(PointLayerInfo(name))
+            for vid, d in offsets.items():
+                m.set_layer_value(new, vid, d)
+            companion.after[new] = MORPH_FULL_WEIGHT
+            return new
+
+        done = services.mesh_transaction(description, mutate, moved_of=lambda _: set(), companion=companion)
+        if not done.changed:
+            return None
+        provider.set_current(base.id, done.result)
+        self.display.refresh()
+        services.status(
+            f"Morph target {name!r} imported from {path.name!r} ({len(offsets)} of {len(mesh.all_vertex_ids())} points"
+            " moved) - the current target at 100 % (Ctrl+Z undoes it)"
         )
         return done.result
 

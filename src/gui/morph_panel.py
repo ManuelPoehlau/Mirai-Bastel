@@ -2,7 +2,7 @@
 
 Zeile: Name (Klick = aktuell wie Shift+N; Doppelklick = Umbenennen im Textfeld des Layers), Regler -100..200 % (Ziehen =
 Gewicht live, Strg+Klick = Zahl tippen, geklemmt), `S` = Solo, „Bearbeiten“ = Tab für dieses Ziel („Zurück“ in der Ansicht). Oben
-„+ Neues Ziel“, „Alle 0 %“ und „In Basis backen“ (Mischung wird Ruheform, Regler auf 0; Manu 2026-11-16), darunter „Auswahl auf Basis“ (nur in
+„+ Neues Ziel“, „Aus OBJ ...“ (Datei-Browser; die Datei ist dieses Mesh verformt), „Alle 0 %“ und „In Basis backen“ (Mischung wird Ruheform, Regler auf 0; Manu 2026-11-16), darunter „Auswahl auf Basis“ (nur in
 der Bearbeitungsansicht) und „Auswahl abspalten“ (Teil des aktuellen Ziels in ein neues Ziel; Manu 2026-12-03), unten „Löschen“ für das aktuelle Ziel. Ohne Ziele nur „+ Neues Ziel“. Jeder Knopf ruft
 denselben `Application`-Weg wie die Taste, mit denselben Ablehnungen; das Panel hält keinen Dokumentzustand.
 """
@@ -12,6 +12,7 @@ from __future__ import annotations
 from mirai.morph_targets import MAX_WEIGHT, MIN_WEIGHT
 
 from . import morph_model as mm
+from .file_browser_model import ALL_FILTER, OBJ_FILTER
 
 _CURRENT = (1.0, 0.8, 0.43, 1.0)  # wie das Edit-Objekt im Outliner
 _PLAIN = (0.88, 0.9, 0.94, 1.0)
@@ -30,6 +31,11 @@ class MorphPanel:
         imgui.text_disabled(st.header)
         self._button("+ Neues Ziel", st.can_create, "new", 0, "nur an der Basis (Tab)" if st.view_open else None,
                      app.create_morph_target)
+        imgui.same_line()
+        self._button("Aus OBJ ...", st.can_import, "import", 0,
+                     "nur an der Basis (Tab)" if st.view_open else
+                     "Eine OBJ-Datei als neues Ziel: dasselbe Mesh verformt (gleiche Punkte, gleiche Reihenfolge; Strg+Z)",
+                     self.browse_obj)
         if not st.has_targets:
             imgui.text_disabled("Keine Morph-Ziele (Strg+N)")
             return
@@ -65,6 +71,18 @@ class MorphPanel:
                          lambda: app.delete_morph_target(current.lid))
             imgui.same_line()
         imgui.text_disabled(st.count_text)
+
+    def browse_obj(self) -> None:
+        """„Aus OBJ ...“: der Datei-Browser (`gui.file_browser`); die Wahl wird ein Ziel (ein Undo-Schritt)."""
+        menus = getattr(self.layer, "menus", None)
+        if menus is None:
+            self.app.set_status("Datei-Browser: nicht verfügbar")
+            return
+        menus.browser.request("mesh", "Morph-Ziel aus OBJ", (OBJ_FILTER, ALL_FILTER), self._import_picked)
+
+    def _import_picked(self, path) -> None:
+        self.app.import_morph_target(path)
+        self.layer.last_note = self.app.status_message
 
     def _row(self, row: mm.MorphRow, st: mm.MorphPanelState) -> None:
         imgui, app, layer = self.imgui, self.app, self.layer

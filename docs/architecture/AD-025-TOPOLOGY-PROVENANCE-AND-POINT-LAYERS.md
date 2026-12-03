@@ -1096,6 +1096,20 @@ file format - only when a regional slider per target is wanted) and the revert b
   stays his).
 - Tests: `tests/test_morph_isolate.py`.
 
+### OBJ as a morph target (Manu 2026-12-03, `PROVISIONAL`)
+
+- **„Aus OBJ ...“** in the morph panel (file browser, purpose `mesh`) -> `Application.import_morph_target(path, name=None)`
+  -> `MorphController.import_target`. The file is the edit object's mesh deformed (ZBrush / Blender round trip of
+  `export_obj`): the target is `file position - rest position` per point.
+- **Contract (`mirai.morph_import`).** Same point count in the same order (`all_vertex_ids` order, which is what the
+  export writes) and - when the file has faces - the same faces; otherwise refused with the reason before anything
+  changes. Positions are read as world space like the export writes them (`object_space.to_object`), so an exported
+  file imports with zero offsets ("equals the base" = refused). Only points that moved by more than `EPSILON` (1e-6 =
+  the 9 digits of the OBJ text) get a value: rounding noise must not fill the layer.
+- **Result.** New target named after the file (free name, `<name> 2`, ...), current, shown at 100 %; one Undo step with
+  `MorphWeightsCommand` as companion (Undo drops target and slider). Base only, at most `MAX_TARGETS`.
+- Tests: `tests/test_morph_import_obj.py`.
+
 ---
 
 ## Kurzfassung für Manu (Deutsch)

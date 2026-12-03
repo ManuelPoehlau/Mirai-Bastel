@@ -350,6 +350,8 @@ METHOD_CLASSES: Mapping[str, str] = MappingProxyType(
         # view's own translation), split writes a new layer and moves offsets on the base (it returns there first)
         "reset_morph_selection": MORPH,
         "split_morph_selection": MORPH,
+        # Manu 2026-12-03: an OBJ becomes a new target (a layer-only step, like New; refuses in the editing view)
+        "import_morph_target": MORPH,
     }
 )
 
