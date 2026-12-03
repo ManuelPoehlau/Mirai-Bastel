@@ -180,6 +180,9 @@ the rig must carry the setup); an older build opening the file.
   the lid poses with Upper / Lower) and a combination rule — speculative Core structure, against CORE_V1_FREEZE §1
   ("Zukünftige Systeme werden nicht vorsorglich in den Core eingebaut"). A's evaluation (§4.2) is generic; if a jaw or
   brow slider arrives, B is the format step then, with two consumers to design against.
+  *Addendum 2026-12-03:* the jaw slider arrived ([AD-044](AD-044-JAW-CONTROL.md) §3.2, PROPOSED; J2 „wie empfohlen“):
+  B is deferred again — the jaw needs a translation scaled through a curve, which a linear "pose at 100 %" record cannot
+  express; a third consumer re-opens B.
 - **Why not C:** it works, but it splits rig data from the rig: every path that rebuilds a scene must carry it, Undo of
   a bone delete needs a companion, and an older build loses it silently. The only gain — no Core change — is the reason
   this AD stops for a second opinion rather than a reason to accept silent loss.
