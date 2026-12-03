@@ -15,6 +15,8 @@ B prepared through `lid_state()`), in a fresh session.
 the `shown_pose` order, the `Application` API with assign / clear / capture / mirror as one Undo step each (condition C
 tested), `lid_state()` (condition B's state); implementation note §18. Slice 3 (panel, scenario, probe row, Praxistest)
 open.
+**Slice 3 ordered (Manu, 2026-12-03: „Slice 3 in neuer Session bauen“)** — the panel and the acceptance per §12, in a
+fresh session.
 **Mode (M5):** Architecture Gate (Type C). One throw-away probe in the scratchpad (§7.1; not committed).
 **Baseline:** `main` @ `4d33701` ("gollum scene file") = the working branch, clean tree. Every code fact below was read
 there (file:line).
