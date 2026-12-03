@@ -18,6 +18,7 @@ import math
 from dataclasses import dataclass
 
 from core import SelectionMode
+from mirai import lid_controls as lc
 from mirai.interaction import commands
 from mirai.interaction.tools import resolve_selection_vertices
 from mirai.soft_selection import RADIUS_STEPS_PERCENT
@@ -70,6 +71,7 @@ class BonePanelState:
     mirror_blocker: str | None = None  # warum „Knochen spiegeln“ gerade nicht geht (None = es geht)
     weights_mirror_blocker: str | None = None  # warum „Gewichte spiegeln (L → R)“ nicht geht (None = es geht)
     weights_mirror_all_blocker: str | None = None  # dasselbe für „Alle Paare“
+    lids: "LidPanelState | None" = None  # AD-043 slice 3: der Abschnitt „Lider“ (None = kein Rig)
 
     @property
     def has_bones(self) -> bool:
@@ -172,7 +174,142 @@ def state(app) -> BonePanelState:
         mirror_blocker=app.bone_mirror_blocker,
         weights_mirror_blocker=app.weights_mirror_blocker(False),
         weights_mirror_all_blocker=app.weights_mirror_blocker(True),
+        lids=lid_panel_state(app) if rig is not None and rig.bones else None,
     )
+
+
+# -- AD-043 slice 3: der Abschnitt „Lider“ (Texte und Anordnung `PROVISIONAL`; Mirai UX gestaltet später) --------------
+
+
+@dataclass(frozen=True)
+class LidSlider:
+    """Ein Regler: der Slot für `Application.set_lid_value`, seine Beschriftung und sein Wert (ganze Prozent)."""
+
+    slot: tuple
+    label: str
+    value: int
+
+
+@dataclass(frozen=True)
+class LidEyeRow:
+    """Eine Lid-Einrichtung unter „Einrichten“ (ein Auge): die Knochen, der Stand der Übernahme, was die Knöpfe gerade
+    sperrt, die Lidknochen mit Handdrehung (Review-Bedingung B) und die Warnungen."""
+
+    eye: object  # BoneId
+    eye_name: str
+    side: str
+    upper: object  # BoneId | None
+    upper_name: str | None
+    lower: object  # BoneId | None
+    lower_name: str | None
+    captured_text: str
+    capture_blocker: str | None
+    mirror_label: str
+    mirror_blocker: str | None
+    manual: tuple[tuple[object, str], ...]  # (BoneId, Name) der Lidknochen, deren Handdrehung nicht die Ruhe ist
+    warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class LidPanelState:
+    sliders: tuple[LidSlider, ...]
+    eyes: tuple[LidEyeRow, ...]
+    bone_choices: tuple[tuple[object, str], ...]  # alle Knochen (Id, Name), für Ober- / Unterlid
+    eye_choices: tuple[tuple[object, str], ...]  # Knochen, die ein neues Auge sein können (noch kein Auge, kein Lid)
+    posed: bool  # die Lider posieren das Rig gerade (§5.1)
+    busy: str | None  # eine Interaktion läuft: Regler und Knöpfe gesperrt (der Text dazu)
+
+    @property
+    def any_value(self) -> bool:
+        """Ein Regler steht nicht auf 0 („Lider auf 0“ hat etwas zu tun)."""
+        return any(s.value for s in self.sliders)
+
+
+_WORDS = {"blink": "Blinzeln", "upper": "Oberlid", "lower": "Unterlid"}
+
+
+def captured_text(eye: lc.EyeLids) -> str:
+    """„Oberlid 38°, Unterlid 9°“ - oder „noch nicht übernommen“; ein zugewiesenes Lid ohne Stellung „geschlossen“ heißt
+    „Unterlid nicht übernommen“ (es bewegt sich beim Blinzeln nicht)."""
+    sides = [(word, s) for word, s in (("Oberlid", eye.upper), ("Unterlid", eye.lower)) if s is not None]
+    if not any(s.closed_degrees is not None for _, s in sides):
+        return "noch nicht übernommen"
+    return ", ".join(
+        f"{word} {s.closed_degrees:.0f}°" if s.closed_degrees is not None else f"{word} nicht übernommen"
+        for word, s in sides
+    )
+
+
+def lid_panel_state(app) -> LidPanelState:
+    rig = app.scene.rig
+    ls = app.lid_state()
+    counts = app.lid_eye_weight_counts() if ls.eyes else {}
+    sliders = [LidSlider(lc.BLINK, "Blinzeln", ls.blink)]
+    for kind in lc.KINDS:
+        for e in ls.eyes:
+            value = {"blink": e.blink, "upper": e.upper_value, "lower": e.lower_value}[kind]
+            sliders.append(LidSlider((e.eye, kind), f"{_WORDS[kind]} {e.side}", value))
+    rows = []
+    for e in ls.eyes:
+        warnings = []
+        for s in (e.upper, e.lower):
+            if s is not None and s.head_off:
+                warnings.append(f"{s.name!r}: Kopf nicht in der Augenmitte – {lc.TEXT_HEAD_OFF}")
+        for name, n in counts.get(e.eye, ()):
+            warnings.append(f"{name!r}: {n} Punkt{'e' if n != 1 else ''} mit Gewicht auf {e.eye_name!r} – Lidpunkte gehören "
+                            "nur auf ihren Lidknochen (Weight Room: Subtract auf dem Augenknochen)")
+        other = {"L": "Rechts aus Links", "R": "Links aus Rechts"}.get(e.side, "Auf die Gegenseite spiegeln")
+        rows.append(LidEyeRow(
+            eye=e.eye, eye_name=e.eye_name, side=e.side,
+            upper=None if e.upper is None else e.upper.bone, upper_name=None if e.upper is None else e.upper.name,
+            lower=None if e.lower is None else e.lower.bone, lower_name=None if e.lower is None else e.lower.name,
+            captured_text=captured_text(e),
+            capture_blocker=app.lid_capture_blocker(e.eye),
+            mirror_label=other,
+            mirror_blocker=app.lid_mirror_blocker(e.eye),
+            manual=tuple((s.bone, s.name) for s in (e.upper, e.lower) if s is not None and s.manual),
+            warnings=tuple(warnings),
+        ))
+    taken = {b for c in rig.lid_controls for b in c.bone_ids()}
+    owner = app.interaction_owner
+    return LidPanelState(
+        sliders=tuple(sliders),
+        eyes=tuple(rows),
+        bone_choices=tuple((b.id, b.name) for b in rig.bones),
+        eye_choices=tuple((b.id, b.name) for b in rig.bones if b.id not in taken),
+        posed=ls.posed,
+        busy=None if owner is None else f"not while the {owner} interaction runs",
+    )
+
+
+def set_lid(app, slot, value: int, quiet: bool = False) -> bool:
+    """Ein Regler: beim Ziehen `quiet` (keine Statuszeile je Schritt), beim Loslassen einmal mit Statuszeile."""
+    return app.set_lid_value(slot, int(value), quiet=quiet)
+
+
+def lids_to_zero(app) -> bool:
+    """„Lider auf 0“: jeder Regler, der nicht auf 0 steht, auf 0 (Ansichtswerte, kein Undo-Schritt; wie `6`, nur ohne die
+    Pose und ohne die Werte zum Zurückholen)."""
+    st = lid_panel_state(app)
+    nonzero = [s.slot for s in st.sliders if s.value]
+    if not nonzero:
+        return False
+    for slot in nonzero:
+        if not app.set_lid_value(slot, 0, quiet=True):
+            return False
+    app.set_lid_value(nonzero[-1], 0)  # eine Statuszeile
+    return True
+
+
+def add_lid_eye(app, eye) -> bool:
+    """Ein neues Auge unter „Einrichten“: die Lid-Einrichtung ohne Lider (die Lider wählt man danach einzeln)."""
+    return app.assign_lid_bones(eye, None, None)
+
+
+def set_lid_bone(app, row: LidEyeRow, which: str, bone) -> bool:
+    """Ober- (`which` = "upper") oder Unterlid (`"lower"`) eines Auges wählen (None = keins); das andere bleibt."""
+    upper, lower = (bone, row.lower) if which == "upper" else (row.upper, bone)
+    return app.assign_lid_bones(row.eye, upper, lower)
 
 
 # -- Aktionen: ein Aufruf an Application, mit denselben Ablehnungen wie die Tasten -------------------------------------

@@ -3424,6 +3424,19 @@ class Application:
         """Why „Rechts aus Links“ cannot run for `eye` now (None = it can); pure, for the panel."""
         return self._skeleton.mirror_lid_blocker(eye)
 
+    # -- AD-043 slice 3: what the „Lider“ panel needs beyond slice 2 ---------------------------------------------------
+
+    def reset_bone_pose(self, bone) -> bool:
+        """„Handdrehung aktiv“ → reset (AD-043 §10, review condition B): `bone`'s user channel back to rest ("Reset bone"
+        for that bone; the current bone stays). View state, no Undo step; refused during an interaction."""
+        return self._skeleton.reset_bone(bone)
+
+    def lid_eye_weight_counts(self) -> dict:
+        """`{eye BoneId: ((object name, points), ...)}` for each lid control: per weighted mesh the points with a weight
+        share on the eye bone (AD-043 §10 / §11: lid points belong to their lid bone only; the panel warns with the count,
+        it fixes nothing). Cached."""
+        return self._skeleton.eye_weight_counts()
+
     # -- AD-036: rigid parts follow a bone (Bone panel; no key) ------------------------------------------------------
 
     def link_selected_to_bone(self, bone_id=None) -> bool:

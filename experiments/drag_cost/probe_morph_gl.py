@@ -11,6 +11,7 @@ Usage (from the repo root, Windows and Linux alike; opens a hidden pyglet window
     python experiments/drag_cost/probe_morph_gl.py --only-picking       # §15: hover on the mix, weight step with a selection
     python experiments/drag_cost/probe_morph_gl.py --only-pose-picking --assets scenes/Gollum_Head_rigging_test.mirai.json
                                                                         # §16: hover / pose step / weight step in a pose
+    python experiments/drag_cost/probe_morph_gl.py --only-lids          # AD-043 §7.3: lid slider steps (Gollum_Head_09)
 
 Headless container: prefix with `xvfb-run -a`.
 
@@ -66,6 +67,14 @@ offset; the offsets are a smooth bump):
                  weight step with the 40 selected vertices in the pose (the posed cage follows every weight write).
                  Compare with the same probe on the commit before §16 ("before" = the rest cage).
 
+- `lids`         (AD-043 §7.3, `--only-lids`; default asset `scenes/Gollum_Head_09_rigging_02.mirai.json`) 200 slider steps
+                 (a sweep 2 % -> 100 % -> 2 % in 2 % steps) through `Application.set_lid_value(..., quiet=True)` - what
+                 the panel's slider does while dragged - plus the frame (the skin stage patches the lid points,
+                 `Viewport.sync` uploads them); the draw separately. Rows: `Oberlid L`, `Blinzeln L`, `Blinzeln` (both
+                 eyes). A scene with lid controls is measured as saved; one without gets a probe setup through the
+                 same API (left eye: upper lid 38 deg, lower lid 9 deg about the bone's X, captured, „Rechts aus Links“).
+                 Bar: <= 16.7 ms p95 including the draw (the reference PC decides).
+
 Numbers from a container must be labelled as such (`docs/architecture/REFERENCE_HARDWARE.md` §4); only
 the reference PC decides the 16.7 ms bar. Output is plain ASCII.
 """
@@ -102,6 +111,7 @@ OCCUPANCIES = (15, 100)
 THRESHOLD_P95_MS = 16.7
 SKIN_REGIONS = (5, 15, 100)
 SKIN_VARIANTS = ("plain", "morph 60 %", "SubD L2")
+LIDS_ASSET = "scenes/Gollum_Head_09_rigging_02.mirai.json"
 
 
 def resolve_mesh(name: str) -> Path:
@@ -135,6 +145,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="MODELING_ON_DEFORMED_SURFACES §15: hover on the mix and the weight step with a selection")
     parser.add_argument("--only-pose-picking", action="store_true",
                         help="§16 rows: hover / pose step / weight step with the rig posed")
+    parser.add_argument("--only-lids", action="store_true",
+                        help="AD-043 §7.3: lid slider steps (Oberlid L, Blinzeln L, Blinzeln); default the Gollum_Head_09 scene")
     parser.add_argument("--memory", action="store_true",
                         help="Phase 4: layer memory and journal cost only (no window; default assets gollum_20k, gollum)")
     return parser
@@ -586,6 +598,8 @@ def _header(args) -> list[str]:
     lines = machine_info(gl_info.get_version_string(), gl_info.get_renderer())
     if args.only_skin:
         lines.append(f"Skin probe (AD-028 §5.4), {args.steps} pose steps per row; bar {THRESHOLD_P95_MS} ms p95")
+    elif args.only_lids:
+        lines.append(f"Lid probe (AD-043 §7.3), {args.steps} slider steps per row; bar {THRESHOLD_P95_MS} ms p95 incl. draw")
     else:
         lines.append(f"Morph probe (AD-025 Phases 3, 4 and 5), {args.steps} weight steps per row; bar {THRESHOLD_P95_MS} ms p95;"
                      f" {args.reps} runs per topology row")
@@ -719,6 +733,64 @@ def pose_picking_rows(path: Path, steps: int, zero_morph: bool = False) -> list[
     return lines
 
 
+def _probe_lid_setup(app) -> str:
+    """The scene's lid controls as saved; without any, a probe setup through the `Application` API (module docstring)."""
+    from mirai import lid_controls as lc
+    from mirai.skinning import BonePose
+
+    rig = app.scene.rig
+    if rig.lid_controls:
+        return "as saved"
+    ids = {b.name: b.id for b in rig.bones}
+    eye, up, lo = ids["Bone_Auge_Links"], ids["Bone_Upper_Lid_Left"], ids["Bone_Lower_Lid_Left"]
+    ok = app.assign_lid_bones(eye, up, lo)
+    app._skeleton.set_pose({up: BonePose(rotation=lc.rodrigues((1.0, 0.0, 0.0), math.radians(38.0))),
+                            lo: BonePose(rotation=lc.rodrigues((-1.0, 0.0, 0.0), math.radians(9.0)))})
+    ok = ok and app.capture_lid_closed(eye) and app.mirror_lid_control(eye)
+    if not ok:
+        raise SystemExit(f"lid probe setup refused: {app.status_message}")
+    app.set_lid_value((eye, "blink"), 0)
+    return "probe setup: upper 38 deg, lower 9 deg, mirrored"
+
+
+def lid_rows(path: Path, steps: int) -> list[str]:
+    """AD-043 §7.3 rows (module docstring, `lids`)."""
+    from mirai import lid_controls as lc
+
+    window, app = build_app(path)
+    name, count = path.stem, len(app.scene.mesh.all_vertex_ids())
+    setup = _probe_lid_setup(app)
+    left = next(c for c in app.scene.rig.lid_controls if lc.side_label(app.scene.rig, c.eye) == "L")
+    sweep = list(range(2, 101, 2)) + list(range(98, 1, -2))
+    lines = [f"{name:<26} {count:>6} V  lid controls: {setup}"]
+    for label, slot in (("Oberlid L", (left.eye, "upper")), ("Blinzeln L", (left.eye, "blink")), ("Blinzeln", lc.BLINK)):
+        app.set_lid_value(slot, 0, quiet=True)
+        frame(app)
+        rest = {v: app.scene.mesh.vertex_position(v) for v in app.scene.mesh.all_vertex_ids()}
+        samples, draws, totals = [], [], []
+        for i in range(steps):
+            t0 = time.perf_counter()
+            app.set_lid_value(slot, sweep[i % len(sweep)], quiet=True)
+            _, draw = frame(app)
+            total = (time.perf_counter() - t0) * 1000.0
+            samples.append(total - draw)
+            draws.append(draw)
+            totals.append(total)
+        app.set_lid_value(slot, 100, quiet=True)
+        frame(app)
+        surface = app.skin.provider.surface_mesh
+        moved = 0 if surface is None else sum(
+            1 for v, p in rest.items() if math.dist(surface.vertex_position(v), p) > 1e-9)
+        app.set_lid_value(slot, 0, quiet=True)
+        frame(app)
+        step, draw, total = Stats.of(samples), Stats.of(draws), Stats.of(totals)
+        verdict = "ok" if total.p95 <= THRESHOLD_P95_MS else "OVER"
+        lines.append(f"{name:<26} {label:<10} ({moved:>4} points moved)  step {step.text()}  | draw p50 {draw.p50:6.2f}"
+                     f" p95 {draw.p95:6.2f}  | step + draw p95 {total.p95:6.2f}  [{verdict}]")
+    window.close()
+    return lines
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.memory:
@@ -728,8 +800,18 @@ def main(argv=None) -> int:
             lines += memory_rows(path)
         print("\n".join(lines))
         return 0
+    if args.only_lids and args.assets == list(DEFAULT_ASSETS):
+        args.assets = [LIDS_ASSET]
     paths = [resolve_mesh(a) for a in args.assets]
     lines = []
+    if args.only_lids:
+        for path in paths:
+            rows = lid_rows(path, args.steps)
+            if not lines:
+                lines = _header(args)
+            lines += rows
+        print("\n".join(lines))
+        return 0
     if args.only_skin:
         for path in paths:
             rows = skin_rows(path, args.steps)

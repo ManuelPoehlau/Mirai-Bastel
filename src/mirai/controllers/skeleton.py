@@ -786,6 +786,9 @@ class SkeletonController:
         #: the chain tool's constraint for the tip (`bone_chain.AXIS_MODES`; view state, not saved; the panel's switch)
         self.chain_axis = "free"
         self._bound: dict = {}  # id(mesh) -> [mesh, watch, bound]
+        #: AD-043 slice 3: the panel's eye-bone weight count, (eyes, {id(mesh): (mesh, watch)}, {eye: count}) - re-read only
+        #: when the controls' eyes, the weighted meshes or a mesh's layers / topology changed
+        self._eye_weights: tuple | None = None
         #: the edit mesh's bounding radius for the seam tolerance, [mesh, watch, radius] (the O(n) read is redone only when
         #: the topology changed - the tolerance needs the radius to a few digits, not after every vertex move)
         self._radius: list | None = None
@@ -899,6 +902,7 @@ class SkeletonController:
         for entry in self._bound.values():
             entry[1].close()
         self._bound.clear()
+        self._close_eye_weights()
         if self._radius is not None:
             self._radius[1].close()
             self._radius = None
@@ -1271,9 +1275,21 @@ class SkeletonController:
         services.status(f"Pose again ({self.key_text(commands.POSE_TOGGLE_REST)} = rest pose)")
         return True
 
-    def reset_bone(self) -> bool:
+    def reset_bone(self, bone=None) -> bool:
+        """"Reset bone": the current bone's user channel back to rest. With `bone` (AD-043 slice 3, the „Lider“ panel's
+        „Handdrehung aktiv“ reset) that bone's, the current bone unchanged; refused during an interaction."""
         services = self.services
-        bone = self.current_bone
+        if bone is not None:
+            if self._busy("Reset bone"):
+                return False
+            if self.rig is None or not self.rig.has_bone(bone):
+                services.status(f"Reset bone: no bone {bone!r}")
+                return False
+            if bone not in self.pose:
+                services.status(f"Reset bone: {self.bone_name(bone)!r} is at rest")
+                return False
+        else:
+            bone = self.current_bone
         if bone is None or bone not in self.pose:
             services.status("Reset bone: the current bone is at rest")
             return False
@@ -1332,6 +1348,57 @@ class SkeletonController:
     def lid_state(self) -> "lid_controls.LidState":
         """What the panel reads (§10; condition B: each lid side says whether its user channel is not the identity)."""
         return lid_controls.lid_state(self.rig, self.lid_values, self.pose)
+
+    def eye_weight_counts(self) -> dict:
+        """AD-043 §10 / §11: per controlled eye bone, `((object name, points), ...)` - the points with a weight share on it,
+        per weighted mesh of the scene (a shared mesh once, under its first object's name), only meshes with such points.
+        By the lid method the eye bone carries the eyeball (its link) and no lid weight, so the panel names the count (a
+        warning, not a fix). Cached behind the meshes' watches."""
+        rig = self.rig
+        eyes = () if rig is None else tuple(c.eye for c in rig.lid_controls)
+        meshes: dict = {}
+        if eyes:
+            for obj in self.services.scene.objects.values():
+                if id(obj.mesh) not in meshes:
+                    meshes[id(obj.mesh)] = (obj.mesh, obj.name)
+        cache = self._eye_weights
+        if cache is not None and cache[0] == eyes and cache[1].keys() == meshes.keys() and all(
+            cache[1][k][0] is m and cache[1][k][1] == name for k, (m, name) in meshes.items()
+        ):
+            dirty = False
+            for _, _, watch in cache[1].values():
+                change = watch.peek()
+                if change.layers_touched or change.edges or change.faces or change.vertices:
+                    dirty = True
+                    watch.take()
+            if not dirty:
+                return cache[2]
+            watches = cache[1]
+        else:
+            self._close_eye_weights()
+            watches = {k: (m, name, m.watch()) for k, (m, name) in meshes.items()}
+        counts: dict = {eye: [] for eye in eyes}
+        for mesh, name in meshes.values():
+            layer = skin_layer(mesh)
+            if layer is None:
+                continue
+            per = dict.fromkeys(eyes, 0)
+            for _, value in mesh.layer_items(layer):
+                for eye in eyes:
+                    if bone_share(value, eye) > 0.0:
+                        per[eye] += 1
+            for eye, n in per.items():
+                if n:
+                    counts[eye].append((name, n))
+        result = {eye: tuple(rows) for eye, rows in counts.items()}
+        self._eye_weights = (eyes, watches, result)
+        return result
+
+    def _close_eye_weights(self) -> None:
+        if self._eye_weights is not None:
+            for *_, watch in self._eye_weights[1].values():
+                watch.close()
+            self._eye_weights = None
 
     def _lid_rig_step(self, after: Rig, description: str, extra: list = ()) -> None:
         self._push_rig(after, description, extra)

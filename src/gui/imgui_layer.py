@@ -109,6 +109,7 @@ class ImguiLayer:
         self.eye_open = False
         self.bone = None  # Bone tool 01 (2026-11-17): das Bone- und Skin-Panel (Knopf „Bone“, Standard zu)
         self.bone_open = False
+        self._bone_top: float | None = None  # die Oberkante des Bone-Fensters im letzten Frame (seine Höhengrenze)
         self.likeness = None  # AD-042 §8.2: das Panel „Kamera“ (Knopf „Kamera“, Standard zu)
         self.likeness_open = False
         self.eye_lab = None  # Eye LookDev Phase 2 (I-1): das Eye-Lab-Fenster, offen solange `app.eye_lab_open`
@@ -463,10 +464,16 @@ class ImguiLayer:
         if self.bone is not None and self.bone_open:
             w = self.window.get_size()[0]
             imgui.set_next_window_pos(imgui.ImVec2(max(8.0, w - 420.0), self.PANEL_POS[1]), imgui.Cond_.first_use_ever)
+            # AD-043 slice 3: mit dem Abschnitt „Lider“ wird das Panel länger als das Fenster - höchstens bis zum unteren
+            # Rand, der Rest scrollt (Mausrad über dem Panel)
+            top = self.PANEL_POS[1] if self._bone_top is None else self._bone_top
+            imgui.set_next_window_size_constraints(
+                imgui.ImVec2(0.0, 0.0), imgui.ImVec2(1.0e6, max(200.0, self.window.get_size()[1] - top - 8.0)))
             imgui.begin("Bone / Skin", None, imgui.WindowFlags_.no_collapse | imgui.WindowFlags_.always_auto_resize
                         | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
             self.bone.draw()
             pos, size = imgui.get_window_pos(), imgui.get_window_size()
+            self._bone_top = pos.y
             imgui.end()
             rects.append((pos.x, pos.y, size.x, size.y))
         if self.eye is not None and self.eye_open:

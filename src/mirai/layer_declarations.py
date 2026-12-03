@@ -334,6 +334,9 @@ METHOD_CLASSES: Mapping[str, str] = MappingProxyType(
         "lid_capture_blocker": "non-mesh",
         "lid_mirror_blocker": "non-mesh",
         "lid_state": "non-mesh",
+        # AD-043 slice 3: the panel's reset of a lid bone's manual turn (the pose, view state) and the eye-weight count (reads)
+        "reset_bone_pose": "non-mesh",
+        "lid_eye_weight_counts": "non-mesh",
         # AD-025 Phase 3: the target lifecycle (one layer-only Undo step each) and the editing view
         "create_morph_target": MORPH,
         "rename_morph_target": MORPH,
