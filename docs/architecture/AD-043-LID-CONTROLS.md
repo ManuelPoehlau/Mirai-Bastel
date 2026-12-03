@@ -3,8 +3,9 @@
 **Status:** **PROPOSED (2026-12-02)** — docs only; nothing built. Stops here for Manu's decisions (§13) and, because
 the recommendation needs a `src/core` field and a format bump (§3.5), for the main project's second opinion (§14).
 **Review 2026-12-02 (planning project, not the independent second opinion):** §14 points 1–5 agreed as recommended,
-with conditions A–C for slices 1/2 and a Praxistest note (§14.1). Still open: Manu's L1–L8 and the independent second
-opinion.
+with conditions A–C for slices 1/2 and a Praxistest note (§14.1).
+**Decided (Manu, 2026-12-03): L1–L8 „ja“** — every recommendation in §13, including L7 (the Core field, format 18).
+Still open before slice 1: the independent second opinion (§14).
 **Mode (M5):** Architecture Gate (Type C). One throw-away probe in the scratchpad (§7.1; not committed).
 **Baseline:** `main` @ `4d33701` ("gollum scene file") = the working branch, clean tree. Every code fact below was read
 there (file:line).
@@ -65,7 +66,7 @@ Oberlid-Punkten je Seite haben nur 4 den vollen Wert; die übrigen haben einen R
 stehen). Das blockiert nichts — die Regler drehen, was gewichtet ist —, aber das Blinzeln sieht erst gut aus, wenn die
 Lidgewichte fertig sind.
 
-**Deine Entscheidungen** (je eine Zeile; „ja“ = Empfehlung) stehen in §13: L1 was „geschlossen“ heißt, L2 die Regler,
+**Deine Entscheidungen** (2026-12-03: alle „ja“, §13): L1 was „geschlossen“ heißt, L2 die Regler,
 L3 Handdrehung + Regler, L4 Pose und Ruhe-Taste, L5 Speichern, L6 Spiegeln, L7 die Core-Änderung, L8 das Panel.
 
 ---
@@ -78,9 +79,9 @@ L3 Handdrehung + Regler, L4 Pose und Ruhe-Taste, L5 Speichern, L6 Spiegeln, L7 d
 | Artist: a slider sets a lid bone's rotation between rest (0) and an artist-captured closed pose (100) | §4.2 (angle scaling about the bone head), §4.5 (capture) |
 | Artist: lid bones + sliders first; mirrored bones / weights first (done, AD-041 slice 4) | §6 uses the AD-041 pairs; nothing new for pairing |
 | Artist: later, lids follow the gaze up/down; lid correctives per gaze angle; the mechanism must carry those (same lid bones, additional value sources); do not build them | §8.2: named, with where they enter; not designed |
-| Assumed, **not** confirmed: seven sliders, values add, clamp at closed, negative = wider | §4.1; decision L2 |
-| Assumed, **not** confirmed: a per-eye setup with a captured closed pose and a meeting share (upper 75 % / lower 25 %) | §4.3 offers two readings of "closed"; the recommendation (L1) needs no meeting share; the assumed one is option S |
-| Assumed, **not** confirmed: slider positions saved like the morph sliders, no Undo per drag | §5.3; decision L5 |
+| Assumed; **confirmed (L2, Manu 2026-12-03):** seven sliders, values add, clamp at closed, negative = wider | §4.1 |
+| Assumed: a per-eye setup with a captured closed pose and a meeting share (upper 75 % / lower 25 %) | **L1 = M (Manu 2026-12-03):** the captured meeting pose, no meeting share; option S (§4.3) not built |
+| Assumed; **confirmed (L5, Manu 2026-12-03):** slider positions saved like the morph sliders, no Undo per drag; a scene opens with the lids as saved | §5.3 (the Praxistest asks again whether opening posed bothers him, §14.1) |
 
 ## 1. Facts (verified at `4d33701`)
 
@@ -454,6 +455,8 @@ note in this AD; ATELIER updated; Praxistest below.
 
 Je eine Zeile; „ja“ = Empfehlung.
 
+**Entschieden (Manu, 2026-12-03): L1–L8 „ja“** — jeweils die Empfehlung (erste Option jeder Zeile).
+
 - **L1 Was „geschlossen“ heißt:** Du schließt das Auge einmal mit beiden Lidern so, wie sie sich treffen, und übernimmst
   das; „Blinzeln 100 %“ ist genau das. — *ja / wie angenommen: jedes Lid schließt allein, plus Treffpunkt 75 / 25*
 - **L2 Regler:** Blinzeln (beide), Blinzeln L / R, Oberlid L / R, Unterlid L / R; addieren sich, Schluss bei
@@ -552,5 +555,6 @@ what one rotation gives.
 1. **Verständlich?** die Kurzfassung oben.
 2. **Optionen:** §3.3 (wo die Einrichtung wohnt), §4.3 (was „geschlossen“ heißt), §4.4 (Hand + Regler).
 3. **Nur deine Fragen:** L1–L8 (§13); alles andere ist als Standard festgelegt und `PROVISIONAL`.
-4. **Nächster Schritt:** deine Antworten zu L1–L8 und die unabhängige Zweitmeinung (§14; das Planungsprojekt hat die
-   Punkte 1–5 schon bejaht, mit drei Bedingungen für den Bau, §14.1), dann der Bau in drei Scheiben (§12).
+4. **Nächster Schritt:** L1–L8 sind entschieden (2026-12-03, alle „ja“). Offen ist noch die unabhängige Zweitmeinung
+   (§14; das Planungsprojekt hat die Punkte 1–5 schon bejaht, mit drei Bedingungen für den Bau, §14.1), dann der Bau
+   in drei Scheiben (§12).
