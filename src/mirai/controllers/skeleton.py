@@ -12,6 +12,11 @@ gestures and the three stage-7 policies. Names, keys and texts `PROVISIONAL`.
 - **Pose** (view state, §6; no History, not saved, a load starts at rest): `BoneId -> BonePose`, the current bone,
   the last pose (for the rest <-> pose toggle) and the pose mode. Written to the skin stage through
   `services.skin.provider.set_pose`. A deleted bone's pose channel goes with it and does not come back on Undo.
+- **Lid controls** (AD-043 slice 2, `mirai.lid_controls`): the slider values `lid_values` / `last_lid_values` (view
+  state beside `pose` / `last_pose`; saved in `"view"."lids"`, no Undo per drag); "posed" includes a non-zero lid
+  fraction (§5.1) and `6` takes both to rest and back (§5.2). The setup commands - assign, clear, capture („Geschlossen
+  übernehmen“, with a companion that restores the captured user channels and the eye's sliders: bake semantics, §4.5)
+  and „Rechts aus Links“ - are one `RigCommand` step each, at rest or in a pose, refused during an interaction.
 - **Gesture kinds** (`gestures.GestureSession` subclasses - the second user of the one controller dependency,
   AD-027 §7.1 M7): `BoneGesture` (W/E/R in pose mode, also the gizmo at the bone head), `FalloffGesture`
   (fill from the selection, mouse = falloff width) and `WeightGesture` (the current bone's weight on the
@@ -37,7 +42,7 @@ from core.operations import MeshDeltaCommand, record_mesh_change
 from core.operations.transform import SEAM_TOLERANCE
 from core.rig import Rig, rest_frame
 
-from .. import bone_links, bone_mirror, eye_gaze, object_space, transform_space
+from .. import bone_links, bone_mirror, eye_gaze, lid_controls, object_space, transform_space
 from ..interaction import commands
 from ..interaction.dial import DialAngle
 from ..interaction.session import Refusal, RunContext
@@ -191,6 +196,37 @@ class RigCommand:
 
     def redo(self) -> None:
         self.scene.rig = self.after
+
+
+class LidCaptureCommand:
+    """AD-043 §4.5: the capture's companion (bake semantics, review condition C) - the captured lid bones' user channels
+    and the eye's lid slider values at capture time: Undo puts `before` back (the channels and the sliders as they were
+    just before the capture), Redo the state right after it (those channels at rest, `Blinzeln <Seite>` at 100), whatever
+    the sliders or channels show at that moment. Writes view state only; the app's Undo shows it (`after_history`)."""
+
+    def __init__(self, skeleton: "SkeletonController", channels: dict, before_values: dict, after_values: dict,
+                 description: str) -> None:
+        self.skeleton = skeleton
+        self.channels = dict(channels)
+        self.before_values = dict(before_values)
+        self.after_values = dict(after_values)
+        self.description = description
+
+    def _put(self, channels: dict, values: dict) -> None:
+        skeleton = self.skeleton
+        pose = {b: p for b, p in skeleton.pose.items() if b not in self.channels}
+        pose.update(channels)
+        skeleton.pose = pose
+        lids = skeleton.lid_values
+        for slot, percent in values.items():
+            lids = lids.with_value(slot, percent)
+        skeleton.lid_values = lids
+
+    def undo(self) -> None:
+        self._put(self.channels, self.before_values)
+
+    def redo(self) -> None:
+        self._put({}, self.after_values)
 
 
 class ObjectLinkCommand:
@@ -739,6 +775,10 @@ class SkeletonController:
         self.gestures = gestures
         self.pose: dict = {}
         self.last_pose: dict = {}
+        #: AD-043 §4.1 / §5.2: the lid slider values and the ones `6` brought to rest (view state, `lid_controls`)
+        self.lid_values: lid_controls.LidValues = lid_controls.ZERO
+        self.last_lid_values: lid_controls.LidValues = lid_controls.ZERO
+        self._lid_cache: tuple | None = None  # (rig, values, channels): the channels of the current rig and values
         self.current: Optional[BoneId] = None
         self.pose_mode = False
         #: the chain tool snaps to object pivots and bone ends (view state, not saved; the panel's checkbox)
@@ -746,6 +786,9 @@ class SkeletonController:
         #: the chain tool's constraint for the tip (`bone_chain.AXIS_MODES`; view state, not saved; the panel's switch)
         self.chain_axis = "free"
         self._bound: dict = {}  # id(mesh) -> [mesh, watch, bound]
+        #: AD-043 slice 3: the panel's eye-bone weight count, (eyes, {id(mesh): (mesh, watch)}, {eye: count}) - re-read only
+        #: when the controls' eyes, the weighted meshes or a mesh's layers / topology changed
+        self._eye_weights: tuple | None = None
         #: the edit mesh's bounding radius for the seam tolerance, [mesh, watch, radius] (the O(n) read is redone only when
         #: the topology changed - the tolerance needs the radius to a few digits, not after every vertex move)
         self._radius: list | None = None
@@ -791,7 +834,18 @@ class SkeletonController:
         return rig.bone(bone).name if rig is not None and rig.has_bone(bone) else "?"
 
     def posed(self) -> bool:
-        return is_posed(self.rig, self.pose)
+        """AD-043 §5.1: the user's pose has a non-identity channel or a lid control resolves to a non-zero fraction on
+        a lid bone with a closed rotation."""
+        return is_posed(self.rig, self.pose) or bool(self.lid_channels())
+
+    def lid_channels(self) -> dict:
+        """`{lid BoneId: slider rotation}` of the current rig and lid values (`lid_controls.lid_channels`), cached per
+        (rig, values) - both immutable values."""
+        rig, values = self.rig, self.lid_values
+        cache = self._lid_cache
+        if cache is None or cache[0] is not rig or cache[1] != values:
+            cache = self._lid_cache = (rig, values, lid_controls.lid_channels(rig, values))
+        return cache[2]
 
     def bound(self, mesh) -> bool:
         """AD-028 §7.1 "bound": a rig exists and the mesh has a weights layer with a stored value. Cached per mesh
@@ -842,11 +896,13 @@ class SkeletonController:
         if chain is not None:
             chain.end(quiet=True)  # a loaded scene has no chain to continue
         self.pose, self.last_pose = {}, {}
+        self.lid_values = self.last_lid_values = lid_controls.ZERO
         self.current = None
         self.pose_mode = False
         for entry in self._bound.values():
             entry[1].close()
         self._bound.clear()
+        self._close_eye_weights()
         if self._radius is not None:
             self._radius[1].close()
             self._radius = None
@@ -859,6 +915,10 @@ class SkeletonController:
         if any(not has(b) for b in self.pose):
             self.set_pose({b: p for b, p in self.pose.items() if has(b)})
         self.last_pose = {b: p for b, p in self.last_pose.items() if has(b)}
+        # AD-043: a lid value belongs to its control and goes with it (like a pose channel, not back on Undo)
+        eyes = () if rig is None else [c.eye for c in rig.lid_controls]
+        self.lid_values = self.lid_values.only_eyes(eyes)
+        self.last_lid_values = self.last_lid_values.only_eyes(eyes)
         if self.current_bone is None:
             self.pose_mode = False
 
@@ -1193,25 +1253,43 @@ class SkeletonController:
         """`POSE_TOGGLE_REST` (§6): the pose <-> rest; from rest back to the last pose."""
         services = self.services
         if self.posed():
+            # AD-043 §5.2 (L4): the pose and the lid values go to rest together
             self.last_pose = dict(self.pose)
+            self.last_lid_values = self.lid_values
+            self.lid_values = lid_controls.ZERO
             self.set_pose({})
             services.status(f"Rest pose ({self.key_text(commands.POSE_TOGGLE_REST)} = back to the pose)")
             return True
         rig = self.rig
         last = {b: p for b, p in self.last_pose.items() if rig is not None and rig.has_bone(b)}
-        if not last:
+        last_lids = self.last_lid_values
+        if not last and last_lids.is_zero:
             services.status(
                 f"Pose: no pose yet ({self.key_text(commands.POSE_MODE)}, click the bone,"
                 f" hold {self.key_text(commands.ROTATE)})"
             )
             return False
+        if not last_lids.is_zero:
+            self.lid_values = last_lids
         self.set_pose(last)
         services.status(f"Pose again ({self.key_text(commands.POSE_TOGGLE_REST)} = rest pose)")
         return True
 
-    def reset_bone(self) -> bool:
+    def reset_bone(self, bone=None) -> bool:
+        """"Reset bone": the current bone's user channel back to rest. With `bone` (AD-043 slice 3, the „Lider“ panel's
+        „Handdrehung aktiv“ reset) that bone's, the current bone unchanged; refused during an interaction."""
         services = self.services
-        bone = self.current_bone
+        if bone is not None:
+            if self._busy("Reset bone"):
+                return False
+            if self.rig is None or not self.rig.has_bone(bone):
+                services.status(f"Reset bone: no bone {bone!r}")
+                return False
+            if bone not in self.pose:
+                services.status(f"Reset bone: {self.bone_name(bone)!r} is at rest")
+                return False
+        else:
+            bone = self.current_bone
         if bone is None or bone not in self.pose:
             services.status("Reset bone: the current bone is at rest")
             return False
@@ -1219,6 +1297,264 @@ class SkeletonController:
         del pose[bone]
         self.set_pose(pose)
         services.status(f"Bone {self.bone_name(bone)!r} back at rest")
+        return True
+
+    # -- AD-043 slice 2: lid controls (no keys; names and texts PROVISIONAL) -----------------------------------------
+
+    def set_lid_value(self, slot, percent, quiet: bool = False) -> bool:
+        """A lid slider (§4.1): `lid_controls.BLINK` or `(eye BoneId, "blink" | "upper" | "lower")` to whole percent,
+        clamped to the range; view state, no History. Refused during an interaction and for an eye without a control."""
+        services = self.services
+        label = "Lider"
+        try:
+            slot = lid_controls.check_slot(slot)
+        except ValueError as exc:
+            services.status(str(exc))
+            return False
+        if isinstance(percent, bool) or not isinstance(percent, (int, float)) or not math.isfinite(percent):
+            services.status(f"{label}: kein Prozentwert {percent!r}")
+            return False
+        if self._busy(label):
+            return False
+        eye, kind = slot
+        rig = self.rig
+        if eye is not None and (rig is None or rig.lid_control(eye) is None):
+            services.status(f"{label}: kein Lid für dieses Auge eingerichtet")
+            return False
+        self.lid_values = self.lid_values.with_value(slot, int(round(percent)))
+        self.show_pose()
+        if not quiet:
+            services.status(f"{label}: {self.lid_slot_name(slot)} {self.lid_values.get(slot)} %")
+        return True
+
+    def lid_slot_name(self, slot) -> str:
+        """„Blinzeln“, „Blinzeln L“, „Oberlid R“, „Unterlid <Augenknochen>“ (§4.1)."""
+        eye, kind = lid_controls.check_slot(slot)
+        word = {"blink": "Blinzeln", "upper": "Oberlid", "lower": "Unterlid"}[kind]
+        rig = self.rig
+        if eye is None:
+            return word
+        side = lid_controls.side_label(rig, eye) if rig is not None and rig.has_bone(eye) else "?"
+        return f"{word} {side}"
+
+    def load_lid_values(self, values: "lid_controls.LidValues") -> None:
+        """A loaded scene's saved lid values (§5.3, L5: it opens with the lids as saved); entries for an eye bone without
+        a control are left out."""
+        rig = self.rig
+        eyes = () if rig is None else [c.eye for c in rig.lid_controls]
+        self.lid_values = values.only_eyes(eyes)
+        self.show_pose()
+
+    def lid_state(self) -> "lid_controls.LidState":
+        """What the panel reads (§10; condition B: each lid side says whether its user channel is not the identity)."""
+        return lid_controls.lid_state(self.rig, self.lid_values, self.pose)
+
+    def eye_weight_counts(self) -> dict:
+        """AD-043 §10 / §11: per controlled eye bone, `((object name, points), ...)` - the points with a weight share on it,
+        per weighted mesh of the scene (a shared mesh once, under its first object's name), only meshes with such points.
+        By the lid method the eye bone carries the eyeball (its link) and no lid weight, so the panel names the count (a
+        warning, not a fix). Cached behind the meshes' watches."""
+        rig = self.rig
+        eyes = () if rig is None else tuple(c.eye for c in rig.lid_controls)
+        meshes: dict = {}
+        if eyes:
+            for obj in self.services.scene.objects.values():
+                if id(obj.mesh) not in meshes:
+                    meshes[id(obj.mesh)] = (obj.mesh, obj.name)
+        cache = self._eye_weights
+        if cache is not None and cache[0] == eyes and cache[1].keys() == meshes.keys() and all(
+            cache[1][k][0] is m and cache[1][k][1] == name for k, (m, name) in meshes.items()
+        ):
+            dirty = False
+            for _, _, watch in cache[1].values():
+                change = watch.peek()
+                if change.layers_touched or change.edges or change.faces or change.vertices:
+                    dirty = True
+                    watch.take()
+            if not dirty:
+                return cache[2]
+            watches = cache[1]
+        else:
+            self._close_eye_weights()
+            watches = {k: (m, name, m.watch()) for k, (m, name) in meshes.items()}
+        counts: dict = {eye: [] for eye in eyes}
+        for mesh, name in meshes.values():
+            layer = skin_layer(mesh)
+            if layer is None:
+                continue
+            per = dict.fromkeys(eyes, 0)
+            for _, value in mesh.layer_items(layer):
+                for eye in eyes:
+                    if bone_share(value, eye) > 0.0:
+                        per[eye] += 1
+            for eye, n in per.items():
+                if n:
+                    counts[eye].append((name, n))
+        result = {eye: tuple(rows) for eye, rows in counts.items()}
+        self._eye_weights = (eyes, watches, result)
+        return result
+
+    def _close_eye_weights(self) -> None:
+        if self._eye_weights is not None:
+            for *_, watch in self._eye_weights[1].values():
+                watch.close()
+            self._eye_weights = None
+
+    def _lid_rig_step(self, after: Rig, description: str, extra: list = ()) -> None:
+        self._push_rig(after, description, extra)
+        self._prune()
+        self.show_pose()
+
+    def _lid_eye(self, label: str, eye) -> Optional[Rig]:
+        """The rig when `eye` is one of its bones and no interaction runs, else None (status set)."""
+        services = self.services
+        if self._busy(label):
+            return None
+        rig = self.rig
+        if rig is None or eye is None or not rig.has_bone(eye):
+            services.status(f"{label}: kein Augenknochen")
+            return None
+        return rig
+
+    def assign_lid_bones(self, eye, upper=None, lower=None) -> bool:
+        """„Lider einrichten“ (§3.4): `eye`'s control gets these lid bones (None = no bone on that side); a closed
+        rotation stays where the same bone keeps its side. One Undo step (`RigCommand`), at rest or in a pose. Refused:
+        a bone the rig does not have, a lid bone whose head is not at the eye bone's head (§3.4), and what the Core
+        refuses (a lid bone of another control, an eye bone as a lid)."""
+        services = self.services
+        label = "Lider einrichten"
+        rig = self._lid_eye(label, eye)
+        if rig is None:
+            return False
+        for bone in (upper, lower):
+            if bone is not None and not rig.has_bone(bone):
+                services.status(f"{label}: unbekannter Knochen {bone!r}")
+                return False
+        for bone in (upper, lower):
+            if bone is not None and bone != eye and not lid_controls.head_at_eye(rig, eye, bone):
+                services.status(f"{label}: {rig.bone(bone).name!r} – {lid_controls.TEXT_HEAD_OFF}")
+                return False
+        try:
+            control = lid_controls.assigned(rig, eye, upper, lower)
+            after = rig.with_lid_control(control)
+        except (ValueError, KeyError, TypeError) as exc:
+            services.status(f"{label}: {exc}")
+            return False
+        if after.lid_controls == rig.lid_controls:
+            services.status(f"{label}: unverändert")
+            return False
+        name = rig.bone(eye).name
+        self._lid_rig_step(after, f"Assign lids {name!r}")
+        lids = ", ".join(repr(rig.bone(b).name) for b in control.lid_ids()) or "keine Lidknochen"
+        services.status(f"{label} {name!r}: {lids} (Strg+Z nimmt es zurück)")
+        return True
+
+    def clear_lid_control(self, eye) -> bool:
+        """The eye's lid control removed - one Undo step; its slider values go with it."""
+        services = self.services
+        label = "Lider entfernen"
+        rig = self._lid_eye(label, eye)
+        if rig is None:
+            return False
+        if rig.lid_control(eye) is None:
+            services.status(f"{label}: kein Lid für dieses Auge eingerichtet")
+            return False
+        name = rig.bone(eye).name
+        self._lid_rig_step(rig.without_lid_control(eye), f"Clear lids {name!r}")
+        services.status(f"{label} {name!r} (Strg+Z nimmt es zurück)")
+        return True
+
+    def capture_blocker(self, eye) -> Optional[str]:
+        """Why „Geschlossen übernehmen“ cannot run for `eye` now (None = it can; pure, for the panel)."""
+        owner = self.services.interaction_owner
+        if owner is not None:
+            return f"not while the {owner} interaction runs"
+        return lid_controls.plan_capture(self.rig, eye, self.pose, self.lid_values).refusal
+
+    def capture_lid_closed(self, eye) -> bool:
+        """„Geschlossen übernehmen“ (§4.5): each assigned lid bone's user rotation becomes its closed rotation; in the
+        same step the captured channels go to rest and `Blinzeln <Seite>` to 100 % - the picture stays. One Undo step:
+        the `RigCommand` and a companion (`LidCaptureCommand`) with the capture-time values (bake semantics, condition
+        C)."""
+        services = self.services
+        label = "Geschlossen übernehmen"
+        rig = self._lid_eye(label, eye)
+        if rig is None:
+            return False
+        plan = lid_controls.plan_capture(rig, eye, self.pose, self.lid_values)
+        if plan.refusal is not None:
+            services.status(f"{label}: {plan.refusal}")
+            return False
+        try:
+            after = rig.with_lid_control(plan.control)
+        except (ValueError, KeyError) as exc:
+            services.status(f"{label}: {exc}")
+            return False
+        slots = (lid_controls.BLINK,) + tuple((eye, kind) for kind in lid_controls.KINDS)
+        before_values = {slot: self.lid_values.get(slot) for slot in slots}
+        after_values = dict(before_values)
+        after_values[(eye, "blink")] = lid_controls.MAX_PERCENT
+        companion = LidCaptureCommand(
+            self, {b: self.pose[b] for b in plan.captured}, before_values, after_values,
+            f"Capture closed lids {rig.bone(eye).name!r}",
+        )
+        companion.redo()
+        self._lid_rig_step(after, companion.description, [companion])
+        control = plan.control
+        closed = {control.upper: control.upper_closed, control.lower: control.lower_closed}
+        names = ", ".join(f"{rig.bone(b).name!r} {lid_controls.angle_degrees(closed[b]):.1f}°" for b in plan.captured)
+        rest = "".join(f"; {rig.bone(b).name!r} in Ruhe – bewegt sich beim Blinzeln nicht" for b in plan.at_rest)
+        services.status(f"{label}: {names}; {self.lid_slot_name((eye, 'blink'))} = 100 %{rest} (Strg+Z nimmt es zurück)")
+        return True
+
+    def mirror_lid_blocker(self, eye) -> Optional[str]:
+        """Why „Rechts aus Links“ cannot run for `eye` now (None = it can; pure, for the panel)."""
+        owner = self.services.interaction_owner
+        if owner is not None:
+            return f"not while the {owner} interaction runs"
+        return self._mirror_lid_plan(eye)[0]
+
+    def _mirror_lid_plan(self, eye) -> tuple:
+        """(refusal, the partner control or None)."""
+        rig = self.rig
+        control = None if rig is None or eye is None or not rig.has_bone(eye) else rig.lid_control(eye)
+        if control is None:
+            return "kein Lid für dieses Auge eingerichtet", None
+        plane, tolerance = self.mirror_plane(), self.mirror_tolerance()
+        partners = {}
+        for bone in control.bone_ids():
+            info = bone_mirror.pair_info(rig, bone, plane, tolerance)
+            if info.state is bone_mirror.PairState.ON_PLANE:
+                return f"{rig.bone(bone).name!r} liegt auf der Symmetrie-Ebene – kein Spiegel-Knochen", None
+            if info.state is not bone_mirror.PairState.PAIR:
+                return info.note, None
+            partners[bone] = info.partner
+        try:
+            partner = lid_controls.mirrored_control(rig, control, partners, plane)
+            after = rig.with_lid_control(partner)
+        except (ValueError, KeyError) as exc:
+            return str(exc), None
+        if after.lid_controls == rig.lid_controls:
+            return f"{rig.bone(partner.eye).name!r} ist schon gespiegelt", None
+        return None, after
+
+    def mirror_lid_control(self, eye) -> bool:
+        """„Rechts aus Links“ (§6): `eye`'s control mirrored to its partner eye (the AD-041 pairs against the edit mesh's
+        symmetry plane, else the world YZ plane): created or replaced, the closed rotations mirrored (`F·C·F` for mirror
+        frames). One Undo step; the partner side is its own afterwards."""
+        services = self.services
+        label = "Rechts aus Links"
+        rig = self._lid_eye(label, eye)
+        if rig is None:
+            return False
+        refusal, after = self._mirror_lid_plan(eye)
+        if refusal is not None:
+            services.status(f"{label}: {refusal}")
+            return False
+        partner = next(c for c in after.lid_controls if c not in rig.lid_controls)
+        name, other = rig.bone(eye).name, rig.bone(partner.eye).name
+        self._lid_rig_step(after, f"Mirror lids {name!r} -> {other!r}")
+        services.status(f"{label}: {name!r} → {other!r} (danach eigenständig; Strg+Z nimmt es zurück)")
         return True
 
     # -- Bone tool 01: the chain tool, editing a bone, the panel's weight values (2026-11-17) -------------------

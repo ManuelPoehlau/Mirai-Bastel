@@ -638,6 +638,8 @@ class Application:
         self._skeleton.pose_filter = self._objects.shown_pose
         self._skeleton.on_pose_shown = self._objects.sync_views
         self._objects.refresh_pose = self._skeleton.show_pose
+        # AD-043 §4.4: the lid sliders compose onto the lid bones after the gaze (`ObjectController.shown_pose`)
+        self._objects.lid_channels = self._skeleton.lid_channels
 
         # The Knife session (AD-017, `controllers.knife` since AD-027 M3): its settings live in the controller.
         self._knife = KnifeController(self._services)
@@ -3373,6 +3375,67 @@ class Application:
     def weights_mirror_blocker(self, all_pairs: bool = False) -> str | None:
         """Why "Gewichte spiegeln (L → R)" cannot run now (None = it can); pure, for the panels."""
         return self._skeleton.weights_mirror_blocker(None, all_pairs)
+
+    # -- AD-043 slice 2: lid controls (no keys; the panel is slice 3) ------------------------------------------------
+
+    def set_lid_value(self, slot, percent, quiet: bool = False) -> bool:
+        """A lid slider (AD-043 §4.1): `lid_controls.BLINK` („Blinzeln“, both eyes) or `(eye BoneId, "blink" | "upper" |
+        "lower")` to whole percent in −100…100 (clamped). View state: no Undo step, saved with the scene's view; refused
+        during an interaction. `quiet`: no status line (the panel's slider while dragged)."""
+        return self._skeleton.set_lid_value(slot, percent, quiet)
+
+    def lid_value(self, slot) -> int:
+        """A lid slider's value in whole percent."""
+        return self._skeleton.lid_values.get(slot)
+
+    @property
+    def lid_values(self):
+        """All lid slider values (`lid_controls.LidValues`, immutable)."""
+        return self._skeleton.lid_values
+
+    def lid_state(self):
+        """What the „Lider“ panel reads (`lid_controls.LidState`): the sliders, each control's bones, captured angles,
+        fractions, the lid bones whose user channel is not the identity (review condition B) and heads off the eye."""
+        return self._skeleton.lid_state()
+
+    def assign_lid_bones(self, eye, upper=None, lower=None) -> bool:
+        """„Lider einrichten“ (AD-043 §3.4): the eye bone's upper / lower lid bone (None = none); one Undo step. Refused
+        for a lid bone whose head is not at the eye bone's head. See `SkeletonController.assign_lid_bones`."""
+        return self._skeleton.assign_lid_bones(eye, upper, lower)
+
+    def clear_lid_control(self, eye) -> bool:
+        """The eye bone's lid control removed; one Undo step."""
+        return self._skeleton.clear_lid_control(eye)
+
+    def capture_lid_closed(self, eye) -> bool:
+        """„Geschlossen übernehmen“ (AD-043 §4.5): the lid bones' manual rotations become the closed pose; the picture
+        stays (`Blinzeln <Seite>` = 100 %). One Undo step that also restores the manual rotations and the sliders."""
+        return self._skeleton.capture_lid_closed(eye)
+
+    def lid_capture_blocker(self, eye) -> str | None:
+        """Why „Geschlossen übernehmen“ cannot run for `eye` now (None = it can); pure, for the panel."""
+        return self._skeleton.capture_blocker(eye)
+
+    def mirror_lid_control(self, eye) -> bool:
+        """„Rechts aus Links“ (AD-043 §6): the eye's control mirrored to its partner eye (AD-041 pairs); one Undo step."""
+        return self._skeleton.mirror_lid_control(eye)
+
+    def lid_mirror_blocker(self, eye) -> str | None:
+        """Why „Rechts aus Links“ cannot run for `eye` now (None = it can); pure, for the panel."""
+        return self._skeleton.mirror_lid_blocker(eye)
+
+    # -- AD-043 slice 3: what the „Lider“ panel needs beyond slice 2 ---------------------------------------------------
+
+    def reset_bone_pose(self, bone) -> bool:
+        """„Handdrehung aktiv“ → reset (AD-043 §10, review condition B): `bone`'s user channel back to rest ("Reset bone"
+        for that bone; the current bone stays). View state, no Undo step; refused during an interaction."""
+        return self._skeleton.reset_bone(bone)
+
+    def lid_eye_weight_counts(self) -> dict:
+        """`{eye BoneId: ((object name, points), ...)}` for each lid control: per weighted mesh the points with a weight
+        share on the eye bone (AD-043 §10 / §11: lid points belong to their lid bone only; the panel warns with the count,
+        it fixes nothing). Cached."""
+        return self._skeleton.eye_weight_counts()
 
     # -- AD-036: rigid parts follow a bone (Bone panel; no key) ------------------------------------------------------
 

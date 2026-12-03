@@ -7,6 +7,9 @@ Esc) und das Einrasten an Pivots und Knochenenden. Darunter der aktuelle Knochen
 Verlassen des Felds (Enter oder Klick daneben): ein Undo-Schritt je Änderung; nur in der Ruhe-Pose (AD-028 §7). Unten das
 Skinning: Gewichte aus der Gruppe mit Breite, Gewicht setzen mit Wert (Auswahl, mit Soft das Soft-Feld), Gewichtsansicht,
 „Gewichte malen …“ (öffnet den Weight Room, AD-041).
+Ganz unten der Abschnitt „Lider“ (AD-043 slice 3, `PROVISIONAL`, keine Taste): die sieben Regler und „Lider auf 0“, darunter
+„Einrichten“ je Auge (Ober- / Unterlid wählen, „Geschlossen übernehmen“, „Rechts aus Links“, „Lider entfernen“, „Handdrehung
+aktiv“ + Zurücksetzen, Warnungen).
 Jeder Knopf ruft denselben `Application`-Weg wie die Taste bzw. das Werkzeug, mit denselben Ablehnungen; das Panel hält
 keinen Dokumentzustand (nur die Eingabepuffer der Felder und die Regler-Startwerte).
 """
@@ -48,6 +51,9 @@ class BonePanel:
             self._bone(st)
         imgui.separator()
         self._skin(st)
+        if st.lids is not None:
+            imgui.separator()
+            self._lids(st.lids)
 
     # -- Kettenwerkzeug ---------------------------------------------------------------------------------------
 
@@ -272,6 +278,125 @@ class BonePanel:
         self._button(label, blocker is None, "weight_room", 0,
                      blocker or "Gewichte mit dem Pinsel malen: Heatmap des aktuellen Knochens, ein Undo-Schritt je Strich",
                      lambda: bm.open_weight_room(app))
+
+    # -- AD-043 slice 3: Lider (`PROVISIONAL`; keine Taste) ---------------------------------------------------------
+
+    def _lids(self, ls: bm.LidPanelState) -> None:
+        """Die Lid-Regler (Ansichtswerte: kein Undo pro Ziehen, mit der Szene gespeichert; Strg+Klick = Zahl) und darunter
+        „Einrichten“ je Auge (jeder Knopf ein Undo-Schritt)."""
+        imgui, app = self.imgui, self.app
+        opened = imgui.collapsing_header("Lider")  # startet zu: das übrige Panel bleibt, wie es war
+        self.layer._remember("bone_lids", 0)
+        if not opened:
+            return
+        if ls.posed:
+            imgui.text_colored(imgui.ImVec4(1.0, 0.7, 0.3, 1.0), "Lider geschlossen = Pose (6 = Ruhe)")
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("Verschieben und Topologie sind gesperrt wie in jeder Pose; 6 nimmt Pose und Lider "
+                                  "zusammen weg und wieder her")
+        imgui.begin_disabled(ls.busy is not None)
+        for slider in ls.sliders:
+            self._lid_slider(slider)
+        imgui.end_disabled()
+        self._button("Lider auf 0", ls.any_value and ls.busy is None, "lids_zero", 0,
+                     ls.busy or "Alle Lid-Regler auf 0 (Ansichtswerte, kein Undo-Schritt)", lambda: bm.lids_to_zero(app))
+        if imgui.tree_node_ex("Einrichten##lids", imgui.TreeNodeFlags_.default_open):
+            for row in ls.eyes:
+                imgui.push_id(f"lid{int(row.eye)}")
+                self._lid_eye(ls, row)
+                imgui.pop_id()
+            self._lid_new_eye(ls)
+            imgui.tree_pop()
+        self.layer._remember("bone_lids_setup", 0)
+
+    def _lid_slider(self, slider: bm.LidSlider) -> None:
+        imgui, app = self.imgui, self.app
+        eye, kind = slider.slot
+        key = ("all" if eye is None else int(eye), kind)
+        imgui.set_next_item_width(160.0)
+        changed, value = imgui.slider_int(f"{slider.label}##lid{key[0]}{kind}", slider.value, -100, 100, "%d %%",
+                                          imgui.SliderFlags_.always_clamp)
+        self.layer._remember("bone_lid_slider", key)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Ziehen; Strg+Klick = Zahl eingeben. 100 % = die übernommene Stellung „geschlossen“, "
+                              "negativ = weiter offen; Blinzeln + Seite + Lid addieren sich")
+        if changed and value != slider.value:
+            bm.set_lid(app, slider.slot, value, quiet=True)
+        if imgui.is_item_deactivated_after_edit():
+            bm.set_lid(app, slider.slot, app.lid_value(slider.slot))  # eine Statuszeile beim Loslassen
+            self.layer.last_note = app.status_message
+
+    def _lid_bone_combo(self, ls: bm.LidPanelState, row: bm.LidEyeRow, which: str) -> None:
+        imgui, app = self.imgui, self.app
+        current, name = (row.upper, row.upper_name) if which == "upper" else (row.lower, row.lower_name)
+        imgui.set_next_item_width(190.0)
+        label = "Oberlid" if which == "upper" else "Unterlid"
+        if imgui.begin_combo(f"{label}##{which}", name or "(keins)"):
+            for bid, bname in ((None, "(keins)"),) + tuple(c for c in ls.bone_choices if c[0] != row.eye):
+                imgui.push_id("none" if bid is None else f"b{int(bid)}")
+                picked = imgui.selectable(bname, bid == current)[0]
+                self.layer._remember(f"bone_lid_{which}_choice", (int(row.eye), None if bid is None else int(bid)))
+                if picked and bid != current:
+                    bm.set_lid_bone(app, row, which, bid)
+                    self.layer.last_note = app.status_message
+                imgui.pop_id()
+            imgui.end_combo()
+        self.layer._remember(f"bone_lid_{which}", int(row.eye))
+
+    def _lid_eye(self, ls: bm.LidPanelState, row: bm.LidEyeRow) -> None:
+        imgui, app = self.imgui, self.app
+        key = int(row.eye)
+        imgui.text(f"Auge {row.side}: {row.eye_name}")
+        self._lid_bone_combo(ls, row, "upper")
+        self._lid_bone_combo(ls, row, "lower")
+        self._button("Geschlossen übernehmen", row.capture_blocker is None, "lid_capture", key,
+                     row.capture_blocker or "Die Handdrehung (E im Pose-Modus) beider Lidknochen wird die Stellung "
+                     "„geschlossen“; das Bild bleibt, „Blinzeln“ des Auges steht danach auf 100 % (ein Undo-Schritt)",
+                     lambda: app.capture_lid_closed(row.eye))
+        imgui.same_line()
+        imgui.text_disabled(row.captured_text)
+        self._button(row.mirror_label, row.mirror_blocker is None, "lid_mirror", key,
+                     row.mirror_blocker or "Die Einrichtung über die L/R-Knochenpaare auf die Gegenseite (einmalig; "
+                     "danach eigenständig; ein Undo-Schritt)",
+                     lambda: app.mirror_lid_control(row.eye))
+        imgui.same_line()
+        self._button("Lider entfernen", ls.busy is None, "lid_clear", key,
+                     ls.busy or "Die Lid-Einrichtung dieses Auges entfernen (Knochen und Gewichte bleiben; ein Undo-Schritt)",
+                     lambda: app.clear_lid_control(row.eye))
+        for bone, name in row.manual:
+            imgui.text_colored(imgui.ImVec4(1.0, 0.7, 0.3, 1.0), f"Handdrehung aktiv: {name}")
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("Die Handdrehung (Pose) dieses Lidknochens kommt zu jedem Blinzeln dazu")
+            imgui.same_line()
+            self._button(f"Zurücksetzen##{int(bone)}", ls.busy is None, "lid_manual_reset", int(bone),
+                         ls.busy or "Die Handdrehung dieses Lidknochens auf Ruhe (wie „Reset bone“)",
+                         lambda bone=bone: app.reset_bone_pose(bone), small=True)
+        if row.warnings:
+            imgui.push_text_wrap_pos(imgui.get_font_size() * 24.0)
+            for text in row.warnings:
+                imgui.text_colored(imgui.ImVec4(1.0, 0.55, 0.35, 1.0), text)
+            imgui.pop_text_wrap_pos()
+        imgui.separator()
+
+    def _lid_new_eye(self, ls: bm.LidPanelState) -> None:
+        imgui, app = self.imgui, self.app
+        imgui.set_next_item_width(190.0)
+        imgui.begin_disabled(ls.busy is not None)
+        if imgui.begin_combo("Augenknochen##lid_new", "Auge hinzufügen …"):
+            for bid, bname in ls.eye_choices:
+                imgui.push_id(f"e{int(bid)}")
+                picked = imgui.selectable(bname, False)[0]
+                self.layer._remember("bone_lid_new_eye_choice", int(bid))
+                if picked:
+                    bm.add_lid_eye(app, bid)
+                    self.layer.last_note = app.status_message
+                imgui.pop_id()
+            imgui.end_combo()
+        imgui.end_disabled()
+        self.layer._remember("bone_lid_new_eye", 0)
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip(ls.busy or "Ein Augenknochen bekommt eine Lid-Einrichtung; Ober- und Unterlid danach wählen "
+                              "(ihr Kopf muss auf dem Kopf des Augenknochens liegen)")
 
     def _button(self, label: str, enabled: bool, kind: str, key, hint, action, small: bool = False) -> None:
         imgui = self.imgui

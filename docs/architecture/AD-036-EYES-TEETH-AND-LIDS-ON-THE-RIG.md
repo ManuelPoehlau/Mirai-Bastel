@@ -320,6 +320,9 @@ With `b` the eye bone, `P = S_parent(b)` (the head-carried transform; identity a
   `posed()`, the rest ↔ pose toggle and the bone gesture are unchanged; switching the gaze back to `rest` brings the
   manual eye pose back.
 - **Gaze pad and mouse plane** (`gaze_frame`) use the head-carried eye placements: "straight ahead" turns with the head.
+- *(2026-12-03, [AD-043](AD-043-LID-CONTROLS.md) §4.4 / §5.1, slice 2)* **Extended order:** `ObjectController.shown_pose`
+  is user pose → the gaze replaces the eye bones' channels → the lid sliders compose ("add") onto the lid bones; "in a
+  pose" for the gaze's gate includes a non-zero lid fraction (a blink is a pose).
 
 ### 5.3 E2 — does the gaze move the lids while modelling?
 
@@ -358,6 +361,9 @@ rest on an unbound copy (AD-028 §5.2), so the twins must fit that head. The ori
   knowledge, not verified). It would be a value on the eye or the link; not designed here.
 
 ## 6. Lids: not blocked, and what linear blending cannot do (Q3)
+
+*(2026-12-03: for Manu's lid method — one lid bone per lid, head at the eye centre, lid points on their lid bone only —
+the eye-bone lid weights below are superseded by [AD-043](AD-043-LID-CONTROLS.md) §9; the analysis stays as the record.)*
 
 **Setup assumed, not designed:** lid points of the head mesh carry weights split between the head bone and the eye bone
 (e.g. upper lid 0.3–0.5 on `Auge_*`), within the ≤ 4 keys (head, jaw, eye, a later lid bone). The eye bone turns about the

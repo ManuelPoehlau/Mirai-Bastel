@@ -35,7 +35,7 @@ from core.scene import IDENTITY_TRANSFORM
 from viewport.eye_pass import EyeDraw
 from viewport.gl_render_store import DEFAULT_BASE_COLOR
 
-from .. import bone_links, eye_gaze, object_space, sclera_map
+from .. import bone_links, eye_gaze, lid_controls, object_space, sclera_map
 from ..eye_object import (
     DEFAULT_EYE,
     cornea_triangles,
@@ -341,6 +341,8 @@ class ObjectController:
         #: `SkeletonController.show_pose`; without a rig cluster: redraw only)
         self.gaze_driven: dict = {}
         self.refresh_pose: Callable[[], None] = self.sync_views
+        #: AD-043 §4.4: the lid sliders' channels (`{lid BoneId: rotation}`; wired to `SkeletonController.lid_channels`)
+        self.lid_channels: Callable[[], dict] = dict
         self._shown_key: tuple | None = None
         self._shown_transforms: dict = {}
         self._drawn_cache: dict = {}  # ObjectId -> (transform, pivot, skin, drawn): the last composition per object
@@ -406,13 +408,19 @@ class ObjectController:
         return eye_gaze.gaze_frame(self.head_carried_eyes(transforms))
 
     def shown_pose(self, pose: dict) -> dict:
-        """AD-036 §5.2 (E2 "ja"): the pose the skin stage and the links show. At rest, or with gaze `rest`, the user's
-        `pose` as it is; in a pose the channel of every eye bone a drawn eye is linked to comes from the gaze (it
-        replaces the user's channel while the gaze is on; the user's pose itself is never written)."""
+        """The pose the skin stage and the links show, in a fixed order (AD-043 §4.4): the user's `pose` -> the gaze
+        replaces the eye bones' channels (AD-036 §5.2, E2 "ja": in a pose the channel of every eye bone a drawn eye is
+        linked to comes from the gaze while the gaze is on) -> the lid sliders compose onto the lid bones ("add",
+        `lid_controls.shown_pose`). "In a pose" is AD-043 §5.1's: the user's pose or a non-zero lid fraction. The user's
+        pose itself is never written."""
+        lids = self.lid_channels()
+        return lid_controls.shown_pose(self._gaze_pose(pose, bool(lids)), lids)
+
+    def _gaze_pose(self, pose: dict, lids_posed: bool) -> dict:
         scene = self.services.scene
         rig = scene.rig
         self.gaze_driven = {}
-        if self.services.display.eye_gaze.mode == "rest" or not is_posed(rig, pose):
+        if self.services.display.eye_gaze.mode == "rest" or not (lids_posed or is_posed(rig, pose)):
             return pose
         driven = bone_links.gaze_bones(rig, self.gaze_eyes())
         if not driven:

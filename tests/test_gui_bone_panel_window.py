@@ -158,3 +158,129 @@ def test_the_tip_switch_and_the_align_button_work_through_the_panel(env):
     bone = app.scene.rig.bone(bone_id)
     assert bone.head == (0.0, 0.0, 0.0) and bone.tail == pytest.approx((0.0, 0.0, 0.5), abs=1e-12)
     assert len(app.history) == depth + 1
+
+
+# -- AD-043 slice 3: the „Lider“ section in the real window (Gollum rigging scene) ------------------------------------
+
+
+@pytest.fixture()
+def lids_env():
+    from tests.test_application_lids import SCENE, _bones
+
+    if not SCENE.exists():
+        pytest.skip("the Gollum rigging scene is not in this checkout")
+    try:
+        window, app, layer = run.build(argv=["cube"])
+    except Exception as exc:
+        pytest.skip(f"kein GL/Display: {exc}")
+    app.load_scene("file", scene_path=SCENE, **production.GL_TYPES)
+    app.set_viewport_size(window.width, window.height)
+    layer.bone_open = True
+    _frame(window, 3)
+    _click(window, _center(layer.item_rects[("bone_lids", 0)]))  # the section starts closed
+    _frame(window, 2)
+    yield window, app, layer, _bones(app)
+    layer.close()
+    window.close()
+
+
+def _reveal(window, layer, item):
+    """Scroll the Bone window (mouse wheel over it; its height ends at the window's bottom edge) until `item` is in view."""
+    x = _center(layer.item_rects[("bone_lids", 0)])[0]
+    for _ in range(80):
+        rect = layer.item_rects.get(item)
+        if rect is not None and 70.0 < rect[1] and rect[1] + rect[3] < window.height - 12.0:
+            return rect
+        down = rect is None or rect[1] + rect[3] >= window.height - 12.0
+        window.dispatch_event("on_mouse_motion", x, window.height - 300, 0, 0)
+        window.dispatch_event("on_mouse_scroll", x, window.height - 300, 0, -1 if down else 1)
+        _frame(window, 2)
+    raise AssertionError(f"{item} not in view: {layer.item_rects.get(item)}")
+
+
+def _pick(window, layer, combo, entry):
+    """Open a combo and click one entry (both rects remembered by the panel)."""
+    _click(window, _center(_reveal(window, layer, combo)))
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[entry]))
+    _frame(window, 2)
+
+
+def test_lids_a_new_eye_and_its_lid_bones_are_chosen_in_the_panel(lids_env):
+    window, app, layer, (eye, up, lo, *_) = lids_env
+    depth = len(app.history)
+    _pick(window, layer, ("bone_lid_new_eye", 0), ("bone_lid_new_eye_choice", int(eye)))
+    assert app.scene.rig.lid_control(eye) is not None, app.status_message
+    _pick(window, layer, ("bone_lid_upper", int(eye)), ("bone_lid_upper_choice", (int(eye), int(up))))
+    _pick(window, layer, ("bone_lid_lower", int(eye)), ("bone_lid_lower_choice", (int(eye), int(lo))))
+    control = app.scene.rig.lid_control(eye)
+    assert (control.upper, control.lower) == (up, lo), app.status_message
+    assert len(app.history) == depth + 3
+    # the jaw as the upper lid: refused (its head is not at the eye centre), the status line says why
+    jaw = next(b.id for b in app.scene.rig.bones if b.name == "Kiefer")
+    _pick(window, layer, ("bone_lid_upper", int(eye)), ("bone_lid_upper_choice", (int(eye), int(jaw))))
+    assert app.scene.rig.lid_control(eye).upper == up and "Augenmitte" in app.status_message
+    assert len(app.history) == depth + 3
+
+
+def test_lids_capture_greyed_then_capture_mirror_slider_and_zero_through_the_panel(lids_env):
+    from mirai.skinning import BonePose
+    from tests.test_application_lids import C_LO, C_UP
+
+    window, app, layer, (eye, up, lo, eye_r, *_) = lids_env
+    assert app.assign_lid_bones(eye, up, lo)
+    _frame(window, 2)
+    depth = len(app.history)
+    _click(window, _center(_reveal(window, layer, ("bone_lid_capture", int(eye)))))  # at rest: greyed, nothing happens
+    assert len(app.history) == depth and app.scene.rig.lid_control(eye).upper_closed is None
+    app._skeleton.set_pose({up: BonePose(rotation=C_UP), lo: BonePose(rotation=C_LO)})
+    _frame(window, 2)
+    # condition B: both lids show „Handdrehung aktiv“; the reset clears one, the current bone stays
+    app.select_bone(eye)
+    _click(window, _center(_reveal(window, layer, ("bone_lid_manual_reset", int(lo)))))
+    assert set(app._skeleton.pose) == {up} and app.current_bone == eye and len(app.history) == depth
+    app._skeleton.set_pose({up: BonePose(rotation=C_UP), lo: BonePose(rotation=C_LO)})
+    _frame(window, 2)
+    _click(window, _center(_reveal(window, layer, ("bone_lid_capture", int(eye)))))
+    assert app.scene.rig.lid_control(eye).upper_closed == C_UP, app.status_message
+    assert app.lid_value((eye, "blink")) == 100 and len(app.history) == depth + 1
+    _frame(window, 2)
+    assert ("bone_lid_manual_reset", int(up)) not in layer.item_rects or app._skeleton.pose == {}
+    _click(window, _center(_reveal(window, layer, ("bone_lid_mirror", int(eye)))))
+    assert app.scene.rig.lid_control(eye_r) is not None, app.status_message
+    assert len(app.history) == depth + 2
+    _frame(window, 2)
+    # a slider: a click at its left end = -100 % (view state, no Undo step); release writes one status line
+    x, y, w, h = _reveal(window, layer, ("bone_lid_slider", (int(eye_r), "upper")))
+    _click(window, (x + 2, y + h / 2))
+    _frame(window, 2)
+    assert app.lid_value((eye_r, "upper")) == -100 and len(app.history) == depth + 2
+    assert app.status_message == "Lider: Oberlid R -100 %"
+    # „Lider auf 0“
+    _click(window, _center(_reveal(window, layer, ("bone_lids_zero", 0))))
+    assert app.lid_values.is_zero and len(app.history) == depth + 2
+    _frame(window, 2)
+    # „Lider entfernen“ on the right eye: one Undo step
+    _click(window, _center(_reveal(window, layer, ("bone_lid_clear", int(eye_r)))))
+    assert app.scene.rig.lid_control(eye_r) is None and len(app.history) == depth + 3
+
+
+def test_lids_ctrl_click_types_a_number_and_it_is_clamped(lids_env):
+    window, app, layer, (eye, up, lo, *_) = lids_env
+    assert app.assign_lid_bones(eye, up, lo)
+    _frame(window, 2)
+    rect = _reveal(window, layer, ("bone_lid_slider", (int(eye), "blink")))
+    window.dispatch_event("on_key_press", key.LCTRL, key.MOD_CTRL)
+    _frame(window, 2)
+    _click(window, _center(rect), modifiers=key.MOD_CTRL)
+    window.dispatch_event("on_key_release", key.LCTRL, 0)
+    _frame(window, 2)
+    _tap(window, key.END)
+    for _ in range(6):
+        _tap(window, key.BACKSPACE)
+    for ch in "250":
+        window.dispatch_event("on_text", ch)
+        _frame(window, 1)
+    _tap(window, key.RETURN)
+    _frame(window, 2)
+    assert app.lid_value((eye, "blink")) == 100, app.status_message

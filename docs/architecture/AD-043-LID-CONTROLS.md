@@ -5,7 +5,22 @@ the recommendation needs a `src/core` field and a format bump (§3.5), for the m
 **Review 2026-12-02 (planning project, not the independent second opinion):** §14 points 1–5 agreed as recommended,
 with conditions A–C for slices 1/2 and a Praxistest note (§14.1).
 **Decided (Manu, 2026-12-03): L1–L8 „ja“** — every recommendation in §13, including L7 (the Core field, format 18).
-Still open before slice 1: the independent second opinion (§14).
+**Build order (Manu, 2026-12-03: „Slice 1 in neuer Session bauen“):** slice 1 goes ahead without waiting for the
+independent second opinion; the planning-project review (§14.1) with conditions A–C is the review of record for it.
+**Slice 1 (Core) BUILT (2026-12-03)** — `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`
+(condition A), scene format 18; implementation note §17. Slices 2 (app) and 3 (panel, acceptance) open.
+**Slice 2 ordered (Manu, 2026-12-03: „Slice 2 in neuer Session bauen“)** — the app part per §12 (conditions C binding,
+B prepared through `lid_state()`), in a fresh session.
+**Slice 2 (app) BUILT (2026-12-03)** — `mirai.lid_controls`, the sliders as saved view state, posed / rest toggle,
+the `shown_pose` order, the `Application` API with assign / clear / capture / mirror as one Undo step each (condition C
+tested), `lid_state()` (condition B's state); implementation note §18. Slice 3 (panel, scenario, probe row, Praxistest)
+open.
+**Slice 3 ordered (Manu, 2026-12-03: „Slice 3 in neuer Session bauen“)** — the panel and the acceptance per §12, in a
+fresh session.
+**Slice 3 (panel, acceptance) BUILT (2026-12-03)** — the „Lider“ section in the Bone panel (incl. condition B's
+„Handdrehung aktiv“ + reset and the warnings), `tests/test_lid_scenario.py` with the five mutation checks, the probe row
+`--only-lids`; implementation note §19. All three slices built; open: Manu's Praxistest (below) and the reference-PC run
+of the probe row (§7.3).
 **Mode (M5):** Architecture Gate (Type C). One throw-away probe in the scratchpad (§7.1; not committed).
 **Baseline:** `main` @ `4d33701` ("gollum scene file") = the working branch, clean tree. Every code fact below was read
 there (file:line).
@@ -27,7 +42,8 @@ marks every agent choice the Artist has not verified (names, texts, panel rows, 
 **Worum es geht:** Am Gollum-Kopf sollen sich die Lider per Regler öffnen, schließen und blinzeln — mit deiner Methode
 (2026-12-02): ein Lidknochen pro Lid, Kopf in der Augapfelmitte, Elternknochen „Hals“, die Lidpunkte nur auf ihrem
 Lidknochen gewichtet, nie auf dem Augenknochen. Ein Regler dreht den Lidknochen zwischen Ruhe (0 %) und einer von dir
-eingestellten Stellung „geschlossen“ (100 %). Das hier ist eine Vorlage zum Entscheiden; gebaut ist noch nichts.
+eingestellten Stellung „geschlossen“ (100 %). Entschieden 2026-12-03 (L1–L8 „ja“) und gebaut 2026-12-03 (drei
+Scheiben, §17–§19); offen ist dein Praxistest (am Ende).
 
 **Empfehlung in einem Satz:** Pro Auge eine **Lid-Einrichtung** im Rig (welcher Knochen ist Ober-, welcher Unterlid,
 und ihre Stellung „geschlossen“), die du links einrichtest und nach rechts spiegelst; die Regler sind Ansichtswerte wie
@@ -525,36 +541,173 @@ Gaze follow of the lids; lid correctives; DQ skinning; the eye preview's lid sha
 project); keymap entries; an animation system; automatic lid weights; the lower lid's sideways (nasal) travel beyond
 what one rotation gives.
 
+## 17. Implementation note — slice 1 (Core) built (2026-12-03)
+
+Built as §3.4 / §3.5 say; the deviations and the choices the AD left open:
+
+- **`src/core/rig.py`:** `LidControl` (frozen; validated on its own: types, `eye` / `upper` / `lower` distinct, a closed
+  rotation only with its bone and a proper one) and `Rig.lid_controls` (third field, default `()`, so `Rig(bones,
+  counter)` keeps working), validated against the rig in `Rig.__post_init__` (references exist, strictly ascending by eye
+  - an unordered tuple is refused like unordered bones, not sorted -, a lid bone in one control only and never an eye).
+  Readers `lid_control(eye) -> LidControl | None`, `LidControl.bone_ids()` / `lid_ids()`; `without_lid_control` of an
+  absent eye raises `KeyError` (the `with_bone` precedent). A control whose two lid sides were deleted stays as an
+  eye-only control (valid by §3.4; the app's clear removes it).
+- **Rotation tolerances (`PROVISIONAL`):** orthonormal within `LID_ROTATION_TOLERANCE` = 1e-9 (the `ObjectTransform`
+  value; not imported - `core.scene` imports `core.rig`), det > 0; "not the identity" = some entry differs from the
+  identity's by more than 1e-9; "angle < 180°" = `1 + trace > LID_HALF_TURN_TOLERANCE` = 1e-9, i.e. at least ~3e-5 rad
+  short of a half turn, so §4.2's axis is unique. The app's capture limit (179°, §4.5) is far inside.
+- **Condition A:** every `with_*` and `without_bone` returns `dataclasses.replace(self, ...)`; no `Rig(...)` is built by
+  hand any more in `src/` (checked by grep). The contract test lists `Rig`'s `with_*` / `without_*` methods by
+  reflection and requires a carry case for each, so a new update method without one fails. Mutation run by hand: one
+  method back to `Rig(bones, counter)` fails its carry case.
+- **File:** the control dict is written as `eye, upper, lower, upper_closed, lower_closed` (absent = None); on read an
+  unknown key, an explicit `null` and an empty `"lid_controls"` list are refused (one spelling, the `look_regions`
+  precedent). The below-18 check lives in `core.serialization` (the version is not `Rig.from_dict`'s concern).
+  `src/interop/goz/manifest.py` digests `rig.to_dict()`, so a control change counts as a rig change there (intended).
+- **Tests:** `tests/test_lid_control_format.py` (71); the seven "18 is the first unknown" pins moved to 19. Targeted runs
+  green: the lid, rig, bone, skinning, weight, link / paint / look / region format, gaze, jaw and rigid-parts tests.
+  `Gollum_Head_09_rigging_02` loads, round-trips byte-identical at v17 and with controls on both eyes at v18.
+
+## 18. Implementation note — slice 2 (app) built (2026-12-03)
+
+Built as §4–§6 and §10 say; `src/core` untouched. Where the AD left a choice open:
+
+- **`src/mirai/lid_controls.py`** (pure): `LidValues` (immutable; `blink` + rows `(eye, blink, upper, lower)` with a
+  non-zero value, clamped to −100…100; a slot is `BLINK = (None, "blink")` or `(eye, "blink" | "upper" | "lower")`),
+  `lid_rotation` (§4.2; axis / angle cached per matrix; near a half turn the axis comes from the symmetric part),
+  `compose` / `shown_pose` ("add"), `plan_capture`, `assigned`, `mirror_closed` / `mirrored_control`, `lid_state`.
+- **State** on `SkeletonController`: `lid_values` / `last_lid_values`; `lid_channels()` cached per (rig, values);
+  `posed()` = §5.1. `ObjectController.shown_pose` = user pose → gaze (its gate now §5.1's "posed") → lid channels;
+  wired through `ObjectController.lid_channels`. A lid value goes with its control (pruned like a pose channel, not
+  back on Undo). From rest, `6` restores the last lid values only when there are some (a non-driving value stays).
+- **Capture:** "f = 0" is read as **each** of `Blinzeln` and the eye's three sliders at 0 — a cancelling sum
+  (`Blinzeln` 20, `Oberlid` −20) is refused too, since `Blinzeln <Seite>` = 100 would not give f = 1 afterwards and the
+  picture would jump. Refused also when no assigned lid is turned („die Lider sind in Ruhe …“); a turn within the
+  Core's identity tolerance counts as rest. One step = `CompositeCommand([LidCaptureCommand, RigCommand])`; the
+  companion writes view state only, `after_history` shows it.
+- **Assign:** an eye-only control is allowed (Core-valid; the panel may pick the lids one at a time); an unchanged
+  assignment is refused without a History entry; a closed rotation stays only for the same bone on the same side.
+  Every refusal the Core raises (a lid bone of another control, an eye as a lid) comes back as the status line.
+- **Mirror:** the `F·C·F` branch applies when `R_r` equals `M·R_l·F` within `FRAME_TOLERANCE` = 1e-9 per entry
+  (`PROVISIONAL`; mirrored rest frames agree only to rounding, so exact equality would never take it); an eye or lid
+  bone on the plane is refused; a result identical to the existing partner control is refused („ist schon
+  gespiegelt“). `F·C·F` turns a zero entry into −0.0; the file keeps it, so the round trip stays exact.
+- **Sliders** (`set_lid_value`) are refused during an interaction (§10; the morph slider is not) and for an eye bone
+  without a control. `"view"."lids"` = `LidValues.to_dict()`, always written; read strictly (a malformed section is
+  skipped as a whole), rows of eyes without a control left out.
+- **`Application`:** `set_lid_value`, `lid_value`, `lid_values`, `lid_state`, `assign_lid_bones`, `clear_lid_control`,
+  `capture_lid_closed`, `lid_capture_blocker`, `mirror_lid_control`, `lid_mirror_blocker`. Texts German,
+  `PROVISIONAL`. No keys, no panel. In the layer gate (`layer_declarations.METHOD_CLASSES`) all of them are
+  `non-mesh` (rig and view state only).
+- **Docs amended:** AD-028 §6 (lid values saved, the capture's Undo touches the pose) and §7.1 ("posed"); AD-036 §5.2
+  (the extended order) and §6 (superseded for this method).
+- **Tests:** `tests/test_lid_controls.py` (74, pure), `tests/test_application_lids.py` (16, on
+  `Gollum_Head_09_rigging_02`: refusals, one step each, condition C capture → sliders moved → Undo / Redo bit-exact on
+  the shown pose and `skinning.evaluate`, mirror `F·C·F` and twice = C, save / load opening posed). Mutations run by
+  hand, each fails a test: f = 1 through Rodrigues (with a captured product of two turns), override instead of add,
+  `6` leaving the lids, the mirror without the flips, the companion's Undo a no-op, the gaze gate without the lids.
+
+## 19. Implementation note — slice 3 (panel, acceptance) built (2026-12-03)
+
+Built as §10 / §12 say; `src/core` untouched. Where the AD left a choice open, and what the panel needed beyond slice 2:
+
+- **Panel** (`src/gui/bone_panel.py` `_lids*`, model `src/gui/bone_model.py` `LidPanelState` / `lid_panel_state` and the
+  actions `set_lid`, `lids_to_zero`, `add_lid_eye`, `set_lid_bone`): a collapsing section „Lider“ at the bottom of the
+  Bone panel, **closed at start** (the rest of the panel stays as it was; ImGui keeps it open for the session once
+  opened). Order: the sliders (`Blinzeln`, then `Blinzeln L / R`, `Oberlid L / R`, `Unterlid L / R` - the §4.1 order;
+  −100…100 %, `always_clamp`, so Strg+Klick types a number that is clamped; dragging calls `set_lid_value(...,
+  quiet=True)`, the release one status line), „Lider auf 0“ (every non-zero slider to 0, view state, no Undo step),
+  then „Einrichten“: per control „Auge L: <Augenknochen>“, the combos Oberlid / Unterlid (every bone but the eye, plus
+  „(keins)“; each choice one `assign_lid_bones`, its refusal in the status line), „Geschlossen übernehmen“ (greyed with
+  `lid_capture_blocker` as tooltip) beside the captured angles („Oberlid 38°, Unterlid 9°“, „noch nicht übernommen“; a
+  lid assigned but at rest at capture: „Unterlid nicht übernommen“), the mirror button (greyed with
+  `lid_mirror_blocker`) and „Lider entfernen“; under it per lid bone with a non-identity user channel „Handdrehung aktiv:
+  <Knochen>“ + „Zurücksetzen“ (condition B); then the warnings. At the end „Auge hinzufügen …“: a combo of the bones
+  that are not yet an eye or a lid of a control (an eye-only control, the lids chosen after). Texts German,
+  `PROVISIONAL`; no keys.
+- **Mirror label** (`PROVISIONAL`): „Rechts aus Links“ on a left eye, „Links aus Rechts“ on a right one, „Auf die
+  Gegenseite spiegeln“ for an eye bone without a side token — the same command (§6), named from where it is pressed.
+- **Warnings:** a lid bone's head off the eye centre (`LidSide.head_off`, with `TEXT_HEAD_OFF`); points with weight on
+  the eye bone, **per object** — `Gollum_Head_09_rigging_02` has two weighted heads: `Gollum` (117 points on
+  `Bone_Auge_Links`) and `Gollum_backup_noscale1 ZBrush` (the edit object, 89 = F-13), one total of 206 would mislead.
+- **`src/mirai` additions (the panel needed them):** `Application.reset_bone_pose(bone)` → `SkeletonController.
+  reset_bone(bone)` ("Reset bone" for a named bone, the current bone unchanged; refused during an interaction) - the
+  panel cannot use `POSE_RESET_BONE`, which resets the current bone, without changing the selection;
+  `Application.lid_eye_weight_counts()` → `SkeletonController.eye_weight_counts()` (`{eye: ((object, points), …)}`,
+  cached behind one `Mesh.watch()` per weighted mesh and re-read only when the controls' eyes, the meshes, or a mesh's
+  layers / topology changed - the panel reads it every frame). Both `non-mesh` in the layer gate.
+- **`src/gui/imgui_layer.py`:** the Bone window's height is capped at the space below its top (`set_next_window_size_
+  constraints`), the rest scrolls with the mouse wheel. Measured in the 1024 × 768 test window [C]: the panel already
+  reached y ≈ 763 without the section; with it open and two eyes set up ≈ 1,288, i.e. off-screen and unreachable with
+  ImGui's own auto-fit (it clamps to the display, but the window starts at y = 60).
+- **Scenario test** (`tests/test_lid_scenario.py`, headless, the `test_jaw_scenario` pattern): §12's steps, plus „a
+  manual nudge during a blink adds“ (E on the upper lid while blinking: the drawn channel is slider ∘ manual, condition B
+  names it, the reset restores the pure slider channel). The expected channels are computed in the test from §4.1 / §4.2
+  (not through `lid_channels`), the right closed rotation against a plain `F·C·F` matrix product (not `flip_x`), the
+  surface against `skinning.evaluate` with the edit object's placement (scale 0.59). Mutations run by hand, each fails
+  its step: `f = 1` through Rodrigues → `capture_keeps_the_picture`; override instead of add → `a_manual_nudge_adds`;
+  `6` leaving the lids → `loop_insert_across_the_upper_lid`; the mirror without the flips → `mirror_to_the_right`
+  (first run: it passed while the test used `flip_x` as its own oracle - fixed); `without_bone` keeping the controls →
+  `delete_a_lid_bone_and_undo`.
+- **Panel tests:** `tests/test_gui_bone_panel_model.py` (+6, headless, on the Gollum scene: slider order and values,
+  setup rows, blockers, condition B and its reset, the warnings per object and the cache) and
+  `tests/test_gui_bone_panel_window.py` (+3 under `xvfb-run`: the section opened, combos for a new eye and its lids, the
+  jaw refused, capture greyed then pressed, the manual reset, mirror, a slider click = view state, „Lider auf 0“,
+  „Lider entfernen“, Strg+Klick 250 → 100).
+- **Probe row** `--only-lids` (`experiments/drag_cost/probe_morph_gl.py`, §7.3): 200 slider steps (2 → 100 → 2 %) through
+  `set_lid_value(..., quiet=True)` + the frame, draw separately. The scene as saved has no controls, so the probe sets
+  one up through the same API (left: upper 38°, lower 9° about the bone's X, captured, mirrored); a scene with controls
+  is measured as saved. Container [C] (llvmpipe software GL, not the reference PC):
+
+  | Row | Points moved | Step p50 / p95 | Draw p50 / p95 | Step + draw p95 |
+  |---|---|---|---|---|
+  | `Oberlid L` | 189 | 1.39 / 1.95 ms | 7.08 / 9.57 ms | 11.28 ms |
+  | `Blinzeln L` | 212 | 1.40 / 1.93 ms | 6.97 / 9.29 ms | 11.21 ms |
+  | `Blinzeln` (both) | 401 | 1.59 / 2.22 ms | 6.94 / 9.78 ms | 12.27 ms |
+
+  The step matches §7.1 (≈ 2 ms p95); the draw is a software rasteriser's. Only the reference PC decides the bar.
+
 ## Praxistest für Manu nach dem Bau (Deutsch, ca. 20 Minuten)
 
-`python src/main.py`, Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden, Bone-Panel, Abschnitt „Lider“.
+`python src/main.py`, Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden, Knopf „Bone [+]“, ganz unten den
+Abschnitt **„Lider“ aufklappen** (er startet zu; ist das Panel länger als das Fenster, scrollt es mit dem Mausrad).
 
-1. **Links einrichten:** Augenknochen `Bone_Auge_Links`, Oberlid `Bone_Upper_Lid_Left`, Unterlid
-   `Bone_Lower_Lid_Left`. (Gegenprobe: `Kiefer` als Oberlid → abgelehnt, sein Kopf liegt nicht in der Augenmitte.)
-2. **„Geschlossen“ übernehmen:** Pose-Modus (`5`), `Bone_Upper_Lid_Left` mit `E` nach unten drehen,
-   `Bone_Lower_Lid_Left` etwas nach oben, bis das Auge so geschlossen ist, wie du es willst. „Geschlossen übernehmen“:
-   nichts springt, „Blinzeln L“ steht auf 100 %. `Strg+Z`: deine Handdrehung ist wieder da; `Strg+Y`.
+1. **Links einrichten:** unter „Einrichten“ → „Auge hinzufügen …“ → `Bone_Auge_Links`; dann Oberlid
+   `Bone_Upper_Lid_Left`, Unterlid `Bone_Lower_Lid_Left`. (Gegenprobe: `Kiefer` als Oberlid → abgelehnt, die
+   Statuszeile sagt: sein Kopf liegt nicht in der Augenmitte.) Unter dem Auge stehen zwei Warnungen: Punkte mit
+   Gewicht auf `Bone_Auge_Links` — in `Gollum` 117, im Edit-Objekt `Gollum_backup_noscale1 ZBrush` 89 (§11). Sind
+   das beide deine Köpfe, oder ist einer ein alter Rest?
+2. **„Geschlossen“ übernehmen:** „Geschlossen übernehmen“ ist grau (Tooltip: die Lider sind in Ruhe). Pose-Modus (`5`),
+   `Bone_Upper_Lid_Left` als aktuellen Knochen wählen (Liste oben im Panel), mit `E` nach unten drehen, dann
+   `Bone_Lower_Lid_Left` etwas nach oben, bis das Auge so geschlossen ist, wie du es willst. Unter dem Auge steht jetzt
+   „Handdrehung aktiv“ für beide. „Geschlossen übernehmen“: nichts springt, „Blinzeln L“ steht auf 100 %, daneben die
+   Winkel („Oberlid …°, Unterlid …°“), „Handdrehung aktiv“ ist weg. `Strg+Z`: deine Handdrehung ist wieder da; `Strg+Y`.
 3. **Nach rechts spiegeln:** „Rechts aus Links“. „Blinzeln R“ auf 100 %: das rechte Auge schließt spiegelbildlich (das
    rechte Unterlid bewegt sich erst, wenn es Gewichte hat — §11).
 4. **Jeden Regler ziehen:** Blinzeln (beide), Blinzeln L / R, Oberlid L / R, Unterlid L / R — einzeln und zusammen;
-   über 100 % geht es nicht weiter; negativ öffnet weiter.
+   über 100 % geht es nicht weiter; negativ öffnet weiter. `Strg`+Klick auf einen Regler: Zahl eintippen (über 100 wird
+   100). „Lider auf 0“ stellt alle zurück.
 5. **Halb und ganz blinzeln:** „Blinzeln“ auf 50 %, dann 100 %. Bleiben die Lider auf dem Augapfel? Treffen sie sich
    bei 100 % genau so wie in Schritt 2?
-6. **Pose und Ruhe:** bei halb geschlossenem Auge einen Punkt am Kopf mit `W` verschieben: abgelehnt mit Hinweis auf
-   `6`. `6`: Lider offen, Regler auf 0; `6` wieder: die Lider sind zurück.
-7. **Loop Insert über ein Lid:** in Ruhe (`6`) einen Loop quer über das Oberlid; `6` zurück: die neuen Punkte gehen mit.
-8. **Undo, Speichern / Laden:** `Strg+Z` / `Strg+Y` über Einrichten, Übernehmen, Spiegeln; Speichern, neu laden: die
+6. **Hand + Regler:** bei halb geschlossenem Auge im Pose-Modus das Oberlid mit `E` ein wenig drehen: die Drehung kommt
+   zum Blinzeln dazu, „Handdrehung aktiv“ erscheint; „Zurücksetzen“ daneben nimmt nur sie weg.
+7. **Pose und Ruhe:** bei halb geschlossenem Auge (Pose-Modus aus, `5`) einen Punkt am Kopf mit `W` verschieben:
+   abgelehnt mit Hinweis auf `6`. `6`: Lider offen, Regler auf 0; `6` wieder: die Lider sind zurück.
+8. **Loop Insert über ein Lid:** in Ruhe (`6`) einen Loop quer über das Oberlid; `6` zurück: die neuen Punkte gehen mit.
+9. **Undo, Speichern / Laden:** `Strg+Z` / `Strg+Y` über Einrichten, Übernehmen, Spiegeln; Speichern, neu laden: die
    Einrichtung ist da, die Regler stehen wie gespeichert. **Frage an dich:** die Szene öffnet mit halb geschlossenen
    Lidern als Pose — Verschieben und Topologie sind gesperrt, bis du `6` drückst. Stört dich das? (Sonst: die Szene
    öffnet in Ruhe, und `6` holt die gespeicherten Lider.)
-9. **Flüssig?** Den Regler „Blinzeln“ schnell hin und her ziehen. Fühlt es sich auf deinem PC flüssig an? Dazu der
-   Messlauf `python experiments/drag_cost/probe_morph_gl.py --only-lids` (§7.3) und die Ausgabe in den Chat.
+10. **Flüssig?** Den Regler „Blinzeln“ schnell hin und her ziehen. Fühlt es sich auf deinem PC flüssig an? Dazu der
+    Messlauf `python experiments/drag_cost/probe_morph_gl.py --only-lids` (§7.3) und die Ausgabe in den Chat.
+11. **Panel:** Ist der Abschnitt „Lider“ unten im Bone-Panel brauchbar, oder lieber ein eigenes Panel / weiter oben?
+    (Layout vorläufig, Mirai UX gestaltet später.)
 
 ## Prüfung der Vorlage für Manu (Deutsch)
 
 1. **Verständlich?** die Kurzfassung oben.
 2. **Optionen:** §3.3 (wo die Einrichtung wohnt), §4.3 (was „geschlossen“ heißt), §4.4 (Hand + Regler).
 3. **Nur deine Fragen:** L1–L8 (§13); alles andere ist als Standard festgelegt und `PROVISIONAL`.
-4. **Nächster Schritt:** L1–L8 sind entschieden (2026-12-03, alle „ja“). Offen ist noch die unabhängige Zweitmeinung
-   (§14; das Planungsprojekt hat die Punkte 1–5 schon bejaht, mit drei Bedingungen für den Bau, §14.1), dann der Bau
-   in drei Scheiben (§12).
+4. **Nächster Schritt:** L1–L8 sind entschieden (2026-12-03, alle „ja“); alle drei Scheiben sind gebaut (§17–§19).
+   Offen: dein Praxistest (oben) mit dem Messlauf auf deinem PC; die unabhängige Zweitmeinung (§14) wurde für den Bau
+   nicht abgewartet (Manu 2026-12-03), die Prüfung des Planungsprojekts (§14.1) gilt.

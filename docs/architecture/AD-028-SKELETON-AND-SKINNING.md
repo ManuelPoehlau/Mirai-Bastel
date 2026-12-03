@@ -399,12 +399,21 @@ measured and reported ("usable, not fluid" expected); the reference-PC run of th
 - Why not document state (X-6): Manu decided this rule for the morph weight, and the next consumer — animation keys
   (`Scene.animation`) — will make pose channels document data deliberately; a pose in History would interleave with
   modelling steps (Ctrl+Z would undo a jaw turn before an edit). S4 asks the confirmation.
+- *(2026-12-03, [AD-043](AD-043-LID-CONTROLS.md) slice 2, L4 / L5 „ja“)* **Lid sliders amend this section for lid
+  values:** they are view state beside the pose (`SkeletonController.lid_values` / `last_lid_values`) but **saved** in
+  `"view"."lids"` (like the morph sliders, AD-025 §19), so a loaded scene opens with the lids as saved and may open
+  posed; the manual pose stays unsaved. The rest ↔ pose toggle takes the pose and the lid values to rest together and
+  back. **„Geschlossen übernehmen“ is the one command whose Undo touches the pose:** its companion
+  (`LidCaptureCommand`) puts the captured lid bones' user channels and that eye's lid sliders back to their
+  capture-time values (bake semantics, the `MorphWeightsCommand` precedent; AD-043 §4.5, review condition C). Every
+  other Undo leaves the pose alone as above.
 
 ## 7. Editing while posed; placement while bound
 
 ### 7.1 Posed: position and topology edits refused (fail-closed)
 
-- **"Posed"** = some bone has a non-identity pose. **"Bound"** = the mesh has a WEIGHTS layer with a stored value and
+- **"Posed"** = some bone has a non-identity pose *(2026-12-03, AD-043 §5.1: or a lid control resolves to a non-zero
+  fraction on a lid bone with a captured closed rotation — a blink locks like a pose)*. **"Bound"** = the mesh has a WEIGHTS layer with a stored value and
   `Scene.rig` exists.
 - While posed, a bound edit mesh refuses every command that changes its positions or topology — the layer gate's
   position-only, declared, resolved (`C`) and locked classes except Apply transform, and the host method

@@ -158,3 +158,135 @@ def test_the_panel_holds_no_document_state_a_rig_edit_is_all_in_the_scene() -> N
     assert bm.state(app) != before
     app.dispatch_command(commands.UNDO)
     assert bm.state(app) == before
+
+
+# -- AD-043 slice 3: the „Lider“ section (on the Gollum rigging scene) -----------------------------------------------
+
+
+def _gollum():
+    """`scenes/Gollum_Head_09_rigging_02` through the slice-2 test's loader (headless), with its bone ids."""
+    from tests.test_application_lids import SCENE, _bones, _load
+
+    if not SCENE.exists():
+        pytest.skip("the Gollum rigging scene is not in this checkout")
+    d = _load()
+    return d, _bones(d.app)
+
+
+def test_lids_without_a_control_show_the_scene_wide_slider_and_every_bone_as_a_new_eye() -> None:
+    d, _ = _gollum()
+    app = d.app
+    ls = bm.state(app).lids
+    assert [s.label for s in ls.sliders] == ["Blinzeln"] and ls.eyes == () and not ls.any_value
+    assert [n for _, n in ls.eye_choices] == [b.name for b in app.scene.rig.bones]
+    assert not ls.posed and ls.busy is None
+    # a cube without a rig has no section
+    plain = Application()
+    plain.init_scene("cube")
+    assert bm.state(plain).lids is None
+
+
+def test_lids_the_seven_sliders_in_the_ad_order_and_the_setup_rows() -> None:
+    from mirai.skinning import BonePose
+    from tests.test_application_lids import C_LO, C_UP
+
+    d, (eye, up, lo, eye_r, up_r, lo_r) = _gollum()
+    app = d.app
+    depth = len(app.history)
+    assert bm.add_lid_eye(app, eye) and len(app.history) == depth + 1
+    row = bm.state(app).lids.eyes[0]
+    assert (row.eye_name, row.side, row.upper, row.lower) == ("Bone_Auge_Links", "L", None, None)
+    assert row.captured_text == "noch nicht übernommen" and row.mirror_label == "Rechts aus Links"
+    assert bm.set_lid_bone(app, row, "upper", up)
+    assert bm.set_lid_bone(app, bm.state(app).lids.eyes[0], "lower", lo)
+    row = bm.state(app).lids.eyes[0]
+    assert (row.upper_name, row.lower_name) == ("Bone_Upper_Lid_Left", "Bone_Lower_Lid_Left")
+    assert len(app.history) == depth + 3
+    # the eye and its lids are no longer offered as a new eye
+    assert {eye, up, lo}.isdisjoint(b for b, _ in bm.state(app).lids.eye_choices)
+    # capture greyed at rest (the blocker is the slice-2 text); turned by hand: „Handdrehung aktiv“ for both lids
+    assert row.capture_blocker == app.lid_capture_blocker(eye) and row.capture_blocker
+    app._skeleton.set_pose({up: BonePose(rotation=C_UP), lo: BonePose(rotation=C_LO)})
+    row = bm.state(app).lids.eyes[0]
+    assert row.capture_blocker is None
+    assert row.manual == ((up, "Bone_Upper_Lid_Left"), (lo, "Bone_Lower_Lid_Left"))
+    assert app.capture_lid_closed(eye), app.status_message
+    row = bm.state(app).lids.eyes[0]
+    assert row.manual == () and row.captured_text == "Oberlid 27°, Unterlid 8°"
+    assert row.mirror_blocker is None
+    assert app.mirror_lid_control(eye), app.status_message
+    ls = bm.state(app).lids
+    assert [s.label for s in ls.sliders] == [
+        "Blinzeln", "Blinzeln L", "Blinzeln R", "Oberlid L", "Oberlid R", "Unterlid L", "Unterlid R",
+    ]
+    assert [s.value for s in ls.sliders] == [0, 100, 0, 0, 0, 0, 0] and ls.posed and ls.any_value
+    right = ls.eyes[1]
+    assert (right.side, right.mirror_label, right.captured_text) == ("R", "Links aus Rechts", "Oberlid 27°, Unterlid 8°")
+    assert right.mirror_blocker and "schon gespiegelt" in right.mirror_blocker
+
+
+def test_lids_sliders_are_view_state_and_lids_to_zero_clears_them() -> None:
+    d, (eye, up, lo, *_) = _gollum()
+    app = d.app
+    assert app.assign_lid_bones(eye, up, lo)
+    depth = len(app.history)
+    assert bm.set_lid(app, (eye, "upper"), 40, quiet=True) and app.status_message != "Lider: Oberlid L 40 %"
+    assert bm.set_lid(app, (eye, "upper"), 150) and app.lid_value((eye, "upper")) == 100  # clamped
+    assert app.status_message == "Lider: Oberlid L 100 %"
+    assert bm.set_lid(app, (None, "blink"), -30)
+    assert len(app.history) == depth  # no Undo step per slider
+    assert bm.lids_to_zero(app) and app.lid_values.is_zero and len(app.history) == depth
+    assert not bm.lids_to_zero(app)  # nothing to do
+
+
+def test_lids_manual_reset_clears_only_that_bone_and_keeps_the_current_bone() -> None:
+    from mirai.skinning import BonePose
+    from tests.test_application_lids import C_LO, C_UP
+
+    d, (eye, up, lo, *_) = _gollum()
+    app = d.app
+    assert app.assign_lid_bones(eye, up, lo)
+    app.select_bone(eye)
+    app._skeleton.set_pose({up: BonePose(rotation=C_UP), lo: BonePose(rotation=C_LO)})
+    depth = len(app.history)
+    assert app.reset_bone_pose(up), app.status_message
+    assert set(app._skeleton.pose) == {lo} and app.current_bone == eye and len(app.history) == depth
+    assert bm.state(app).lids.eyes[0].manual == ((lo, "Bone_Lower_Lid_Left"),)
+    assert not app.reset_bone_pose(up) and "at rest" in app.status_message
+    assert not app.reset_bone_pose(999)
+
+
+def test_lids_warnings_name_a_head_off_the_eye_and_the_eye_bone_weights_per_object() -> None:
+    d, (eye, up, lo, *_) = _gollum()
+    app = d.app
+    assert app.assign_lid_bones(eye, up, lo)
+    row = bm.state(app).lids.eyes[0]
+    # §11 / F-13: the scene's left lid area still has points weighted to the eye bone (two weighted heads)
+    counts = dict(app.lid_eye_weight_counts()[eye])
+    assert counts == {"Gollum": 117, "Gollum_backup_noscale1 ZBrush": 89}
+    assert [w for w in row.warnings if "Kopf" in w] == []
+    assert sum("mit Gewicht auf 'Bone_Auge_Links'" in w for w in row.warnings) == 2
+    # a rest edit moving a lid bone's head off the eye centre is named, not refused (§3.4)
+    head = app.scene.rig.bone(up).head
+    assert app.edit_bone(up, head=(head[0] + 0.01, head[1], head[2])), app.status_message
+    row = bm.state(app).lids.eyes[0]
+    assert any("'Bone_Upper_Lid_Left': Kopf nicht in der Augenmitte" in w for w in row.warnings)
+
+
+def test_lids_eye_weight_count_is_cached_and_follows_a_weight_change() -> None:
+    from mirai.skinning import skin_layer
+
+    d, (eye, up, lo, *_) = _gollum()
+    app = d.app
+    assert app.assign_lid_bones(eye, up, lo)
+    first = app.lid_eye_weight_counts()
+    assert app.lid_eye_weight_counts() is first  # nothing changed: the cached value
+    head = next(o for o in app.scene.objects.values() if o.name == "Gollum")
+    layer = skin_layer(head.mesh)
+    from mirai.skin_weights import bone_share
+
+    items = head.mesh.layer_items(layer)
+    v = next(v for v, value in items if bone_share(value, eye) > 0.0)
+    other = next(value for _, value in items if bone_share(value, eye) == 0.0)
+    head.mesh.set_layer_value(layer, v, other)  # that point's eye weight gone
+    assert dict(app.lid_eye_weight_counts()[eye])["Gollum"] == 116
