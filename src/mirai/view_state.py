@@ -5,7 +5,8 @@ Referenz-Ghost, Texturen, die SubD-Vorschau, die Morph-Regler (Gewichte und aktu
 2026-11-16) und das LookDev-Studio (Vorlage, Drehung, Helligkeit, Belichtung, Tonkurve, Key / Fill / Rim, Hintergrund;
 AD-038 §18 LD-2, Abschnitt `"lookdev"`; die P3-Effekte als `"effects"`, optional gelesen, AD-039 §2.1) und die
 Likeness-Kameras (Abschnitt `"likeness"`, `mirai.likeness_files`, Q-LC-3 2026-11-27) und die Lid-Regler (Abschnitt
-`"lids"`, AD-043 §5.3: die Szene öffnet mit den Lidern wie gespeichert) sollen beim Öffnen einer gespeicherten Szene nicht neu
+`"lids"`, AD-043 §5.3: die Szene öffnet mit den Lidern wie gespeichert) und die Kiefer-Regler (Abschnitt `"jaw"`, AD-044
+§5: ebenso) sollen beim Öffnen einer gespeicherten Szene nicht neu
 eingestellt werden müssen. Der Zustand reist in der Szenendatei unter dem optionalen Schlüssel `"view"`
 (neben `objects`, `rig`, ...): `core.serialization` ignoriert unbekannte Schlüssel, das Core-Format
 (Version, Vertrag) bleibt unverändert, und ältere Builds lesen die Datei weiter (sie verlieren nur die Ansicht).
@@ -33,6 +34,7 @@ from viewport.material import SurfaceFinish
 
 from core import LayerId
 
+from .jaw_controls import JawValues
 from .lid_controls import LidValues
 from .morph_targets import MAX_WEIGHT, MIN_WEIGHT, morph_target_ids
 from .subdivision.preview import LEVELS, VIEW_ORDER
@@ -80,6 +82,7 @@ def capture(app) -> dict:
         "morph": _capture_morph(app),
         "lookdev": _capture_lookdev(app._lookdev.studio),
         "lids": app._skeleton.lid_values.to_dict(),
+        "jaw": app._skeleton.jaw_values.to_dict(),
     }
 
 
@@ -181,6 +184,7 @@ def apply(app, view: Any) -> list[str]:
         ("lookdev", _apply_lookdev),
         ("likeness", _apply_likeness),
         ("lids", _apply_lids),
+        ("jaw", _apply_jaw),
     ):
         if name not in view:
             continue
@@ -330,6 +334,12 @@ def _apply_lids(app, raw: dict) -> None:
     """AD-043 §5.3 (L5): the saved lid sliders - the scene opens with the lids as saved (it may open posed); an entry
     for an eye bone without a control is left out, a malformed section is skipped (nothing set)."""
     app._skeleton.load_lid_values(LidValues.from_dict(raw))
+
+
+def _apply_jaw(app, raw: dict) -> None:
+    """AD-044 §5: the saved „Öffnen“ values - the scene opens with the jaw as saved (it may open posed); an entry for a
+    bone without a jaw control is left out, a malformed section is skipped (nothing set)."""
+    app._skeleton.load_jaw_values(JawValues.from_dict(raw))
 
 
 def _apply_lookdev(app, raw: dict) -> None:

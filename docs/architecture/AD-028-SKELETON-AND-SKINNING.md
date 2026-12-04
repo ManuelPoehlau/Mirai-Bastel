@@ -407,13 +407,21 @@ measured and reported ("usable, not fluid" expected); the reference-PC run of th
   (`LidCaptureCommand`) puts the captured lid bones' user channels and that eye's lid sliders back to their
   capture-time values (bake semantics, the `MorphWeightsCommand` precedent; AD-043 §4.5, review condition C). Every
   other Undo leaves the pose alone as above.
+- *(2026-12-04, [AD-044](AD-044-JAW-CONTROL.md) slice 2)* **The jaw's „Öffnen“ values amend this section the same
+  way:** view state beside the pose and the lid values (`SkeletonController.jaw_values` / `last_jaw_values`), **saved** in
+  `"view"."jaw"` (a loaded scene opens with the jaw as saved and may open posed); the toggle takes them to rest and back
+  with the pose and the lid values. **„Offen übernehmen“ is the second command whose Undo touches the pose:** its
+  companion (`JawCaptureCommand`) puts the jaw bone's user channel and its „Öffnen“ value back to their capture-time
+  values (bake semantics, AD-044 §4.5). A rest edit of a jaw bone (`edit_bone`) carries its jaw control in world space in
+  the same Undo step (AD-044 §4.3); the remembered `last_pose` keeps the local rule above.
 
 ## 7. Editing while posed; placement while bound
 
 ### 7.1 Posed: position and topology edits refused (fail-closed)
 
 - **"Posed"** = some bone has a non-identity pose *(2026-12-03, AD-043 §5.1: or a lid control resolves to a non-zero
-  fraction on a lid bone with a captured closed rotation — a blink locks like a pose)*. **"Bound"** = the mesh has a WEIGHTS layer with a stored value and
+  fraction on a lid bone with a captured closed rotation — a blink locks like a pose; 2026-12-04, AD-044 §5: or a jaw
+  control with a captured open pose has a non-zero „Öffnen“ value — an open jaw locks like a pose)*. **"Bound"** = the mesh has a WEIGHTS layer with a stored value and
   `Scene.rig` exists.
 - While posed, a bound edit mesh refuses every command that changes its positions or topology — the layer gate's
   position-only, declared, resolved (`C`) and locked classes except Apply transform, and the host method

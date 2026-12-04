@@ -35,7 +35,7 @@ from core.scene import IDENTITY_TRANSFORM
 from viewport.eye_pass import EyeDraw
 from viewport.gl_render_store import DEFAULT_BASE_COLOR
 
-from .. import bone_links, eye_gaze, lid_controls, object_space, sclera_map
+from .. import bone_links, eye_gaze, jaw_controls, lid_controls, object_space, sclera_map
 from ..eye_object import (
     DEFAULT_EYE,
     cornea_triangles,
@@ -343,6 +343,8 @@ class ObjectController:
         self.refresh_pose: Callable[[], None] = self.sync_views
         #: AD-043 §4.4: the lid sliders' channels (`{lid BoneId: rotation}`; wired to `SkeletonController.lid_channels`)
         self.lid_channels: Callable[[], dict] = dict
+        #: AD-044 §4.4: the jaw channels (`{jaw BoneId: BonePose}`; wired to `SkeletonController.jaw_channels`)
+        self.jaw_channels: Callable[[], dict] = dict
         self._shown_key: tuple | None = None
         self._shown_transforms: dict = {}
         self._drawn_cache: dict = {}  # ObjectId -> (transform, pivot, skin, drawn): the last composition per object
@@ -411,10 +413,13 @@ class ObjectController:
         """The pose the skin stage and the links show, in a fixed order (AD-043 §4.4): the user's `pose` -> the gaze
         replaces the eye bones' channels (AD-036 §5.2, E2 "ja": in a pose the channel of every eye bone a drawn eye is
         linked to comes from the gaze while the gaze is on) -> the lid sliders compose onto the lid bones ("add",
-        `lid_controls.shown_pose`). "In a pose" is AD-043 §5.1's: the user's pose or a non-zero lid fraction. The user's
-        pose itself is never written."""
+        `lid_controls.shown_pose`) -> the jaw channels compose onto the jaw bones ("add" with the slide,
+        `jaw_controls.shown_pose`, AD-044 §4.4). "In a pose" is AD-043 §5.1's / AD-044 §5's: the user's pose, a
+        non-zero lid fraction or an open jaw. The user's pose itself is never written."""
         lids = self.lid_channels()
-        return lid_controls.shown_pose(self._gaze_pose(pose, bool(lids)), lids)
+        jaw = self.jaw_channels()
+        shown = lid_controls.shown_pose(self._gaze_pose(pose, bool(lids) or bool(jaw)), lids)
+        return jaw_controls.shown_pose(shown, jaw)
 
     def _gaze_pose(self, pose: dict, lids_posed: bool) -> dict:
         scene = self.services.scene

@@ -640,6 +640,8 @@ class Application:
         self._objects.refresh_pose = self._skeleton.show_pose
         # AD-043 §4.4: the lid sliders compose onto the lid bones after the gaze (`ObjectController.shown_pose`)
         self._objects.lid_channels = self._skeleton.lid_channels
+        # AD-044 §4.4: the jaw channels compose onto the jaw bones after the lids
+        self._objects.jaw_channels = self._skeleton.jaw_channels
 
         # The Knife session (AD-017, `controllers.knife` since AD-027 M3): its settings live in the controller.
         self._knife = KnifeController(self._services)
@@ -3436,6 +3438,55 @@ class Application:
         share on the eye bone (AD-043 §10 / §11: lid points belong to their lid bone only; the panel warns with the count,
         it fixes nothing). Cached."""
         return self._skeleton.eye_weight_counts()
+
+    # -- AD-044 slice 2: jaw controls (no keys; the panel is slice 3) ------------------------------------------------
+
+    def set_jaw_value(self, bone, percent, quiet: bool = False) -> bool:
+        """„Öffnen“ (AD-044 §4.1) of the jaw control on `bone` to whole percent in 0…100 (clamped). View state: no Undo
+        step, saved with the scene's view; refused during an interaction. `quiet`: no status line (the panel's slider
+        while dragged)."""
+        return self._skeleton.set_jaw_value(bone, percent, quiet)
+
+    def jaw_value(self, bone) -> int:
+        """„Öffnen“ of the jaw control on `bone` in whole percent."""
+        return self._skeleton.jaw_values.get(bone)
+
+    @property
+    def jaw_values(self):
+        """All „Öffnen“ values (`jaw_controls.JawValues`, immutable)."""
+        return self._skeleton.jaw_values
+
+    def jaw_state(self):
+        """What the „Kiefer“ panel reads (`jaw_controls.JawState`): per control the bone, „Öffnen“, the captured angle
+        and slide, the stored and the shown curve, „Handdrehung aktiv“ (AD-043 condition B) and off the symmetry plane."""
+        return self._skeleton.jaw_state()
+
+    def assign_jaw_bone(self, bone) -> bool:
+        """„Kiefer einrichten“ (AD-044 §4.5): `bone` becomes a jaw (no open pose yet); one Undo step. Refused for a bone
+        an eye links to and for an eye / lid bone of a lid control."""
+        return self._skeleton.assign_jaw_bone(bone)
+
+    def clear_jaw_control(self, bone) -> bool:
+        """„Entfernen“: the jaw control on `bone` removed; one Undo step."""
+        return self._skeleton.clear_jaw_control(bone)
+
+    def capture_jaw_open(self, bone) -> bool:
+        """„Offen übernehmen“ (AD-044 §4.5): the jaw bone's manual rotation and slide become the open pose (symmetrized on
+        the symmetry plane, §6); the picture stays („Öffnen“ = 100 %). One Undo step that also restores the manual
+        channel and the value (bake semantics)."""
+        return self._skeleton.capture_jaw_open(bone)
+
+    def jaw_capture_blocker(self, bone) -> str | None:
+        """Why „Offen übernehmen“ cannot run for `bone` now (None = it can); pure, for the panel."""
+        return self._skeleton.jaw_capture_blocker(bone)
+
+    def set_jaw_curve(self, bone, k) -> bool:
+        """„Gleit-Verlauf“ (AD-044 §4.2): `k` in [0, 1] of the jaw control on `bone`; one Undo step, ends a preview."""
+        return self._skeleton.set_jaw_curve(bone, k)
+
+    def preview_jaw_curve(self, bone, k) -> bool:
+        """The curve shown while the panel's slider is dragged (view only, not saved); `k` None ends the preview."""
+        return self._skeleton.preview_jaw_curve(bone, k)
 
     # -- AD-036: rigid parts follow a bone (Bone panel; no key) ------------------------------------------------------
 

@@ -9,8 +9,10 @@ keeps the captured open pose's world-space meaning (§4.3, added 2026-12-04).
 and §12, in a fresh session; Manu waives the review of record (§14 stays as the list of points the build must answer in
 its implementation note). **Slice 1 (Core) BUILT (2026-12-04)** — `JawControl`, `Rig.jaw_controls`, format 19; §17
 (incl. the answers to §14). **Slice 2 (app) ordered (Manu 2026-12-04: „Slice 2 in neuer Session bauen“)** — per §4–§6,
-§10 and §12 in a fresh session, including §17 point 4 (the pose gesture through the jaw channel). Slice 3 (panel,
-acceptance) open.
+§10 and §12 in a fresh session, including §17 point 4 (the pose gesture through the jaw channel). **Slice 2 (app) BUILT
+(2026-12-04)** — `mirai.jaw_controls`, values / posed / `6` / shown-pose order, the `Application` API with Undo, the
+world-space carry in `edit_bone`, `"view"."jaw"`, the pose gesture on an open jaw; §18. Slice 3 (panel, acceptance)
+open.
 **Mode (M5):** Architecture Gate (Type C). Two throw-away probes in the scratchpad (§1, not committed).
 **Baseline:** `claude/upbeat-cerf-yabcds` @ `d0c10a2` (= `main` plus nothing), clean tree. Every code fact below was read
 there (file:line).
@@ -347,10 +349,10 @@ Keys on the slider value (AD-028 X-6, as AD-043 §8.1): a recapture of "open" up
 | Document | Change |
 |---|---|
 | AD-043 §3.4 | option B deferred again: the second consumer (the jaw) needs a curved translation channel the generic record would have to model; a third consumer re-opens B (§3.2 here) |
-| AD-043 §5.1 / §5.2 | "posed" and the rest toggle include jaw values (§5 here); the lid rules are unchanged |
-| AD-028 §6 / §7.1 | jaw values are view state **saved** in `"view"`; posed includes a non-zero jaw value; the capture's Undo restores the jaw bone's user channel and the slider |
+| AD-043 §5.1 / §5.2 | "posed" and the rest toggle include jaw values (§5 here); the lid rules are unchanged — written 2026-12-04 (slice 2) |
+| AD-028 §6 / §7.1 | jaw values are view state **saved** in `"view"`; posed includes a non-zero jaw value; the capture's Undo restores the jaw bone's user channel and the slider — written 2026-12-04 (slice 2) |
 | AD-REGIONS-01, AD-041 | unchanged: regions and weights are not read or written by this AD |
-| CORE_V1_FREEZE §7.1 | entry when slice 1 is built |
+| CORE_V1_FREEZE §7.1 | entry when slice 1 is built (done 2026-12-04) |
 | ATELIER | line R2 (Stage 0 now; the slices when built) |
 
 ## 10. Interaction and panel (`PROVISIONAL`; AD-027, AD-030)
@@ -518,6 +520,70 @@ points of §14 are answered at the end of this note. The choices the AD left ope
    lid sliders already follow the rule since AD-043 slice 2; nothing found in this build argues against extending it
    to the jaw.
 
+## 18. Implementation note — slice 2 (app) built (2026-12-04)
+
+Built as §4–§6, §10 and §12 say, in `src/mirai` and tests (no panel, no keys, `config/keymap.json` untouched). The
+choices the AD left open:
+
+- **`src/mirai/jaw_controls.py`** (pure, headless): `JawValues` (frozen; `(bone, percent)` rows ascending, non-zero
+  only, clamped to 0…100, `to_dict` / strict `from_dict` = `{"bones": [[id, percent], …]}`), `slide_fraction` (`g_k`,
+  `f = 1` returns exactly 1.0), `jaw_channel` (None at `f = 0` or without an open pose; `BonePose(C, t₁)` as stored at
+  `f = 1`; else Rodrigues about `C`'s cached axis by `f·θ` and `g_k(f)·t₁` — `axis_angle` / `rodrigues` /
+  `is_near_identity` imported from `lid_controls`), `jaw_channels(rig, values, preview)`, `compose` (`BonePose(R_j·R_u,
+  R_j·t_u + t_j, s)`; the lid `compose` is untouched), `shown_pose`, `symmetrize` (twist about `n` by the quaternion's
+  projected vector part; an input with `R·n = n = Rᵀ·n` and `t·n = 0` **exactly** comes back as the same objects — for
+  the Gollum jaw `n` is `(1, 0, 0)` exactly in the rest frame, and the twist path then yields exact zeros in the X row
+  and column too), `carried` (§4.3; an unchanged rest frame returns the control object itself), `world_open`,
+  `plan_capture`, `jaw_state` (`JawInfo`: value, captured angle, slide and slide / bone length, stored and shown curve,
+  „Handdrehung aktiv“, off the plane). Texts and tolerances as §4.5 / §6 (`PROVISIONAL`).
+- **`SkeletonController`:** `jaw_values` / `last_jaw_values`, `jaw_preview` (`(bone, k)`, view only, cleared by any
+  jaw rig step, a scene reset and when its control goes), `jaw_channels()` cached per (rig, values, preview). `posed()`
+  adds the jaw; `6` takes pose, lid and jaw values together; `_prune` drops values (and a preview) of bones without a
+  control — as for the lids, a value does not come back on Undo. Commands: `set_jaw_value`, `load_jaw_values`,
+  `jaw_state`, `assign_jaw_bone` (refuses a bone an eye object links to before the Core's eye / lid rule; an existing
+  control = „unverändert“, no step), `clear_jaw_control`, `set_jaw_curve` (a value equal to the stored one commits
+  nothing), `preview_jaw_curve`, `jaw_capture_blocker`, `capture_jaw_open` (`RigCommand` + `JawCaptureCommand` in one
+  `CompositeCommand`, bake semantics as `LidCaptureCommand`). Symmetry applies when the edit mesh has a symmetry
+  definition and the jaw bone is `bone_mirror.on_plane` with `mirror_plane()` / `mirror_tolerance()`; the status line
+  names a correction above 1e-9 („Kiefer symmetrisch übernommen (0,4° / 0,002 korrigiert)“).
+- **Shown pose** (`ObjectController.shown_pose`): user → gaze → lids → jaw; the gaze's E2 gate counts an open jaw as a
+  pose (as §5 says).
+- **`edit_bone`** converts the jaw control with `carried(old, new)` inside the same rig value, so the one `RigCommand`
+  restores bone and control together; `with_bone` in the Core stays data only (§17).
+- **§17 point 4, the pose gesture:** for a bone with an active jaw channel `BoneGesture` takes its transforms from the
+  shown pose (the shown head and parent) and its frame as `F·R_j`. Then a user delta `Fᵀ·d` shows as `d` (W follows the
+  mouse) and a user turn `(F·R_j)ᵀ·Q·(F·R_j)` shows as `Q` about the shown joint (E). With the jaw at 0 nothing changes;
+  lid bones keep the old behaviour (AD-043).
+- **`Application`:** `set_jaw_value`, `jaw_value`, `jaw_values`, `jaw_state`, `assign_jaw_bone`, `clear_jaw_control`,
+  `capture_jaw_open`, `jaw_capture_blocker`, `set_jaw_curve`, `preview_jaw_curve` — each in `layer_declarations` as
+  non-mesh. `view_state` writes `"view"."jaw"` and reads it back (a bone without a control left out, a malformed
+  section skipped).
+- **Tests:** `tests/test_jaw_controls.py` (14: values, `g_k` endpoints / monotone / overlap, the channel at 0 / 1 /
+  between, pivot invariance for `k` = 0 / 0.5 / 1 within 1e-15 and a visible difference to a turned slide, compose,
+  the world-space carry for head / tail / roll edits within 1e-12, symmetrize exact on symmetric input and removing
+  swing / side slide, the capture plan's refusals, the Core's eye / lid rule, `jaw_state`) and
+  `tests/test_application_jaw.py` (17, on `Gollum_Head_09_rigging_02`: assign / clear / curve / capture as one step
+  each with refusals, values as view state, posed and the locks, `6` with pose + lids + jaw, the shown pose's "add"
+  after the lids, the shown head on `h + R_b·g_k(f)·t₁` for `k` = 0 / 0.5 / 1, capture keeps the picture bit-exact,
+  symmetrization with **all 1,430 mirror pairs** of the edit mesh exact mirror images at 30 % and 100 %, capture →
+  slider and hand moved → Undo / Redo bit-exact, the curve preview without a step, the head moved by `edit_bone` with
+  `R·C·Rᵀ` / `R·t₁` kept within 1e-12 and one Undo restoring both, delete of `Kiefer` and Undo, save / load with
+  `"view"."jaw"` and format 19, a `W` drag on the jaw at 70 % following `screen_delta_to_world` within 1e-12 and `E`
+  keeping the shown joint). Mutations run by hand, each fails a test: the gesture frame without `R_j`; `f = 1` not the
+  stored pose; the slide turned by the jaw (`R·t`); `g_k` replaced by `f`; override instead of add; `6` leaving the
+  jaw; no world-space carry; no symmetrization; the companion's Undo a no-op; `_prune` keeping values; `posed()`
+  ignoring the jaw; no eye-link refusal at assign.
+- **Targeted regression run** (AGENTS.md §8a, under `xvfb-run`): 694 green, none skipped — the two new files and `test_jaw_control_format`, `test_jaw_scenario`, `test_lid_scenario`,
+  `test_lid_controls`, `test_lid_control_format`, `test_application_lids`, `test_skinning`, `test_rig`, `test_bone_edit`,
+  `test_bone_mirror`, `test_bone_link_format`, `test_rigid_parts_scenario`, `test_scene_serialization`, `test_attach`,
+  `test_weight_paint`, `test_regions`, `test_region_inheritance`, `test_gui_bone_panel_model`, `test_gui_bones`,
+  `test_layer_gate`, `test_view_state`, `test_application_rig`, `test_eye_gaze`, `test_bone_chain`.
+  `test_gui_bone_panel_window` and `test_main_wiring` skip in this container (no `imgui_bundle` / `pyglet`): not run here.
+
+**Open for slice 3:** the „Kiefer“ section in the Bone panel (§10, live curve preview through `preview_jaw_curve` /
+`set_jaw_curve` on release), the scenario test `test_jaw_control_scenario.py` (incl. `face_regions` and weights pinned
+unchanged), the probe row `--only-jaw`, ATELIER, Praxistest.
+
 ## Praxistest „Stufe 0“ für Manu — Gelenk prüfen (Deutsch, ca. 15 Minuten, ohne neuen Code)
 
 Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie speichern).
@@ -545,6 +611,7 @@ Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie spe
    §4.3: Versetzen des Gelenks behält die Öffnung).
 4. **Nächster Schritt:** Scheibe 1 (Core, Format 19) ist gebaut (2026-12-04, §17). Scheibe 2 (App: Regler, Pose,
    Einrichten / Übernehmen mit Undo, Versetzen des Gelenks in der Welt) ist beauftragt (2026-12-04, „Slice 2 in neuer
-   Session bauen“) und wird in einer neuen Session gebaut. Zu beachten
-   aus §17 Punkt 4: eine Hand-Verschiebung `W` am geöffneten Kiefer folgt der Maus heute um den Öffnungswinkel gedreht;
-   Scheibe 2 richtet die Geste danach aus.
+   Session bauen“) und ist gebaut (2026-12-04, §18): Regler „Öffnen“ als Ansichtszustand, Pose / `6` / Speichern,
+   Einrichten / Entfernen / Gleit-Verlauf / „Offen übernehmen“ mit Undo, Versetzen des Gelenks behält die Öffnung in der
+   Welt, `W` am geöffneten Kiefer folgt jetzt der Maus. Noch nichts davon ist im Panel zu sehen — das ist Scheibe 3
+   (Abschnitt „Kiefer“, Szenario-Test, Praxistest).

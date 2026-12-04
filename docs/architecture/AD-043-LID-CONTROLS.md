@@ -323,6 +323,8 @@ existing lid bone with a closed rotation. Read through `SkeletonController.posed
 the stage-7 refusal of position and topology edits (F-5), the HUD, the gaze's E2 gate in `shown_pose`
 (AD-036 §5.3: in a pose the gaze drives the eye bones — so with a blink at 50 % the gaze turns the eye bones, as with
 the jaw open). A slider with nothing to drive (no closed pose yet) is not posed.
+*Amended 2026-12-04 ([AD-044](AD-044-JAW-CONTROL.md) §5, slice 2):* "posed" also includes a jaw control with a captured
+open pose and a non-zero „Öffnen“ value (`SkeletonController.jaw_channels`); the lid rule above is unchanged.
 
 ### 5.2 The rest toggle (L4)
 
@@ -330,6 +332,8 @@ the jaw open). A slider with nothing to drive (no closed pose yet) is not posed.
 (`PROVISIONAL`), the sliders show 0; `6` again brings both back. A lid-only pose toggles too. This keeps the refusal's
 promise ("the mesh is posed (6 = rest pose)"). "Reset bone" clears the user channel only. Dragging a slider from rest
 starts a new pose (the old `last_*` is replaced the next time `6` goes to rest, as today).
+*Amended 2026-12-04 (AD-044 §5, slice 2):* `6` takes the jaw's „Öffnen“ values along (`last_jaw_values`) — pose, lid
+values and jaw values go to rest and come back together; a jaw-only pose toggles too. The lid values behave as above.
 
 ### 5.3 Saving the values (L5)
 
