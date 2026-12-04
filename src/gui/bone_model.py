@@ -18,6 +18,7 @@ import math
 from dataclasses import dataclass
 
 from core import SelectionMode
+from mirai import jaw_controls as jc
 from mirai import lid_controls as lc
 from mirai.interaction import commands
 from mirai.interaction.tools import resolve_selection_vertices
@@ -72,6 +73,7 @@ class BonePanelState:
     weights_mirror_blocker: str | None = None  # warum „Gewichte spiegeln (L → R)“ nicht geht (None = es geht)
     weights_mirror_all_blocker: str | None = None  # dasselbe für „Alle Paare“
     lids: "LidPanelState | None" = None  # AD-043 slice 3: der Abschnitt „Lider“ (None = kein Rig)
+    jaw: "JawPanelState | None" = None  # AD-044 slice 3: der Abschnitt „Kiefer“ (None = kein Rig)
 
     @property
     def has_bones(self) -> bool:
@@ -175,6 +177,7 @@ def state(app) -> BonePanelState:
         weights_mirror_blocker=app.weights_mirror_blocker(False),
         weights_mirror_all_blocker=app.weights_mirror_blocker(True),
         lids=lid_panel_state(app) if rig is not None and rig.bones else None,
+        jaw=jaw_panel_state(app) if rig is not None and rig.bones else None,
     )
 
 
@@ -310,6 +313,106 @@ def set_lid_bone(app, row: LidEyeRow, which: str, bone) -> bool:
     """Ober- (`which` = "upper") oder Unterlid (`"lower"`) eines Auges wählen (None = keins); das andere bleibt."""
     upper, lower = (bone, row.lower) if which == "upper" else (row.upper, bone)
     return app.assign_lid_bones(row.eye, upper, lower)
+
+
+# -- AD-044 slice 3: der Abschnitt „Kiefer“ (Texte und Anordnung `PROVISIONAL`; Mirai UX gestaltet später) ------------
+
+
+@dataclass(frozen=True)
+class JawRow:
+    """Eine Kiefer-Einrichtung: der Regler „Öffnen“ (ganze Prozent), der Stand der Übernahme, der Gleit-Verlauf (0–100,
+    gespeichert und gezeigt - während des Ziehens die Vorschau), was „Offen übernehmen“ gerade sperrt, „Handdrehung aktiv“
+    (Review-Bedingung B von AD-043) und die Warnungen."""
+
+    bone: object  # BoneId
+    name: str
+    value: int
+    captured: bool
+    captured_text: str
+    curve: int
+    shown_curve: int
+    capture_blocker: str | None
+    manual: bool
+    warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class JawPanelState:
+    jaws: tuple[JawRow, ...]
+    bone_choices: tuple[tuple[object, str], ...]  # Knochen, die ein Kiefer werden können (keiner schon, kein Auge / Lid)
+    posed: bool  # der Kiefer posiert das Rig gerade (§5)
+    busy: str | None  # eine Interaktion läuft: Regler und Knöpfe gesperrt (der Text dazu)
+
+    @property
+    def any_value(self) -> bool:
+        """Ein Regler „Öffnen“ steht nicht auf 0 („Kiefer auf 0“ hat etwas zu tun)."""
+        return any(j.value for j in self.jaws)
+
+
+#: Die Warnung „außerhalb der Symmetrieebene“ (§6, §10; `PROVISIONAL`).
+TEXT_OFF_PLANE = ("Kiefer liegt nicht auf der Symmetrieebene – „Offen übernehmen“ macht nichts symmetrisch; "
+                  "Kopf und Spitze in Ruhe auf die Ebene setzen")
+
+
+def _comma(x: float, digits: int) -> str:
+    return f"{x:.{digits}f}".replace(".", ",")
+
+
+def jaw_captured_text(info: jc.JawInfo) -> str:
+    """„Drehung 24°, Gleiten 0,033 = 8 % der Knochenlänge“ (§10) - oder „noch nicht übernommen“."""
+    if not info.captured:
+        return "noch nicht übernommen"
+    return (f"Drehung {info.open_degrees:.0f}°, Gleiten {_comma(info.slide, 3)} = "
+            f"{info.slide_ratio * 100.0:.0f} % der Knochenlänge")
+
+
+def jaw_panel_state(app) -> JawPanelState:
+    rig = app.scene.rig
+    js = app.jaw_state()
+    rows = []
+    for j in js.controls:
+        rows.append(JawRow(
+            bone=j.bone, name=j.name, value=j.value, captured=j.captured, captured_text=jaw_captured_text(j),
+            curve=round(j.curve * 100.0), shown_curve=round(j.shown_curve * 100.0),
+            capture_blocker=app.jaw_capture_blocker(j.bone), manual=j.manual,
+            warnings=(f"{j.name!r}: {TEXT_OFF_PLANE}",) if j.off_plane else (),
+        ))
+    taken = {c.bone for c in rig.jaw_controls} | {b for c in rig.lid_controls for b in c.bone_ids()}
+    owner = app.interaction_owner
+    return JawPanelState(
+        jaws=tuple(rows),
+        bone_choices=tuple((b.id, b.name) for b in rig.bones if b.id not in taken),
+        posed=js.posed,
+        busy=None if owner is None else f"not while the {owner} interaction runs",
+    )
+
+
+def set_jaw(app, bone, value: int, quiet: bool = False) -> bool:
+    """Der Regler „Öffnen“: beim Ziehen `quiet` (keine Statuszeile je Schritt), beim Loslassen einmal mit Statuszeile."""
+    return app.set_jaw_value(bone, int(value), quiet=quiet)
+
+
+def jaw_to_zero(app) -> bool:
+    """„Kiefer auf 0“: jeder Regler „Öffnen“, der nicht auf 0 steht, auf 0 (Ansichtswerte, kein Undo-Schritt)."""
+    nonzero = [bone for bone, _ in app.jaw_values.bones]
+    if not nonzero:
+        return False
+    for bone in nonzero:
+        if not app.set_jaw_value(bone, 0, quiet=True):
+            return False
+    app.set_jaw_value(nonzero[-1], 0)  # eine Statuszeile
+    return True
+
+
+def preview_jaw_curve(app, bone, percent: int) -> bool:
+    """„Gleit-Verlauf“ beim Ziehen: nur die Ansicht (kein Undo-Schritt)."""
+    return app.preview_jaw_curve(bone, int(percent) / 100.0)
+
+
+def commit_jaw_curve(app, bone, percent: int) -> bool:
+    """„Gleit-Verlauf“ beim Loslassen: ein Undo-Schritt (beendet die Vorschau; derselbe Wert wie gespeichert: kein
+    Schritt, die gespeicherte Kurve zeigt wieder)."""
+    return app.set_jaw_curve(bone, int(percent) / 100.0)
 
 
 # -- Aktionen: ein Aufruf an Application, mit denselben Ablehnungen wie die Tasten -------------------------------------

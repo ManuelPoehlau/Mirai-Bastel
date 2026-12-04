@@ -39,6 +39,7 @@ class BonePanel:
         self.buf: dict = {}  # Eingabepuffer der Zahlen- und Textfelder: (Knochen, Feld[, Achse]) -> Wert, nur während der Eingabe
         self.falloff: float | None = None  # Regler „Breite“ (%), None = die Soft-Radius-Stufe
         self.weight = 1.0  # Regler „Wert“
+        self.curve_drag: dict = {}  # „Gleit-Verlauf“ während des Ziehens: Kiefer -> Prozent (die Vorschau; nur in der Ansicht)
 
     def draw(self) -> None:
         imgui, app = self.imgui, self.app
@@ -54,6 +55,9 @@ class BonePanel:
         if st.lids is not None:
             imgui.separator()
             self._lids(st.lids)
+        if st.jaw is not None:
+            imgui.separator()
+            self._jaw(st.jaw)
 
     # -- Kettenwerkzeug ---------------------------------------------------------------------------------------
 
@@ -397,6 +401,122 @@ class BonePanel:
         if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
             imgui.set_tooltip(ls.busy or "Ein Augenknochen bekommt eine Lid-Einrichtung; Ober- und Unterlid danach wählen "
                               "(ihr Kopf muss auf dem Kopf des Augenknochens liegen)")
+
+    # -- AD-044 slice 3: Kiefer (`PROVISIONAL`; keine Taste) --------------------------------------------------------
+
+    def _jaw(self, js: bm.JawPanelState) -> None:
+        """Je Kiefer der Regler „Öffnen“ (Ansichtswert: kein Undo pro Ziehen, mit der Szene gespeichert; Strg+Klick =
+        Zahl), „Kiefer auf 0“ und darunter „Einrichten“ (jeder Knopf ein Undo-Schritt)."""
+        imgui, app = self.imgui, self.app
+        opened = imgui.collapsing_header("Kiefer")  # startet zu, wie „Lider“
+        self.layer._remember("bone_jaw", 0)
+        if not opened:
+            return
+        if js.posed:
+            imgui.text_colored(imgui.ImVec4(1.0, 0.7, 0.3, 1.0), "Kiefer offen = Pose (6 = Ruhe)")
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("Verschieben und Topologie sind gesperrt wie in jeder Pose; 6 nimmt Pose, Lider und "
+                                  "Kiefer zusammen weg und wieder her")
+        if not js.jaws:
+            imgui.text_disabled("Noch kein Kiefer: unter „Einrichten“ den Kieferknochen wählen")
+        imgui.begin_disabled(js.busy is not None)
+        for row in js.jaws:
+            self._jaw_slider(row, len(js.jaws) > 1)
+        imgui.end_disabled()
+        self._button("Kiefer auf 0", js.any_value and js.busy is None, "jaw_zero", 0,
+                     js.busy or "„Öffnen“ auf 0 (Ansichtswert, kein Undo-Schritt)", lambda: bm.jaw_to_zero(app))
+        if imgui.tree_node_ex("Einrichten##jaw", imgui.TreeNodeFlags_.default_open):
+            for row in js.jaws:
+                imgui.push_id(f"jaw{int(row.bone)}")
+                self._jaw_setup(js, row)
+                imgui.pop_id()
+            self._jaw_new(js)
+            imgui.tree_pop()
+        self.layer._remember("bone_jaw_setup", 0)
+
+    def _jaw_slider(self, row: bm.JawRow, named: bool) -> None:
+        imgui, app = self.imgui, self.app
+        key = int(row.bone)
+        imgui.set_next_item_width(160.0)
+        label = f"Öffnen {row.name}" if named else "Öffnen"
+        changed, value = imgui.slider_int(f"{label}##jaw{key}", row.value, 0, 100, "%d %%",
+                                          imgui.SliderFlags_.always_clamp)
+        self.layer._remember("bone_jaw_slider", key)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Ziehen; Strg+Klick = Zahl eingeben. 100 % = die übernommene Stellung „offen“; Drehen und "
+                              "Gleiten laufen gleichzeitig (Gleit-Verlauf)" if row.captured else
+                              "Noch nicht übernommen: der Regler bewegt erst etwas nach „Offen übernehmen“")
+        if changed and value != row.value:
+            bm.set_jaw(app, row.bone, value, quiet=True)
+        if imgui.is_item_deactivated_after_edit():
+            bm.set_jaw(app, row.bone, app.jaw_value(row.bone))  # eine Statuszeile beim Loslassen
+            self.layer.last_note = app.status_message
+
+    def _jaw_setup(self, js: bm.JawPanelState, row: bm.JawRow) -> None:
+        imgui, app = self.imgui, self.app
+        key = int(row.bone)
+        imgui.text(f"Kiefer: {row.name}")
+        self._button("Offen übernehmen", row.capture_blocker is None, "jaw_capture", key,
+                     row.capture_blocker or "Die Handdrehung und das Gleiten (E / W im Pose-Modus) des Kiefers werden die "
+                     "Stellung „offen“; das Bild bleibt, „Öffnen“ steht danach auf 100 % (ein Undo-Schritt)",
+                     lambda: app.capture_jaw_open(row.bone))
+        imgui.same_line()
+        imgui.text_disabled(row.captured_text)
+        # „Gleit-Verlauf“: beim Ziehen nur die Vorschau, beim Loslassen ein Undo-Schritt
+        imgui.begin_disabled(js.busy is not None)
+        imgui.set_next_item_width(160.0)
+        shown = self.curve_drag.get(key, row.shown_curve)
+        changed, value = imgui.slider_int("Gleit-Verlauf##jaw", shown, 0, 100, "%d", imgui.SliderFlags_.always_clamp)
+        imgui.end_disabled()
+        self.layer._remember("bone_jaw_curve", key)
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip(js.busy or "0 = der Kiefer gleitet gleichmäßig mit; 100 = anfangs fast nur Drehen, gegen Ende "
+                              "mehr Gleiten; 100 % „Öffnen“ bleibt die übernommene Stellung. Vorschau beim Ziehen, "
+                              "ein Undo-Schritt beim Loslassen")
+        if changed and value != shown:
+            self.curve_drag[key] = value
+            bm.preview_jaw_curve(app, row.bone, value)
+        if imgui.is_item_deactivated():
+            final = self.curve_drag.pop(key, value)
+            bm.commit_jaw_curve(app, row.bone, final)
+            self.layer.last_note = app.status_message
+        self._button("Entfernen", js.busy is None, "jaw_clear", key,
+                     js.busy or "Die Kiefer-Einrichtung entfernen (Knochen und Gewichte bleiben; ein Undo-Schritt)",
+                     lambda: app.clear_jaw_control(row.bone))
+        if row.manual:
+            imgui.text_colored(imgui.ImVec4(1.0, 0.7, 0.3, 1.0), f"Handdrehung aktiv: {row.name}")
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("Die Handdrehung / das Gleiten (Pose) des Kiefers kommt zu „Öffnen“ dazu")
+            imgui.same_line()
+            self._button(f"Zurücksetzen##jaw{key}", js.busy is None, "jaw_manual_reset", key,
+                         js.busy or "Die Handdrehung des Kiefers auf Ruhe (wie „Reset bone“)",
+                         lambda: app.reset_bone_pose(row.bone), small=True)
+        if row.warnings:
+            imgui.push_text_wrap_pos(imgui.get_font_size() * 24.0)
+            for text in row.warnings:
+                imgui.text_colored(imgui.ImVec4(1.0, 0.55, 0.35, 1.0), text)
+            imgui.pop_text_wrap_pos()
+        imgui.separator()
+
+    def _jaw_new(self, js: bm.JawPanelState) -> None:
+        imgui, app = self.imgui, self.app
+        imgui.set_next_item_width(190.0)
+        imgui.begin_disabled(js.busy is not None)
+        if imgui.begin_combo("Kieferknochen##jaw_new", "Kiefer wählen …"):
+            for bid, bname in js.bone_choices:
+                imgui.push_id(f"j{int(bid)}")
+                picked = imgui.selectable(bname, False)[0]
+                self.layer._remember("bone_jaw_new_choice", int(bid))
+                if picked:
+                    app.assign_jaw_bone(bid)
+                    self.layer.last_note = app.status_message
+                imgui.pop_id()
+            imgui.end_combo()
+        imgui.end_disabled()
+        self.layer._remember("bone_jaw_new", 0)
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip(js.busy or "Ein Knochen wird der Kiefer (z. B. „Kiefer“); dann im Pose-Modus öffnen (E um X, "
+                              "W nach vorn-unten) und „Offen übernehmen“")
 
     def _button(self, label: str, enabled: bool, kind: str, key, hint, action, small: bool = False) -> None:
         imgui = self.imgui

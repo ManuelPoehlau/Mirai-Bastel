@@ -17,7 +17,7 @@ from gui import bone_model as bm
 from mirai.application import Application
 from mirai.interaction import commands
 from mirai.soft_selection import RADIUS_STEPS_PERCENT
-from tests.interaction_trace import key
+from tests.interaction_trace import CTRL_Z, key
 from tests.rig_support import E, POSE_MODE, head_driver, hold, rig_head
 
 
@@ -290,3 +290,135 @@ def test_lids_eye_weight_count_is_cached_and_follows_a_weight_change() -> None:
     other = next(value for _, value in items if bone_share(value, eye) == 0.0)
     head.mesh.set_layer_value(layer, v, other)  # that point's eye weight gone
     assert dict(app.lid_eye_weight_counts()[eye])["Gollum"] == 116
+
+
+# -- AD-044 slice 3: the „Kiefer“ section (on the Gollum rigging scene) ----------------------------------------------
+
+
+def _gollum_jaw():
+    """The Gollum rigging scene (headless) and the bone ids of `Kiefer`, `Hals` and the left eye / upper lid."""
+    from tests.test_application_jaw import SCENE, _ids, _load
+
+    if not SCENE.exists():
+        pytest.skip("the Gollum rigging scene is not in this checkout")
+    d = _load()
+    ids = _ids(d.app)
+    return d, ids["Kiefer"], ids
+
+
+def _opened(app, jaw):
+    """The jaw opened by hand as E (about X) and W (forward-down) leave it - the slice-2 test's pose."""
+    from mirai.skinning import BonePose
+    from tests.test_application_jaw import OPEN, SLIDE_WORLD, _local_slide
+
+    app._skeleton.set_pose({jaw: BonePose(rotation=OPEN, translation=_local_slide(app, SLIDE_WORLD))})
+
+
+def test_jaw_without_a_control_offers_the_bones_and_no_slider() -> None:
+    d, jaw, ids = _gollum_jaw()
+    app = d.app
+    js = bm.state(app).jaw
+    assert js.jaws == () and not js.any_value and not js.posed and js.busy is None
+    assert [n for _, n in js.bone_choices] == [b.name for b in app.scene.rig.bones]
+    # an eye / lid bone of a lid control is not offered; the jaw itself is not offered once it is one
+    assert app.assign_lid_bones(ids["Bone_Auge_Links"], ids["Bone_Upper_Lid_Left"], None)
+    assert app.assign_jaw_bone(jaw), app.status_message
+    choices = {b for b, _ in bm.state(app).jaw.bone_choices}
+    assert {jaw, ids["Bone_Auge_Links"], ids["Bone_Upper_Lid_Left"]}.isdisjoint(choices) and ids["Hals"] in choices
+    plain = Application()
+    plain.init_scene("cube")
+    assert bm.state(plain).jaw is None
+
+
+def test_jaw_setup_row_capture_text_curve_and_condition_b() -> None:
+    d, jaw, _ = _gollum_jaw()
+    app = d.app
+    assert app.assign_jaw_bone(jaw)
+    row = bm.state(app).jaw.jaws[0]
+    assert (row.bone, row.name, row.value, row.captured) == (jaw, "Kiefer", 0, False)
+    assert row.captured_text == "noch nicht übernommen"
+    assert row.curve == row.shown_curve == 50 and not row.manual and row.warnings == ()
+    # at rest: capture greyed with the slice-2 blocker
+    assert row.capture_blocker == app.jaw_capture_blocker(jaw) and "in Ruhe" in row.capture_blocker
+    _opened(app, jaw)
+    row = bm.state(app).jaw.jaws[0]
+    assert row.capture_blocker is None and row.manual  # „Handdrehung aktiv“
+    depth = len(app.history)
+    assert app.capture_jaw_open(jaw), app.status_message
+    js = bm.state(app).jaw
+    row = js.jaws[0]
+    assert len(app.history) == depth + 1 and row.value == 100 and js.posed and js.any_value and not row.manual
+    info = app.jaw_state().controls[0]
+    assert row.captured_text == (f"Drehung 23°, Gleiten {info.slide:.3f}".replace(".", ",")
+                                 + f" = {info.slide_ratio * 100:.0f} % der Knochenlänge")
+    assert row.capture_blocker and "erst auf 0" in row.capture_blocker
+
+
+def test_jaw_slider_is_view_state_and_jaw_to_zero_clears_it() -> None:
+    d, jaw, _ = _gollum_jaw()
+    app = d.app
+    assert app.assign_jaw_bone(jaw)
+    _opened(app, jaw)
+    assert app.capture_jaw_open(jaw)
+    depth = len(app.history)
+    message = app.status_message
+    assert bm.set_jaw(app, jaw, 40, quiet=True) and app.jaw_value(jaw) == 40 and app.status_message == message
+    assert bm.set_jaw(app, jaw, 150) and app.jaw_value(jaw) == 100  # clamped
+    assert app.status_message == "Kiefer: Öffnen 'Kiefer' 100 %"
+    assert bm.set_jaw(app, jaw, -20) and app.jaw_value(jaw) == 0  # J4: nothing negative
+    assert bm.set_jaw(app, jaw, 30)
+    assert len(app.history) == depth
+    assert bm.jaw_to_zero(app) and app.jaw_values.is_zero and not app.posed and len(app.history) == depth
+    assert not bm.jaw_to_zero(app)  # nothing to do
+
+
+def test_jaw_curve_drag_previews_and_release_is_one_step() -> None:
+    d, jaw, _ = _gollum_jaw()
+    app = d.app
+    assert app.assign_jaw_bone(jaw)
+    _opened(app, jaw)
+    assert app.capture_jaw_open(jaw)
+    app.set_jaw_value(jaw, 50)
+    depth, rig = len(app.history), app.scene.rig
+    stored = dict(app.skin.provider.pose)
+    for percent in (10, 70, 90):
+        assert bm.preview_jaw_curve(app, jaw, percent)
+        row = bm.state(app).jaw.jaws[0]
+        assert (row.curve, row.shown_curve) == (50, percent)
+        assert app.scene.rig is rig and len(app.history) == depth  # view only
+    assert app.skin.provider.pose != stored  # the picture follows the preview
+    assert bm.commit_jaw_curve(app, jaw, 90)
+    row = bm.state(app).jaw.jaws[0]
+    assert (row.curve, row.shown_curve) == (90, 90) and len(app.history) == depth + 1
+    # a drag back to the stored value: no step, the preview ends
+    assert bm.preview_jaw_curve(app, jaw, 20)
+    assert not bm.commit_jaw_curve(app, jaw, 90)
+    assert bm.state(app).jaw.jaws[0].shown_curve == 90 and len(app.history) == depth + 1
+    d.tap(CTRL_Z)
+    assert bm.state(app).jaw.jaws[0].curve == 50
+    assert app.skin.provider.pose == stored
+
+
+def test_jaw_manual_reset_and_remove() -> None:
+    d, jaw, ids = _gollum_jaw()
+    app = d.app
+    assert app.assign_jaw_bone(jaw)
+    _opened(app, jaw)
+    app.select_bone(ids["Hals"])
+    depth = len(app.history)
+    assert bm.state(app).jaw.jaws[0].manual
+    assert app.reset_bone_pose(jaw), app.status_message  # the panel's „Zurücksetzen“
+    assert not bm.state(app).jaw.jaws[0].manual and app.current_bone == ids["Hals"] and len(app.history) == depth
+    assert app.clear_jaw_control(jaw)  # „Entfernen“
+    assert bm.state(app).jaw.jaws == () and len(app.history) == depth + 1
+
+
+def test_jaw_off_the_symmetry_plane_is_a_warning() -> None:
+    d, jaw, _ = _gollum_jaw()
+    app = d.app
+    assert app.assign_jaw_bone(jaw)
+    assert app.scene.mesh.symmetry_definition is not None  # the Gollum edit mesh is symmetric in X
+    assert bm.state(app).jaw.jaws[0].warnings == ()
+    bone = app.scene.rig.bone(jaw)
+    assert app.edit_bone(jaw, head=(bone.head[0] + 0.02, bone.head[1], bone.head[2])), app.status_message
+    assert bm.state(app).jaw.jaws[0].warnings == (f"'Kiefer': {bm.TEXT_OFF_PLANE}",)

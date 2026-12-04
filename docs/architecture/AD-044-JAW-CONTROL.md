@@ -13,7 +13,9 @@ its implementation note). **Slice 1 (Core) BUILT (2026-12-04)** — `JawControl`
 (2026-12-04)** — `mirai.jaw_controls`, values / posed / `6` / shown-pose order, the `Application` API with Undo, the
 world-space carry in `edit_bone`, `"view"."jaw"`, the pose gesture on an open jaw; §18. **Slice 3 (panel, acceptance)
 ordered (Manu 2026-12-04: „Slice 3 in neuer Session bauen“)** — per §10, §11 and §12 (row 3, scenario test, mutation
-checks) in a fresh session; the remainder list is at the end of §18.
+checks) in a fresh session; the remainder list is at the end of §18. **Slice 3 (panel, acceptance) BUILT (2026-12-04)** —
+the section „Kiefer“ in the Bone panel, the scenario test with `face_regions` and weights pinned, the mutation checks,
+the probe row `--only-jaw`; §19 and the Praxistest „nach dem Bau“ below. All three slices are built.
 **Mode (M5):** Architecture Gate (Type C). Two throw-away probes in the scratchpad (§1, not committed).
 **Baseline:** `claude/upbeat-cerf-yabcds` @ `d0c10a2` (= `main` plus nothing), clean tree. Every code fact below was read
 there (file:line).
@@ -585,6 +587,81 @@ choices the AD left open:
 `set_jaw_curve` on release), the scenario test `test_jaw_control_scenario.py` (incl. `face_regions` and weights pinned
 unchanged), the probe row `--only-jaw`, ATELIER, Praxistest.
 
+## 19. Implementation note — slice 3 (panel, acceptance) built (2026-12-04)
+
+Built as §10 / §11 / §12 say; `src/core` and `src/mirai` untouched (the panel needed nothing beyond the slice-2 API and
+`Application.reset_bone_pose` from AD-043 §19); `config/keymap.json` untouched, no keys. Where the AD left a choice open:
+
+- **Panel** (`src/gui/bone_panel.py` `_jaw*`, model `src/gui/bone_model.py` `JawPanelState` / `JawRow` /
+  `jaw_panel_state` and the actions `set_jaw`, `jaw_to_zero`, `preview_jaw_curve`, `commit_jaw_curve`): a collapsing
+  section „Kiefer“ below „Lider“, **closed at start** like „Lider“. Order: „Kiefer offen = Pose (6 = Ruhe)“ while the
+  jaw poses the rig; the slider „Öffnen“ per control (0…100 %, `always_clamp`, so Strg+Klick types a number that is
+  clamped; dragging calls `set_jaw_value(..., quiet=True)`, the release one status line; with more than one control
+  the label carries the bone name), „Kiefer auf 0“ (view state, no Undo step), then „Einrichten“: per control
+  „Kiefer: <Knochen>“, „Offen übernehmen“ (greyed with `jaw_capture_blocker` as tooltip) beside the captured values
+  („Drehung 23°, Gleiten 0,032 = 8 % der Knochenlänge“ or „noch nicht übernommen“), the slider „Gleit-Verlauf“ 0–100
+  (= `k`·100; while dragged `preview_jaw_curve`, on release `set_jaw_curve` — one Undo step, the stored value again
+  commits nothing and ends the preview), „Entfernen“, „Handdrehung aktiv: <Knochen>“ + „Zurücksetzen“ when the jaw
+  bone's user channel is not the identity (condition B), and the warning off the symmetry plane. At the end the bone
+  choice „Kiefer wählen …“: every bone that is not yet a jaw and not an eye / lid bone of a lid control; a bone an eye
+  object links to is offered and refused by the app (its status line says why). Texts German, `PROVISIONAL`.
+- **Several jaws:** the Core allows one control per bone and any number of them; the panel shows a block per control
+  (the Gollum scene has one). Nothing else changes for two.
+- **Off-plane warning** (`bone_model.TEXT_OFF_PLANE`): „Kiefer liegt nicht auf der Symmetrieebene – „Offen übernehmen“
+  macht nichts symmetrisch; Kopf und Spitze in Ruhe auf die Ebene setzen“ — from `JawInfo.off_plane` (only while the
+  edit mesh has a symmetry plane).
+- **Scenario test** (`tests/test_jaw_control_scenario.py`, headless, the `test_lid_scenario` pattern): §12's steps on
+  `Gollum_Head_09_rigging_02`. The refusals first (`Bone_Auge_Links`, which `Auge_Links` links to; then
+  `Bone_Upper_Lid_Left` while a lid control uses it — the lid control undone again); the opening by hand through the
+  driver: `5`, `X` + `E` held (12.6°), `Z` + `W` and `Y` + `W` (forward-down; the test asserts the slide's world X is
+  exactly 0 and the chin goes down); capture bit-exact; 25 / 50 / 75 % with the curve at 0 / 0.5 / 1 (the shown head on
+  `h + R_b·g_k(f)·t₁` within 1e-15, the surface `skinning.evaluate` with the channel computed in the test — not through
+  `jaw_channel`); `LowerTeeth ZBrush` drawn as `S_b ∘ T` (1e-12) and moved; a manual `W` nudge while half open adds
+  (`R_j·t_u + t_j`), condition B names it, its reset restores the pure slider channel; Loop Insert refused while open →
+  `6` → Loop Insert in the jaw's points → `6` → the new points follow; Undo to the start / Redo to the end exact; save
+  → load (rig, `"view"."jaw"`, shown surface bit-exact; the scene opens posed); delete of `Kiefer` takes the control in
+  the same step, Undo brings everything back. **Regions and weights:** every jaw command runs through a guard that
+  compares `face_regions` and the weights layer of **every mesh object** before and after it (21 calls); before the
+  Loop Insert they equal the start; the Loop Insert is the only step that writes them (only in the edit object); after
+  Undo to the start they equal the start, and at the end (after save / load, delete and Undo) they equal the start plus
+  that one Loop Insert.
+- **Mutation checks** (run by hand, each made the scenario fail in its step): `f = 1` through Rodrigues →
+  `capture_keeps_the_picture`; the slide turned with the jaw (`R·t`) → `half_open_on_every_curve` (k = 0, 25 %); `g_k`
+  replaced by `f` → `half_open_on_every_curve` (k = 0.5, 25 %); override instead of add → `a_manual_nudge_adds`; `6`
+  leaving the jaw → `loop_insert_at_the_jaw`; `without_bone` keeping the control → `delete_the_jaw_bone_and_undo` (the
+  Rig's own reference check raises there).
+- **Panel tests:** `tests/test_gui_bone_panel_model.py` (+6, headless, on the Gollum scene: choices without lid bones
+  and without the jaw, the setup row from „noch nicht übernommen“ through capture, the captured text, condition B and
+  its reset, the slider as view state and „Kiefer auf 0“, the curve preview without a step and the release as one
+  step, „Entfernen“, the off-plane warning after a head move off X = 0) and `tests/test_gui_bone_panel_window.py` (+3
+  under `xvfb-run`: the section opened; the eye bone refused and `Kiefer` chosen in the combo; capture greyed then
+  pressed; the manual reset keeping the current bone; a slider click = view state with one status line; „Kiefer auf 0“;
+  „Entfernen“; a real mouse drag on „Gleit-Verlauf“ — previews only while dragging, one step on release with the last
+  value; Strg+Klick 250 → 100).
+- **Probe row** `--only-jaw` (`experiments/drag_cost/probe_morph_gl.py`, §11): 200 steps per row, the frame and the draw
+  separately, the `--only-lids` pattern. Rows `Oeffnen` (sweep 2 → 100 → 2 % through `set_jaw_value(..., quiet=True)`)
+  and `Gleit-Verlauf` (at 70 %, the curve 0 → 100 → 0 through `preview_jaw_curve`). The scene as saved has no jaw
+  control, so the probe sets one up through the same API (23° about X, slide 0.012 down / 0.03 forward, captured).
+  Container [C] (llvmpipe software GL, not the reference PC; the same run of `--only-lids` for comparison, this
+  container is slower than the one of AD-043 §19):
+
+  | Row | Points moved | Step p50 / p95 | Draw p50 / p95 | Step + draw p95 |
+  |---|---|---|---|---|
+  | `Oeffnen` | 704 | 3.33 / 4.36 ms | 11.82 / 13.81 ms | 17.92 ms |
+  | `Gleit-Verlauf` | 704 | 3.47 / 4.17 ms | 12.19 / 14.20 ms | 18.07 ms |
+  | `Blinzeln` (lids, same run) | 401 | 2.80 / 3.51 ms | 10.51 / 13.69 ms | 19.04 ms |
+
+  704 moved points = F-14. The step is about half of §11's estimate (≈ 8 ms); the draw is a software rasteriser's, and
+  the lid rows are over the bar in this container too. Only the reference PC decides.
+- **Targeted regression run** (AGENTS.md §8a, under `xvfb-run`): 668 green, none skipped — the new
+  `test_jaw_control_scenario` and the §12 set (`test_jaw_controls`, `test_application_jaw`, `test_jaw_control_format`,
+  `test_jaw_scenario`, `test_lid_scenario`, `test_lid_controls`, `test_lid_control_format`, `test_application_lids`,
+  `test_skinning`, `test_rig`, `test_bone_edit`, `test_bone_mirror`, `test_bone_link_format`,
+  `test_rigid_parts_scenario`, `test_scene_serialization`, `test_attach`, `test_weight_paint`, `test_regions`,
+  `test_region_inheritance`, `test_gui_bone_panel_model`, `test_gui_bones`, `test_layer_gate`, `test_view_state`,
+  `test_application_rig`); in their own processes `test_gui_bone_panel_window` 11 and `test_main_wiring` 39 green
+  (`imgui-bundle` / `pyglet` installed from `requirements-dev.txt` in this container).
+
 ## Praxistest „Stufe 0“ für Manu — Gelenk prüfen (Deutsch, ca. 15 Minuten, ohne neuen Code)
 
 Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie speichern).
@@ -604,6 +681,47 @@ Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie spe
 8. **Antwort für J1:** „Gelenk passt so“ oder „Gelenk nach …“ (mit den Zahlen aus Schritt 4). Wenn du den Kopf
    versetzt behalten willst: Szene speichern.
 
+## Praxistest für Manu nach dem Bau (Deutsch, ca. 20 Minuten)
+
+`python src/main.py`, Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie speichern), Knopf
+„Bone [+]“, ganz unten den Abschnitt **„Kiefer“ aufklappen** (er startet zu, unter „Lider“; ist das Panel länger als das
+Fenster, scrollt es mit dem Mausrad).
+
+1. **Kiefer wählen:** unter „Einrichten“ → „Kiefer wählen …“ → `Kiefer`. (Gegenprobe vorher: `Bone_Auge_Links` wählen
+   → abgelehnt, die Statuszeile sagt „ein Augenknochen kann nicht der Kiefer sein“.) Es steht „Kiefer: Kiefer“ und
+   „noch nicht übernommen“; „Offen übernehmen“ ist grau (Tooltip: der Kiefer ist in Ruhe).
+2. **Offen stellen:** Pose-Modus (`5`), `Kiefer` als aktuellen Knochen wählen (Liste oben im Panel). Von der Seite
+   schauen. `E`, `X`: öffnen. Dann `W` mit `Z` (nach vorn) und mit `Y` (nach unten) gleiten, bis der Kiefer ganz offen
+   so aussieht, wie du willst. Unter dem Kiefer steht „Handdrehung aktiv“.
+3. **„Offen übernehmen“:** nichts springt, „Öffnen“ steht auf 100 %, daneben „Drehung …°, Gleiten … = … % der
+   Knochenlänge“, „Handdrehung aktiv“ ist weg. `Strg+Z`: deine Handstellung ist wieder da; `Strg+Y`. (Liegt der
+   Kiefer nicht auf der Symmetrieebene, steht dort eine Warnung; ein schief gedrehter Griff wird beim Übernehmen
+   abgelehnt.)
+4. **Regler „Öffnen“ ziehen:** 0 → 100 % langsam. Drehen und Gleiten laufen gleichzeitig. Bleibt der Drehpunkt, wo er
+   soll (vor dem Ohr)? Wirkt das Öffnen natürlicher als die Tür? `Strg`+Klick auf den Regler: Zahl eintippen (über 100
+   wird 100). „Kiefer auf 0“ stellt ihn zurück.
+5. **„Gleit-Verlauf“:** „Öffnen“ auf etwa 50 %, dann „Gleit-Verlauf“ ziehen: das Bild folgt live. Bei 0 gleitet der
+   Kiefer gleichmäßig mit, bei 100 dreht er anfangs fast nur und gleitet erst gegen Ende. Loslassen = ein Undo-Schritt.
+   Welcher Wert sieht für Gollum am besten aus? (Vorgabe 50.)
+6. **Hand + Regler:** bei halb offenem Kiefer im Pose-Modus mit `W` ein wenig schieben: es kommt zum Regler dazu,
+   „Handdrehung aktiv“ erscheint; „Zurücksetzen“ daneben nimmt nur sie weg.
+7. **Zähne und weiche Teile:** die Unterzähne gehen mit. Mundwinkel, Wangen, vor dem Ohr — wo zieht es falsch? (Das
+   sind Gewichte, §7; nichts davon ändert der Regler.)
+8. **Gelenk versetzen (J1):** „Kiefer auf 0“, `6` falls noch posiert, im Bone-Panel `Kiefer` wählen und den „Kopf“ Y / Z
+   ändern (X bleibt 0). Danach „Öffnen“ wieder auf 100 %: gleicher Öffnungswinkel, gleiche Gleitrichtung, nur um den
+   neuen Gelenkpunkt — kein neues „Offen übernehmen“ nötig. Ein `Strg+Z` nimmt das Versetzen zurück.
+9. **Pose und Ruhe:** bei halb offenem Kiefer (Pose-Modus aus, `5`) einen Punkt am Kopf mit `W` verschieben: abgelehnt
+   mit Hinweis auf `6`. `6`: Kiefer zu, Regler auf 0; `6` wieder: der Kiefer ist zurück. In Ruhe ein Loop Insert am
+   Kinn; `6` zurück: die neuen Punkte gehen mit.
+10. **Speichern / Laden:** speichern, neu laden: die Einrichtung ist da, „Öffnen“ steht wie gespeichert (die Szene
+    öffnet dann als Pose, wie bei den Lidern).
+11. **Flüssig?** „Öffnen“ und „Gleit-Verlauf“ schnell hin und her ziehen. Dazu der Messlauf
+    `python experiments/drag_cost/probe_morph_gl.py --only-jaw` und die Ausgabe in den Chat.
+12. **Panel:** Ist der Abschnitt „Kiefer“ unter „Lider“ brauchbar? Texte verständlich? (Layout vorläufig, Mirai UX
+    gestaltet später.)
+
+Antwort grob: „passt“ oder was stört — und der Gleit-Verlauf, der dir gefällt.
+
 ## Prüfung der Vorlage für Manu (Deutsch)
 
 1. **Verständlich?** die Kurzfassung oben.
@@ -614,6 +732,6 @@ Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie spe
    Einrichten / Übernehmen mit Undo, Versetzen des Gelenks in der Welt) ist beauftragt (2026-12-04, „Slice 2 in neuer
    Session bauen“) und ist gebaut (2026-12-04, §18): Regler „Öffnen“ als Ansichtszustand, Pose / `6` / Speichern,
    Einrichten / Entfernen / Gleit-Verlauf / „Offen übernehmen“ mit Undo, Versetzen des Gelenks behält die Öffnung in der
-   Welt, `W` am geöffneten Kiefer folgt jetzt der Maus. Noch nichts davon ist im Panel zu sehen — das ist Scheibe 3
-   (Abschnitt „Kiefer“, Szenario-Test, Praxistest), beauftragt 2026-12-04 („Slice 3 in neuer Session bauen“), Bau in
-   einer neuen Session.
+   Welt, `W` am geöffneten Kiefer folgt jetzt der Maus. Scheibe 3 (Abschnitt „Kiefer“ im Bone-Panel, Szenario-Test,
+   Messzeile) ist beauftragt (2026-12-04, „Slice 3 in neuer Session bauen“) und gebaut (2026-12-04, §19). Alle drei
+   Scheiben sind gebaut; jetzt der Praxistest „nach dem Bau“ oben.
