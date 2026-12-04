@@ -2,8 +2,9 @@
 
 **Status:** **PROPOSED (2026-12-03)** — docs only; nothing built. Written after the jaw audit of 2026-12-03 (chat; its
 measurements are §1 / §2 here). **Decided (Manu, 2026-12-03):** J2–J4 as recommended — „1. muss ich noch prüfen.. der
-rest wie empfohlen von dir“, then „ok, go“ for this AD (§13). **Open:** J1, where the condyles of the Gollum head lie
-(Manu checks it in the app, Stage 0 / the Praxistest at the end); it does not block the slices (§4.5). **Stop point:**
+rest wie empfohlen von dir“, then „ok, go“ for this AD (§13). **J1 checked (Manu, 2026-12-04):** „Gelenk geprüft, müsste grob passen. Wird wahrscheinlicj noch öfters korrigiert werden müssen die Position. Zeigt sich dann beim testen“ —
+the joint stays roughly where it is and will be corrected repeatedly while testing; therefore a rest edit of the jaw bone
+keeps the captured open pose's world-space meaning (§4.3, added 2026-12-04). **Stop point:**
 slice 1 is a `src/core` field and a format bump (v19, §3.5) — it needs Manu's build order and, as for AD-043, a review of
 record (§14).
 **Mode (M5):** Architecture Gate (Type C). Two throw-away probes in the scratchpad (§1, not committed).
@@ -56,15 +57,17 @@ passenden Bruchteil dreht und ihn — über eine einstellbare Kurve — gleiten 
 - **Später, ohne Umbau:** Seitwärts / Kauen (links-rechts) als weitere Werte auf **denselben** Knochen; Korrektur-Formen
   am Mundwinkel, die dem Regler folgen; Animation keyt den Reglerwert.
 
-**Was du vorher prüfst (J1, offen):** wo das Kiefergelenk sitzt. Heute liegt der Kopf von `Kiefer` knapp über den Zähnen
-und weit vorn (§2, P-3) — vermutlich zu tief und zu weit vorn. Das prüfst du ohne neuen Code (Praxistest „Stufe 0“ am
-Ende). Die Einrichtung hängt davon nicht ab: Sie übernimmt, was du einstellst, egal wo der Kopf sitzt.
+**Gelenk (J1, geprüft 2026-12-04):** „müsste grob passen“, wird beim Testen aber noch öfter korrigiert. Deshalb: Wenn du
+den Kopf von `Kiefer` später versetzt (in Ruhe, im Bone-Panel), bleibt die übernommene Öffnung **in der Welt gleich** —
+gleicher Öffnungswinkel um die Querachse, gleiche Gleitrichtung nach vorn-unten, nur um den neuen Gelenkpunkt. Kein
+erneutes „Offen übernehmen“ nötig (§4.3).
 
 **Datenformat:** die Kiefer-Einrichtung ist Dokument-Inhalt im Rig: ein neues Feld im Core, **Dateiformat 19**. Ältere
 Builds lehnen solche Dateien ab, statt die Einrichtung still zu verlieren (wie bei den Lidern).
 
 **Deine Entscheidungen** (2026-12-03, §13): J2 eigene Kiefer-Einrichtung statt allgemeiner Regler — ja; J3 ein einziger
-Verlaufswert — ja; J4 Regler 0–100 %, nichts Negatives — ja. **Offen:** J1 Gelenkposition (deine Prüfung).
+Verlaufswert — ja; J4 Regler 0–100 %, nichts Negatives — ja; J1 Gelenk geprüft (2026-12-04): passt grob, wird beim
+Testen nachkorrigiert.
 
 ---
 
@@ -221,10 +224,25 @@ Captured `C = open_rotation` (read once as axis `a`, angle `θ`, cached as in `l
 
 ### 4.3 Coordinate space of the captured slide
 
-`t₁` lives in the bone's rest frame, like every pose translation. Consequences: a **rest edit** of the jaw bone (moving
-its head to the condyle, J1) keeps the captured slide's direction relative to the bone; turning the bone turns the
-slide with it. That is the behaviour of every pose channel (AD-028 §5.1) and of the lid closure (AD-043 §15); the panel
-shows the captured values so a recapture after a rest edit is one press.
+`C` and `t₁` live in the bone's rest frame, like every pose channel. Left alone, a **rest edit** of the jaw bone would
+re-orient them: the opening axis is safe for an on-plane jaw with roll 0 (its local X is the world X axis wherever head
+and tail sit, `rig.py:462-480` [V]), but moving the head with the tail kept changes the bone's pitch, and the slide
+direction would tilt by exactly that change.
+
+**Rule (added 2026-12-04 after J1: the joint will be corrected repeatedly while testing):** a rest edit of a jaw
+control's bone (`edit_bone`: head, tail, roll) carries the control **in world space**, in the same `RigCommand`:
+
+`C' = R'ᵀ·R·C·Rᵀ·R'`, `t₁' = R'ᵀ·R·t₁` (`R`, `R'` the rest frames before / after; rows as in `core.rig`)
+
+so the open pose turns by the same world rotation `R·C·Rᵀ` and slides by the same world vector `R·t₁` — only about the
+new head. `curve` is unchanged. One Undo step restores bone and control together (one rig value). For an on-plane jaw
+with roll 0 that moves only within the plane, `C'` equals `C` up to rounding and only `t₁` changes. Validation of
+`C'` (it stays a rotation < 180°, not the identity) holds by construction (a conjugation keeps the angle). Symmetry
+(§6) is a world-space property — a turn about the plane normal, a slide perpendicular to it — so a symmetric control
+stays symmetric under any edit that keeps the bone on the plane.
+This differs on purpose from the lids (AD-043 §15) and the remembered user pose (AD-028 addendum 2026-11-17), which keep
+their local meaning: the jaw's joint is the thing being searched for, the open pose is not. The user's channel and
+`last_pose` keep the AD-028 rule.
 
 ### 4.4 Combination with the manual channel, the gaze and the lids
 
@@ -362,7 +380,8 @@ pattern) for the reference PC.
 | Slice | Content | Tests |
 |---|---|---|
 | 1 Core | `JawControl`, `Rig.jaw_controls`, methods, `without_bone` rule, the lid cross-check, the shared rotation validator, v19 (§3.3–§3.5); CORE_V1_FREEZE §7.1 | `tests/test_jaw_control_format.py` (§3.5 point 5); the version pins 19 → 20 |
-| 2 App | `jaw_controls.py`; values, posed, toggle, `shown_pose` order; `Application` API; assign / clear / capture / curve with their Undo; symmetrize; `"view"."jaw"`; `jaw_state()` | unit tests per function: `f = 0` no channel, `f = 1` the stored pose bit-exact, `g_k` endpoints and monotonicity, **pivot invariance** (the posed head equals `h + R_b·g_k(f)·t₁` exactly for every `f`), compose with a user channel, symmetrize exact on symmetric input and the refusal above tolerance, mirror-partner points of the shown surface exact mirror images; capture → slider moved → Undo / Redo (bake semantics) |
+| 2 App | `jaw_controls.py`; values, posed, toggle, `shown_pose` order; `Application` API; assign / clear / capture / curve with their Undo; `edit_bone` carries a jaw control in world space (§4.3); symmetrize; `"view"."jaw"`; `jaw_state()` | unit tests per function: `f = 0` no channel, `f = 1` the stored pose bit-exact, `g_k` endpoints and monotonicity, **pivot invariance** (the posed head equals `h + R_b·g_k(f)·t₁` exactly for every `f`), compose with a user channel, **a rest edit of the jaw bone carries the control in world space** (§4.3: `R·C·Rᵀ` and
+`R·t₁` unchanged within 1e-12 after a head move, one Undo step restores both), symmetrize exact on symmetric input and the refusal above tolerance, mirror-partner points of the shown surface exact mirror images; capture → slider moved → Undo / Redo (bake semantics) |
 | 3 Panel + acceptance | the „Kiefer“ section incl. live curve preview and „Handdrehung aktiv“; scenario test; probe row; implementation note here; ATELIER; Praxistest | below |
 
 **Scenario test** (`tests/test_jaw_control_scenario.py`, the `test_lid_scenario` pattern, headless, on
@@ -387,7 +406,7 @@ a dead reference.
 
 | # | Frage | Empfehlung | Entscheidung |
 |---|---|---|---|
-| J1 | Wo sitzt das Kiefergelenk am Gollum-Kopf? Heute knapp über den Zähnen und weit vorn (§2, P-3) | vor das Ohr, etwa auf Höhe des Gehörgangs, auf der Symmetrieebene | **offen** — Manu 2026-12-03: „1. muss ich noch prüfen..“; blockiert die Scheiben nicht (§4.5) |
+| J1 | Wo sitzt das Kiefergelenk am Gollum-Kopf? Heute knapp über den Zähnen und weit vorn (§2, P-3) | vor das Ohr, etwa auf Höhe des Gehörgangs, auf der Symmetrieebene | **geprüft, passt grob** — Manu 2026-12-04: „Gelenk geprüft, müsste grob passen. Wird wahrscheinlicj noch öfters korrigiert werden müssen die Position. Zeigt sich dann beim testen“. Folge: Ruhe-Änderungen des Kieferknochens behalten die Öffnung in der Welt (§4.3) |
 | J2 | Eigene Kiefer-Einrichtung (A) oder allgemeine Regler (B, AD-043 §3.4)? | A, B zurückgestellt mit Begründung (§3.2) | **ja** — Manu 2026-12-03: „der rest wie empfohlen von dir“ |
 | J3 | Ein einziger Verlaufswert `k` für das Gleiten? | ja, `g_k(f) = f·((1−k)+k·f)`, Vorgabe 0,5 `PROVISIONAL` | **ja** — dieselbe Antwort |
 | J4 | Regler negativ (Zusammenbeißen über die Ruhe hinaus)? | nein, 0–100 % | **ja (0–100 %)** — vom Agenten als Standard genannt, Manu 2026-12-03: „ok, go“ |
@@ -407,7 +426,7 @@ and seen in the Praxistest.
 
 | Risk | Guard |
 |---|---|
-| A rest edit of the jaw (J1) silently re-orients the captured pose | the panel shows the captured values; recapture is one press; the Praxistest does J1 **before** the capture |
+| A rest edit of the jaw (J1, repeated while testing) re-orients the captured pose | §4.3: the edit carries the control in world space in the same step; a test pins `R·C·Rᵀ` and `R·t₁` across a head move (1e-12) and the one-step Undo |
 | Symmetrization changes the picture at capture | only within the tolerance, named in the status line (§6) |
 | The cheek drift grows with the slide (P-5) | §7 names it a weights task; the Praxistest looks for it |
 | Regions or weights touched by accident | the scenario test pins `face_regions` and the weights layer unchanged |
@@ -444,6 +463,7 @@ Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie spe
 
 1. **Verständlich?** die Kurzfassung oben.
 2. **Optionen:** §3.2 (wo die Einrichtung wohnt, warum kein zweiter Knochen), §4.2 (die Kurve), §6 (Symmetrie).
-3. **Nur deine Fragen:** J1 (offen, Praxistest Stufe 0); J2–J4 entschieden.
-4. **Nächster Schritt:** Stufe 0 (du, ohne Code); dann dein Bauauftrag für Scheibe 1 (Core, Format 19) — mit einer
-   Prüfung des Planungsprojekts wie bei AD-043 oder deinem ausdrücklichen Verzicht darauf.
+3. **Nur deine Fragen:** J1–J4 beantwortet (J1 am 2026-12-04: Gelenk passt grob, wird beim Testen nachkorrigiert →
+   §4.3: Versetzen des Gelenks behält die Öffnung).
+4. **Nächster Schritt:** dein Bauauftrag für Scheibe 1 (Core, Format 19) — mit einer Prüfung des Planungsprojekts wie
+   bei AD-043 oder deinem ausdrücklichen Verzicht darauf.
