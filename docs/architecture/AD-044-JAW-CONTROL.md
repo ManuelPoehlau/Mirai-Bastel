@@ -11,8 +11,9 @@ its implementation note). **Slice 1 (Core) BUILT (2026-12-04)** — `JawControl`
 (incl. the answers to §14). **Slice 2 (app) ordered (Manu 2026-12-04: „Slice 2 in neuer Session bauen“)** — per §4–§6,
 §10 and §12 in a fresh session, including §17 point 4 (the pose gesture through the jaw channel). **Slice 2 (app) BUILT
 (2026-12-04)** — `mirai.jaw_controls`, values / posed / `6` / shown-pose order, the `Application` API with Undo, the
-world-space carry in `edit_bone`, `"view"."jaw"`, the pose gesture on an open jaw; §18. Slice 3 (panel, acceptance)
-open.
+world-space carry in `edit_bone`, `"view"."jaw"`, the pose gesture on an open jaw; §18. **Slice 3 (panel, acceptance)
+ordered (Manu 2026-12-04: „Slice 3 in neuer Session bauen“)** — per §10, §11 and §12 (row 3, scenario test, mutation
+checks) in a fresh session; the remainder list is at the end of §18.
 **Mode (M5):** Architecture Gate (Type C). Two throw-away probes in the scratchpad (§1, not committed).
 **Baseline:** `claude/upbeat-cerf-yabcds` @ `d0c10a2` (= `main` plus nothing), clean tree. Every code fact below was read
 there (file:line).
@@ -614,4 +615,5 @@ Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie spe
    Session bauen“) und ist gebaut (2026-12-04, §18): Regler „Öffnen“ als Ansichtszustand, Pose / `6` / Speichern,
    Einrichten / Entfernen / Gleit-Verlauf / „Offen übernehmen“ mit Undo, Versetzen des Gelenks behält die Öffnung in der
    Welt, `W` am geöffneten Kiefer folgt jetzt der Maus. Noch nichts davon ist im Panel zu sehen — das ist Scheibe 3
-   (Abschnitt „Kiefer“, Szenario-Test, Praxistest).
+   (Abschnitt „Kiefer“, Szenario-Test, Praxistest), beauftragt 2026-12-04 („Slice 3 in neuer Session bauen“), Bau in
+   einer neuen Session.
