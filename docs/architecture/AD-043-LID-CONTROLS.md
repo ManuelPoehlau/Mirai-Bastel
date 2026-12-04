@@ -182,7 +182,9 @@ the rig must carry the setup); an older build opening the file.
   brow slider arrives, B is the format step then, with two consumers to design against.
   *Addendum 2026-12-03:* the jaw slider arrived ([AD-044](AD-044-JAW-CONTROL.md) §3.2, PROPOSED; J2 „wie empfohlen“):
   B is deferred again — the jaw needs a translation scaled through a curve, which a linear "pose at 100 %" record cannot
-  express; a third consumer re-opens B.
+  express; a third consumer re-opens B. *Built 2026-12-04* (AD-044 §17): `JawControl` / `Rig.jaw_controls`, format 19;
+  the closed-lid validator is shared with the jaw's open rotation (`core.rig._proper_turn`, same behaviour), and a
+  `Rig` refuses an eye or lid bone of a lid control as a jaw bone, whichever is added second.
 - **Why not C:** it works, but it splits rig data from the rig: every path that rebuilds a scene must carry it, Undo of
   a bone delete needs a companion, and an older build loses it silently. The only gain — no Core change — is the reason
   this AD stops for a second opinion rather than a reason to accept silent loss.

@@ -11,7 +11,7 @@ vollständige Modeling-Feature-Menge.
 
 from .ids import VertexId, EdgeId, FaceId, LayerId, ObjectId, BoneId
 from .mesh import FaceRegion, FaceRegions, LayerKind, Mesh, PointLayerInfo, SymmetryDefinition, combine_values
-from .rig import Bone, LidControl, Rig, rest_frame
+from .rig import Bone, JawControl, LidControl, Rig, rest_frame
 from .selection import Selection, SelectionMode
 from .history import HistoryStack, Command
 from .operation import Operation, OperationContext
@@ -35,6 +35,7 @@ __all__ = [
     "combine_values",
     "Bone",
     "LidControl",
+    "JawControl",
     "Rig",
     "rest_frame",
     "FaceRegion",

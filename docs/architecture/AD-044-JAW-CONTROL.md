@@ -7,7 +7,8 @@ the joint stays roughly where it is and will be corrected repeatedly while testi
 keeps the captured open pose's world-space meaning (§4.3, added 2026-12-04).
 **Slice 1 ordered (Manu, 2026-12-04: „Slice 1 in neuer Session bauen, ohne Zweitmeinung“)** — the Core part per §3.3–§3.5
 and §12, in a fresh session; Manu waives the review of record (§14 stays as the list of points the build must answer in
-its implementation note).
+its implementation note). **Slice 1 (Core) BUILT (2026-12-04)** — `JawControl`, `Rig.jaw_controls`, format 19; §17
+(incl. the answers to §14). Slices 2 (app) and 3 (panel, acceptance) open.
 **Mode (M5):** Architecture Gate (Type C). Two throw-away probes in the scratchpad (§1, not committed).
 **Baseline:** `claude/upbeat-cerf-yabcds` @ `d0c10a2` (= `main` plus nothing), clean tree. Every code fact below was read
 there (file:line).
@@ -441,6 +442,80 @@ animation system, keymap entries, automatic jaw weights, moving the Gollum jaw b
 accurate TMJ model (condyle path along the eminence as a curve — the linear rest-frame slide with `g_k` is the agreed
 approximation).
 
+## 17. Implementation note — slice 1 (Core) built (2026-12-04)
+
+Built as §3.3 / §3.5 say, `src/core` and tests only (no `src/mirai`, no panel); Manu waived the review of record, so the
+points of §14 are answered at the end of this note. The choices the AD left open:
+
+- **`src/core/rig.py`:** `JawControl` (frozen: `bone`, `open_rotation: Mat3 | None`, `open_translation: Vec3 = (0, 0,
+  0)`, `curve: float = JAW_CURVE_DEFAULT` = 0.5 `PROVISIONAL`), validated on its own: `bone` a non-negative `BoneId`; the
+  rotation through the lid rule; the translation finite, non-zero only with a rotation („ein Kiefer gleitet nur beim
+  Drehen“), a zero slide normalized to `(+0.0, +0.0, +0.0)` so "no slide" has one value (`-0.0` would otherwise survive
+  in memory but not through the file, where a zero slide is not written); `curve` a real number (a bool, a string and
+  None refused, an int taken as float) with `0 <= curve <= 1` (NaN fails the comparison). Reader `has_slide`.
+  `Rig.jaw_controls` is the **fourth** field with default `()`, so `Rig(bones, counter)` and `Rig(bones, counter, lids)`
+  keep working. Checked in `Rig.__post_init__` after the lid controls (`_check_jaw_controls`): the bone exists, strictly
+  ascending by bone (an unordered tuple is refused, not sorted - the lid precedent), the bone is not in any lid
+  control's `bone_ids()` (eye, upper, lower; an eye-only control's eye too). Because the check runs on every rig value,
+  it holds whichever control is added second: `with_lid_control` naming a jaw bone as eye or lid is refused as well.
+  Readers / updates `jaw_control(bone)`, `with_jaw_control(control)` (insert or replace by bone, `TypeError` for
+  anything else), `without_jaw_control(bone)` (`KeyError` when absent), both via `dataclasses.replace`; `without_bone(b)`
+  drops the control whose bone is `b` in the same value.
+- **Shared rotation validator:** `_lid_rotation` became `_proper_turn` (used by `LidControl` and `JawControl`); the
+  tolerances keep their names (`LID_ROTATION_TOLERANCE`, `LID_HALF_TURN_TOLERANCE`; `mirai.lid_controls` imports the
+  first) and values. Accept / refuse is unchanged; only the identity refusal's text is generic now („eine übernommene
+  Stellung ist gedreht“). A test feeds the same nine matrices to both records and requires the same verdict and value.
+- **File:** a control is written `bone, [open_rotation], [open_translation], curve` - `curve` always (so it is required
+  on read), a zero slide never; on read an unknown key, an explicit `null`, a written zero slide and an empty
+  `"jaw_controls"` list are refused (one spelling each). `"jaw_controls"` follows `"lid_controls"` in the rig dict.
+  `JAW_CONTROL_FORMAT_VERSION = 19` heads the content cascade (above lids); 2-19 read; the below-19 check lives in
+  `core.serialization` beside the lid one. A rig without jaw controls writes the same text as before (pinned for a bare
+  rig at v7, a lid-only rig at v18 and `Gollum_Head_09_rigging_02` byte-identical at v17). `src/interop/goz/manifest.py`
+  digests `rig.to_dict()`, so a jaw change counts as a rig change there (intended, as for the lids).
+- **`with_bone` stays data only:** the world-space carry of a rest edit (§4.3) belongs to the app's `edit_bone`, which
+  writes bone and converted control as one rig value (slice 2). A test pins that the Core's `with_bone` leaves the
+  stored values as they are, so slice 2 cannot rely on the Core doing it.
+- **Tests:** `tests/test_jaw_control_format.py` (103). Version pins 19 → 20 in the seven files AD-043 §17 lists;
+  `test_lid_control_format.py`: the same pin (2-19 read, 20 refused) and carry cases for `with_jaw_control` /
+  `without_jaw_control` (its method list is pinned by reflection). Mutations run by hand, each fails a test:
+  `without_bone` keeping the jaw control, the lid cross-check off, `with_name` building `Rig(...)` by hand (drops the
+  field), the cascade with lids above jaws, the below-19 check off, a zero slide written, a slide without a rotation
+  accepted. Targeted runs green: the jaw / lid format tests (176), and `test_rig`, `test_eye_sclera`,
+  `test_bone_link_format`, `test_paint_format`, `test_look_format`, `test_look_maps_format`, `test_look_regions_format`,
+  `test_lid_controls`, `test_application_lids`, `test_bone_edit`, `test_bone_mirror`, `test_scene_serialization`,
+  `test_jaw_scenario`, `test_lid_scenario`, `test_skinning` (412 under `xvfb-run`, none skipped).
+
+**The points of §14, answered by the build:**
+
+1. **A second specific record (A) instead of the generic B — sufficient?** Yes. What the jaw needed beyond a lid side
+   is exactly the two things a linear "pose at 100 %" record lacks: a translation and its curve. What the two records
+   share was shared at function level without a common type - the rotation rule (`_proper_turn`), the
+   "references exist, ascending, one per key" shape, the `replace`-carry and its reflected method list - at a cost of
+   about 140 lines in `rig.py`. B stays the step for a third consumer (brows, cheeks); it would then absorb both records
+   behind a format step, and the shared validator is the piece it would start from.
+2. **Cross-check jaw bone ∉ eye / lid bones in the Core or the app?** In the Core, and the build shows why: as a
+   `Rig` invariant it holds for every rig value - a loaded file, either order of assignment, an Undo / Redo of any rig
+   command - so §4.4's "the order between the driven sources never matters" is guaranteed, not hoped for. It costs one
+   set lookup per control. The check that is not about the rig - an eye **object** linked to the jaw bone
+   (`SceneObject.bone`) - stays in the app (§4.5), because it spans scene objects.
+3. **Symmetrization at capture vs. refusal only?** Not decided by slice 1: the Core stores any valid pose and checks no
+   symmetry (§3.3), so either rule fits the same record and file. The recommendation stands (symmetrize within the
+   tolerance, name the correction, refuse above) and is built in slice 2; switching to refusal-only later needs no
+   format change.
+4. **"Add" with translation (`R_j·t_u + t_j`).** The record is unaffected; but reading the pose gesture for this answer
+   (`BoneGesture`, `src/mirai/controllers/skeleton.py:266-377`) shows a consequence slice 2 must handle: the gesture
+   computes its frame and head from the **user** pose only (`skin_transforms(rig, skeleton.pose)`), so with the jaw slider
+   above 0 a manual `W` on the jaw moves the shown jaw by `R_b·R_j·R_bᵀ·d` - turned against the mouse by the slider's share of the open
+   angle (`f·θ`) - and starts from the user-posed head, not the shown one. `E` about the opening axis
+   commutes with an on-plane opening and is not visibly affected. The main authoring path is unaffected (the capture
+   needs the slider at 0). Recommendation for slice 2: keep "add" (it keeps `f = 1` the stored pose and a manual
+   channel meaningful at every `f`), and let `BoneGesture` build its frame through the jaw channel for a jaw bone
+   (`F·R_j` for the move, the shown head as the pivot), with a test that a `W` drag on an open jaw follows the mouse.
+   The lid sliders have the rotation-only half of the same effect today (AD-043); not changed here.
+5. **Saved jaw values open a scene posed (the L5 rule).** Unaffected by slice 1 (values are view state, slice 2). The
+   lid sliders already follow the rule since AD-043 slice 2; nothing found in this build argues against extending it
+   to the jaw.
+
 ## Praxistest „Stufe 0“ für Manu — Gelenk prüfen (Deutsch, ca. 15 Minuten, ohne neuen Code)
 
 Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie speichern).
@@ -466,5 +541,7 @@ Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie spe
 2. **Optionen:** §3.2 (wo die Einrichtung wohnt, warum kein zweiter Knochen), §4.2 (die Kurve), §6 (Symmetrie).
 3. **Nur deine Fragen:** J1–J4 beantwortet (J1 am 2026-12-04: Gelenk passt grob, wird beim Testen nachkorrigiert →
    §4.3: Versetzen des Gelenks behält die Öffnung).
-4. **Nächster Schritt:** Scheibe 1 (Core, Format 19) ist beauftragt (2026-12-04, „Slice 1 in neuer Session bauen, ohne
-   Zweitmeinung“) und wird in einer neuen Session gebaut.
+4. **Nächster Schritt:** Scheibe 1 (Core, Format 19) ist gebaut (2026-12-04, §17). Als Nächstes Scheibe 2 (App: Regler,
+   Pose, Einrichten / Übernehmen mit Undo, Versetzen des Gelenks in der Welt) — sie braucht deinen Auftrag. Zu beachten
+   aus §17 Punkt 4: eine Hand-Verschiebung `W` am geöffneten Kiefer folgt der Maus heute um den Öffnungswinkel gedreht;
+   Scheibe 2 richtet die Geste danach aus.

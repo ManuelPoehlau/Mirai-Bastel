@@ -146,14 +146,15 @@ def test_the_version_follows_the_content():
 # -- older versions and invalid files --------------------------------------------------------------------------------
 
 
-def test_versions_2_to_13_read_without_paint_and_19_is_refused():
+def test_versions_2_to_13_read_without_paint_and_20_is_refused():
     plain = scene_to_dict(Scene())
-    for version in range(2, 19):  # 15: LookDev material (AD-038 §18), 16: its maps (AD-039 §10), 17: regions (§9), 18: lids
+    for version in range(2, 20):  # 15: LookDev material (AD-038 §18), 16: its maps (AD-039 §10), 17: regions (§9), 18: lids,
+        # 19: jaw (AD-044)
         data = json.loads(json.dumps(plain))
         data["version"] = version
         assert all(obj.paint is None for obj in scene_from_dict(data).objects.values())
     data = json.loads(json.dumps(plain))
-    data["version"] = 19  # the first unknown (18: lid controls, AD-043)
+    data["version"] = 20  # the first unknown (18: lid controls, AD-043; 19: jaw controls, AD-044)
     with pytest.raises(ValueError):
         scene_from_dict(data)
 

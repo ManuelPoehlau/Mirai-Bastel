@@ -2,7 +2,7 @@
 
 **Status:** FROZEN (with authorized exceptions; see §7.1)
 **Datum:** 2026-08-27
-**Revidiert:** 2026-12-03 (AD-043 slice 1: `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`, format version 18); previously 2026-11-24 (AD-039 §9 S6: `RegionLook`, `SceneObject.look_regions`, format version 17); previously 2026-11-24 (AD-039 §10 S7: `LookMaps`, `LookMaterial.maps`, format version 16); previously 2026-11-21 (AD-038 §18 LD-2: `LookMaterial`, `SceneObject.look`, format version 15); previously 2026-11-18 (AD-037 Phase 1d: `PaintLayer`, `PaintStack`, `SceneObject.paint`, format version 14); previously 2026-11-18 (AD-036 slice 1: `SceneObject.bone`, format version 13); previously 2026-11-17 (AD-035 M1: `EyeSpec.sclera_texture`, format version 12); previously 2026-11-16 (Eye LookDev phase 4: `EyeIris`, `EyeLook.iris`, format version 11); previously 2026-11-16 (Eye LookDev phase 3: `EyeLook`, `EyeSpec.look`, format version 10); previously 2026-11-15 (AD-033 eyes: `EyeSpec`, `SceneObject.eye`, format version 9); previously 2026-11-02 (AD-028 skeleton and skinning: the WEIGHTS point-layer kind, `PackedWeights`, `BoneId`, `core.rig`, `Scene.rig: Rig | None`, format version 7); previously 2026-10-29 (AD-026 face-corner UVs on the Mesh, `SceneObject.texture`, format version 6); previously 2026-10-24 (object material: `ObjectMaterial`, `SceneObject.material`, format version 4); previously 2026-10-23 (object mirror pairs: `MirrorPair`, `Scene.mirror_pairs`, format version 3); previously 2026-10-21 (AD-023 §9: Mesh change journal, `MeshDeltaCommand`, vertex → edge index); previously 2026-10-15 (AD-021 M0: Scene objects, `ObjectId`, `Selection.objects`, format version 2); previously 2026-10-14 (AD-SYM-05 SS1: weighted transforms in the Core loop, `params["influence"]`); previously 2026-10-06 (WP Delete/Dissolve: `Mesh.dissolve_vertex/dissolve_edges/dissolve_faces` and `delete_vertices/delete_edges/delete_faces` added); previously 2026-10-01 (AD-017 K1 `Mesh.split_face` extension added, WP-KNIFE-00); previously 2026-09-24 (AD-SYM-02 symmetric Move extension added, WP-SYM-01 Slice 2); previously 2026-09-24 (AD-SYM-01 SymmetryDefinition extension added); previously 2026-09-22 (AD-017 split_edge(t) extension added); previously 2026-09-17 (AP-05 `add_edge()` precedent added; previously 2026-09-04, ADR-001 precedent added)
+**Revidiert:** 2026-12-04 (AD-044 slice 1: `JawControl`, `Rig.jaw_controls`, the rotation validator shared with `LidControl`, format version 19); previously 2026-12-03 (AD-043 slice 1: `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`, format version 18); previously 2026-11-24 (AD-039 §9 S6: `RegionLook`, `SceneObject.look_regions`, format version 17); previously 2026-11-24 (AD-039 §10 S7: `LookMaps`, `LookMaterial.maps`, format version 16); previously 2026-11-21 (AD-038 §18 LD-2: `LookMaterial`, `SceneObject.look`, format version 15); previously 2026-11-18 (AD-037 Phase 1d: `PaintLayer`, `PaintStack`, `SceneObject.paint`, format version 14); previously 2026-11-18 (AD-036 slice 1: `SceneObject.bone`, format version 13); previously 2026-11-17 (AD-035 M1: `EyeSpec.sclera_texture`, format version 12); previously 2026-11-16 (Eye LookDev phase 4: `EyeIris`, `EyeLook.iris`, format version 11); previously 2026-11-16 (Eye LookDev phase 3: `EyeLook`, `EyeSpec.look`, format version 10); previously 2026-11-15 (AD-033 eyes: `EyeSpec`, `SceneObject.eye`, format version 9); previously 2026-11-02 (AD-028 skeleton and skinning: the WEIGHTS point-layer kind, `PackedWeights`, `BoneId`, `core.rig`, `Scene.rig: Rig | None`, format version 7); previously 2026-10-29 (AD-026 face-corner UVs on the Mesh, `SceneObject.texture`, format version 6); previously 2026-10-24 (object material: `ObjectMaterial`, `SceneObject.material`, format version 4); previously 2026-10-23 (object mirror pairs: `MirrorPair`, `Scene.mirror_pairs`, format version 3); previously 2026-10-21 (AD-023 §9: Mesh change journal, `MeshDeltaCommand`, vertex → edge index); previously 2026-10-15 (AD-021 M0: Scene objects, `ObjectId`, `Selection.objects`, format version 2); previously 2026-10-14 (AD-SYM-05 SS1: weighted transforms in the Core loop, `params["influence"]`); previously 2026-10-06 (WP Delete/Dissolve: `Mesh.dissolve_vertex/dissolve_edges/dissolve_faces` and `delete_vertices/delete_edges/delete_faces` added); previously 2026-10-01 (AD-017 K1 `Mesh.split_face` extension added, WP-KNIFE-00); previously 2026-09-24 (AD-SYM-02 symmetric Move extension added, WP-SYM-01 Slice 2); previously 2026-09-24 (AD-SYM-01 SymmetryDefinition extension added); previously 2026-09-22 (AD-017 split_edge(t) extension added); previously 2026-09-17 (AP-05 `add_edge()` precedent added; previously 2026-09-04, ADR-001 precedent added)
 **Grundlage:** Hardening-Phasen A–E + Gesamtarchitektur-Review
 
 ## 1. Entscheidung
@@ -455,6 +455,44 @@ untouched: every existing signature's behaviour on a mesh without UVs (export: o
 vertex record shapes, point layers; (5) tests `tests/test_core_face_uvs.py` (every primitive incl. seams, journal
 exactness, file validation, random sequences against U1 and exact Undo), `tests/mesh_invariants.assert_uv_invariants`,
 `tests/test_obj_uvs.py`, `tests/test_point_layers.py` (the pinned export key list now ends with `"face_uvs"`).
+
+**Decision:** AD-044 slice 1, the jaw control of the rig, Core part (2026-12-04;
+[AD-044](AD-044-JAW-CONTROL.md) §3.3 / §3.5 / §17; Manu 2026-12-03: J2 „der rest wie empfohlen von dir“ - J2 is this
+Core record and format 19 - and „ok, go“; 2026-12-04: „Slice 1 in neuer Session bauen, ohne Zweitmeinung“ - Manu waives
+the review of record; AD-044 §17 answers the points of §14)
+
+Freeze rule (§7): (1) requirement - an artist-captured jaw setup (the jaw bone, its captured open rotation and slide,
+the slide's curve) must survive Undo, save / load, rename and delete with the bone it names (Manu 2026-12-03, AD-044
+§3.5); (2) not solvable with the public API: the AD-043 reasoning (a value saved with the scene and validated against
+the rig belongs in the Core's model; an app-level section would be lost silently by an older build); (3) documented in
+AD-044 §3.3 / §3.5; (4) smallest extension, **data only**: `src/core/rig.py` gains `JawControl` (frozen: `bone` a
+`BoneId`; `open_rotation: Mat3 | None` with the closed-lid rule - orthonormal within 1e-9, det +1, not the identity,
+below 180°; `open_translation: Vec3`, finite, `(0, 0, 0)` by default, non-zero only with a rotation, a zero normalized
+to `+0.0`; `curve: float` in `[0, 1]`, default `JAW_CURVE_DEFAULT` = 0.5 `PROVISIONAL`; `to_dict` / `from_dict` with an
+absent rotation = None, an absent translation = zero, `curve` always written, unknown keys, explicit nulls and a written
+zero translation refused) and `Rig.jaw_controls: tuple[JawControl, ...] = ()` (fourth field), validated fail-closed on
+construction (the bone exists, strictly ascending by bone - one per bone -, never the eye or a lid bone of a
+`LidControl`, whichever of the two is added second); `Rig.jaw_control(bone)`, `with_jaw_control(control)` (insert or
+replace by bone), `without_jaw_control(bone)` (`KeyError` when absent), via `dataclasses.replace` (AD-043 condition A).
+`without_bone(b)` drops the jaw control whose bone is `b`; re-parenting unchanged. The closed-lid validator is now the
+shared `_proper_turn` (renamed from `_lid_rotation`; the same accept / refuse behaviour, the identity refusal's text
+generalized). `src/core/serialization.py` writes **version 19** only when the rig has a jaw control (else 4-18 as before;
+a rig without jaw controls is the same text), the rig key `"jaw_controls"` after `"lid_controls"` (a non-empty list in
+bone order); reads 2-19; invalid (the file is refused): a `"jaw_controls"` key in a file below 19, an empty list and
+every invalid control. `JawControl` exported from `core`. Not touched: `Bone`, `BonePose` (it is `src/mirai`'s),
+`Mesh`, `Mesh.face_regions`, the weights kind, `Scene`, `HistoryStack`, `LidControl`'s fields and file form, every
+existing signature (`Rig(bones, counter, lid_controls)` keeps working); no NumPy in the Core. The world-space carry of a
+rest edit (AD-044 §4.3) and everything a slider does are `src/mirai`'s business (slice 2). Existing tests unchanged
+except the seven assertions that pinned 19 as the first unknown version (`test_rig.py`, `test_eye_sclera.py`,
+`test_bone_link_format.py`, `test_paint_format.py`, `test_look_format.py`, `test_look_maps_format.py`,
+`test_look_regions_format.py`: now 20) and in `test_lid_control_format.py` the same pin (now: 2-19 read, 20 refused)
+and two carry cases for the two new update methods (the pinned method list). (5) contract tests
+`tests/test_jaw_control_format.py` (the control's and the rig's value rules incl. the lid cross-check from both sides,
+the rotation rule shared with `LidControl` on the same matrices, a refused update changes nothing, insert / replace /
+remove, every pure rig update carries the jaw control - one case per method, the method list pinned -, `without_bone`,
+no-control equivalence incl. `Gollum_Head_09_rigging_02` byte-identical at v17 and a lid-only rig at v18, v19 round trip
+on the JSON text with key order, the version by content, 2-19 read and 20 refused, "jaw_controls" below 19 and every
+invalid value refused with the input unchanged).
 
 **Decision:** AD-043 slice 1, the lid controls of the rig, Core part (2026-12-03;
 [AD-043](AD-043-LID-CONTROLS.md) §3.4 / §3.5 / §17; Manu 2026-12-03: „OK, L1-L8 ja“ - L7 is this Core field and format

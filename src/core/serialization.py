@@ -135,6 +135,17 @@ Datei unter 18 (ein älterer Leser würde den Schlüssel sonst still überlesen)
 Regler (ein unbekannter Knochen, zwei Regler für ein Auge, ein Lidknochen in zwei Reglern oder als Auge eines anderen,
 eine geschlossene Drehung ohne ihren Knochen, keine echte Drehung, die Einheitsmatrix, 180°).
 
+Version 19 (Kiefer-Regler, AD-044 §3.5, Manu 2026-12-03 J2 „wie empfohlen“ und 2026-12-04 „Slice 1 in neuer Session
+bauen“, CORE_V1_FREEZE §7.1) ist additiv: ein Rig mit Kiefer-Reglern trägt `"rig": {..., "jaw_controls": [{"bone",
+["open_rotation"], ["open_translation"], "curve"}, ...]}` (die Werte von `core.rig.JawControl`, aufsteigend nach `bone`;
+eine fehlende Drehung ist None, ein fehlendes Gleiten null - ein Gleiten von null wird nie geschrieben -, die Drehung
+eine 3x3-Matrix in Zeilen; eine leere Liste wird nie geschrieben). Nur geschrieben, wenn das Rig einen Kiefer-Regler hat
+(sonst 4-18 wie bisher, ein Rig ohne Kiefer-Regler bleibt Byte für Byte gleich), damit ein älterer Build die Datei
+ablehnt, statt die Regler still zu verlieren. Gelesen werden 2-19. Ungültig (die Datei wird abgelehnt): ein
+`"jaw_controls"` in einer Datei unter 19, eine leere Liste und jeder ungültige Regler (ein unbekannter Knochen, zwei
+Regler für einen Knochen, ein Augen- oder Lidknochen eines Lid-Reglers, ein Gleiten ohne Drehung oder als Nullvektor
+geschrieben, keine echte Drehung, die Einheitsmatrix, 180°, ein Verlauf außerhalb von [0, 1]).
+
 Selection und History werden bewusst NICHT mitgespeichert - beides ist
 transienter UI-/Session-Zustand, kein persistenter Scene-Inhalt. Das
 Edit-Objekt dagegen ist Scene-Zustand und wird gespeichert (AD-021 §2).
@@ -179,6 +190,8 @@ LOOK_MAPS_FORMAT_VERSION = 16
 LOOK_REGIONS_FORMAT_VERSION = 17
 #: Written when the rig has lid controls (`Rig.lid_controls`, AD-043 §3.5).
 LID_CONTROL_FORMAT_VERSION = 18
+#: Written when the rig has jaw controls (`Rig.jaw_controls`, AD-044 §3.5).
+JAW_CONTROL_FORMAT_VERSION = 19
 
 
 def scene_to_dict(scene: Scene) -> dict:
@@ -190,7 +203,9 @@ def scene_to_dict(scene: Scene) -> dict:
         obj.state is ObjectState.GROUP or obj.hidden or obj.parent is not None for obj in scene.objects.values()
     ) or (scene.rig is not None and bool(scene.rig.hidden_ids()))
     looks = [obj.eye.look for obj in objects if obj.eye is not None and obj.eye.look is not None]
-    if scene.rig is not None and scene.rig.lid_controls:
+    if scene.rig is not None and scene.rig.jaw_controls:
+        version = JAW_CONTROL_FORMAT_VERSION
+    elif scene.rig is not None and scene.rig.lid_controls:
         version = LID_CONTROL_FORMAT_VERSION
     elif any(obj.look_regions for obj in objects):
         version = LOOK_REGIONS_FORMAT_VERSION
@@ -240,7 +255,7 @@ def scene_from_dict(data: dict) -> Scene:
     if version in (2, 3, FORMAT_VERSION, LAYERS_FORMAT_VERSION, UV_FORMAT_VERSION, RIG_FORMAT_VERSION, GROUP_FORMAT_VERSION,
                    EYE_FORMAT_VERSION, EYE_LOOK_FORMAT_VERSION, EYE_IRIS_FORMAT_VERSION, EYE_SCLERA_FORMAT_VERSION,
                    BONE_LINK_FORMAT_VERSION, PAINT_FORMAT_VERSION, LOOK_FORMAT_VERSION, LOOK_MAPS_FORMAT_VERSION,
-                   LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION):
+                   LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION):
         scene = Scene.from_objects(
             (_object_from_dict(raw, version) for raw in data["objects"]),
             edit_object_id=ObjectId(data["edit_object"]),
@@ -260,6 +275,8 @@ def scene_from_dict(data: dict) -> Scene:
     raw_rig = data.get("rig")
     if isinstance(raw_rig, dict) and "lid_controls" in raw_rig and version < LID_CONTROL_FORMAT_VERSION:
         raise ValueError(f"rig: \"lid_controls\" erst ab Version {LID_CONTROL_FORMAT_VERSION}, Datei {version}")
+    if isinstance(raw_rig, dict) and "jaw_controls" in raw_rig and version < JAW_CONTROL_FORMAT_VERSION:
+        raise ValueError(f"rig: \"jaw_controls\" erst ab Version {JAW_CONTROL_FORMAT_VERSION}, Datei {version}")
     scene.rig = None if raw_rig is None else Rig.from_dict(raw_rig)
     _check_links(scene)
     scene.animation = data.get("animation")
