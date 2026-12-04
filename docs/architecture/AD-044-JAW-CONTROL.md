@@ -8,7 +8,9 @@ keeps the captured open pose's world-space meaning (§4.3, added 2026-12-04).
 **Slice 1 ordered (Manu, 2026-12-04: „Slice 1 in neuer Session bauen, ohne Zweitmeinung“)** — the Core part per §3.3–§3.5
 and §12, in a fresh session; Manu waives the review of record (§14 stays as the list of points the build must answer in
 its implementation note). **Slice 1 (Core) BUILT (2026-12-04)** — `JawControl`, `Rig.jaw_controls`, format 19; §17
-(incl. the answers to §14). Slices 2 (app) and 3 (panel, acceptance) open.
+(incl. the answers to §14). **Slice 2 (app) ordered (Manu 2026-12-04: „Slice 2 in neuer Session bauen“)** — per §4–§6,
+§10 and §12 in a fresh session, including §17 point 4 (the pose gesture through the jaw channel). Slice 3 (panel,
+acceptance) open.
 **Mode (M5):** Architecture Gate (Type C). Two throw-away probes in the scratchpad (§1, not committed).
 **Baseline:** `claude/upbeat-cerf-yabcds` @ `d0c10a2` (= `main` plus nothing), clean tree. Every code fact below was read
 there (file:line).
@@ -541,7 +543,8 @@ Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie spe
 2. **Optionen:** §3.2 (wo die Einrichtung wohnt, warum kein zweiter Knochen), §4.2 (die Kurve), §6 (Symmetrie).
 3. **Nur deine Fragen:** J1–J4 beantwortet (J1 am 2026-12-04: Gelenk passt grob, wird beim Testen nachkorrigiert →
    §4.3: Versetzen des Gelenks behält die Öffnung).
-4. **Nächster Schritt:** Scheibe 1 (Core, Format 19) ist gebaut (2026-12-04, §17). Als Nächstes Scheibe 2 (App: Regler,
-   Pose, Einrichten / Übernehmen mit Undo, Versetzen des Gelenks in der Welt) — sie braucht deinen Auftrag. Zu beachten
+4. **Nächster Schritt:** Scheibe 1 (Core, Format 19) ist gebaut (2026-12-04, §17). Scheibe 2 (App: Regler, Pose,
+   Einrichten / Übernehmen mit Undo, Versetzen des Gelenks in der Welt) ist beauftragt (2026-12-04, „Slice 2 in neuer
+   Session bauen“) und wird in einer neuen Session gebaut. Zu beachten
    aus §17 Punkt 4: eine Hand-Verschiebung `W` am geöffneten Kiefer folgt der Maus heute um den Öffnungswinkel gedreht;
    Scheibe 2 richtet die Geste danach aus.
