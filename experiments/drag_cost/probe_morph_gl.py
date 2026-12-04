@@ -13,6 +13,7 @@ Usage (from the repo root, Windows and Linux alike; opens a hidden pyglet window
                                                                         # §16: hover / pose step / weight step in a pose
     python experiments/drag_cost/probe_morph_gl.py --only-lids          # AD-043 §7.3: lid slider steps (Gollum_Head_09)
     python experiments/drag_cost/probe_morph_gl.py --only-jaw           # AD-044 §11: jaw slider / curve steps (Gollum_Head_09)
+    python experiments/drag_cost/probe_morph_gl.py --only-posed-view    # AD-045 §7: a stroke on the posed view (Gollum_Head_09)
 
 Headless container: prefix with `xvfb-run -a`.
 
@@ -83,6 +84,13 @@ offset; the offsets are a smooth bump):
                  measured as saved; one without gets a probe setup through the same API (`Kiefer`: 23 deg about the
                  bone's X, a slide of 0.012 down and 0.03 forward in world terms, captured).
                  Bar: <= 16.7 ms p95 including the draw (the reference PC decides).
+
+- `posed view`   (AD-045 §7 slice 1, `--only-posed-view`; the same default asset and jaw setup as `jaw`) the edit object's
+                 first target, its second at 40 %: Tab into the editing view at rest and with the jaw „Öffnen“ at 70 %
+                 (the view in the pose), a W drag of the front-most 36 points, its release (the offset write through
+                 `TranslatingHistory`; posed: through each point's skin map) and the frame after it, `--reps` runs each,
+                 undone; then, with the posed view open, the „Öffnen“ sweep of `jaw` (each step re-derives the whole
+                 view) against the same sweep with the view closed.
 
 Numbers from a container must be labelled as such (`docs/architecture/REFERENCE_HARDWARE.md` §4); only
 the reference PC decides the 16.7 ms bar. Output is plain ASCII.
@@ -158,6 +166,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="AD-043 §7.3: lid slider steps (Oberlid L, Blinzeln L, Blinzeln); default the Gollum_Head_09 scene")
     parser.add_argument("--only-jaw", action="store_true",
                         help="AD-044 §11: jaw steps (Oeffnen, Gleit-Verlauf preview); default the Gollum_Head_09 scene")
+    parser.add_argument("--only-posed-view", action="store_true",
+                        help="AD-045: a stroke on the morph view in the pose, the jaw sweep with that view open")
     parser.add_argument("--memory", action="store_true",
                         help="Phase 4: layer memory and journal cost only (no window; default assets gollum_20k, gollum)")
     return parser
@@ -613,6 +623,9 @@ def _header(args) -> list[str]:
         lines.append(f"Lid probe (AD-043 §7.3), {args.steps} slider steps per row; bar {THRESHOLD_P95_MS} ms p95 incl. draw")
     elif args.only_jaw:
         lines.append(f"Jaw probe (AD-044 §11), {args.steps} steps per row; bar {THRESHOLD_P95_MS} ms p95 incl. draw")
+    elif args.only_posed_view:
+        lines.append(f"Posed view probe (AD-045 §7), {args.reps} strokes per row, {args.steps} jaw steps per row;"
+                     f" bar {THRESHOLD_P95_MS} ms p95 incl. draw for the steps")
     else:
         lines.append(f"Morph probe (AD-025 Phases 3, 4 and 5), {args.steps} weight steps per row; bar {THRESHOLD_P95_MS} ms p95;"
                      f" {args.reps} runs per topology row")
@@ -871,6 +884,85 @@ def jaw_rows(path: Path, steps: int) -> list[str]:
     return lines
 
 
+def _posed_view_commit(app, reps: int) -> tuple[Stats, Stats, int]:
+    """`reps` W strokes of the front-most 36 points on the open view: release and the frame after it; each undone."""
+    releases, frames, written = [], [], 0
+    view = app._morph.view
+    for _ in range(reps):
+        region = grow_region(app.scene.mesh, 36)
+        app.selection.set(set(region))
+        app.viewport.on_selection_changed()
+        w = _key("w")
+        app.key_press(w)
+        for i in range(10):
+            app.pointer_motion(400 + i, 300, 2.0, 1.0)
+        frame(app)
+        t0 = time.perf_counter()
+        app.key_release(w)
+        releases.append((time.perf_counter() - t0) * 1000.0)
+        frames.append(frame(app)[0])
+        written = view.last_written
+        app.key_press(_key("z", "ctrl"))
+        frame(app)
+    return Stats.of(releases), Stats.of(frames), written
+
+
+def posed_view_rows(path: Path, steps: int, reps: int) -> list[str]:
+    """AD-045 §7 slice 1 rows (module docstring, `posed view`)."""
+    from core import SelectionMode
+    from mirai.morph_targets import morph_target_ids
+
+    window, app = build_app(path)
+    name = path.stem
+    jaw, setup = _probe_jaw_setup(app)
+    base = app.scene.edit_object
+    count = len(base.mesh.all_vertex_ids())
+    lids = morph_target_ids(base.mesh)
+    app._morph.select_target(lids[0])
+    if len(lids) > 1:
+        app._morph.set_weight(40, lids[1])
+    app.selection.mode = SelectionMode.VERTEX
+    lines = [f"{name:<26} {count:>6} V  jaw control: {setup}; {len(lids)} targets, the second at 40 %"]
+    for label, opening in (("rest", 0), ("posed", 70)):
+        app.set_jaw_value(jaw, opening, quiet=True)
+        frame(app)
+        t0 = time.perf_counter()
+        app.key_press(_key("tab"))
+        opened = (time.perf_counter() - t0) * 1000.0
+        frame(app)
+        posed = app._morph.view.context is not None
+        release, after, written = _posed_view_commit(app, reps)
+        lines.append(f"{name:<26} view {label:<5} (posed: {posed!s:<5}) Tab {opened:6.1f} ms  W stroke ({written} offsets):"
+                     f" release {release.text()}  frame after {after.text()}")
+        app.key_press(_key("tab"))
+        frame(app)
+    sweep = list(range(2, 101, 2)) + list(range(98, 1, -2))
+    for label, open_view in (("Oeffnen, view closed", False), ("Oeffnen, posed view", True)):
+        app.set_jaw_value(jaw, 70, quiet=True)
+        frame(app)
+        if open_view:
+            app.key_press(_key("tab"))
+            frame(app)
+        samples, draws, totals = [], [], []
+        for i in range(steps):
+            t0 = time.perf_counter()
+            app.set_jaw_value(jaw, sweep[i % len(sweep)], quiet=True)
+            _, draw = frame(app)
+            total = (time.perf_counter() - t0) * 1000.0
+            samples.append(total - draw)
+            draws.append(draw)
+            totals.append(total)
+        if open_view:
+            app.key_press(_key("tab"))
+            frame(app)
+        step, draw, total = Stats.of(samples), Stats.of(draws), Stats.of(totals)
+        verdict = "ok" if total.p95 <= THRESHOLD_P95_MS else "OVER"
+        lines.append(f"{name:<26} {label:<22} step {step.text()}  | draw p50 {draw.p50:6.2f} p95 {draw.p95:6.2f}"
+                     f"  | step + draw p95 {total.p95:6.2f}  [{verdict}]")
+    window.close()
+    return lines
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.memory:
@@ -880,10 +972,18 @@ def main(argv=None) -> int:
             lines += memory_rows(path)
         print("\n".join(lines))
         return 0
-    if (args.only_lids or args.only_jaw) and args.assets == list(DEFAULT_ASSETS):
+    if (args.only_lids or args.only_jaw or args.only_posed_view) and args.assets == list(DEFAULT_ASSETS):
         args.assets = [LIDS_ASSET]
     paths = [resolve_mesh(a) for a in args.assets]
     lines = []
+    if args.only_posed_view:
+        for path in paths:
+            rows = posed_view_rows(path, args.steps, args.reps)
+            if not lines:
+                lines = _header(args)
+            lines += rows
+        print("\n".join(lines))
+        return 0
     if args.only_lids or args.only_jaw:
         for path in paths:
             rows = lid_rows(path, args.steps) if args.only_lids else jaw_rows(path, args.steps)

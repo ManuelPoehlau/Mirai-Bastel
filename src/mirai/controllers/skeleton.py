@@ -882,6 +882,31 @@ class SkeletonController:
         fraction on a lid bone with a closed rotation, or a jaw control with an open pose has a non-zero value."""
         return is_posed(self.rig, self.pose) or bool(self.lid_channels()) or bool(self.jaw_channels())
 
+    def pose_label(self) -> str:
+        """AD-045 §3.3: the shown pose in a few words for the texts of a morph view in the pose - the jaw „Öffnen“
+        values, the lid sliders (per side, the clamped sums of §4.1) and „Pose“ for a user pose; "" at rest."""
+        rig = self.rig
+        if rig is None:
+            return ""
+        parts = []
+        for control in rig.jaw_controls:
+            value = self.jaw_values.get(control.bone)
+            if value and rig.has_bone(control.bone):
+                parts.append(f"{self.bone_name(control.bone)} Öffnen {value} %")
+        values = self.lid_values
+        for control in rig.lid_controls:
+            if not rig.has_bone(control.eye):
+                continue
+            upper, lower = values.sums(control.eye)
+            side = lid_controls.side_label(rig, control.eye)
+            if upper:
+                parts.append(f"Oberlid {side} {upper} %")
+            if lower:
+                parts.append(f"Unterlid {side} {lower} %")
+        if is_posed(rig, self.pose):
+            parts.append("Pose")
+        return ", ".join(parts)
+
     def jaw_channels(self) -> dict:
         """`{jaw BoneId: BonePose}` of the current rig, „Öffnen“ values and curve preview (`jaw_controls.jaw_channels`),
         cached per (rig, values, preview) - all immutable values."""

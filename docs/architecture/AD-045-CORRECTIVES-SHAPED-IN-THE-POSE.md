@@ -4,7 +4,7 @@
 „In Pose modellieren können. zB für Korrekturen per Morphtarget nach dem Lid schließen, oder bei geöffnetem Kiefer“.
 **Decided (Manu, 2026-12-04):** K1–K5 as recommended — „K1–K5 wie empfohlen“ (§11). **Slice 1 (app, part A)
 ordered (Manu 2026-12-04: „Slice 1 in neuer Session bauen“)** — per §3 and §7 row 1 in a fresh session; the handoff is
-§12. Mode (M5): Production.
+§12. Mode (M5): Production. **Slice 1 built (2026-12-04, §13)**; slices 2–3 (part B) open.
 **Baseline:** branch `claude/ecstatic-mendel-pkg3nq` @ `9d507df` (AD-044 slice 3). **Tags:** **[V]** read in code at
 the baseline · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the probe in §2.2, outside the
 repository) · **[H]** hypothesis.
@@ -229,7 +229,8 @@ Manu 2026-12-04: „K1–K5 wie empfohlen“ — every row below is decided as i
 | K4 | Regler eines gesteuerten Targets: folgt nur, oder addiert? | folgt nur (ausgegraut) |
 | K5 | Verlauf linear 0–100 %, „ab / bis“ später? | ja |
 
-**Next step:** slice 1 in a fresh session (Claude Opus, effort high) — ordered 2026-12-04, handoff §12.
+**Next step:** ~~slice 1 in a fresh session~~ built 2026-12-04 (§13). Next: Manu tries part A in the app (§13.5); then
+slice 2 (Core field, format 20) in a fresh session.
 
 ## 12. Handoff — slice 1 (app, part A), ordered 2026-12-04
 
@@ -252,3 +253,78 @@ Build §3 with the decided K2 (beside, as today) and K3 (the target at 100 %, th
    16, MODELING_ON_DEFORMED_SURFACES §13) in the same commit, and add the implementation note here as §13.
 
 Not in slice 1: the driver (part B, slices 2–3), any Core change, any key.
+
+## 13. Implementation note — slice 1 (part A), built 2026-12-04
+
+Built on `claude/ecstatic-mendel-pkg3nq` @ `63334c7` as ordered in §12, K2 (beside) and K3 (the target at 100 %, the other
+targets as dialled). No Core change, no key, no file change.
+
+### 13.1 What was built
+
+| Part | Where | What |
+|---|---|---|
+| Per-point skin map | `skinning.flat_transforms`, `skinning.point_affine` | the skin stage's own transforms in the hot-loop form; one point's LBS as `p -> M·p + t` (`M = c·I + Σ w_k·M_k`, `c` as in `skin_point`) |
+| The posed view | `morph_targets.PoseContext`, `TargetView.context` | the context is (rig, shown pose, base placement, weights layer, the other targets' weights; label and flat transforms derived, not compared). Posed, the view's positions come from a **private `MixSurface` → `SkinSurface` pair** over the base (the viewport stages' array paths, patched from the base's journal) — bit-identical to `skinning.evaluate(base, morph_mix.evaluate(base, w with T = 100 %))`, i.e. to the base beside it with the target at 100 %. At rest (`context` None) the view is `b + d` exactly as before; the pair is closed |
+| Writing back | `TargetView.translate` / `_posed_offsets` | per moved point `d_T + M_v⁻¹·(p − V_old)` (one batched `numpy.linalg.solve`), a point without a posed key `d_T + Δ`; still one `MeshDeltaCommand` on the base with only the target's values |
+| Refusal (§3.4) | `POSED_COND_LIMIT = 50` (`PROVISIONAL`), `POSED_REFUSAL` | a moved point with `det(M_v) <= 0`, `cond(M_v) > 50` or a non-finite map refuses the whole stroke before anything is written (the view's command is undone, as for topology); the text stays the status (`TranslatingHistory.refusal`, `AppServices.commit_status` in the W/E/R, Smooth-hold and Brush Mode commits) |
+| Following the pose (§3.3) | `MorphController.follow_pose` | on every shown-pose change (`Application._on_pose_shown`, before the linked objects redraw), at the end of every `MorphDisplay.refresh` (weight changes; the frame refresh retries) and after Undo / Redo (forced). A signature of the inputs keeps it cheap when nothing changed. `TargetView.set_context` **waits while the view's journal is not empty** (a gesture in progress: the stroke is written through the map it was drawn on, the view follows afterwards) |
+| Texts | `SkeletonController.pose_label`, `MorphController.status_text` | Tab: „Editing morph target 'X' in der Pose (Kiefer Öffnen 70 %) beside the base …“; the HUD's morph row „… editing target in der Pose (…) (beside the base)“; a flip pose ↔ rest with the view open names it („in Ruhe“ / „in der Pose“) |
+| Twins (§3.5) | `ObjectController._drawn_matrix(posed_twin)`, `posed_twin_keys`, `SkinSurfaceProvider.twin_keys` | beside a posed view each twin is its original **as drawn** (bone link, gaze, lid frame), shifted by the view's offset; a bound twin's entry gets its original's posed surface (the same table, a second key). Beside a view at rest: unchanged (AD-036 §5.5) |
+| Symmetry display | `SymmetryController.display_deferred` | while a posed view is the edit object the symmetry report is deferred as during a transform (its positions follow every pose step; the report is the base's, same IDs) — without this a jaw step cost +12–20 ms [C] |
+
+Reading of §12 point 1 („`b + d_T` elsewhere“): the formula is applied to **every** point of the posed view — a point
+without a posed key has `M_v = I`, so it shows `b + Σ_{i≠T} wᵢ·dᵢ + d_T`. Showing `b + d_T` there would leave a seam
+between posed and unposed points whenever another target is dialled.
+
+### 13.2 Tests
+
+`tests/test_posed_target_view.py` (12 tests, Gollum rigging scene, headless):
+
+- the oracle `evaluate(b + d') == V_old + Δ` on every point of the view, max error ≤ 1e-12, after W, E, R, Soft (W with
+  Soft on), Smooth (S hold) and a Brush Mode Inflate stroke, each in four poses (jaw 25° / 40°, upper lids 35° / 70°)
+  with a second target at 40 %; each step one Undo entry on the base touching only the target; the rest shape untouched;
+  the view equal (`==`) to the definition after every step; Undo of all six and Redo of all six exact (offsets and view);
+- a mutation (`p − b` instead of `M_v⁻¹`) fails the oracle (error > 1e-3);
+- the view follows a pose step, a second target's weight (and not its own weight, K3), goes back to `b + d` bit for bit at
+  rest and posed again with the lids; the jaw control „Öffnen“ path and its label;
+- a pose change during a W drag waits for the release; the stroke lands through the old map (≤ 1e-12); the next frame
+  follows;
+- topology refused on the posed view (the gate and the `translate` backstop);
+- the singular case (half on a jaw turned 180°, `det M = 0`) refuses before it writes, the refusal stays the status;
+- the twins: the linked lower teeth beside the view = their drawn matrix + the offset; a bound head's twin drawn from the
+  same posed table; at rest the twin surface is gone.
+
+Existing view tests unchanged and green (`test_morph_targets`, `test_morph_view_twins`, `test_morph_multi`, …).
+
+### 13.3 Measured [C] (container, llvmpipe; the reference PC decides)
+
+`experiments/drag_cost/probe_morph_gl.py --only-posed-view` (Gollum_Head_09_rigging_02, edit object 2962 V, jaw probe
+setup of `--only-jaw`, the second target at 40 %, 5 strokes / 200 steps):
+
+| Row | Result |
+|---|---|
+| W stroke of 36 points, release (offset write through the maps) | rest p50 7.6 ms · **posed p50 6.1 / p95 6.7 ms** |
+| frame after the release | rest p50 19.1 ms (the symmetry report, as before) · posed p50 0.8 ms |
+| „Öffnen“ step + frame, view closed | step p50 2.6 / p95 3.4 ms; draw p50 8.7 ms; total p95 14.3 ms |
+| „Öffnen“ step + frame, **posed view open** | step p50 6.0 / p95 9.8 ms; draw p50 12.3 ms (two heads + twins on llvmpipe); total p95 26.8 ms — over 16.7 ms in the container, by the software draw; reference-PC run open |
+
+Before the private stage pair and the deferred symmetry report the posed-view step was p50 18–20 ms.
+
+### 13.4 Limits (as built)
+
+- **Symmetry on the posed view pairs by the view's own positions** (as at rest): an asymmetric pose (one lid closed) or
+  an asymmetric target mix leaves points without a partner, and Smooth / the brushes refuse with „no mirror partner
+  (Shift+S)“; W/E/R mirror only what pairs. Shaping one lid: Shift+S off on the base first. Mirroring through the base's
+  pairing and the per-point maps is not in this slice.
+- The view's symmetry markers stay the ones computed when it opened (deferred, §13.1) until a topology or definition
+  change or the pose goes to rest.
+- One open view follows the pose; a second object's view is not a thing (unchanged).
+
+### 13.5 Try it (Deutsch, für Manu)
+
+`scenes/Gollum_Head_09_rigging_02.mirai.json` laden → Kiefer „Öffnen“ (oder ein Lid) hochziehen → ein Target wählen →
+`1` → **Tab**: die Ansicht daneben zeigt die Pose (Statuszeile „in der Pose …“) → mit W/E/R, Soft, Smooth oder im
+Brush Mode formen → Kiefer zu: die Korrektur sitzt im Target, die Ruheform ist unverändert. Zum Formen nur einer Seite
+(ein Lid): vorher Shift+S auf „aus“. Rückmeldung bitte: sitzt die Korrektur dort, wo du sie hingezogen hast; stört der
+Wechsel der Ansicht beim Regler-Ziehen; Zähne / Augen daneben richtig?
+

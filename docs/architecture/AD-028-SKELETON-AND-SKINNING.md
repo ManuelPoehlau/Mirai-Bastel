@@ -430,7 +430,11 @@ measured and reported ("usable, not fluid" expected); the reference-PC run of th
   posed; weights on a linked mesh are refused at any time (a part follows a bone or is weighted, not both).
 - **Allowed while posed:** weight commands (the point of a posed check), morph-layer commands and the editing view (it
   edits offsets at rest on its own unbound copy), rig commands, selection, display, navigation, Undo / Redo, Apply
-  transform.
+  transform. *(2026-12-04, [AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md) §3, slice 1: while posed and the base
+  bound, the editing view shows the **pose** — the mix with the target at 100 % and the other targets as dialled — and
+  every stroke on it is written back into the target through the point's skin map, `d_T += M_v⁻¹·Δ`, exactly; a point
+  whose map is ill-conditioned or folds refuses the stroke. Position and topology edits of the base in a pose stay
+  refused as above.)*
 - **Picking and the overlays sit on the posed surface** *(2026-11-17, Manu, [MODELING_ON_DEFORMED_SURFACES §16](../design/MODELING_ON_DEFORMED_SURFACES.md#16-decided-slice-picking-on-the-posed-surface-for-setting-weights-manu-2026-11-17))*:
   while posed and bound, hover, click, Box, Lasso and Paint hit the drawn, posed surface (the skin stage's, which includes
   a morph mix underneath), and so do the selection / hover / edge / face overlays, the wire, the Soft bands and the

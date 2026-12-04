@@ -278,7 +278,7 @@ class BrushStroke(GestureSession):
         services.history.push(MeshDeltaCommand(mesh=mesh, delta=delta, description=label))
         services.record_selection_history(self.selection_before)
         note = f" - skipped where {self.skipped}" if self.skipped else ""
-        services.status(f"{label} committed ({self.dabs} dabs){note}")
+        services.commit_status(f"{label} committed ({self.dabs} dabs){note}")
         return True
 
     def cancel(self) -> bool:

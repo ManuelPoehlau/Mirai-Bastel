@@ -26,6 +26,7 @@ from ..morph_isolate import reset_positions, split_name, split_offsets
 from ..scene_objects import clean_name
 from ..soft_selection import SoftSymmetryRefusal, soft_weights
 from ..symmetry import mirrored_selection
+from ..skinning import placement_of, skin_layer
 from ..morph_targets import (
     DRAG_PIXELS_PER_PERCENT as MORPH_DRAG_PIXELS_PER_PERCENT,
     MAX_TARGETS as MORPH_MAX_TARGETS,
@@ -34,6 +35,7 @@ from ..morph_targets import (
     WEIGHT_STEPS as MORPH_WEIGHT_STEPS,
     MorphDisplay,
     MorphWeightsCommand,
+    PoseContext,
     TargetView,
     bake_positions,
     TranslatingHistory,
@@ -117,6 +119,11 @@ class MorphController:
         # them (`after_history`), so a Redo shows them at 0 %. Cleared with the other view state on a scene load.
         self.attached: dict = {}
         self.weight_hold = MorphWeightHold(self)
+        #: AD-045 §3.3: the shown pose named for the texts (wired to `SkeletonController.pose_label`)
+        self.pose_label = lambda: ""
+        # what the open view's pose context was last computed from (rig, shown pose, base placement, weights, target)
+        self._follow_key: tuple | None = None
+        self.display.after_refresh = self.follow_pose
 
     # -- reads (the public `morph_*` API of `Application`) ---------------------------------------------
 
@@ -152,7 +159,14 @@ class MorphController:
             return None
         ids = morph_target_ids(obj.mesh)
         name = obj.mesh.point_layer_info(lid).name
-        where = "editing target (beside the base)" if self.view is not None else "base"
+        view = self.view
+        if view is None:
+            where = "base"
+        elif view.context is not None:
+            label = view.context.label
+            where = f"editing target in der Pose{f' ({label})' if label else ''} (beside the base)"
+        else:
+            where = "editing target (beside the base)"
         text = f"{name} · {self.weight} % · {where}"
         if len(ids) > 1:
             text += f" · {ids.index(lid) + 1}/{len(ids)}"
@@ -731,7 +745,9 @@ class MorphController:
         view_obj.material = base.material
         view_obj.look = base.look  # AD-038 §18: the view looks like its base in LookDev too
         view_obj.look_regions = base.look_regions  # AD-039 §9: with its region materials
-        self.view = TargetView(base, lid, view_obj)
+        context = self.pose_context(base, lid)
+        self.view = TargetView(base, lid, view_obj, context)
+        self._follow_key = self._follow_signature()
         services.history.translate = self._translate
         shift = tuple(view_obj.transform.translation[i] - base.transform.translation[i] for i in range(3))
         self.view_shift = shift
@@ -739,11 +755,74 @@ class MorphController:
         self._pan(shift)
         services.soft_preview_refresh()
         services.refresh_hover()
+        posed = self._pose_words(context)
         services.status(
-            f"Editing morph target {name!r} beside the base: W/E/R, Tweak, Soft, Smooth shape it"
+            f"Editing morph target {name!r}{posed} beside the base: W/E/R, Tweak, Soft, Smooth shape it"
             " (topology on the base only) - Tab returns to the base"
         )
         return True
+
+    # -- the view in the pose (AD-045 §3) -----------------------------------------------------------------
+
+    @staticmethod
+    def _pose_words(context) -> str:
+        if context is None:
+            return ""
+        return f" in der Pose ({context.label})" if context.label else " in der Pose"
+
+    def pose_context(self, base_obj, lid) -> PoseContext | None:
+        """AD-045 §3.1: the context of `lid`'s view while the rig is posed (AD-028 §7.1, lids and jaw included) and the
+        base has a weights layer - the rig, the shown pose, the base's placement, its weights layer and the other
+        targets' weights; None = the view at rest."""
+        skin = self.services.skin.provider
+        if not skin.posed():
+            return None
+        layer = skin_layer(base_obj.mesh)
+        if layer is None:
+            return None
+        weights = self.display.provider.object_weights(base_obj.id)
+        others = tuple(sorted(((x, w) for x, w in weights.items() if x != lid), key=lambda e: int(e[0])))
+        return PoseContext(self.services.scene.rig, skin.pose, placement_of(base_obj), layer, others, self.pose_label())
+
+    def _follow_signature(self) -> tuple | None:
+        view = self.view
+        if view is None:
+            return None
+        base = view.base_obj
+        weights = self.display.provider.object_weights(base.id)
+        return (
+            self.services.scene.rig, self.services.skin.provider.pose, base.transform, base.pivot,
+            tuple(sorted(weights.items(), key=lambda e: int(e[0]))), view.lid,
+        )
+
+    def follow_pose(self, force: bool = False) -> bool:
+        """AD-045 §3.3: the open view follows the shown pose and the other targets' weights (the pose stays changeable
+        while it is open): re-derived whole when its context changed. Not in the middle of a gesture - then the next
+        refresh tries again. Cheap when nothing changed (a signature of the inputs); `force` after Undo / Redo."""
+        view = self.view
+        if view is None or not view.target_alive():
+            return False
+        key = self._follow_signature()
+        if not force and key == self._follow_key:
+            return False
+        was = view.context
+        context = self.pose_context(view.base_obj, view.lid)
+        moved = view.set_context(context)
+        if moved is None:
+            return False
+        self._follow_key = key
+        services = self.services
+        if moved and services.viewport is not None:
+            services.invalidate_picks()
+            services.notify_vertices_moved(moved)
+        if (was is None) != (context is None):
+            services.soft_preview_refresh()
+            services.refresh_hover()
+            if context is None:
+                services.status(f"Target {view.name!r} in Ruhe: the view shows the rest shape")
+            else:
+                services.status(f"Target {view.name!r}{self._pose_words(context)}: strokes go back through the pose")
+        return bool(moved)
 
     def leave_target(self) -> bool:
         """Tab on the editing view: the base is the edit object again; the view closes (`close_if_left`) and the
@@ -794,6 +873,7 @@ class MorphController:
             return
         view.close()
         self.view = None
+        self._follow_key = None
         history = self.services.history
         if isinstance(history, TranslatingHistory):
             history.translate = None
@@ -803,6 +883,7 @@ class MorphController:
         services = self.services
         kept, refusal, moved = self.view.translate(command)
         if refusal is not None:
+            services.history.refusal = refusal
             services.status(refusal)
             services.invalidate_picks()
             if services.viewport is not None:
@@ -843,10 +924,10 @@ class MorphController:
             services.set_edit_object(view.base_obj.id)
             return
         moved = view.sync_from_base()
-        if services.viewport is None:
-            return
-        services.invalidate_picks()
-        if moved is None:
-            services.viewport.on_topology_changed()
-        elif moved:
-            services.notify_vertices_moved(moved)
+        if services.viewport is not None:
+            services.invalidate_picks()
+            if moved is None:
+                services.viewport.on_topology_changed()
+            elif moved:
+                services.notify_vertices_moved(moved)
+        self.follow_pose(force=True)  # AD-045: a rig, weights or target step can change the posed view's context

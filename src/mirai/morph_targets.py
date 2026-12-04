@@ -41,15 +41,24 @@ the values, their journal, Undo and the file; this module gives them their meani
   Hide / Isolate / Show All on either act on the base's hidden set (`Application._hidden_owner`; same IDs).
   What sits in or on the base (eyes, teeth - every drawn Normal object) is drawn a second time beside the view,
   as viewport entries only (AD-033 §14, `ObjectController.view_twins`, Manu 2026-11-16).
+- **The view in the pose** (AD-045 §3, slice 1, Manu 2026-12-04 K2/K3): while the rig is posed and the base bound,
+  the view shows the pose - `V = skin(b + Σ_{i≠T} wᵢ·dᵢ + d_T)`, the other targets as dialled and the target at
+  100 % (`PoseContext`; the same rules as `morph_mix.evaluate` and `skinning.evaluate`, so V equals the base beside
+  it with the target at 100 %, bit for bit). The view stays unbound (no layers), so every tool sees plain positions.
+  A gesture's move `Δ` of a point goes back through the point's skin map: `d_T' = d_T + M_v⁻¹·Δ`
+  (`skinning.point_affine`; LBS is affine per point, so this is exact, not crazyspace). A stroke touching a point
+  whose map is ill-conditioned or folds (`POSED_COND_LIMIT`, `det <= 0`) is refused before it writes. A pose or
+  weight change re-derives the whole view (`set_context`), never in the middle of a gesture (the view's journal
+  must be empty). At rest the view is `b + d` exactly as before.
 
-The module depends on `core` only (plus `interaction` for the keys); `Application` wires it.
+The module depends on `core` (plus `interaction` for the keys, `skinning` for the posed view); `Application` wires it.
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from core import HistoryStack, Mesh
@@ -58,7 +67,10 @@ from core.operations import MeshDeltaCommand, record_mesh_change
 
 from .morph_mix import MixSurface, factor, mix_position, offset_keys as _offset_keys, rest_state as _rest_state
 from .morph_mix import topology_touched as _topology_touched
+from .skinning import SkinSurface, flat_transforms, point_affine
 from .surface_positions import SurfacePositions
+
+from viewport.packed_geometry import np  # NumPy behind its pinned-version check (AD-032 §2)
 
 from .interaction import commands
 from .interaction.input import (
@@ -89,6 +101,10 @@ WEIGHT_STEP, WEIGHT_FINE_STEP = 10, 1
 DRAG_PIXELS_PER_PERCENT = 3.0
 #: Centre distance of the editing view from the base, in widths of the base's world bounds, along +X.
 VIEW_SPACING = 1.25
+#: AD-045 §3.4 (`PROVISIONAL`): a stroke on the posed view is refused where a touched point's skin map has a larger
+#: condition number than this, or folds (`det <= 0`); faces stay near 1 (measured: <= 1.22, §2.2).
+POSED_COND_LIMIT = 50.0
+POSED_REFUSAL = "Pose zu stark verdreht an diesem Punkt — weniger Pose oder in Ruhe formen"
 
 _ZERO = (0.0, 0.0, 0.0)
 
@@ -224,9 +240,13 @@ class TranslatingHistory(HistoryStack):
         super().__init__()
         self.translate: Optional[Callable] = None
         self.swallowed = False
+        #: why the last push was refused (set by the translator, AD-045 §3.4), None = it was not; the gestures' commit
+        #: text gives way to it (`AppServices.commit_status`)
+        self.refusal: Optional[str] = None
 
     def push(self, command) -> None:
         self.swallowed = False
+        self.refusal = None
         if self.translate is not None:
             command = self.translate(command)
             if command is None:
@@ -248,11 +268,35 @@ def view_state(base: Mesh, lid) -> dict:
     return state
 
 
+@dataclass(frozen=True)
+class PoseContext:
+    """AD-045 §3.1: what the posed view is a function of besides the base and its target - the rig, the shown pose and
+    the base's placement (the skin stage's inputs), the base's weights layer, and the other targets' weights
+    `((LayerId, percent), ...)` (the target itself is shown at 100 %, K3). `label` names the pose for the texts; `flat`
+    (the skin transforms in the base's object space, `skinning.flat_transforms`) follows from the rest. Neither is
+    compared."""
+
+    rig: object
+    pose: dict
+    placement: object
+    layer: object
+    weights: tuple = ()
+    label: str = field(default="", compare=False)
+    flat: dict = field(default=None, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "pose", dict(self.pose))
+        object.__setattr__(self, "flat", flat_transforms(self.rig, self.pose, self.placement))
+
+
 class TargetView:
     """One open editing view: the base object, its target, the transient view object and the two
-    change journals (keys only) that connect them (module docstring)."""
+    change journals (keys only) that connect them (module docstring). `context` None = the view at rest (`b + d`),
+    else the view in the pose (AD-045): its positions come from a private mix and skin stage over the base
+    (`morph_mix.MixSurface` -> `skinning.SkinSurface`, the array paths the viewport's stages use, patched from the
+    base's journal), so a pose step costs what it costs the base beside it."""
 
-    def __init__(self, base_obj, lid, view_obj) -> None:
+    def __init__(self, base_obj, lid, view_obj, context: Optional[PoseContext] = None) -> None:
         self.base_obj = base_obj
         self.lid = lid
         self.view_obj = view_obj
@@ -260,6 +304,11 @@ class TargetView:
         self._view_watch = view_obj.mesh.watch()
         #: what the last `translate` wrote (points) - for the status line and the tests
         self.last_written = 0
+        self.context: Optional[PoseContext] = None
+        self._mix: Optional[MixSurface] = None
+        self._skin: Optional[SkinSurface] = None
+        if context is not None:
+            self.set_context(context)
 
     @property
     def base_mesh(self) -> Mesh:
@@ -276,9 +325,59 @@ class TargetView:
     def close(self) -> None:
         self._base_watch.close()
         self._view_watch.close()
+        self._close_stages()
 
     def target_alive(self) -> bool:
         return self.lid in self.base_mesh.point_layer_ids()
+
+    @property
+    def posed(self) -> bool:
+        return self.context is not None
+
+    # -- the posed definition (AD-045 §3.1) ------------------------------------------------------------
+
+    def _close_stages(self) -> None:
+        if self._skin is not None:
+            self._skin.close()
+        if self._mix is not None:
+            self._mix.close()
+        self._mix = self._skin = None
+
+    def _mix_weights(self) -> dict:
+        """The posed view's mix: the other targets at their weights, the target at 100 % (K3)."""
+        weights = {lid: w for lid, w in self.context.weights if lid != self.lid}
+        weights[self.lid] = FULL_WEIGHT
+        return weights
+
+    def _refresh(self) -> Optional[set]:
+        """The private stages show the context and the base now. Returns the points whose posed position changed,
+        None = every point (the stages were just built)."""
+        context = self.context
+        if self._mix is None:
+            self._mix = MixSurface(self.base_mesh)
+            self._mix.update(self._mix_weights())
+            self._skin = SkinSurface(self.base_mesh, self._mix.mesh)
+            self._skin.update(context.rig, context.pose, context.placement)
+            return None
+        self._mix.update(self._mix_weights())
+        _, changed = self._skin.update(context.rig, context.pose, context.placement)
+        return changed
+
+    def _follow(self, also=()) -> set:
+        """Posed: the stages refreshed, the view written where they changed (and on `also`)."""
+        changed = self._refresh()
+        if changed is None:
+            return self._rederive(self.base_mesh.all_vertex_ids())
+        return self._rederive(set(changed).union(also))
+
+    def position(self, vid) -> tuple:
+        """The view's position of `vid` by the definition: `b + d` at rest, else the pose of the mix with the target
+        at 100 % (module docstring; the stages must show the base as it is - `_refresh`)."""
+        if self.context is not None:
+            return self._skin.mesh.vertex_position(vid)
+        base = self.base_mesh
+        b, d = base.vertex_position(vid), base.layer_value(self.lid, vid)
+        return (b[0] + d[0], b[1] + d[1], b[2] + d[2])
 
     def retarget(self, lid) -> set:
         """AD-025 Phase 4: the view shows another target of the same base (`b + d` of `lid`): same
@@ -286,7 +385,28 @@ class TargetView:
         self._view_watch.take()
         self._base_watch.take()
         self.lid = lid
+        if self.context is not None:
+            self._refresh()
         moved = self._rederive(self.base_mesh.all_vertex_ids())
+        self._view_watch.take()
+        return moved
+
+    def set_context(self, context: Optional[PoseContext]) -> Optional[set]:
+        """AD-045 §3.3: the view follows the pose (None = rest). Returns the moved view vertices, or None when it
+        waits - a gesture runs (the view's journal holds its moves) or a base change is not synced yet; the caller
+        tries again later."""
+        if context == self.context:
+            if context is not None:
+                self.context = context  # the label may differ
+            return set()
+        if not self._view_watch.peek().is_empty() or not self._base_watch.peek().is_empty():
+            return None
+        self.context = context
+        if context is None:
+            self._close_stages()
+            moved = self._rederive(self.base_mesh.all_vertex_ids())
+        else:
+            moved = self._follow()
         self._view_watch.take()
         return moved
 
@@ -307,14 +427,26 @@ class TargetView:
             self._view_watch.take()
             return None, "Target editing: only shapes change on the target - topology only on the base", set()
         touched = sorted(change.vertices)
+        if self.context is None:
 
-        def write() -> None:
-            for vid in touched:
-                p, b = view.vertex_position(vid), base.vertex_position(vid)
-                base.set_layer_value(lid, vid, (p[0] - b[0], p[1] - b[1], p[2] - b[2]))
+            def write() -> None:
+                for vid in touched:
+                    p, b = view.vertex_position(vid), base.vertex_position(vid)
+                    base.set_layer_value(lid, vid, (p[0] - b[0], p[1] - b[1], p[2] - b[2]))
+
+        else:
+            offsets = self._posed_offsets(touched)
+            if offsets is None:
+                command.undo()  # fail-closed as for topology: the view goes back, nothing is kept
+                self._view_watch.take()
+                return None, POSED_REFUSAL, set()
+
+            def write() -> None:
+                for vid, d in offsets.items():
+                    base.set_layer_value(lid, vid, d)
 
         delta, _ = record_mesh_change(base, write)
-        moved = self._rederive(touched)
+        moved = self._rederive(touched) if self.context is None else self._follow(touched)
         self._view_watch.take()
         self._base_watch.take()
         self.last_written = len(delta.layer_values.get(lid, ()))
@@ -323,22 +455,56 @@ class TargetView:
         description = f"{getattr(command, 'description', 'Edit')} · target {self.name!r}"
         return MeshDeltaCommand(mesh=base, delta=delta, description=description), None, moved
 
+    def _posed_offsets(self, touched) -> Optional[dict]:
+        """AD-045 §3.2: the target's new offsets of the touched points that moved, `d_T + M_v⁻¹·(p − V_old)` (`V_old`
+        by the definition: the view is that before every gesture), or None = refused (§3.4: a moved point's map is
+        ill-conditioned or folds)."""
+        view, base, lid, context = self.view_mesh, self.base_mesh, self.lid, self.context
+        self._refresh()
+        rows, plain, maps = [], {}, []
+        for vid in touched:
+            if not base.is_valid_vertex(vid):
+                continue
+            p, old = view.vertex_position(vid), self.position(vid)
+            move = (p[0] - old[0], p[1] - old[1], p[2] - old[2])
+            if move == _ZERO:
+                continue
+            d = base.layer_value(lid, vid)
+            affine = point_affine(base.layer_value(context.layer, vid), context.flat)
+            if affine is None:  # no posed key: the skin is the identity here
+                plain[vid] = (d[0] + move[0], d[1] + move[1], d[2] + move[2])
+            else:
+                rows.append((vid, d, move))
+                maps.append(affine[0])
+        if not rows:
+            return plain
+        m = np.asarray(maps, dtype=float)
+        det = np.linalg.det(m)
+        if not np.all(np.isfinite(m)) or np.any(det <= 0.0) or np.any(np.linalg.cond(m) > POSED_COND_LIMIT):
+            return None
+        moves = np.asarray([row[2] for row in rows], dtype=float)
+        x = np.linalg.solve(m, moves[:, :, None])[:, :, 0].tolist()
+        out = plain
+        for (vid, d, _), (x0, x1, x2) in zip(rows, x):
+            out[vid] = (d[0] + x0, d[1] + x1, d[2] + x2)
+        return out
+
     def _rederive(self, vids) -> set:
-        """View position = `b + d` on `vids` (the definition, bit-exact); returns the ones that moved."""
-        view, base, lid = self.view_mesh, self.base_mesh, self.lid
+        """View position = the definition on `vids` (`position`: `b + d` at rest, bit-exact); returns the ones that
+        moved."""
+        view, base = self.view_mesh, self.base_mesh
         moved = set()
         for vid in vids:
             if not base.is_valid_vertex(vid):
                 continue
-            b, d = base.vertex_position(vid), base.layer_value(lid, vid)
-            exact = (b[0] + d[0], b[1] + d[1], b[2] + d[2])
+            exact = self.position(vid)
             if tuple(view.vertex_position(vid)) != exact:
                 view.set_vertex_position(vid, exact)
                 moved.add(vid)
         return moved
 
     def sync_from_base(self) -> Optional[set]:
-        """Brings the view to `b + d` after the base changed (Undo / Redo of an offset write or of an
+        """Brings the view to its definition after the base changed (Undo / Redo of an offset write or of an
         older step). Returns the moved view vertices, or None when the topology was rebuilt."""
         change = self._base_watch.take()
         if change.is_empty() or not self.target_alive():
@@ -346,12 +512,19 @@ class TargetView:
         view, base = self.view_mesh, self.base_mesh
         if _topology_touched(change, base):
             view.load_state(view_state(base, self.lid))
+            if self.context is not None:
+                self._refresh()
+                self._rederive(base.all_vertex_ids())
             self._view_watch.take()
             return None
         if change.symmetry_touched:
             view.symmetry_definition = base.symmetry_definition
         if change.regions_touched:
             view.face_regions = base.face_regions
+        if self.context is not None:  # the stages read the base's journal: weights, every target, positions
+            moved = self._follow(change.vertices)
+            self._view_watch.take()
+            return moved
         keys = _offset_keys(change, self.lid)
         vids = set(change.vertices) | (set(base.all_vertex_ids()) if keys is None else keys)
         moved = self._rederive(vids)
@@ -604,6 +777,9 @@ class MorphDisplay:
         self.blocked = False
         #: the app's `SurfaceChain` (set by `Application`); None = the Phase 3 single-slot behaviour
         self.chain = None
+        #: called at the end of every `refresh` (AD-045 §3.3: the posed editing view follows a weight change; the
+        #: app's frame refresh retries what had to wait)
+        self.after_refresh: Optional[Callable[[], object]] = None
 
     def attach(self, viewport) -> None:
         self.viewport = viewport
@@ -638,6 +814,8 @@ class MorphDisplay:
         if blocked and not self.blocked:
             self._set_status("Morph: the mix is not shown while another host holds the viewport's surface")
         self.blocked = blocked
+        if self.after_refresh is not None:
+            self.after_refresh()
 
 
 def world_width(obj, mesh: Mesh) -> float:

@@ -192,6 +192,38 @@ def _flat(transforms: dict) -> dict:
     }
 
 
+def flat_transforms(rig: Optional[Rig], pose: Pose, placement: Placement = None) -> dict:
+    """The hot-loop form `skin_point` reads: `{key: (m00, m01, m02, c0, m10, ..., c2)}` of every bone that moves,
+    conjugated by the object's placement (`evaluate`'s own transforms)."""
+    return _flat(object_transforms(skin_transforms(rig, pose), placement))
+
+
+def point_affine(value, flat: dict) -> Optional[Affine]:
+    """AD-045 §2.1: the LBS of one point as one affine map `p -> M·p + t` with `M = c·I + Σ w_k·M_k`,
+    `t = Σ w_k·c_k` over the keys with a transform (`c` as in `skin_point`) - LBS is linear in its input, so a
+    move `Δ` of the skinned point is the input move `M⁻¹·Δ`. None = no posed key (the point is its input)."""
+    m = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    t = [0.0, 0.0, 0.0]
+    posed = []
+    for k, w in value:
+        a = flat.get(k)
+        if a is None:
+            continue
+        posed.append(w)
+        for i in range(3):
+            row = m[i]
+            row[0] += w * a[4 * i]
+            row[1] += w * a[4 * i + 1]
+            row[2] += w * a[4 * i + 2]
+            t[i] += w * a[4 * i + 3]
+    if not posed:
+        return None
+    c = 1.0 - math.fsum(posed)
+    for i in range(3):
+        m[i][i] += c
+    return (tuple(m[0]), tuple(m[1]), tuple(m[2])), (t[0], t[1], t[2])  # type: ignore[return-value]
+
+
 def skin_point(p, value, flat: dict) -> Vec3:
     """LBS of one point (module rule); `flat` from `_flat(object_transforms(...))`."""
     first = True
@@ -567,6 +599,9 @@ class SkinSurfaceProvider:
         self._upstream_entries = upstream_entries
         #: ObjectIds shown beside the edit object (the morph base beside its editing view, §5.2 H7-E)
         self._beside = beside
+        #: AD-045 §3.5: `{ObjectId: viewport key}` of the twins beside a morph view in the pose - a bound twin shows its
+        #: original's posed surface (the same table, a second entry key); wired by the app, {} by default
+        self.twin_keys: Callable[[], dict] = dict
         #: the pose, view state (§6): BoneId -> BonePose; set through `set_pose` (slice 3: the SkeletonController)
         self.pose: dict = {}
         #: the edit object's posed surface (a `SurfacePositions`, O1), None = not shown
@@ -631,6 +666,7 @@ class SkinSurfaceProvider:
         return (
             scene.rig,
             tuple((oid, obj.transform, obj.pivot) for oid, obj in scene.objects.items() if oid in self._surfaces),
+            tuple((self.twin_keys() or {}).items()),  # AD-045 §3.5: a posed twin appeared or went
         )
 
     @property
@@ -673,6 +709,12 @@ class SkinSurfaceProvider:
                 self.entry_moved[oid] = set() if rebuilt else changed
                 if surface.topology_changed:
                     self.entry_topology_changed.add(oid)
+        for oid, key in (self.twin_keys() or {}).items():
+            if oid in self.entry_surfaces:
+                self.entry_surfaces[key] = self.entry_surfaces[oid]
+                self.entry_moved[key] = self.entry_moved[oid]
+                if oid in self.entry_topology_changed:
+                    self.entry_topology_changed.add(key)
         self._seen = self._inputs_key()
         return moved_edit
 

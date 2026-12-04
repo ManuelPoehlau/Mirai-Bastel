@@ -163,6 +163,13 @@ class AppServices:
         return None if view is None else (view.base_obj.id, tuple(morph.view_shift))
 
     @property
+    def morph_view_posed(self) -> bool:
+        """The open morph view shows the pose (AD-045 §3). Reason for the member (§3.5): its twins beside it are then
+        drawn posed, as the base beside it is; forwarded like `morph_view_shift`."""
+        view = self._app._morph.view
+        return view is not None and view.context is not None
+
+    @property
     def soft_settings(self):
         """The sticky Soft Selection settings (`Application.soft_settings`). Reason for the member (AD-027 M6): a
         gesture reads them at `begin()`; Soft settings stay in `Application` (§3.4)."""
@@ -201,6 +208,13 @@ class AppServices:
 
     def status(self, text: str) -> None:
         self._app._set_status(text)
+
+
+    def commit_status(self, text: str) -> None:
+        """A gesture's commit text right after its push - unless that step was refused (the morph view in the pose, AD-045 §3.4):
+        then the refusal stays the visible status."""
+        refusal = getattr(self.history, "refusal", None)
+        self.status(refusal if refusal is not None else text)
 
     def camera_shifted(self, shift) -> None:
         """The morph editing view translated the camera by `shift` (AD-042 §5.6). Reason for the member: in the camera

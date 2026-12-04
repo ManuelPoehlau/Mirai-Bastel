@@ -636,7 +636,11 @@ class Application:
         # AD-036 §5.2: in a pose the gaze drives the eye bones - the skin stage and the linked objects show the user's
         # pose with those channels replaced; a shown-pose change redraws the linked objects (§4.6).
         self._skeleton.pose_filter = self._objects.shown_pose
-        self._skeleton.on_pose_shown = self._objects.sync_views
+        self._skeleton.on_pose_shown = self._on_pose_shown
+        # AD-045 §3.3: an open morph view in the pose names it in its texts
+        self._morph.pose_label = self._skeleton.pose_label
+        # AD-045 §3.5: a bound twin beside a morph view in the pose shows its original's posed surface
+        self.skin.provider.twin_keys = self._objects.posed_twin_keys
         self._objects.refresh_pose = self._skeleton.show_pose
         # AD-043 §4.4: the lid sliders compose onto the lid bones after the gaze (`ObjectController.shown_pose`)
         self._objects.lid_channels = self._skeleton.lid_channels
@@ -1149,6 +1153,12 @@ class Application:
         if self._lookdev.preparing:
             return "Kameraansicht: LookDev bereitet noch Shader vor"
         return None
+
+    def _on_pose_shown(self) -> None:
+        """A shown-pose change: an open morph view follows it (AD-045 §3.3; first, so its twins are drawn as it is
+        now), then the linked objects redraw (AD-036 §4.6)."""
+        self._morph.follow_pose()
+        self._objects.sync_views()
 
     def _likeness_shift(self) -> tuple[float, float, float]:
         """The morph editing view's camera translation (AD-042 §5.6), zero without one."""

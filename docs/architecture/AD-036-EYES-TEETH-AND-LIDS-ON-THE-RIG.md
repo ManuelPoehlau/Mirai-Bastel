@@ -505,7 +505,7 @@ on `Hals`) 0.5 to `Auge_Links` through the existing set-weight path (the write r
 | 13 | **Save / load** | links saved (v13), pose not saved (load at rest); re-pose → the same drawn matrices (≤ ε); a file with a dead link loads (the part follows nothing); an id ≥ counter → invalid file, nothing loaded |
 | 14 | **Posed picking** (MODELING_ON_DEFORMED_SURFACES §16), jaw open | a weight click inside the mouth hits the posed surface as today; mode `4` picks the drawn teeth (step 3) |
 | 15 | **Every object shows the pose (§4.6):** make a tooth the edit object at rest, pose the jaw | the head (bound, non-edit) drawn posed (= `evaluate`), the edit tooth drawn `S_b ∘ T`, its edits refused |
-| 16 | **Morph view:** open a target's editing view while posed | the base beside its view posed; linked originals posed; the twins beside the view at rest |
+| 16 | **Morph view:** open a target's editing view while posed | the base beside its view posed; linked originals posed; the twins beside the view at rest *(2026-12-04, [AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md) §3.5: the view itself shows the pose, and the twins beside it are posed - their originals as drawn, shifted by the view's offset; a bound twin is drawn from its original's posed surface. Beside a view at rest they stay at rest)* |
 | 17 | **Equivalence:** the same tooth weighted 1.0 instead of linked (`evaluate`) | the same world points as the link (≤ ε) |
 
 **Mutation checks by hand** (each must fail a step): the link composed on the wrong side (`T ∘ S_b`); the identity

@@ -178,6 +178,15 @@ def mirror_note(followers: list) -> str:
     return f" - {names}"
 
 
+def _shifted(matrix, offset) -> list[float]:
+    """A column-major 4x4 `matrix` moved by the world `offset` (None = as it is)."""
+    out = list(matrix)
+    if offset is not None:
+        for i in range(3):
+            out[12 + i] += offset[i]
+    return out
+
+
 class ObjectGesture(GestureSession):
     """A W/E/R gesture in mode `4` (AD-021 M2-2, E-11): the targets with their start transforms (Esc restores exactly
     these), the References of the selection that stay where they are, the selection snapshot for the mirror entry,
@@ -348,6 +357,8 @@ class ObjectController:
         self._shown_key: tuple | None = None
         self._shown_transforms: dict = {}
         self._drawn_cache: dict = {}  # ObjectId -> (transform, pivot, skin, drawn): the last composition per object
+        #: the view twins' keys as the last `sync_views` drew them (AD-045 §3.5, `posed_twin_keys`)
+        self.twin_keys_drawn: tuple = ()
 
     # -- AD-036: the drawn placement of a linked object -------------------------------------------------------
 
@@ -1412,6 +1423,7 @@ class ObjectController:
         # M2-1: the edit object's placement (mesh uniform + `view·model` for its overlays).
         viewport.set_model_matrix(self.model_matrix(scene.edit_object))  # AD-036: a linked edit object rides its bone
         twins = self.view_twins(others)
+        self.twin_keys_drawn = tuple(twins)
         for key in [key for key in viewport.object_entries if key not in others and key not in twins]:
             viewport.remove_object_entry(key)
         highlighted = self.highlighted()
@@ -1426,6 +1438,9 @@ class ObjectController:
         self.gaze_drawn = gaze = self.gaze_target()
         shift = services.morph_view_shift
         offset = None if shift is None else shift[1]
+        # AD-045 §3.5: beside a view in the pose the twins are its originals as drawn, shifted (a linked tooth follows
+        # the jaw); beside a view at rest they stay at rest (AD-036 §5.5)
+        posed_twins = offset is not None and services.morph_view_posed
         entries = [(oid, oid, obj, None) for oid, obj in others.items()]
         entries += [(key, key[1], obj, offset) for key, obj in twins.items()]
         for key, oid, obj, twin_offset in entries:
@@ -1444,14 +1459,14 @@ class ObjectController:
                 # carried by the eye bone's parent, passed whenever it differs from the drawn matrix.
                 rest = None
                 if spec.look is not None:
-                    if twin_offset is not None:
+                    if twin_offset is not None and not posed_twins:
                         rest = None if gaze is None else tuple(self._drawn_matrix(obj, None, twin_offset))
                     else:
                         lid = object_space.placement_matrix(self.lid_transform(obj), obj.pivot)
                         drawn = self._drawn_matrix(obj, gaze)
                         if drawn is None:
                             drawn = object_space.placement_matrix(IDENTITY_TRANSFORM, obj.pivot)
-                        rest = None if lid == list(drawn) else tuple(lid)
+                        rest = None if lid == list(drawn) else tuple(_shifted(lid, twin_offset))
                 # AD-035: the sclera's map when its file is usable (else the base colour), the tint over it.
                 eye = EyeDraw(spec, obj.texture, tuple(colour), finish, cornea_triangles(), rest_matrix=rest,
                               variation=int(oid), sclera_texture=sclera_map.drawable(spec.sclera_texture),
@@ -1460,7 +1475,7 @@ class ObjectController:
                 key,
                 mesh,
                 colour,
-                model_matrix=self._drawn_matrix(obj, gaze, twin_offset),
+                model_matrix=self._drawn_matrix(obj, gaze, twin_offset, posed_twins),
                 # M2-0 (§7.3): RD-1 Ghost for every Reference on `Alt+D`; RD-3 a Reference is drawn in Wireframe too -
                 # a Normal object follows the display mode.
                 alpha=REFERENCE_GHOST_ALPHA if reference and self.reference_ghost else 1.0,
@@ -1480,6 +1495,13 @@ class ObjectController:
         viewport.set_edit_look(lookdev.look_draw(edit) if lookdev_open and edit.state is not ObjectState.REFERENCE
                                else None)
         self.highlight_key = self._highlight_signature()
+
+    def posed_twin_keys(self) -> dict:
+        """AD-045 §3.5: `{ObjectId: twin key}` of the twins beside a morph view in the pose (the skin stage gives a
+        bound one its original's posed surface); {} otherwise. The twins as the last `sync_views` drew them."""
+        if not self.services.morph_view_posed:
+            return {}
+        return {key[1]: key for key in self.twin_keys_drawn}
 
     def view_twins(self, others: dict) -> dict:
         """AD-033 §14 (Manu 2026-11-16: "morph twins for eyes and teeth"): while a morph target's editing view is open,
@@ -1503,18 +1525,25 @@ class ObjectController:
         matrix = self._drawn_matrix(obj, self.gaze_drawn)
         return matrix if matrix is not None else object_space.placement_matrix(obj.transform, obj.pivot)
 
-    def _drawn_matrix(self, obj: SceneObject, gaze, twin_offset=None) -> list[float] | None:
+    def _drawn_matrix(self, obj: SceneObject, gaze, twin_offset=None, posed_twin: bool = False) -> list[float] | None:
         """The matrix an object's entry is drawn with: its own placement, an eye turned to the gaze point
         (`mirai.eye_gaze`), and for a view twin (`view_twins`) that placement moved by the editing view's shift. A twin
         eye aims from its own place - at the same point as its original in the modes that follow something (`camera`,
-        `mouse`), in the same direction for a fixed `target` (the pad sets a direction as seen facing the eyes)."""
-        if twin_offset is None:
+        `mouse`), in the same direction for a fixed `target` (the pad sets a direction as seen facing the eyes).
+        `posed_twin` (AD-045 §3.5): the twin of a view in the pose is its original as drawn, shifted."""
+        if twin_offset is None or posed_twin:
             # AD-036 §5.2: a linked eye whose bone the gaze drives (in a pose) turns through its bone - the drawn
             # placement; otherwise the gaze turns the eye from its placement as before (E2: at rest).
             if gaze is None or obj.eye is None or any(e is obj for e in self.gaze_driven.values()):
-                return self.model_matrix(obj)
-            return object_space.placement_matrix(eye_gaze.aimed_transform(obj, gaze), obj.pivot)
-        # AD-036 §5.5: a view twin stays at rest (its view shows the target on an unbound copy at rest)
+                matrix = self.model_matrix(obj)
+            else:
+                matrix = object_space.placement_matrix(eye_gaze.aimed_transform(obj, gaze), obj.pivot)
+            if twin_offset is None:
+                return matrix
+            if matrix is None:
+                matrix = object_space.placement_matrix(IDENTITY_TRANSFORM, obj.pivot)
+            return _shifted(matrix, twin_offset)
+        # AD-036 §5.5: beside a view at rest a twin stays at rest (the view shows the target on an unbound copy at rest)
         transform = obj.transform
         if gaze is not None and obj.eye is not None:
             fixed = self.services.display.eye_gaze.mode == "target"

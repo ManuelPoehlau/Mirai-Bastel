@@ -614,6 +614,11 @@ Requirements taken from the Morph Lab (J-5 "daneben" KEEP, J-3 "relativ", F-11 w
    host `apply_mesh_change`) instead of a hook per gesture path. A push that keeps nothing sets `swallowed`, and the selection
    mirror skips its entry (the stacks stay 1:1). Undo / Redo change the base's layer; `TargetView.sync_from_base` brings the
    view back to `b + d` (or rebuilds it if an older step changed the topology).
+   *Amended 2026-12-04 ([AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md) §3 / §13, slice 1): while the rig is posed and the
+   base bound, the view's definition is the pose of the mix with the target at 100 % and the other targets as dialled
+   (`TargetView.context`, computed by a private `MixSurface` → `SkinSurface` pair, bit-identical to `skinning.evaluate` of
+   `morph_mix.evaluate`); `translate` writes `d_T + M_v⁻¹·(p − V_old)` per moved point instead of `p − b`. At rest
+   everything above is unchanged, bit for bit.*
 3. **Topology only on the base.** A second gate table for the view (`layer_declarations.view_refusal`): non-mesh and
    position-only commands and the morph keys run; every topology operation (also the H1-allowed Delete, Dissolve, Vertex
    Connect, Cap), Apply transform, `Shift+S`, saved-region edits, mode `4` and adding objects are refused with
