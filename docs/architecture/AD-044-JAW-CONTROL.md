@@ -4,9 +4,10 @@
 measurements are §1 / §2 here). **Decided (Manu, 2026-12-03):** J2–J4 as recommended — „1. muss ich noch prüfen.. der
 rest wie empfohlen von dir“, then „ok, go“ for this AD (§13). **J1 checked (Manu, 2026-12-04):** „Gelenk geprüft, müsste grob passen. Wird wahrscheinlicj noch öfters korrigiert werden müssen die Position. Zeigt sich dann beim testen“ —
 the joint stays roughly where it is and will be corrected repeatedly while testing; therefore a rest edit of the jaw bone
-keeps the captured open pose's world-space meaning (§4.3, added 2026-12-04). **Stop point:**
-slice 1 is a `src/core` field and a format bump (v19, §3.5) — it needs Manu's build order and, as for AD-043, a review of
-record (§14).
+keeps the captured open pose's world-space meaning (§4.3, added 2026-12-04).
+**Slice 1 ordered (Manu, 2026-12-04: „Slice 1 in neuer Session bauen, ohne Zweitmeinung“)** — the Core part per §3.3–§3.5
+and §12, in a fresh session; Manu waives the review of record (§14 stays as the list of points the build must answer in
+its implementation note).
 **Mode (M5):** Architecture Gate (Type C). Two throw-away probes in the scratchpad (§1, not committed).
 **Baseline:** `claude/upbeat-cerf-yabcds` @ `d0c10a2` (= `main` plus nothing), clean tree. Every code fact below was read
 there (file:line).
@@ -465,5 +466,5 @@ Szene `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie spe
 2. **Optionen:** §3.2 (wo die Einrichtung wohnt, warum kein zweiter Knochen), §4.2 (die Kurve), §6 (Symmetrie).
 3. **Nur deine Fragen:** J1–J4 beantwortet (J1 am 2026-12-04: Gelenk passt grob, wird beim Testen nachkorrigiert →
    §4.3: Versetzen des Gelenks behält die Öffnung).
-4. **Nächster Schritt:** dein Bauauftrag für Scheibe 1 (Core, Format 19) — mit einer Prüfung des Planungsprojekts wie
-   bei AD-043 oder deinem ausdrücklichen Verzicht darauf.
+4. **Nächster Schritt:** Scheibe 1 (Core, Format 19) ist beauftragt (2026-12-04, „Slice 1 in neuer Session bauen, ohne
+   Zweitmeinung“) und wird in einer neuen Session gebaut.
