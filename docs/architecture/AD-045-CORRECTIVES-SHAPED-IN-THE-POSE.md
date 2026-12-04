@@ -2,7 +2,9 @@
 
 **Status:** **PROPOSED (2026-12-04)** — docs only; nothing built. Written from Manu's request (chat, 2026-12-04):
 „In Pose modellieren können. zB für Korrekturen per Morphtarget nach dem Lid schließen, oder bei geöffnetem Kiefer“.
-Decisions K1–K5 open (§11). Mode (M5): Discovery → Production after the decisions.
+**Decided (Manu, 2026-12-04):** K1–K5 as recommended — „K1–K5 wie empfohlen“ (§11). **Slice 1 (app, part A)
+ordered (Manu 2026-12-04: „Slice 1 in neuer Session bauen“)** — per §3 and §7 row 1 in a fresh session; the handoff is
+§12. Mode (M5): Production.
 **Baseline:** branch `claude/ecstatic-mendel-pkg3nq` @ `9d507df` (AD-044 slice 3). **Tags:** **[V]** read in code at
 the baseline · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the probe in §2.2, outside the
 repository) · **[H]** hypothesis.
@@ -217,7 +219,9 @@ the driver evaluation before the morph stage, and the panel row. No new subsyste
 
 ## 11. Decisions (Entscheidungen, Deutsch)
 
-| # | Frage | Empfehlung |
+Manu 2026-12-04: „K1–K5 wie empfohlen“ — every row below is decided as its recommendation.
+
+| # | Frage | Empfehlung (entschieden 2026-12-04) |
 |---|---|---|
 | K1 | A und B zusammen bauen, oder nur A? | beide, in drei Scheiben (§7) |
 | K2 | Formen daneben oder an Ort und Stelle? | daneben (wie heute) |
@@ -225,5 +229,26 @@ the driver evaluation before the morph stage, and the panel row. No new subsyste
 | K4 | Regler eines gesteuerten Targets: folgt nur, oder addiert? | folgt nur (ausgegraut) |
 | K5 | Verlauf linear 0–100 %, „ab / bis“ später? | ja |
 
-**Next step after the decisions:** slice 1 in a fresh session (Claude Opus, effort high) — it touches the editing view's
-write path, which needs its own oracle tests.
+**Next step:** slice 1 in a fresh session (Claude Opus, effort high) — ordered 2026-12-04, handoff §12.
+
+## 12. Handoff — slice 1 (app, part A), ordered 2026-12-04
+
+Build §3 with the decided K2 (beside, as today) and K3 (the target at 100 %, the other targets as dialled). Scope:
+
+1. `morph_targets`: the view's definition gains the posed case — `V = M_v·(b + Σ_{i≠T} w_i·d_i + d_T) + t_v` for the
+   base's posed points, `b + d_T` elsewhere and at rest (bit-identical to today). Reuse the skin stage's transforms
+   (`skinning.skin_transforms` / `object_transforms` / the flat form, or the `SkinSurface` array path) — do not write a
+   second LBS. `translate`: `d_T + M_v⁻¹·(p_view − V_old)` per touched posed point, `p − b` elsewhere; one
+   `MeshDeltaCommand` as today.
+2. `MorphController.edit_target` / the app: open the posed view while posed and bound; re-derive the whole view on every
+   pose / lid / jaw / other-target weight change while it is open (§3.3: the pose stays changeable); the status line
+   names „in der Pose“.
+3. Refusal (§3.4): a stroke touching a point with `cond(M_v) > 50` or `det(M_v) ≤ 0` is refused before it writes.
+4. Twins (§3.5): the eyes / teeth beside a posed view are drawn posed (a linked tooth follows the jaw).
+5. Tests and DoD: §7 row 1 (oracle `evaluate(b + d') == V_old + Δ` ≤ 1e-12 for W/E/R, Soft, Smooth and a Brush Mode
+   stroke, on `scenes/Gollum_Head_09_rigging_02.mirai.json` with a jaw and a lid pose and a second target dialled; Undo /
+   Redo exact; rest view unchanged; topology refused; singular refusal; mutation check `p − b`); a probe row for a
+   stroke on the posed view. Update the documents of §5 that slice 1 touches (AD-028 §7.1, AD-025 §15, AD-036 §8 row
+   16, MODELING_ON_DEFORMED_SURFACES §13) in the same commit, and add the implementation note here as §13.
+
+Not in slice 1: the driver (part B, slices 2–3), any Core change, any key.
