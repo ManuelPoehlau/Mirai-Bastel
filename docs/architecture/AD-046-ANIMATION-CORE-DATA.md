@@ -1,7 +1,8 @@
 # AD-046 — Animation data in the Core: keys on control values in `Scene.animation`
 
 **Status:** **ACCEPTED (2026-12-05)** — Manu: „E1–E5 wie empfohlen“ (§10). Nothing is built yet; the Core part (§8)
-is built together with the Jaw Open end-to-end in a fresh session. **C1 measured on the reference PC (2026-12-05):** a
+is built together with the Jaw Open end-to-end in a fresh session. **Jaw Open ordered (Manu 2026-12-05: „Jaw Open in
+neuer Session bauen“)** — handoff §12, a fresh session. **C1 measured on the reference PC (2026-12-05):** a
 jaw step through 0 % rebuilds the skin surfaces — ≈ 3.9 s per crossing at 87.5k, ≈ 115–125 ms on the Gollum head
 ([results](../../experiments/drag_cost/RESULTS_REST_CROSS_REFERENCE_PC_2026-12-05.md)); per Manu's decision 11 this
 justifies surface retention scoped to playback and scrubbing (app side, §7; built with the Jaw Open stage).
@@ -306,3 +307,97 @@ zusammen mit dem Jaw-Open-Durchstich).
 
 Evaluation, playback, the timeline UI, the turntable, kinds other than the four named, Bézier or other curves, key
 selection or copy / paste, NLA, layers, drivers (AD-045 Part B), float value types (D4), keymap entries (D9).
+
+---
+
+## 12. Handoff — Jaw Open end-to-end, ordered 2026-12-05
+
+Ordered by Manu 2026-12-05: „Jaw Open in neuer Session bauen“. Size L (a `src/core/` change, the file format, a new app
+system, a panel). Baseline: branch `claude/amazing-wright-f5g7ii` @ this handoff commit. **Read first:** §0 (D1–D12),
+§3–§8 and §10 here; the C1 results
+[`RESULTS_REST_CROSS_REFERENCE_PC_2026-12-05.md`](../../experiments/drag_cost/RESULTS_REST_CROSS_REFERENCE_PC_2026-12-05.md);
+[AD-044](AD-044-JAW-CONTROL.md) §4–§5 and §18 (jaw values, posed, `6`); [CORE_V1_FREEZE](CORE_V1_FREEZE.md) §7 / §7.1 (the
+AD-044 slice 1 entry is the precedent). **Milestone (Manu):** set Jaw Open → keys → scrub → play → save / reload. Only the
+`jaw.open` kind; lids, gaze, morph weights and the turntable come after this works reliably.
+
+### 12.1 Stage A — Core (§8)
+
+- `src/core/animation.py`: `Animation`, `Track`, `Key`, `Channel` per §3–§4 (frozen, validated; `with_key`,
+  `without_key`, `without_track`, `with_settings`, `track`, `remapped`, `to_dict` / `from_dict`).
+- `src/core/scene.py`: `Scene.animation` becomes a checked property (as `rig`). `src/core/serialization.py`: the version
+  (**20** unless AD-045 slice 2 has landed first, then **21** — check `*_FORMAT_VERSION` and `git log` at build time, E1),
+  top of the cascade when `scene.animation is not None`, the reader's version list, the gate „animation erst ab Version
+  N“; a malformed `"animation"` makes the file invalid (§4).
+- `src/mirai/scene_objects.py` `replace_scene`: `loaded.animation.remapped(new_ids)` (an object not in the map → `None`
+  plus `dead_object`, E3). `MorphController.document_scene` already carries `animation` (`7bb9401`).
+- Contract tests `tests/test_animation_core.py`, `tests/test_animation_format.py` (§8.5); every „first unknown version“
+  assertion moves up by one (`grep -rn 'range(2, 20)\|"version"\] = 20' tests`). The CORE_V1_FREEZE §7.1 entry and the
+  „Revidiert“ line in the same commit.
+
+### 12.2 Stage B — app, headless
+
+- `src/mirai/animation/curves.py`: `evaluate(track, frame)` — binary search, hold before the first and after the last
+  key, linear, „Smooth“ (zero-tangent cubic Hermite, no overshoot); the left key's `interp` rules its segment.
+- `src/mirai/animation/channels.py`: a registry with **one** kind, `jaw.open` `(bone_id,)`. Read
+  `SkeletonController.jaw_values.get(bone)`; apply `set_jaw_value(bone, round(v), quiet=True)` **only when the value
+  changes** (the setter has no same-value return, `controllers/skeleton.py:1664-1679`); live = the rig has a jaw control
+  on that bone, else dead (D7: kept, skipped, marked).
+- `src/mirai/controllers/animation.py` `AnimationController`: the current frame (view state, int), `playing`, the play
+  clock; `set_frame`, `step(±1)`, `play` / `pause`, a tick called from `Application.update_viewport`
+  (`application.py:8291`, before `sync_gaze`): frame = `start + floor(elapsed·fps)`, stopping at `end` unless `loop`
+  (D8, E2). Evaluate **only on a frame change**, after a key edit and after Undo / Redo; when idle the tick costs one
+  bool check.
+- Key edits — `key_property(channel)` (insert or replace at the current frame with the current value; default interp
+  „Smooth“), `delete_key(channel)`, `set_animation_settings(fps, start, end, loop)` — each one
+  `AnimationCommand(scene, before, after)`: the `RigCommand` pattern (`skeleton.py:190-203`, `_push_rig` `:1050-1058`:
+  push plus `_record_selection_history(..., mesh_step=False)`), and an `after_history` hook re-applying the current
+  frame. Frame changes, play and scrubbing never reach History.
+- `key_state(channel)`: `keyed` (a key at this frame, value equal) · `animated` (a track, no key here) · `modified`
+  (value differs from the curve here) · `dead` · `none` — D2's three visible states plus D7.
+- **D2 auto-pause:** a `set_jaw_value` not issued by the evaluator while playing pauses playback (a flag around the
+  evaluator's own calls tells them apart).
+- **D12:** `play` is refused while `Application.morph_view_open`, with a status line naming the reason.
+- **D6:** unchanged — an animated open jaw is posed; modelling stays refused.
+- **C1 surface retention (scoped, decision 11):** a hold flag on `SkinSurfaceProvider` beside `keep_edit_surface`
+  (`skinning.py:616`): while held, `shown()` keeps the posed set at rest (an identity skin), so a 0 % crossing costs a
+  posed step instead of a rebuild. Held while playing and while the timeline drives the frame (scrub, step, jump);
+  released by the first modelling interaction or when no live posing track remains (the exact rule `PROVISIONAL`,
+  settled with the probe). `posed()` stays unchanged. **First** extend `--only-rest-cross` to print the SubD state and
+  which provider rebuilt (C1 finding 4: Manu's head also rebuilds on posed → rest).
+- `"view"."animation"`: `{"frame": n}`, captured in `view_state.capture`, applied as the **last** section of
+  `view_state.apply` (after `"jaw"`, `view_state.py:169-196`), then the evaluator applies that frame, so the scene opens
+  exactly as saved.
+- `Application` API, GUI-free (names `PROVISIONAL`): `animation_frame`, `set_animation_frame`, `step_animation`,
+  `play_animation`, `pause_animation`, `animation_playing`, `key_property` / `delete_key` (or `key_jaw_open(bone)`),
+  `animation_key_state`, `animation_settings`.
+
+### 12.3 Stage C — panel (AD-030; no keymap entries, D9)
+
+- `src/gui/timeline_model.py` (pure) and `src/gui/timeline_panel.py`: frame field, |◀ ◀ ▶/❚❚ ▶ ▶|, a scrub slider over
+  start…end with the jaw's key ticks, FPS (default 24), start / end, a Loop toggle. Registered in `src/gui/imgui_layer.py`
+  like the other panels (`:169-198`); its place from `src/gui/zone_layout.py` (`PROVISIONAL`; a strip above the HUD is the
+  natural candidate).
+- A diamond left of „Öffnen“ in `src/gui/bone_panel.py` `_jaw_slider` (`:437-453`): ◆ keyed · ◇ animated · a highlight
+  for modified · a „tot“ marker; click = key (insert / replace); Shift+click or a context entry = delete the key
+  (`PROVISIONAL`); German tooltips. Grabbing the slider while playing pauses (through the app, D2).
+
+### 12.4 Tests (AGENTS.md §8a, targeted)
+
+- The contract tests of 12.1. `tests/test_animation_curves.py`: endpoints exact, linear midpoint, Smooth symmetric,
+  monotone, zero slope at the keys, hold before / after, a single key constant.
+- `tests/test_application_animation.py` on `scenes/Gollum_Head_09_rigging_02.mirai.json` with the probe's jaw setup
+  (`probe_morph_gl._probe_jaw_setup`): keys 0 % at frame 1 and 70 % at 24 → `set_animation_frame(f)` from a fresh app
+  equals stepping 1 → f and random-order scrubbing (jaw value, shown pose, skinned positions bit-exact); play with a
+  synthetic `dt` (frame skipping, no loop, the end holds); auto-pause on a manual drag; refusal with a morph view open;
+  one History entry per key edit; Undo / Redo re-applies the frame; save → reload opens at the saved frame with an
+  identical surface; after „Entfernen“ of the jaw control the track is kept and skipped (dead); a recapture of „offen“
+  changes every keyed frame; crossing 0 % while playing builds no new `RenderMesh` after the first frame.
+- `tests/test_gui_timeline_window.py` under `xvfb-run -a`.
+- Probe: `--only-rest-cross` gains a `clock playback` row through the animation clock (acceptance: `rebuilt 0` after the
+  first frame, max close to a posed step) → Manu's reference-PC run.
+
+### 12.5 Done when
+
+Manu's workflow works in the app: set „Öffnen“ → diamond → another frame → change → diamond → Play → save → reload.
+Then: a §13 implementation note (built, measured [C]; open: the reference-PC row and Manu's Praxistest), the index row,
+and a German Praxistest for Manu (about 15 minutes).
