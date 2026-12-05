@@ -206,6 +206,21 @@ class Accumulator:
         self._show.use()
         return self._show
 
+    @property
+    def compiled(self) -> bool:
+        """Both programs exist (`prepare`)."""
+        return self._add is not None and self._show is not None
+
+    def prepare(self) -> bool:
+        """Compile both programs now (AD-040 §5 / I-10: on the room's entry, behind the status line - not on the first
+        sample: the reference PC's first refinement waited 405 ms for it, §15.11.5). True = something was compiled."""
+        if self.compiled:
+            return False
+        with _AccState():
+            self._program("add")
+            self._program("show")
+        return True
+
     def add(self, untone: bool = True) -> None:
         """Copy the rectangle of the read framebuffer (the sample just drawn) and mix it into the mean with weight
         1 / (n + 1); `untone` = undo the Reinhard tone curve (False with „clamp“)."""
