@@ -218,12 +218,18 @@ class MorphController:
         if view is None or view.view_obj.id not in scene.objects:
             return scene
         objects = [obj for oid, obj in scene.objects.items() if oid != view.view_obj.id]
-        return Scene.from_objects(
+        document = Scene.from_objects(
             objects,
             edit_object_id=view.base_obj.id,
             object_id_counter=scene.object_id_counter,
             mirror_pairs=scene.mirror_pairs,
         )
+        # `from_objects` takes objects only: the scene-level values come along, or a save with the view open writes
+        # `"rig": null` (C2, 2026-12-05).
+        document.rig = scene.rig
+        document.morph_targets = scene.morph_targets
+        document.animation = scene.animation
+        return document
 
     def view_refusal(self, key) -> Optional[str]:
         """`can_run` stage 3, the editing view's part (AD-025 §15): on a target's editing view only shapes change
