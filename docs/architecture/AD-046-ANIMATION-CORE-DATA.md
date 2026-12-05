@@ -2,7 +2,9 @@
 
 **Status:** **ACCEPTED (2026-12-05)** — Manu: „E1–E5 wie empfohlen“ (§10). **Built 2026-12-05: the Core part (§8,
 format 20) and the Jaw Open end-to-end (§12)** — implementation note [§13](#13-implementation-note--jaw-open-end-to-end-built-2026-12-05);
-open: the reference-PC row `clock playback` and Manu's [Praxistest](#praxistest-für-manu-jaw-open-animieren-deutsch-ca-15-minuten).
+**Praxistest passed** (Manu 2026-12-05: „Jaw Open passt“); **reference PC measured** (2026-12-05, `clock playback` rebuilt 0 on
+both assets, head 24 ms p95 — [results](../../experiments/drag_cost/RESULTS_REST_CROSS_CLOCK_REFERENCE_PC_2026-12-05.md));
+open: a smaller cost at 0 % on 87.5k (p95 80 ms, §13.1).
 *Before:* nothing built; the Core part was to be built together with the Jaw Open end-to-end in a fresh session. **Jaw Open ordered (Manu 2026-12-05: „Jaw Open in
 neuer Session bauen“)** — handoff §12, a fresh session. **C1 measured on the reference PC (2026-12-05):** a
 jaw step through 0 % rebuilds the skin surfaces — ≈ 3.9 s per crossing at 87.5k, ≈ 115–125 ms on the Gollum head
@@ -490,3 +492,16 @@ eingerichtet und „offen“ übernommen sein (AD-044-Praxistest; sonst zuerst d
 11. **Antwort:** „Jaw Open passt“ oder was stört (Diamant-Farben, Platz der Zeitleiste, Smooth als Standard, Bereich 1–48,
     Scrubben / Abspielen flüssig?). Und bitte den Messlauf: `python experiments\drag_cost\probe_morph_gl.py
     --only-rest-cross --reps 10` (die Ausgabe in den Chat; neu ist die Zeile `clock playback`).
+
+### 13.1 Reference PC and Praxistest (2026-12-05)
+
+Manu: „Jaw Open passt.“ — the milestone (set Öffnen → key → another frame → key → Play → save → reload) is accepted.
+Reference PC ([results](../../experiments/drag_cost/RESULTS_REST_CROSS_CLOCK_REFERENCE_PC_2026-12-05.md)):
+`clock playback` **rebuilt 0** on both assets. Head: 16.0 / 24.4 / 98 ms (p50 / p95 / max) against 41.7 ms — ok; without
+the hold the same loop hitches twice (max 401 ms). Finding 4 of C1 is explained: Manu's head has a morph dialled in, so
+each crossing switched the slot between `morph` and `morph+skin`; the hold keeps `morph+skin`. 87.5k: the ≈ 4.2 s freeze
+is gone (max 4,229 → 1,046 ms), p50 equals a posed step, but **p95 80 ms**: the frames entering and leaving 0 % cost
+≈ 3–4× a posed step (located in the container). **[H]** the skin pose drops identity channels, so the posed-key set
+changes at 0 % and the posed-term arrays are rebuilt; **proposal, not built:** while held, keep the posing bone as an
+explicit identity entry. One 1,040 ms tick (1 in 239) is unexplained. Next per AD-046 §0: lids, gaze, morph weights as
+kinds (no Core change), and the turntable.
