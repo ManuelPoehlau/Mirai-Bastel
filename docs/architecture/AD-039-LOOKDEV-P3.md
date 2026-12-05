@@ -572,7 +572,8 @@ key.
 - **Measurement:** room probe row `lookdev +cube`, the prefilter's wall time on a preset switch; P3-0 row `cube env`
   and the chain time.
 - **Built 2026-11-24 (§21).** As §11.1 run 4 / 5 changed it: the prefilter renders into a scratch cube, the chain is
-  read back and uploaded into the cube the skin samples, and a preset switch waits one frame behind the status line
+  read back and uploaded into the cube the skin samples (since §28, 2026-12-05: into a 2D target per face and level,
+  no cube is a render target any more), and a preset switch waits one frame behind the status line
   „LookDev: Umgebung wird vorbereitet …“. With the dual lobe the reflection takes two lookups (run 5). Level 0 holds
   within one RGBA16F step, not 1e-3 (§21.2 S5-2).
 
@@ -1646,7 +1647,7 @@ Filterung bei mittlerer bis hoher Rauheit, weniger GPU-Zeit pro Pixel und die Gr
 | Effects / features | `LookdevEffects.cube` (default on; the fifth field, before `maps`, in the AD's slice order - persistence is by name); `EFFECT_FEATURE["cube"] = "cube_rgba16f"`, `EFFECT_LABEL` „Umgebungs-Cube“; `lookdev_features._cube_rgba16f` (the production size and levels, every face of every level attached in turn: complete, `glGetError` 0), status line „LookDev: Umgebungs-Cube aus – Cube-Ziel nicht verfügbar“ |
 | Shaders | `CUBE_UNIT = 8`, `CUBE_SIZE = 128`, `CUBE_LEVELS = 7` (128² … 2²), `CUBE_SAMPLES = 64` (`PROVISIONAL`); `LD_CUBE_SRC` (`u_ld_env_cube`, `ld_env_cube(r, roughness)`: `u_ld_env_intensity × textureLod(cube, u_ld_env_rot × r, clamp(roughness) × 6)`), appended last only with the effect; `CUBE_PREFILTER_SRC` + `cube_prefilter_sources()` (the full-screen triangle; `LD_BRDF_SRC + LD_COMMON_SRC`, so the content is `ld_studio` itself; level 0 one sample, the rest GGX importance sampling, Hammersley, N = V = R, N·L-weighted; the corner fix); `skin_sources(..., cube_env)` refuses it without `env_spec` |
 | Body block (1) | inside `ENV_SPEC`: `#ifdef CUBE_ENV` - `ld_env_cube` at `rough`, with a nested `DUAL_LOBE` the mix of two lookups at `rough × 1.3` / `× 0.75` (0.15 / 0.85, the lights' values) - `#else` the analytic line, character for character |
-| Cube | `viewport/lookdev_cube.py`: `EnvCube.update(studio)` (prefilter only when `holds(studio)` is false: the `Studio` content, the SH9 key; renders every face of every level into a scratch RGBA16F cube through its own FBO, reads the chain back with `glGetTexImage` and uploads it into a fresh cube, deletes the scratch cube and the FBO; saves / restores FBOs, viewport, program, VAO, caps, depth mask, the active unit and unit 8's cube); `prefilters`, `last_ms`, `bind` / `unbind`, `read_back(level)` (test hook), `release()` |
+| Cube | `viewport/lookdev_cube.py`: `EnvCube.update(studio)` (prefilter only when `holds(studio)` is false: the `Studio` content, the SH9 key; renders every face of every level into a scratch RGBA16F cube through its own FBO, reads the chain back with `glGetTexImage` and uploads it into a fresh cube, deletes the scratch cube and the FBO (superseded by §28: a 2D RGBA16F target and `glReadPixels`); saves / restores FBOs, viewport, program, VAO, caps, depth mask, the active unit and unit 8's cube); `prefilters`, `last_ms`, `bind` / `unbind`, `read_back(level)` (test hook), `release()` |
 | Pass | `LookdevPass.env_cube()` (created on first use, released in `release()`); `program_key(..., cube_env)`: 9 values with the cube (S4's 5, the three map flags, `CUBE_ENV`), else 5 or 8 as before; `draw(..., cube=None)` binds the cube on unit 8 and enables `GL_TEXTURE_CUBE_MAP_SEAMLESS` only around the draw (restored to what it was) |
 | Viewport | `set_lookdev_effects(effects, studio=None)`: the studio content the next frame's cube shows; `_lookdev_programs` adds the cube flag; `lookdev_prepare_needed` is also true when a cube program is drawn and the cube does not hold the wanted content (`lookdev_cube_needed`), `prepare_lookdev` prefilters it; `_render_lookdev` brings the cube up to date before the background when a skin LookDraw is drawn and hands it to every skin draw. Eyes untouched |
 | App | `_set_lookdev_studio_state` (every studio change: a preset, a setter, a loaded `view.lookdev`): with the room open and a prefilter due it takes the I-10 path - the frame before stays, status „LookDev: Umgebung wird vorbereitet …“, then `_prepare_lookdev_step` prefilters and switches („… (Umgebung in x s vorbereitet)“); rotation, intensity, exposure and the lights never wait |
@@ -2482,3 +2483,44 @@ LookDev, **Dramatic**, „Schatten“ an.
 
 **Open question [O]:** **Q-27-1:** Lid-Schatten auf der Iris bei hohem Key so (Punkt 2) angenommen?
 
+---
+
+## 28. Fix — no cube is a render target any more (2026-12-05)
+
+**Report (Manu, 2026-12-05) [M-RPC]:** on the reference PC (GeForce 9800 GTX+, 512 MiB, legacy driver) two crashes in
+the room:
+1. `Gollum_Head_09_angry_test`, LookDev entered with „Neutral Inspection“ (status „3 Shader in 0.1 s vorbereitet“),
+   then the NVIDIA dialog „An application has requested more GPU memory than is available … Error code: 6“;
+2. the default head scene, LookDev entered, studio switched to „Soft Studio“: `GLException (0x1282)`
+   (`GL_INVALID_OPERATION`) raised by `restore_gl_state` in `gui/imgui_layer.py` - the first errchecked pyglet call
+   after imgui's C++ backend, so the error was left behind before it, not made by that call.
+
+**Container findings [V] [M-C]:**
+- the room's GL allocations, counted call by call in the real `main.py` with the panels on the reported scene, steps and
+  camera: 39 MB textures (63 MB with „Maximal“), constant over 30 s, the largest single allocation 16 MB - no leak, no
+  oversized request. Memory is not the cause.
+- the same steps on llvmpipe (`MESA_DEBUG=1`, `glGetError` after imgui's new frame and render) leave no GL error: the
+  defect is the card's.
+- common to both reports: the cube prefilter (entry: the first build; preset switch: a rebuild). Until now it rendered
+  into a *scratch cube* through an FBO and copied it - the copy fixed the sampling (§11.1 run 5, case M: 5 frames,
+  one build), but a cube was still a render target; the driver defect of run 4 / 5 is exactly „after an FBO-rendered
+  cube, later draws fail“. A rebuild and the panel's draws were never part of that check.
+
+**Change:** `EnvCube.update` renders every face of every level into one 2D RGBA16F target (128², its own FBO), reads it
+back with `glReadPixels` (RGBA float) and uploads it into the fresh cube the skin samples; the feature check
+`cube_rgba16f` checks the same (a 2D RGBA16F target complete, a cube allocated) and attaches no cube either. 2D RGBA16F
+render targets work on the reference PC (AD-040 §15.1 E-3: the accumulator, 600 frames, 0 errors). The cube's texels
+are unchanged: old vs new read-back, all four presets at 64 and 256 samples, max difference 0.0 [M-C]. Cost: the same
+draws; one 2D target instead of a scratch cube with mips.
+
+**Tests:** `tests/test_gl_lookdev_cube.py::test_no_cube_is_ever_a_render_target` (prefilter, rebuild and feature check
+attach only `GL_TEXTURE_2D`, no GL error); the 13 cube tests and the other LookDev GL tests unchanged and green.
+
+**Practical test (Manu, reference PC, about 5 minutes) [O]:**
+1. Open the default head scene, open LookDev, switch the studio through all four presets twice. Expected: no crash, no
+   traceback; each switch shows „LookDev: Umgebung wird vorbereitet …“ for a frame.
+2. Open `scenes/Gollum_Head_09_angry_test.mirai.json` as in report 1 (Auge_Rechts, eye preview, ›Kamera 4‹ and back),
+   open LookDev, leave it open a minute. Expected: no NVIDIA dialog.
+3. If either still fails: the traceback or dialog text, and which step.
+
+**Open question [O]:** **Q-28-1:** Beide Abstürze weg (Punkte 1–2)?
