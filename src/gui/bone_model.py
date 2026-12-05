@@ -191,6 +191,8 @@ class LidSlider:
     slot: tuple
     label: str
     value: int
+    #: AD-046 §14.2: der Key-Zustand dieses Reglers bei diesem Bild (`Application.animation_key_state`) - der Diamant
+    key_state: str = "none"
 
 
 @dataclass(frozen=True)
@@ -247,11 +249,14 @@ def lid_panel_state(app) -> LidPanelState:
     rig = app.scene.rig
     ls = app.lid_state()
     counts = app.lid_eye_weight_counts() if ls.eyes else {}
-    sliders = [LidSlider(lc.BLINK, "Blinzeln", ls.blink)]
+    def keyed(slot) -> str:
+        return app.animation_key_state(app.lid_channel(slot))
+
+    sliders = [LidSlider(lc.BLINK, "Blinzeln", ls.blink, keyed(lc.BLINK))]
     for kind in lc.KINDS:
         for e in ls.eyes:
             value = {"blink": e.blink, "upper": e.upper_value, "lower": e.lower_value}[kind]
-            sliders.append(LidSlider((e.eye, kind), f"{_WORDS[kind]} {e.side}", value))
+            sliders.append(LidSlider((e.eye, kind), f"{_WORDS[kind]} {e.side}", value, keyed((e.eye, kind))))
     rows = []
     for e in ls.eyes:
         warnings = []

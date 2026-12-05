@@ -121,6 +121,9 @@ class MorphController:
         self.weight_hold = MorphWeightHold(self)
         #: AD-045 §3.3: the shown pose named for the texts (wired to `SkeletonController.pose_label`)
         self.pose_label = lambda: ""
+        #: AD-046 D2: called with (ObjectId, LayerIds) before a manual weight change (wired to the animation
+        #: controller's `manual_edit`: an animated target pauses playback); the evaluator sets weights directly
+        self.manual_weight = lambda object_id, layer_ids: None
         # what the open view's pose context was last computed from (rig, shown pose, base placement, weights, target)
         self._follow_key: tuple | None = None
         self.display.after_refresh = self.follow_pose
@@ -476,6 +479,7 @@ class MorphController:
         if lid is None:
             self.services.status("Morph weight: this mesh has no target (Ctrl+N makes one)")
             return False
+        self.manual_weight(obj.id, (lid,))
         self.solo_restore.pop(obj.id, None)
         weight = self.display.provider.set_weight(obj.id, weight, lid)
         if weight != MORPH_REST_WEIGHT:
@@ -501,6 +505,7 @@ class MorphController:
         ids = morph_target_ids(obj.mesh)
         if lid not in ids:
             return False
+        self.manual_weight(obj.id, ids)
         provider = self.display.provider
         entry = self.solo_restore.pop(obj.id, None)
         if entry is not None and entry[0] == lid:
@@ -528,6 +533,7 @@ class MorphController:
         ids = morph_target_ids(obj.mesh)
         if not ids:
             return False
+        self.manual_weight(obj.id, ids)
         self.solo_restore.pop(obj.id, None)
         provider = self.display.provider
         for lid in ids:

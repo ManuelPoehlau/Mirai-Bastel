@@ -102,3 +102,13 @@ def play_label(playing: bool) -> str:
 def key_click(app, bone, shift: bool) -> bool:
     """Der Diamant neben „Öffnen“: Klick = Key setzen, Shift+Klick = Key bei diesem Bild löschen."""
     return app.delete_jaw_open_key(bone) if shift else app.key_jaw_open(bone)
+
+
+def channel_click(app, channel, shift: bool) -> bool:
+    """Ein Diamant eines Reglers (Lider, Morph-Gewicht; AD-046 §14.2): Klick = Key setzen, Shift+Klick = Key löschen."""
+    return app.delete_key(channel) if shift else app.key_property(channel)
+
+
+def gaze_click(app, shift: bool) -> bool:
+    """Der Diamant neben dem Blick-Pad: Seite und Höhe zusammen (ein Undo-Schritt); Shift+Klick löscht beide Keys."""
+    return app.delete_gaze_key() if shift else app.key_gaze()

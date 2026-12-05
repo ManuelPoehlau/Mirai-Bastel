@@ -11,6 +11,8 @@ change). No keys (D-L9).
 from __future__ import annotations
 
 from . import eye_model as em
+from . import key_diamond
+from . import timeline_model as tm
 from . import iris_import_model as im
 from . import likeness_model
 from .file_browser_model import ALL_FILTER, IMAGE_FILTER
@@ -80,7 +82,7 @@ class EyePanel:
                 em.set_view(app, tier=tier)
             if imgui.is_item_hovered():
                 imgui.set_tooltip(TIER_HINT)
-        draw_gaze(imgui, app, st, self.PAD_SIZE)
+        draw_gaze(imgui, app, st, self.PAD_SIZE, self.layer)
         imgui.separator()
         imgui.text_disabled(st.header)
         if not st.has_eyes:
@@ -423,9 +425,10 @@ class IrisImportSection:
         return draft
 
 
-def draw_gaze(imgui, app, st: em.EyePanelState, pad_size: tuple[float, float]) -> None:
+def draw_gaze(imgui, app, st: em.EyePanelState, pad_size: tuple[float, float], layer=None) -> None:
     """Where every eye looks (`mirai.eye_gaze`): the mode and the gaze pad (drag: the eyes look there, as seen facing
-    them; double click: straight ahead). View state, applied live. The focus distance is in the Eye Lab."""
+    them; double click: straight ahead). View state, applied live. The focus distance is in the Eye Lab. AD-046 §14.2:
+    one key diamond left of the pad keys yaw and pitch together (Shift+click deletes both keys at this frame)."""
     imgui.separator()
     imgui.text_disabled("Blick (alle Augen, nicht gespeichert)")
     if not st.scene_eyes:
@@ -437,6 +440,13 @@ def draw_gaze(imgui, app, st: em.EyePanelState, pad_size: tuple[float, float]) -
         if imgui.radio_button(label, st.gaze_mode == mode):
             em.set_gaze(app, mode=mode)
     width, height = pad_size
+    if key_diamond.draw(imgui, "gaze_key", app.gaze_key_state()):
+        tm.gaze_click(app, imgui.get_io().key_shift)
+        if layer is not None:
+            layer.last_note = app.status_message
+    if layer is not None:
+        layer._remember("eye_gaze_key", 0)
+    imgui.same_line()
     imgui.invisible_button("##gaze_pad", imgui.ImVec2(width, height))
     a, b = imgui.get_item_rect_min(), imgui.get_item_rect_max()
     cx, cy = (a.x + b.x) / 2, (a.y + b.y) / 2

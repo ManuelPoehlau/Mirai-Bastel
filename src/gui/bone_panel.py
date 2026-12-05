@@ -17,6 +17,7 @@ keinen Dokumentzustand (nur die Eingabepuffer der Felder und die Regler-Startwer
 from __future__ import annotations
 
 from . import bone_model as bm
+from . import key_diamond
 from . import timeline_model as tm
 
 _CURRENT = (1.0, 0.8, 0.43, 1.0)  # wie das Edit-Objekt im Outliner
@@ -318,6 +319,11 @@ class BonePanel:
         imgui, app = self.imgui, self.app
         eye, kind = slider.slot
         key = ("all" if eye is None else int(eye), kind)
+        if key_diamond.draw(imgui, f"lidkey{key[0]}{kind}", slider.key_state):  # AD-046 §14.2
+            tm.channel_click(app, app.lid_channel(slider.slot), imgui.get_io().key_shift)
+            self.layer.last_note = app.status_message
+        self.layer._remember("bone_lid_key", key)
+        imgui.same_line()
         imgui.set_next_item_width(160.0)
         changed, value = imgui.slider_int(f"{slider.label}##lid{key[0]}{kind}", slider.value, -100, 100, "%d %%",
                                           imgui.SliderFlags_.always_clamp)
@@ -457,25 +463,11 @@ class BonePanel:
 
     def _jaw_key(self, row: bm.JawRow) -> None:
         """AD-046 §12.3: der Key-Diamant links von „Öffnen“ (◆ Key hier, ◇ animiert, orange = von Hand geändert, rot =
-        tot); Klick = Key setzen, Shift+Klick = Key bei diesem Bild löschen (je ein Undo-Schritt). Gezeichnet, nicht als
-        Zeichen: die Standardschrift hat keine Rauten."""
+        tot); Klick = Key setzen, Shift+Klick = Key bei diesem Bild löschen (je ein Undo-Schritt)."""
         imgui, app = self.imgui, self.app
         key = int(row.bone)
-        look = tm.diamond(row.key_state)
-        size = imgui.get_frame_height()
-        pressed = imgui.invisible_button(f"##jawkey{key}", imgui.ImVec2(size, size))
+        pressed = key_diamond.draw(imgui, f"jawkey{key}", row.key_state)
         self.layer._remember("bone_jaw_key", key)
-        a, b = imgui.get_item_rect_min(), imgui.get_item_rect_max()
-        cx, cy, r = (a.x + b.x) * 0.5, (a.y + b.y) * 0.5, size * 0.32
-        points = (imgui.ImVec2(cx, cy - r), imgui.ImVec2(cx + r, cy), imgui.ImVec2(cx, cy + r), imgui.ImVec2(cx - r, cy))
-        dl = imgui.get_window_draw_list()
-        color = imgui.get_color_u32(imgui.ImVec4(*look.color))
-        if look.filled:
-            dl.add_quad_filled(*points, color)
-        else:
-            dl.add_quad(*points, color, 1.5)
-        if imgui.is_item_hovered():
-            imgui.set_tooltip(look.tooltip)
         if pressed:
             tm.key_click(app, row.bone, imgui.get_io().key_shift)
             self.layer.last_note = app.status_message

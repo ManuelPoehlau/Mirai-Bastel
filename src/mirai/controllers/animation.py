@@ -13,8 +13,10 @@
 - **D12.** Playback is refused while a morph target's editing view is open, and pauses if one opens.
 - **C1 surface retention** (decision 11, RESULTS_REST_CROSS_REFERENCE_PC_2026-12-05): while the timeline drives the
   frame (play, scrub, step, jump) and a live posing track exists, the skin stage keeps its posed surfaces at rest
-  (`hold_surfaces(True)`), so a 0 % crossing costs a posed step, not a rebuild. Released (`PROVISIONAL` rule) by the
-  first modelling step, when no live posing track remains, and by a new scene.
+  (`hold_surfaces(True)`), so a 0 % crossing costs a posed step, not a rebuild. The same for keyed morph weights
+  (§14.1, measured §15): the morph stage keeps the mix of every object with a live morph track at 0 % (`hold_morph`).
+  Released (`PROVISIONAL` rule) by the first modelling step, when no live posing or morph track remains, and by a new
+  scene.
 """
 
 from __future__ import annotations
@@ -32,8 +34,10 @@ from ..animation import curves
 KEYED, ANIMATED, MODIFIED, DEAD, NONE = "keyed", "animated", "modified", "dead", "none"
 
 TEXT_MORPH_VIEW = "Abspielen: nicht, während ein Morph-Ziel bearbeitet wird"
-#: kinds whose values pose the rig (the skin stage shows them): they decide the C1 surface hold
-POSING_KINDS = (kinds.JAW_OPEN,)
+#: kinds whose values pose the rig (the skin stage shows them): they decide the skin stage's C1 hold (§14.1: the gaze
+#: only while it drives eye bones, `GazeKind.posing`). Morph weights hold the morph stage instead (`hold_morph`): a
+#: 0 ↔ non-zero weight rebuilt the mix surface (§15).
+POSING_KINDS = (kinds.JAW_OPEN, kinds.LID, kinds.GAZE)
 
 
 class AnimationCommand:
@@ -65,6 +69,8 @@ class AnimationController:
         self.evaluating: bool = False
         #: the C1 surface hold (module docstring); wired to the skin stage by the app
         self.hold_surfaces: Callable[[bool], None] = lambda on: None
+        #: the C1 hold of the morph stage (§14.1, measured §15): the objects whose mix stays shown at 0 %
+        self.hold_morph: Callable[[frozenset], None] = lambda objects: None
         self.held: bool = False
         self._origin = self.frame
         self._elapsed = 0.0
@@ -99,9 +105,23 @@ class AnimationController:
             return DEAD
         kind = kinds.kind_of(channel)
         current = kind.read(channel, self.targets)
-        if current != kind.normalize(curves.evaluate(track.keys, self.frame)):
+        if not kind.same(current, kind.normalize(curves.evaluate(track.keys, self.frame))):
             return MODIFIED
         return KEYED if track.key_at(self.frame) is not None else ANIMATED
+
+    def joint_key_state(self, channels) -> str:
+        """One diamond for several channels (the gaze pad's yaw and pitch, §14.2): the „weaker“ state wins
+        (modified > animated > keyed); none only when no channel has a track; dead when every track is dead."""
+        states = [self.key_state(channel) for channel in channels]
+        for state in (MODIFIED, ANIMATED):
+            if state in states:
+                return state
+        present = [state for state in states if state != NONE]
+        if not present:
+            return NONE
+        if KEYED in present:
+            return ANIMATED if NONE in states else KEYED
+        return DEAD
 
     def track_rows(self) -> tuple:
         """`(channel, label, live, key frames)` per track in the panel's order (insertion order, §3.1); a dead track is
@@ -112,20 +132,24 @@ class AnimationController:
         rows = []
         for track in animation.tracks:
             channel = track.channel
-            live = kinds.is_live(channel, self.targets)
-            kind = kinds.kind_of(channel)
-            if live:
-                label = kind.label(channel, self.targets)
-            else:
-                ref = " ".join(str(item) for item in channel.ref)
-                label = f"{channel.kind} {ref}".strip() + (" (Objekt fehlt)" if channel.dead_object else "")
-            rows.append((channel, label, live, tuple(key.frame for key in track.keys)))
+            rows.append((channel, kinds.label(channel, self.targets), kinds.is_live(channel, self.targets),
+                         tuple(key.frame for key in track.keys)))
         return tuple(rows)
+
+    def live_morph_objects(self) -> frozenset:
+        """The objects with a live morph track (their mix is held while the timeline drives the frame)."""
+        animation = self.animation
+        if animation is None:
+            return frozenset()
+        return frozenset(track.channel.object for track in animation.tracks
+                         if track.channel.kind == kinds.MORPH and kinds.is_live(track.channel, self.targets))
 
     def live_posing(self) -> bool:
         animation = self.animation
+        targets = self.targets
         return animation is not None and any(
-            track.channel.kind in POSING_KINDS and kinds.is_live(track.channel, self.targets)
+            track.channel.kind in POSING_KINDS and kinds.is_live(track.channel, targets)
+            and kinds.kind_of(track.channel).posing(track.channel, targets)
             for track in animation.tracks)
 
     # -- frame and playback (view state, never History) ----------------------------------------------------------------
@@ -205,17 +229,26 @@ class AnimationController:
             self.frame = frame
             self.evaluate()
 
-    def evaluate(self) -> None:
-        """Applies every live track's value at the current frame (kind order; dead tracks skipped, D7)."""
+    def evaluate(self, only=None) -> None:
+        """Applies every live track's value at the current frame (kind order; dead tracks skipped, D7). `only`: just
+        these channels (a key edit re-shows its own curve and leaves the other controls' manual values alone, D2)."""
         animation = self.animation
         if animation is None or not animation.tracks:
             return
+        targets = self.targets
+        grouped: dict[str, list] = {}
+        for track in animation.tracks:
+            if (only is None or track.channel in only) and kinds.is_live(track.channel, targets):
+                grouped.setdefault(track.channel.kind, []).append(
+                    (track.channel, curves.evaluate(track.keys, self.frame)))
+        if not grouped:
+            return
         self.evaluating = True
         try:
-            for track in sorted(animation.tracks, key=lambda t: kinds.order_key(t.channel)):
-                if kinds.is_live(track.channel, self.targets):
-                    kinds.kind_of(track.channel).apply(track.channel, curves.evaluate(track.keys, self.frame),
-                                                       self.targets)
+            for name in kinds.ORDER:  # one call per kind: the gaze's two axes together, one pose / mix update
+                items = grouped.get(name)
+                if items:
+                    kinds.KINDS[name].apply_all(items, targets)
         finally:
             self.evaluating = False
 
@@ -238,43 +271,65 @@ class AnimationController:
     def key_channel(self, channel: Channel) -> bool:
         """The diamond: a key at the current frame with the control's current value (insert, or replace keeping that
         key's interpolation; a new key is „Smooth“)."""
+        return self.key_channels((channel,))
+
+    def key_channels(self, channels) -> bool:
+        """Keys several channels at the current frame as **one** History entry (the gaze pad's yaw and pitch, §14.2)."""
         label = "Key"
         if self._refused(label):
             return False
         targets = self.targets
-        if not kinds.is_live(channel, targets):
-            self.services.status(f"{label}: dieser Regler kann hier nicht animiert werden")
-            return False
-        kind = kinds.kind_of(channel)
+        channels = tuple(channels)
+        for channel in channels:
+            if not kinds.is_live(channel, targets):
+                self.services.status(f"{label}: dieser Regler kann hier nicht animiert werden")
+                return False
+            refusal = kinds.kind_of(channel).key_refusal(channel, targets)
+            if refusal is not None:
+                self.services.status(f"{label}: {refusal}")
+                return False
         before = self.animation
-        base = Animation() if before is None else before
-        track = base.track(channel)
-        existing = None if track is None else track.key_at(self.frame)
-        key = Key(self.frame, float(kind.read(channel, targets)), DEFAULT_INTERP if existing is None else existing.interp)
-        after = base.with_key(channel, key)
-        name = kind.label(channel, targets)
+        after = Animation() if before is None else before
+        parts = []
+        for channel in channels:
+            kind = kinds.kind_of(channel)
+            track = after.track(channel)
+            existing = None if track is None else track.key_at(self.frame)
+            key = Key(self.frame, float(kind.read(channel, targets)),
+                      DEFAULT_INTERP if existing is None else existing.interp)
+            after = after.with_key(channel, key)
+            parts.append(f"{kind.label(channel, targets)} = {key.value:g}")
+        names = ", ".join(kinds.kind_of(channel).label(channel, targets) for channel in channels)
         if after == before:
-            self.services.status(f"{label}: {name} bei Bild {self.frame} ist schon {key.value:g}")
+            self.services.status(f"{label}: {names} bei Bild {self.frame} unverändert")
             return False
-        self._push(after, f"Key {name} Bild {self.frame}")
-        self.services.status(f"{label}: {name} = {key.value:g} bei Bild {self.frame}")
+        self._push(after, f"Key {names} Bild {self.frame}", channels)
+        self.services.status(f"{label}: {', '.join(parts)} bei Bild {self.frame}")
         return True
 
     def delete_key(self, channel: Channel) -> bool:
         """Removes the key at the current frame; the track's last key removes the track and leaves the current value
         as a plain manual value (D2)."""
+        return self.delete_keys((channel,))
+
+    def delete_keys(self, channels) -> bool:
+        """Removes the keys at the current frame of every channel that has one, as one History entry."""
         label = "Key löschen"
         if self._refused(label):
             return False
         animation = self.animation
-        track = None if animation is None else animation.track(channel)
-        if track is None or track.key_at(self.frame) is None:
+        hits = [channel for channel in channels
+                if animation is not None and animation.track(channel) is not None
+                and animation.track(channel).key_at(self.frame) is not None]
+        if not hits:
             self.services.status(f"{label}: kein Key bei Bild {self.frame}")
             return False
-        kind = kinds.kind_of(channel)
-        name = kind.label(channel, self.targets) if kind is not None else channel.kind
-        self._push(animation.without_key(channel, self.frame), f"Key löschen {name} Bild {self.frame}")
-        self.services.status(f"{label}: {name} bei Bild {self.frame}")
+        after = animation
+        for channel in hits:
+            after = after.without_key(channel, self.frame)
+        names = ", ".join(kinds.label(channel, self.targets) for channel in hits)
+        self._push(after, f"Key löschen {names} Bild {self.frame}", hits)
+        self.services.status(f"{label}: {names} bei Bild {self.frame}")
         return True
 
     def delete_track(self, channel: Channel) -> bool:
@@ -286,7 +341,7 @@ class AnimationController:
         if animation is None or animation.track(channel) is None:
             self.services.status(f"{label}: keine Spur")
             return False
-        self._push(animation.without_track(channel), f"{label} {channel.kind}")
+        self._push(animation.without_track(channel), f"{label} {channel.kind}", (channel,))
         return True
 
     def set_settings(self, **changes) -> bool:
@@ -302,10 +357,11 @@ class AnimationController:
             return False
         if after == (Animation() if before is None else before):
             return False  # nothing changed (also: defaults on a scene without animation stay None)
-        self._push(after, f"{label}: Einstellungen")
+        self._push(after, f"{label}: Einstellungen", ())  # only a moved frame re-evaluates
         return True
 
-    def _push(self, after: Optional[Animation], description: str) -> None:
+    def _push(self, after: Optional[Animation], description: str, channels=None) -> None:
+        """One History entry; then the edited `channels` show their curves (None: every track, e.g. a new range)."""
         services = self.services
         scene = services.scene
         before_selection = services.selection_snapshot()
@@ -313,17 +369,23 @@ class AnimationController:
         scene.animation = after
         services.history.push(command)
         services.record_selection_history(before_selection, mesh_step=False)
-        self._follow_document()
+        self._follow_document(channels)
 
     def after_history(self) -> None:
         """After Undo / Redo: the restored curves are shown at the current frame."""
         self._follow_document()
 
-    def _follow_document(self) -> None:
-        self.frame = self._clamp(self.frame)
-        self.evaluate()
-        if self.held and not self.live_posing():
-            self.release_hold()
+    def _follow_document(self, channels=None) -> None:
+        frame = self._clamp(self.frame)
+        if frame != self.frame:
+            channels = None  # a new range moved the frame: every curve at the new frame
+        self.frame = frame
+        self.evaluate(None if channels is None else frozenset(channels))
+        if self.held:
+            if self.live_posing() or self.live_morph_objects():
+                self._apply_hold()  # the tracks changed: what is held follows
+            else:
+                self.release_hold()
 
     # -- scene and the C1 hold -----------------------------------------------------------------------------------------
 
@@ -336,14 +398,19 @@ class AnimationController:
         self.evaluate()
 
     def _hold_if_posing(self) -> None:
-        if not self.held and self.live_posing():
+        if not self.held and (self.live_posing() or self.live_morph_objects()):
             self.held = True
-            self.hold_surfaces(True)
+            self._apply_hold()
+
+    def _apply_hold(self) -> None:
+        self.hold_surfaces(self.live_posing())
+        self.hold_morph(self.live_morph_objects())
 
     def release_hold(self) -> None:
         if self.held:
             self.held = False
             self.hold_surfaces(False)
+            self.hold_morph(frozenset())
 
     def modelling_step(self) -> None:
         """A modelling step was recorded: the C1 hold ends (the rest cage is the plain one again)."""

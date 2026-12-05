@@ -146,7 +146,7 @@ from .symmetry_axis import current_axis
 from .symmetry import mirrored_selection
 from .symmetry_display import SymmetryDisplay
 from .resymmetrize import ResymPlan
-from .animation.channels import jaw_channel
+from .animation.channels import gaze_channels, jaw_channel, lid_channel, morph_channel
 from .controllers.animation import AnimationController
 from .controllers.services import AppServices
 from .controllers.gestures import (
@@ -434,9 +434,11 @@ def _look_maps_resolved(look, scene_dir: Path):
 
 
 class _AnimationTargets:
-    """What the animation controller's kinds reach of the app (AD-046 §12.2; `mirai.animation.channels`): the rig, the
-    jaw values and their setter (the skeleton controller's, so the evaluator's own sets never count as manual), and
-    whether a morph editing view is open (D12). Forwarded, so the controller imports no other controller."""
+    """What the animation controller's kinds reach of the app (AD-046 §12.2 / §14.1; `mirai.animation.channels`): the
+    rig, the jaw and lid values and their setters (the skeleton controller's), the gaze pad's angles, the morph weights
+    of any object, and whether a morph editing view is open (D12). Forwarded, so the controller imports no other
+    controller. The evaluator's own sets never count as manual: they bypass `Application`'s manual paths or run while
+    `AnimationController.evaluating` is set."""
 
     __slots__ = ("_app",)
 
@@ -452,6 +454,58 @@ class _AnimationTargets:
 
     def set_jaw_value(self, bone, percent, quiet: bool = True) -> bool:
         return self._app._skeleton.set_jaw_value(bone, percent, quiet)
+
+    def lid_value(self, slot) -> int:
+        return self._app._skeleton.lid_values.get(slot)
+
+    def set_lid_values(self, values) -> bool:
+        return self._app._skeleton.set_lid_values(values)
+
+    def has_eyes(self) -> bool:
+        return self._app._objects.gaze_frame() is not None
+
+    def gaze_angles(self):
+        """(yaw, pitch) of the gaze now: the stored target in mode „Ziel“ (exact, not the last drawn point), the drawn
+        point in „Kamera“ / „Maus“, None in „Ruhe“ or without eyes."""
+        from .eye_gaze import pad_angles
+
+        app = self._app
+        gaze = app.display.eye_gaze
+        if gaze.mode == "rest":
+            return None
+        frame = app._objects.gaze_frame()
+        target = gaze.target if gaze.mode == "target" and gaze.target is not None else app._objects.gaze_drawn
+        return None if frame is None or target is None else pad_angles(frame, target)
+
+    def set_gaze_angles(self, yaw: float, pitch: float) -> bool:
+        return self._app.set_eye_gaze_angles(yaw, pitch)
+
+    def _object(self, object_id):
+        return self._app.scene.objects.get(object_id)
+
+    def morph_target_ids(self, object_id):
+        obj = self._object(object_id)
+        return None if obj is None else morph_target_ids(obj.mesh)
+
+    def morph_weight(self, object_id, layer_id) -> int:
+        return self._app._morph.display.provider.weight(object_id, layer_id)
+
+    def set_morph_weights(self, changes) -> bool:
+        display = self._app._morph.display
+        for object_id, layer_id, weight in changes:
+            display.provider.set_weight(object_id, weight, layer_id)
+        display.refresh()
+        return True
+
+    def object_name(self, object_id):
+        obj = self._object(object_id)
+        return None if obj is None else obj.name
+
+    def morph_target_name(self, object_id, layer_id):
+        obj = self._object(object_id)
+        if obj is None or layer_id not in morph_target_ids(obj.mesh):
+            return None
+        return obj.mesh.point_layer_info(layer_id).name
 
     def morph_view_open(self) -> bool:
         return self._app._morph.view is not None
@@ -676,6 +730,10 @@ class Application:
         # keeps the skin stage's posed set while the timeline drives a posing track
         self._animation = AnimationController(self._services, _AnimationTargets(self))
         self._animation.hold_surfaces = self.skin.provider.set_hold
+        self._animation.hold_morph = self._morph.display.provider.set_hold
+        # AD-046 §14.1 D2: a manual morph weight change of an animated target pauses playback
+        self._morph.manual_weight = lambda oid, lids: [self._animation.manual_edit(morph_channel(oid, lid))
+                                                       for lid in lids]
 
         # The Knife session (AD-017, `controllers.knife` since AD-027 M3): its settings live in the controller.
         self._knife = KnifeController(self._services)
@@ -3180,9 +3238,11 @@ class Application:
         """Where every eye looks (`mirai.eye_gaze`, view state: not saved, no Undo step): any of `mode` ("rest" /
         "camera" / "mouse" / "target"), `focus` (eye radii) and `target` (a world point). Switching to "target" without
         a point freezes the point the eyes look at now; a new focus in "target" keeps the direction. An invalid value
-        is refused with the reason; True = it changed."""
+        is refused with the reason; True = it changed. An animated gaze pauses playback (AD-046 D2)."""
         from .eye_gaze import GazeState, pad_angles, pad_target
 
+        for channel in gaze_channels():
+            self._animation.manual_edit(channel)
         current = self.display.eye_gaze
         wanted = {"mode": current.mode, "focus": current.focus, "target": current.target, **changes}
         frame = self._objects.gaze_frame()
@@ -3424,7 +3484,12 @@ class Application:
     def set_lid_value(self, slot, percent, quiet: bool = False) -> bool:
         """A lid slider (AD-043 §4.1): `lid_controls.BLINK` („Blinzeln“, both eyes) or `(eye BoneId, "blink" | "upper" |
         "lower")` to whole percent in −100…100 (clamped). View state: no Undo step, saved with the scene's view; refused
-        during an interaction. `quiet`: no status line (the panel's slider while dragged)."""
+        during an interaction. `quiet`: no status line (the panel's slider while dragged). An animated slider pauses
+        playback (AD-046 D2); the next frame change re-evaluates it."""
+        try:
+            self._animation.manual_edit(lid_channel(slot))
+        except ValueError:
+            pass  # the setter refuses the slot with the reason
         return self._skeleton.set_lid_value(slot, percent, quiet)
 
     def lid_value(self, slot) -> int:
@@ -3595,6 +3660,36 @@ class Application:
     def delete_animation_track(self, channel) -> bool:
         """A whole track removed (one Undo step); the only way a dead track goes (D7)."""
         return self._animation.delete_track(channel)
+
+    # -- AD-046 §14: lids, gaze and morph weights as animation channels (names `PROVISIONAL`) ---------------------
+
+    @staticmethod
+    def lid_channel(slot):
+        """The animation channel of a lid slider (`lid_controls.BLINK` or `(eye, "blink" | "upper" | "lower")`)."""
+        return lid_channel(slot)
+
+    @staticmethod
+    def gaze_channels() -> tuple:
+        """The gaze pad's two animation channels (yaw, pitch; degrees)."""
+        return gaze_channels()
+
+    def morph_channel(self, lid, object_id=None):
+        """The animation channel of a morph target's weight; `object_id` default: the document edit object (with a
+        target's editing view open, the base: §14.1, D12)."""
+        return morph_channel(self._morph.document_object.id if object_id is None else object_id, lid)
+
+    def key_gaze(self) -> bool:
+        """The gaze pad's diamond: yaw and pitch keyed together at this frame (one Undo step). Refused in gaze mode
+        „Ruhe“ („Blick erst aufs Pad setzen“)."""
+        return self._animation.key_channels(gaze_channels())
+
+    def delete_gaze_key(self) -> bool:
+        """Shift+click on the gaze pad's diamond: both keys at this frame removed (one Undo step)."""
+        return self._animation.delete_keys(gaze_channels())
+
+    def gaze_key_state(self) -> str:
+        """The gaze pad's diamond: the weaker state of yaw and pitch (modified > animated > keyed)."""
+        return self._animation.joint_key_state(gaze_channels())
 
     def key_jaw_open(self, bone) -> bool:
         """The diamond beside „Öffnen“ of the jaw control on `bone`."""

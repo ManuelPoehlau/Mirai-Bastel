@@ -106,6 +106,9 @@ offset; the offsets are a smooth bump):
                  state and the stages at rest (C1 finding 4). AD-046 §12.4 adds `clock playback`: the same triangle as
                  jaw keys (1 / 12 / 24, linear, loop), played through the animation clock (`update_viewport(1/24)`,
                  with the C1 surface hold); acceptance `rebuilt 0` after the first frame, max close to a posed step.
+                 AD-046 §14.3 adds `clock blink` (the jaw triangle plus a keyed `Blinzeln` 0 / 100 / 0 %, the Gollum
+                 scene's left lid with a probe closure) and `clock morph` / `morph no hold` (a keyed weight 0 / 60 / 0 %
+                 alone, with and without the morph stage's C1 hold: does a 0 <-> non-zero weight rebuild the mix?).
 
 Numbers from a container must be labelled as such (`docs/architecture/REFERENCE_HARDWARE.md` §4); only
 the reference PC decides the 16.7 ms bar. Output is plain ASCII.
@@ -1035,6 +1038,59 @@ def rest_cross_rows(path: Path, steps: int, reps: int) -> list[str]:
     app.pause_animation()
     lines.append(row("clock playback", clocked, PLAYBACK_P95_MS)
                  + f"  (first frame: tick {first[1]:.2f} ms, rebuilt {first[3]})")
+
+    def clock_row(label: str) -> str:
+        app.set_animation_frame(1)
+        frame(app)
+        app.play_animation()
+        first = clock_step()
+        by.pop("row", None)
+        samples = [clock_step() for _ in range(reps * 24 - 1)]
+        app.pause_animation()
+        return row(label, samples, PLAYBACK_P95_MS) + f"  (first frame: tick {first[1]:.2f} ms, rebuilt {first[3]})"
+
+    def linear_keys(channel, values) -> None:
+        animation = app.scene.animation
+        for frame_no, value in zip((1, 12, 24), values):
+            animation = animation.with_key(channel, Key(frame_no, float(value), "linear"))
+        app.scene.animation = animation
+
+    # AD-046 §14.3: `clock blink` - the jaw triangle with a keyed `Blinzeln` beside it (0 / 100 / 0 %, the probe's
+    # left lid setup: 27 deg about the upper lid's X, captured); only for a scene with the Gollum lid bones
+    from mirai import lid_controls as lc
+    from mirai.animation.channels import lid_channel, morph_channel
+    from mirai.skinning import BonePose
+
+    names = {b.name: b.id for b in app.scene.rig.bones}
+    if {"Bone_Auge_Links", "Bone_Upper_Lid_Left"} <= set(names):
+        eye, upper = names["Bone_Auge_Links"], names["Bone_Upper_Lid_Left"]
+        if app.scene.rig.lid_control(eye) is None:
+            app.assign_lid_bones(eye, upper, None)
+            app._skeleton.set_pose({upper: BonePose(rotation=lc.rodrigues((1.0, 0.0, 0.0), math.radians(27.0)))})
+            app.capture_lid_closed(eye)
+            app.set_lid_value(lc.BLINK, 0, quiet=True)
+        linear_keys(lid_channel(lc.BLINK), (0, 100, 0))
+        by.pop("row", None)
+        lines.append(clock_row("clock blink"))
+    else:
+        lines.append(f"{name:<26} clock blink    skipped: no Gollum lid bones")
+    # AD-046 §14.1: `clock morph` - a keyed weight alone (0 / 60 / 0 %, the other tracks removed) through the clock:
+    # does a 0 <-> non-zero weight rebuild the morph stage's surface? (`hold morph` on = the §15 hold, off = without)
+    from core.animation import Animation
+
+    app._animation.release_hold()
+    app.scene.animation = Animation(fps=24.0, start=1, end=24, loop=True)
+    app.set_animation_frame(1)
+    lid = app.create_morph_target("Probe")
+    linear_keys(morph_channel(app.scene.edit_object.id, lid), (0, 60, 0))
+    held = app._animation.hold_morph
+    by.pop("row", None)
+    lines.append(clock_row("clock morph"))
+    app._animation.hold_morph = lambda objects: held(frozenset())  # the measurement without the hold
+    app._animation.release_hold()
+    by.pop("row", None)
+    lines.append(clock_row("morph no hold"))
+    app._animation.hold_morph = held
     window.close()
     return lines
 

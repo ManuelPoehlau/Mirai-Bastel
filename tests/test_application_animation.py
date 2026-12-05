@@ -314,7 +314,7 @@ def test_a_removed_jaw_control_leaves_a_dead_track(d):
 
 def test_an_unknown_kind_is_dead_and_kept(d):
     app = d.app
-    future = Channel("gaze", ("yaw",))
+    future = Channel("tail.wag", ("left",))  # a newer build's kind (gaze is known since §14)
     app.scene.animation = Animation().with_key(future, Key(1, 10))
     app.set_animation_frame(5)
     assert app.animation_key_state(future) == "dead"

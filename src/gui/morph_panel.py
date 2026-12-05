@@ -11,7 +11,9 @@ from __future__ import annotations
 
 from mirai.morph_targets import MAX_WEIGHT, MIN_WEIGHT
 
+from . import key_diamond
 from . import morph_model as mm
+from . import timeline_model as tm
 from .file_browser_model import ALL_FILTER, OBJ_FILTER
 
 _CURRENT = (1.0, 0.8, 0.43, 1.0)  # wie das Edit-Objekt im Outliner
@@ -104,7 +106,13 @@ class MorphPanel:
         elif isinstance(action, tuple):
             app.rename_morph_target(action[1], row.lid)
         imgui.table_next_column()
-        imgui.set_next_item_width(_SLIDER_WIDTH)
+        if key_diamond.draw(imgui, "wkey", row.key_state):  # AD-046 §14.2: Gewicht der Basis keyen
+            tm.channel_click(app, app.morph_channel(row.lid), imgui.get_io().key_shift)
+            layer.last_note = app.status_message
+        layer._remember("morph_key", row.lid)
+        imgui.same_line()
+        # the diamond shares the weight column (the name column keeps its width): the slider is narrower by it
+        imgui.set_next_item_width(_SLIDER_WIDTH - imgui.get_frame_height() - imgui.get_style().item_spacing.x)
         changed, value = imgui.slider_int("##w", row.weight, MIN_WEIGHT, MAX_WEIGHT, "%d %%",
                                           imgui.SliderFlags_.always_clamp)
         layer._remember("morph_weight", row.lid)
