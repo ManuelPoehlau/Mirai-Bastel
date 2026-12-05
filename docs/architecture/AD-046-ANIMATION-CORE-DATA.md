@@ -1,0 +1,298 @@
+# AD-046 — Animation data in the Core: keys on control values in `Scene.animation`
+
+**Status:** **PROPOSED (2026-12-05)**, docs only; nothing is built. **No Core change until Manu has reviewed and approved
+this AD.** It was written after the animation architecture audit of 2026-12-05 (chat), which Manu reviewed the same day:
+„The audit is very useful and the overall architecture is approved in principle.“ Manu decided D1–D12 (§0) and asked for
+this AD as step 2 of 4: „Prepare AD-046 for review. No Core implementation yet.“
+**Mode (M5):** Architecture Gate (Type C). This is a Core change under [CORE_V1_FREEZE](CORE_V1_FREEZE.md) §7.
+**Baseline:** branch `claude/amazing-wright-f5g7ii` @ `7bb9401` (= `main` @ `356c634` plus the C2 fix). Every code fact
+below was read there (file:line).
+**References (binding):** [AD-028](AD-028-SKELETON-AND-SKINNING.md) §6 and X-6 (the pose is view state; animation keys
+will make control values document data on purpose) · [AD-043](AD-043-LID-CONTROLS.md) §8.1 and
+[AD-044](AD-044-JAW-CONTROL.md) §8.3 (key **the slider values**, not bones, in `Scene.animation`) ·
+[AD-036](AD-036-EYES-TEETH-AND-LIDS-ON-THE-RIG.md) §5.6 (a gaze keyed in `Scene.animation`) ·
+[AD-025](AD-025-TOPOLOGY-PROVENANCE-AND-POINT-LAYERS.md) §19 (morph weights as saved view state) ·
+[AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md) §4.3 / §14 (slice 2, ordered, claims **format 20**: see §5.3) ·
+[CORE_V1_FREEZE](CORE_V1_FREEZE.md) §7.
+**Tags:** **[V]** verified in code at the baseline (file:line) · **[M]** measured (where: named) · **[D]** a number or
+rule in a decided document (named) · **[H]** hypothesis or proposal · **[O]** needs Manu's decision. `PROVISIONAL` marks
+names and defaults the Artist has not checked.
+
+---
+
+## Kurzfassung für Manu (Deutsch)
+
+- **Was in den Core kommt:** ein kleiner, unveränderlicher Wert `Animation` (Bildrate, Start- und Endbild, Tracks). Ein
+  Track ist **ein animierter Reglerwert**, zum Beispiel „Kiefer Öffnen“, mit seinen Keys (Bild, Wert, „Linear“ oder
+  „Smooth“). Er liegt in `Scene.animation`, also in dem Platz, den das Format seit V1 dafür freihält und heute als `null`
+  schreibt.
+- **Was nicht in den Core kommt:** das Auswerten, das Abspielen, das aktuelle Bild, die Turntable und die Liste, welche
+  Regler animierbar sind. Das alles bleibt in der App. Der Core speichert, prüft, macht Undo-fähig und benennt Objekte beim
+  Laden neu. Mehr tut er nicht.
+- **Dateiformat:** Die neue Version wird nur geschrieben, wenn es wirklich Keys gibt. Szenen ohne Animation bleiben Byte
+  für Byte, wie sie sind. Ein älterer Build lehnt eine Datei mit Animation ab, statt sie beim Speichern still zu verlieren.
+  **Achtung:** AD-045 Slice 2 (Morph-Driver, bestellt, noch nicht gebaut) hat die Nummer 20 schon vergeben. Wer zuerst
+  gebaut wird, bekommt die 20, der andere die 21 (§5.3).
+- **Tote Tracks bleiben** (D7): Gehört ein Track zu einem gelöschten Knochen, Ziel oder Objekt, bleibt er mit seinen Keys
+  erhalten, wird nicht ausgewertet und in der Oberfläche markiert.
+- **Undo:** Jede Key-Änderung ist genau ein Undo-Schritt. Bildwechsel, Abspielen und Scrubben sind nie Undo-Schritte.
+- **Zu entscheiden (§10):** E1 Formatnummer, E2 ob `loop` zur Datei gehört, E3 die Regel für tote Objekt-Bezüge beim
+  Laden, E4 Keys außerhalb des Bildbereichs, E5 die Freigabe des Core-Baus.
+
+---
+
+## 0. Inputs: Manu's decisions of 2026-12-05 and what this AD does with them
+
+| # | Decision (Manu, 2026-12-05; quoted where short) | In this AD |
+|---|---|---|
+| D1 | „Animation belongs in `Scene.animation`, not in view state.“ v20 „only when actual animation data is present. Existing scenes without animation must remain unchanged.“ „Do not modify the Core until AD-046 has been reviewed and approved.“ | §3–§5; the build waits for E5 |
+| D2 | No Auto-Key; a manual drag changes the current value only; the next frame change re-evaluates; the diamond explicitly creates or updates a key; playback pauses when the user starts editing an animated slider; removing the last track leaves the current value as a plain manual value; keyed, animated-not-keyed and manually modified must be visually distinct | App (§7); the Core only stores keys |
+| D3 | Linear and „Smooth“ (zero-tangent cubic Hermite / smoothstep): „Please call the second mode "Smooth" rather than Bezier.“ | `Key.interp` ∈ {`linear`, `smooth`} (§3.2) |
+| D4 | Integer percentages first; revisit after reference-PC measurements; no widening without a measured reason and a separate proposal | `Key.value` is a float in the file, so the format does not cap quality later; the app rounds as today (§3.2) |
+| D5 | Turntable: the view-side counter-rotation is a candidate only; it shares the clock and stays a separate presentation feature | Not in the Core (§7) |
+| D6 | Modelling at posed frames stays refused | App; no Core effect |
+| D7 | „Keep dead tracks and mark them visibly.“ Skip them in evaluation; never delete silently | §3.4, §4.3 |
+| D8 | Real-time playback with frame skipping; deterministic direct evaluation; **24 FPS** default, configurable; animation does not loop by default; the turntable loops | `fps` default 24, `loop` default false (§3.1, E2) |
+| D9 | No new key bindings | App |
+| D10 | C2 fixed separately | Done in `7bb9401` (§1, F-8) |
+| D11 | C1 measured before any surface hold | App / probe; no Core effect |
+| D12 | Playback refused while a morph editing view is open | App |
+
+The milestone that comes first is **Jaw Open → keys → scrub → play → save / reload**. The Core part of this AD is the
+smallest piece that milestone needs. Gaze, lids, morph weights and the turntable need nothing more from the Core, except
+that morph tracks use the `object` field (§3.3).
+
+---
+
+## 1. Facts (verified at the baseline)
+
+| # | Fact | Evidence |
+|---|---|---|
+| F-1 | `Scene.animation` is a reserved, untyped slot, always `None` today | [V] `src/core/scene.py:9`, `:811` |
+| F-2 | It is written verbatim as `"animation": scene.animation` and read back without any check or version gate | [V] `src/core/serialization.py:245`, `:282` |
+| F-3 | The writer picks the **lowest version that holds the content**, as an if / elif cascade; the reader accepts a fixed version list and refuses everything else; a known key below its version is refused (`"jaw_controls" erst ab Version 19`) | [V] `serialization.py:196-236`, `:253-279` |
+| F-4 | Loading a file gives **every object a new ObjectId**; `replace_scene` remaps parents and mirror pairs and carries `rig`, `morph_targets` and `animation` unchanged. BoneIds and LayerIds keep their values | [V] `src/mirai/scene_objects.py:125-167` |
+| F-5 | A new scene clears the slot | [V] `scene_objects.py:113` |
+| F-6 | Non-mesh Undo swaps two frozen values (`RigCommand`), pushed with a selection-history record and followed by `after_history` hooks | [V] `src/mirai/controllers/skeleton.py:190-203`, `:1050-1058`; `src/mirai/application.py:6107-6171`, `:6955-6979` |
+| F-7 | The animatable values are view state with GUI-independent setters: jaw `set_jaw_value` (int % 0…100), lids `set_lid_value` (int % −100…100), morph `provider.set_weight` (int % −100…200, by ObjectId + LayerId), gaze `set_eye_gaze_angles` (degrees) | [V] `application.py:3454`, `:3393`, `:3181`; `src/mirai/morph_targets.py:673` |
+| F-8 | `MorphController.document_scene()` rebuilt the scene through `Scene.from_objects`, which takes objects only, so a save with a target's editing view open wrote `"rig": null` (reproduced; fixed in `7bb9401`, `tests/test_morph_view_save.py`). The same path would have dropped `animation` | [M] container, 2026-12-05; [V] `src/mirai/controllers/morph.py:214-232` |
+| F-9 | The only other `Scene.from_objects` call in the app exports one object to the morph bridge, which is not a document save | [V] `src/morph_bridge.py:75` |
+| F-10 | `IdAllocator` never reuses an id within a session; only a load renumbers objects | [V] `src/core/scene.py:813-847` (`IdAllocator(ObjectId, start=object_id_counter)`), F-4 |
+| F-11 | AD-045 slice 2 (ordered 2026-12-04, not built, no `DRIVER_FORMAT_VERSION` in `src/` or on `origin/main`) claims **format 20** for `PointLayerInfo.driver` | [V] AD-045 `:161`, `:196`, `:354`; `git grep` at the baseline |
+
+---
+
+## 2. Where the data lives: options
+
+| Option | What | Verdict |
+|---|---|---|
+| A | **Core value in `Scene.animation`**: typed, validated, version-gated, Undo by value swap | **chosen** (D1) |
+| B | The `"view"` section (app layer) | rejected: an older build **drops** unknown view sections silently when it saves (`view_state.py:19-21`), and authored keys need Undo |
+| C | A plain dict in `Scene.animation`, typed only in the app | rejected: no validation at load, and no gate, so an older build would pass keys through without evaluating or checking them, which is the silent-loss risk the format policy exists to prevent (F-3) |
+| D | Keys on bones (pose channels) | rejected by AD-043 §8.1 / AD-044 §8.3: keys go on values, so that a recapture of „offen“ updates every keyed opening |
+
+---
+
+## 3. The record (`core/animation.py`, `PROVISIONAL` names)
+
+### 3.1 `Animation`
+
+```text
+Animation(fps: float = 24.0, start: int = 1, end: int = 48, loop: bool = False, tracks: tuple[Track, ...] = ())
+```
+
+- Frozen dataclass, hashable, equal by value, the same as `Rig`. A change makes a new value.
+- `fps`: finite, `0 < fps <= 240` (`PROVISIONAL`). The default is 24 (D8).
+- `start`, `end`: integers with `start <= end`. They define the timeline range (scrub bar, playback). Defaults `1…48` are
+  `PROVISIONAL`.
+- `loop`: whether animation playback loops. Default false (D8). Whether this belongs to the document or to the view is
+  **E2**.
+- `tracks`: each `Track.channel` appears at most once. They are stored in the order inserted (that order is the panel's
+  order; evaluation order is the app's, §7).
+- Methods, all returning new values: `with_key(channel, key)` (insert or replace at `key.frame`, creating the track if
+  needed), `without_key(channel, frame)` (a track whose last key goes is removed entirely, so the current value stays a plain
+  manual value, per D2), `without_track(channel)`, `with_settings(fps=…, start=…, end=…, loop=…)`, `track(channel) -> Track |
+  None`, and `remapped(new_ids)` (§3.4).
+- `Animation()` with no tracks is valid. The scene keeps it rather than going back to `None` when the last track goes, so fps
+  and range set by the user survive. Writing it still requires the new version (§5.1).
+
+### 3.2 `Track` and `Key`
+
+```text
+Track(channel: Channel, keys: tuple[Key, ...])     # keys strictly increasing by frame, at least one
+Key(frame: int, value: float, interp: str = "smooth")
+```
+
+- `frame`: an integer, not a bool. Frames may lie outside `start…end` (E4): such keys are kept and held, never clipped.
+- `value`: a finite float. The Core does not clamp. The ranges belong to the app's kinds (jaw 0…100, lids −100…100, morph
+  −100…200, gaze degrees), which clamp and round when applying, exactly as their setters do today (D4). A float in the
+  file means a later widening of the value types needs no format change.
+- `interp`: `"linear"` or `"smooth"`. It applies to the segment **from this key to the next** (Blender's convention). The
+  last key's value is ignored for interpolation but kept, so it is not lost when a later key is added. The default is
+  `"smooth"` (`PROVISIONAL`).
+- Unknown `interp` strings are invalid, because unlike kinds, an interpolation the build does not know cannot be evaluated
+  sensibly.
+
+### 3.3 `Channel`: which control value a track drives
+
+```text
+Channel(kind: str, ref: tuple[int | str, ...], object: ObjectId | None = None)
+```
+
+- `kind`: a non-empty string. The Core does **not** know what it means; the app's registry does. **Unknown kinds are kept**
+  (written back as read), so that a newer build's track survives a load and save in this build as a dead track (D7).
+  Planned kinds (app, `PROVISIONAL`): `jaw.open` `(bone_id,)` · `lid` `("blink",)` or `(eye_bone_id, "blink" | "upper" |
+  "lower")` · `gaze` `("yaw",)` / `("pitch",)` · `morph` `(layer_id,)` with `object`.
+- `ref`: a tuple of ints and non-empty strings, no bools, at most 4 items (`PROVISIONAL`). BoneIds and LayerIds are plain
+  ints here: they keep their values across a load (F-4), so they need no remap.
+- `object`: an `ObjectId` or `None`. It is the only typed reference, because ObjectIds are renumbered on load (F-4) and
+  only the Core's `replace_scene` knows the mapping.
+- Identity is the whole triple `(kind, ref, object)`.
+
+### 3.4 Dead references and the ObjectId remap
+
+- The Core never checks a channel against the rig or the objects. A track whose bone, target or object no longer exists
+  is simply kept (D7). The app decides liveness when evaluating and when drawing (§7).
+- **Within a session** a deleted object's id is never reused (F-10). A morph track whose object was deleted therefore stays
+  unambiguous, and Undo of the delete brings the object back under the same id, making the track live again.
+- **Across a load** (`replace_scene`): `animation.remapped(new_ids)` maps every `object` through the load's
+  `{file id → new id}` map, next to the mirror-pair remap. An `object` **not in the map** (the object was deleted before
+  the save) would otherwise point to an arbitrary new id. **Proposal (E3):** it becomes `None` on the channel, and the track
+  is kept with a marker `dead_object=True`, so it stays visible as „Objekt fehlt“ with its keys and can never drive the
+  wrong object. The file then writes `"object": null, "dead_object": true`.
+- No pruning anywhere in the Core: not on bone delete (the rig's `without_bone`), not on target delete, not on Detach.
+
+---
+
+## 4. Validation (raises `ValueError`; a bad value never enters a scene)
+
+1. `fps` finite with `0 < fps <= 240`; `start` and `end` ints (not bools) with `start <= end`; `loop` a bool.
+2. Every track has at least one key; frames are ints and strictly increasing; values are finite floats (ints accepted and
+   converted); `interp` ∈ {`linear`, `smooth`}.
+3. Channels are unique; `kind` is a non-empty string; `ref` holds ints or non-empty strings (no bools, at most 4 items);
+   `object` is an `ObjectId`, or `None`; `dead_object` only with `object is None`.
+4. On load, a malformed `"animation"` makes the **file invalid** (the scene stays as it was), the same as a malformed
+   `"rig"` today (F-3). It is not skipped like a view section, because the keys are the document.
+5. The Core does not check ranges, kinds or references against the rig or the objects (§3.3, §3.4).
+
+---
+
+## 5. Serialization
+
+### 5.1 Shape
+
+```json
+"animation": {
+  "fps": 24, "start": 1, "end": 48, "loop": false,
+  "tracks": [
+    {"kind": "jaw.open", "ref": [7], "keys": [[1, 0, "smooth"], [12, 70, "smooth"], [24, 0, "linear"]]},
+    {"kind": "morph", "ref": [3], "object": 2, "keys": [[1, 0, "linear"], [24, 100, "linear"]]}
+  ]
+}
+```
+
+- `object` is written only when not `None`, and `dead_object` only when true. Values are written as JSON numbers; a
+  whole-number float is written as written by `json` (`70.0`), so a round trip is text-identical.
+- `"animation": null` stays exactly as today for every scene without animation data.
+
+### 5.2 Version
+
+- A new constant (`ANIMATION_FORMAT_VERSION`) at the **top** of the content cascade: it is written when
+  `scene.animation is not None`. A scene without animation keeps today's version and its JSON text **byte-identical** (D1).
+- The reader accepts the new version. A non-null `"animation"` in a file **below** it is refused (`"animation" erst ab
+  Version N`), following the `jaw_controls` gate. Files with `"animation": null` at any version load as today.
+- An older build refuses a file with animation (unknown version) instead of losing the keys on save (F-3 policy).
+
+### 5.3 The number (E1)
+
+AD-045 slice 2 (ordered, not built) claims format 20 for morph drivers (F-11). Two builds cannot both write 20 for
+different content. **Proposal:** whichever of the two is built first takes **20** and the other takes **21**; each is
+placed in the cascade by its own content, and the reader accepts both once both exist. The ”first unknown version”
+assertions (`tests/test_jaw_control_format.py:395-398` and the files AD-043 §17 lists) move up by one with each.
+
+### 5.4 Load path
+
+`scene_from_dict` builds the `Animation` (or `None`), `replace_scene` remaps it (§3.4), `reset_scene` clears it (F-5,
+unchanged), `MorphController.document_scene` carries it (F-8, done). The view-side current frame is **not** here: it goes
+in `"view"."animation"` (app, defensive, no format change), applied after the scene and the other view sections so that
+the scene opens at the saved frame (§7).
+
+---
+
+## 6. Undo
+
+- `AnimationCommand(scene, before: Animation | None, after: Animation | None, description)`: a frozen-value swap, the
+  `RigCommand` pattern (F-6). It lives in the app (`src/mirai/`), like `RigCommand`, not in the Core.
+- One step each: key insert, replace and delete; track delete; fps, range and loop changes. Pushed with
+  `_record_selection_history(before, mesh_step=False)`. The app's `after_history` re-applies the current frame, so after an
+  Undo the shown values match the restored curve.
+- **Never** in History: frame changes, play, pause, scrubbing, the turntable, and the values the evaluator writes (they are
+  view state, AD-028 X-6).
+- A bone, target or object delete does not touch the animation (§3.4), so its Undo needs nothing from this AD.
+
+---
+
+## 7. Not in the Core (app; listed so the boundary is explicit)
+
+`src/mirai/animation/` (pure): `evaluate(track, frame)` (binary search; hold before the first key and after the last;
+linear; smooth = cubic Hermite with zero tangents, no overshoot) and the kind registry (read, apply through the existing
+setter with clamp and round, liveness, label). `src/mirai/controllers/animation.py`: the current frame (view state),
+play / pause, real-time frame skipping from the 60 Hz tick (`application.py:8291`), evaluation only on a frame change,
+order jaw → lids → morph → gaze, the auto-pause when an animated slider is grabbed (D2), the refusal while a morph
+editing view is open (D12). GUI: the timeline bar and the key diamonds (D2's three states plus a „tot“ marker for D7).
+The turntable (D5). None of this changes the record above.
+
+---
+
+## 8. Format and process (CORE_V1_FREEZE §7)
+
+1. **Requirement:** authored keys on control values must survive save / load (with ObjectId renumbering), Undo / Redo,
+   bone / target / object deletes (as dead tracks), and an older build (refused, not lost). Manu, 2026-12-05 (D1, D7).
+2. **Public API?** No. A typed, validated, version-gated document value belongs in the Core's model (§2 B / C).
+3. **Documented:** this AD.
+4. **Smallest extension:** a new `src/core/animation.py` (`Animation`, `Track`, `Key`, `Channel`, validation, `to_dict` /
+   `from_dict`, `remapped`). `src/core/scene.py`: `Scene.animation` becomes a checked property, as `rig` did (AD-028), with
+   `None` still the default. `src/core/serialization.py`: the version constant, the cascade line, the reader's version list,
+   the gate. App, outside the Core: `replace_scene` calls `remapped`. Nothing else in `src/core/` changes.
+5. **Contract tests** (`tests/test_animation_core.py`, `tests/test_animation_format.py`): validation per rule of §4, each
+   refusal leaving the input unchanged; round trip text-identical; the version by content (no animation → unchanged
+   version and identical text for every existing fixture); `Animation()` with no tracks written at the new version;
+   older versions read; `"animation"` below its version refused; unknown kind kept through load and save; the ObjectId
+   remap including the dead-object rule; `with_key` / `without_key` semantics (insert, replace, last key removes the
+   track); `Scene.animation` type check. The "first unknown version" assertions move up (§5.3).
+6. **Then implement**, after Manu's approval (E5), together with the CORE_V1_FREEZE entry and the revision line in the same
+   commit.
+
+---
+
+## 9. Risks and guards
+
+| Risk | Guard |
+|---|---|
+| A save path that rebuilds the scene drops the keys (the C2 class of bug) | F-8 fixed; the contract test saves with a morph editing view open and checks `"animation"` |
+| ObjectId renumbering silently retargets a morph track | `remapped` in `replace_scene`; unknown ids become dead, never a guess (§3.4) |
+| Format 20 claimed twice (AD-045) | §5.3, E1 |
+| Strict load refuses a whole scene for one bad key | Intended (§4.4), the same as the rig; the app never writes invalid values because every edit goes through the validated methods |
+| The record grows into an animation framework | Scope fixed by §3; new kinds are app adapters with no Core change; curves beyond linear / smooth are a later, separate AD (D3) |
+
+---
+
+## 10. Entscheidungen (Deutsch)
+
+- **E1 Formatnummer:** Wer zuerst gebaut wird (Animation oder AD-045-Driver), bekommt die **20**, der andere die **21**.
+  *Empfehlung: so.*
+- **E2 `loop` in der Datei oder in der Ansicht:** *Empfehlung: in der Datei* (gehört zur Animation wie fps und Bereich; ein
+  Undo-Schritt beim Umschalten). Alternative: als Ansichtszustand ohne Undo.
+- **E3 Tote Objekt-Bezüge beim Laden:** Ein Morph-Track, dessen Objekt vor dem Speichern gelöscht wurde, verliert beim Laden
+  den Objektbezug, bleibt aber als „Objekt fehlt“ mit seinen Keys sichtbar. *Empfehlung: so.* Alternative: den alten Bezug
+  roh behalten (Gefahr: er trifft nach dem Laden ein falsches Objekt).
+- **E4 Keys außerhalb von Start…Ende:** bleiben erhalten und werden gehalten, nie abgeschnitten. *Empfehlung: so.*
+- **E5 Freigabe:** Core-Bau nach dieser AD (in einer neuen Session, zusammen mit dem Jaw-Open-Durchstich), sobald E1–E4
+  beantwortet sind.
+
+---
+
+## 11. Not in scope
+
+Evaluation, playback, the timeline UI, the turntable, kinds other than the four named, Bézier or other curves, key
+selection or copy / paste, NLA, layers, drivers (AD-045 Part B), float value types (D4), keymap entries (D9).
