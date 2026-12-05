@@ -4,7 +4,8 @@
 format 20) and the Jaw Open end-to-end (§12)** — implementation note [§13](#13-implementation-note--jaw-open-end-to-end-built-2026-12-05);
 **Praxistest passed** (Manu 2026-12-05: „Jaw Open passt“); **reference PC measured** (2026-12-05, `clock playback` rebuilt 0 on
 both assets, head 24 ms p95 — [results](../../experiments/drag_cost/RESULTS_REST_CROSS_CLOCK_REFERENCE_PC_2026-12-05.md));
-open: a smaller cost at 0 % on 87.5k (p95 80 ms, §13.1).
+open: a smaller cost at 0 % on 87.5k (p95 80 ms, §13.1). **Lids, gaze and morph ordered (Manu 2026-12-05: „Lider, Blick
+und Morph in neuer Session bauen“)** — handoff [§14](#14-handoff--lids-gaze-and-morph-weights-ordered-2026-12-05), a fresh session.
 *Before:* nothing built; the Core part was to be built together with the Jaw Open end-to-end in a fresh session. **Jaw Open ordered (Manu 2026-12-05: „Jaw Open in
 neuer Session bauen“)** — handoff §12, a fresh session. **C1 measured on the reference PC (2026-12-05):** a
 jaw step through 0 % rebuilds the skin surfaces — ≈ 3.9 s per crossing at 87.5k, ≈ 115–125 ms on the Gollum head
@@ -505,3 +506,75 @@ is gone (max 4,229 → 1,046 ms), p50 equals a posed step, but **p95 80 ms**: th
 changes at 0 % and the posed-term arrays are rebuilt; **proposal, not built:** while held, keep the posing bone as an
 explicit identity entry. One 1,040 ms tick (1 in 239) is unexplained. Next per AD-046 §0: lids, gaze, morph weights as
 kinds (no Core change), and the turntable.
+
+---
+
+## 14. Handoff — lids, gaze and morph weights, ordered 2026-12-05
+
+Ordered by Manu 2026-12-05: „Lider, Blick und Morph in neuer Session bauen“ (after „Jaw Open passt“). Size M–L: **no Core
+change** (§3.3 already reserves the kinds; the format stays 20), three new app kinds, three diamonds in three panels.
+Baseline: branch `claude/amazing-wright-f5g7ii` @ this handoff commit. **Read first:** §0 (D1–D12), §3.3 / §3.4, §7,
+§13 and §13.1 here; [AD-043](AD-043-LID-CONTROLS.md) §4.1 / §8.1 (lid slots and values);
+[AD-036](AD-036-EYES-TEETH-AND-LIDS-ON-THE-RIG.md) §5.6 (a gaze keyed in `Scene.animation`);
+[AD-025](AD-025-TOPOLOGY-PROVENANCE-AND-POINT-LAYERS.md) §19 (morph weights as view state). The code to extend:
+`src/mirai/animation/channels.py` (one kind today), `src/mirai/controllers/animation.py`, `_AnimationTargets` in
+`src/mirai/application.py`. Not in scope: the 87.5k 0 % cost of §13.1 (a separate go), the turntable (D5), key
+selection / copy, curves other than linear / Smooth, keymap entries (D9).
+
+### 14.1 The three kinds (`PROVISIONAL` names; each a class beside `JawOpenKind`)
+
+| Kind | `ref` / `object` | Read / apply (existing setters, clamp + round as they do) | Live (else dead, D7) |
+|---|---|---|---|
+| `lid` | `("blink",)` = the scene-wide `Blinzeln` (`lid_controls.BLINK`); `(eye_bone_id, "blink" \| "upper" \| "lower")` | `Application.lid_value(slot)` / the skeleton's `set_lid_value(slot, v, quiet=True)` (`skeleton.py:1395`), −100…100, int | `("blink",)`: the rig has any lid control; per eye: a `LidControl` on that eye bone |
+| `gaze` | `("yaw",)`, `("pitch",)`, degrees | `eye_gaze_angles()` / `set_eye_gaze_angles(yaw, pitch)` (`application.py:3212`); apply both axes in **one** call after evaluating both tracks (a missing track keeps the current axis); float, no rounding (D4 is about percentages) | the scene has an eye (`gaze_frame()` not None) |
+| `morph` | `(layer_id,)` with `object` (an ObjectId) | the morph provider's `weight(oid, lid)` / `set_weight(oid, v, lid)` (`morph_targets.py:660` / `:673`) through the morph controller, −100…200, int — **any object**, not only the edit object (`set_morph_weight` takes the document edit object only) | the object exists and `lid` is one of its `morph_target_ids`; `dead_object` never |
+
+- **Order** (§7): jaw → lids → morph → gaze (`channels.ORDER`).
+- **Gaze mode:** keys hold „Ziel“ angles. Keying while the gaze mode is „Ruhe“ is refused with a status line („Blick erst
+  aufs Pad setzen“); evaluating a live gaze track sets mode „target“. Whether a gaze key should also store the focus
+  distance: no (`PROVISIONAL`; the pad keeps it).
+- **Targets forwarder:** extend `_AnimationTargets` (lid value / setter, gaze angles / setter / eye present, morph weight
+  per object / setter / target ids) — no new `AppServices` member, no controller imports another.
+- **D2 auto-pause:** every manual path of the three controls (`Application.set_lid_value`, `set_eye_gaze*`,
+  `set_morph_weight` and the panels' paths) calls `manual_edit(channel)` first, as `set_jaw_value` does; the evaluator
+  calls the controllers' setters directly.
+- **C1 hold:** `POSING_KINDS` gains `lid` (lid bones are skinned) and `gaze` while it drives eye bones in a pose
+  (AD-036 §5.2). Morph weights: **measure first** whether a 0 ↔ non-zero weight rebuilds the morph stage's surface
+  (`--only-rest-cross` gains a `clock morph` row through a keyed weight); hold the morph stage only if it does.
+- **Load / delete:** morph tracks name objects; `replace_scene` already remaps (§3.4, E3). A target or object deleted in
+  the session leaves a dead track; Undo of the delete makes it live again (ids are never reused, F-10).
+- **Morph view (D12):** playback is refused already; keying a morph weight with the editing view open keys the base's
+  target (the document object), refusing nothing else.
+
+### 14.2 Panel
+
+- **Lids** (`bone_panel._lid_slider`, `bone_model.LidSlider`): a diamond left of each slider — `Blinzeln` and per eye
+  `Blinzeln` / `Oberlid` / `Unterlid` — the same `_jaw_key` drawing (generalize it to take a channel and a key state).
+- **Gaze** (`eye_panel.draw_gaze`): **one** diamond beside the pad that keys yaw and pitch together (both tracks in one
+  `AnimationCommand`, one Undo step); its state is the „weaker“ of the two (modified > animated > keyed). Shift+click
+  deletes both keys at this frame.
+- **Morph** (`morph_panel`): a diamond left of each target's weight slider (the object = the document object).
+- **Timeline:** unchanged; its marks already cover every live track. The „tot“ tooltip lists dead lid / morph tracks
+  with their labels („Morph ‚Smile' (Objekt fehlt)“).
+- App API (`PROVISIONAL`): `key_property(channel)` / `delete_key(channel)` / `animation_key_state(channel)` already
+  exist; add channel helpers (`lid_channel(slot)`, `gaze_channels()`, `morph_channel(oid, lid)`) and `key_gaze()` /
+  `delete_gaze_key()` for the two-track diamond.
+
+### 14.3 Tests (AGENTS.md §8a, targeted)
+
+- `tests/test_animation_channels.py` (headless, each kind against a stand-in targets object: read, apply only on a
+  change, clamp / round, live / dead, the gaze pair applied in one call).
+- `tests/test_application_animation.py` extended on `Gollum_Head_09_rigging_02` (lid controls: set up as
+  `test_application_lids` does; eyes; one morph target created): key → scrub → play bit-exact per kind as for the jaw;
+  D2 pause per control; gaze keying refused in mode „Ruhe“; a lid control removed / a morph target deleted / its object
+  deleted → dead, Undo → live; save → reload incl. a morph track's object remap; all four kinds in one scene evaluate in
+  order and stay deterministic under random scrubbing.
+- `tests/test_gui_timeline_window.py` (or `test_gui_bone_panel_window.py` / an eye / morph window test) under
+  `xvfb-run`: one diamond click per panel.
+- Probe: `clock morph` (14.1) and the existing `clock playback` with a keyed `Blinzeln` beside the jaw.
+
+### 14.4 Done when
+
+In the app: Blinzeln, one eye's Oberlid, the gaze pad and one morph weight each keyed at two frames, played and
+scrubbed together with the jaw, saved and reloaded. Then a §15 implementation note, the index row, ATELIER R4, and a
+German Praxistest for Manu (about 15 minutes).
