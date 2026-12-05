@@ -1,7 +1,11 @@
 # AD-046 — Animation data in the Core: keys on control values in `Scene.animation`
 
-**Status:** **PROPOSED (2026-12-05)**, docs only; nothing is built. **No Core change until Manu has reviewed and approved
-this AD.** It was written after the animation architecture audit of 2026-12-05 (chat), which Manu reviewed the same day:
+**Status:** **ACCEPTED (2026-12-05)** — Manu: „E1–E5 wie empfohlen“ (§10). Nothing is built yet; the Core part (§8)
+is built together with the Jaw Open end-to-end in a fresh session. **C1 measured on the reference PC (2026-12-05):** a
+jaw step through 0 % rebuilds the skin surfaces — ≈ 3.9 s per crossing at 87.5k, ≈ 115–125 ms on the Gollum head
+([results](../../experiments/drag_cost/RESULTS_REST_CROSS_REFERENCE_PC_2026-12-05.md)); per Manu's decision 11 this
+justifies surface retention scoped to playback and scrubbing (app side, §7; built with the Jaw Open stage).
+*Before (2026-12-05):* PROPOSED, docs only, „No Core change until Manu has reviewed and approved this AD.“ It was written after the animation architecture audit of 2026-12-05 (chat), which Manu reviewed the same day:
 „The audit is very useful and the overall architecture is approved in principle.“ Manu decided D1–D12 (§0) and asked for
 this AD as step 2 of 4: „Prepare AD-046 for review. No Core implementation yet.“
 **Mode (M5):** Architecture Gate (Type C). This is a Core change under [CORE_V1_FREEZE](CORE_V1_FREEZE.md) §7.
@@ -36,8 +40,9 @@ names and defaults the Artist has not checked.
 - **Tote Tracks bleiben** (D7): Gehört ein Track zu einem gelöschten Knochen, Ziel oder Objekt, bleibt er mit seinen Keys
   erhalten, wird nicht ausgewertet und in der Oberfläche markiert.
 - **Undo:** Jede Key-Änderung ist genau ein Undo-Schritt. Bildwechsel, Abspielen und Scrubben sind nie Undo-Schritte.
-- **Zu entscheiden (§10):** E1 Formatnummer, E2 ob `loop` zur Datei gehört, E3 die Regel für tote Objekt-Bezüge beim
-  Laden, E4 Keys außerhalb des Bildbereichs, E5 die Freigabe des Core-Baus.
+- **Entschieden (§10, Manu 2026-12-05: „E1–E5 wie empfohlen“):** E1 Formatnummer (wer zuerst gebaut wird, bekommt die
+  20), E2 `loop` in der Datei, E3 tote Objekt-Bezüge als „Objekt fehlt“, E4 Keys außerhalb des Bildbereichs bleiben,
+  E5 Core-Bau freigegeben.
 
 ---
 
@@ -278,6 +283,11 @@ The turntable (D5). None of this changes the record above.
 ---
 
 ## 10. Entscheidungen (Deutsch)
+
+**Entschieden (Manu, 2026-12-05): „E1–E5 wie empfohlen“.** Also: E1 die Formatnummer bekommt, wer zuerst gebaut wird
+(20, der andere 21); E2 `loop` in der Datei; E3 tote Objekt-Bezüge werden beim Laden zu „Objekt fehlt“ mit erhaltenen
+Keys; E4 Keys außerhalb von Start…Ende bleiben und werden gehalten; E5 der Core-Bau ist freigegeben (neue Session,
+zusammen mit dem Jaw-Open-Durchstich).
 
 - **E1 Formatnummer:** Wer zuerst gebaut wird (Animation oder AD-045-Driver), bekommt die **20**, der andere die **21**.
   *Empfehlung: so.*

@@ -6,8 +6,8 @@
 ordered (Manu 2026-12-04: „Slice 1 in neuer Session bauen“)** — per §3 and §7 row 1 in a fresh session; the handoff is
 §12. Mode (M5): Production. **Slice 1 built (2026-12-04, §13)**. **Slice 2 (Core, part B) ordered (Manu 2026-12-04:
 „slice 2 in neuer session“)** — handoff §14; slice 3 open.
-**Note (2026-12-05):** [AD-046](AD-046-ANIMATION-CORE-DATA.md) (animation data, PROPOSED) also needs a new format
-version; whichever of the two is built first takes 20 and the other 21 (AD-046 §5.3, its decision E1 open).
+**Note (2026-12-05):** [AD-046](AD-046-ANIMATION-CORE-DATA.md) (animation data, ACCEPTED 2026-12-05) also needs a new format
+version; whichever of the two is built first takes 20 and the other 21 (AD-046 §5.3, E1 decided so: „E1–E5 wie empfohlen“).
 **Baseline:** branch `claude/ecstatic-mendel-pkg3nq` @ `9d507df` (AD-044 slice 3). **Tags:** **[V]** read in code at
 the baseline · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the probe in §2.2, outside the
 repository) · **[H]** hypothesis.
