@@ -114,6 +114,7 @@ class ImguiLayer:
         self.likeness = None  # AD-042 §8.2: das Panel „Kamera“ (Knopf „Kamera“, Standard zu)
         self.likeness_open = False
         self.eye_lab = None  # Eye LookDev Phase 2 (I-1): das Eye-Lab-Fenster, offen solange `app.eye_lab_open`
+        self._release_paint = False
         self.paint = None  # AD-037 Phase 2: das Paint-Room-Panel, offen solange `app.paint_room_open`
         self.weight = None  # AD-041 §7: das Weight-Room-Panel, offen solange `app.weight_room_open`
         self.brush = None  # Brush Mode M1: das Brush-Mode-Panel, offen solange `app.brush_mode_open` (Knopf „Brush“ schaltet)
@@ -389,6 +390,8 @@ class ImguiLayer:
         self._build()
         imgui.render()
         imgui.backends.opengl3_render_draw_data(imgui.get_draw_data())
+        if self._release_paint:
+            self.paint.release()
         if before is not None:
             restore_gl_state(before)
         self.frame_ms.append((time.perf_counter() - t0) * 1000.0)
@@ -465,8 +468,9 @@ class ImguiLayer:
             rects.append(self._zone_window("Properties", right, lambda: self._right_zone(view)))
         if self.paint is not None and self.app.paint_room_open:
             rects.extend(self.paint.extra_rects)  # AD-037 §14: the import card (a floating window)
-        elif self.paint is not None:
-            self.paint.release()  # AD-037 §14: the picker's thumbnails live while the room is open
+        # AD-037 §14: the picker's thumbnails live while the room is open. They are freed after the render: the frame that
+        # closed the room has already drawn them, and a deleted texture in the draw data is GL_INVALID_OPERATION.
+        self._release_paint = self.paint is not None and not self.app.paint_room_open
         self.panel_rects = rects
         if self.menus is not None:
             self.menus.popups()

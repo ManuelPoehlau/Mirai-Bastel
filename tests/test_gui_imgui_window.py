@@ -641,8 +641,19 @@ def test_paint_brush_picker_thumbnails_import_card_and_release(tmp_path):
         _tick(2)
         assert entry is not None and app.paint_brush.tip.alpha == entry.id
         assert entry.path.parent == tmp_path / "paint" / "alphas"
-        assert app.close_paint_room() is True
-        _tick(2)
+        # the room's close button: the room closes inside the frame that has already drawn the thumbnails (crashed with
+        # GL_INVALID_OPERATION when they were freed before the render, Manu 2026-12-05)
+        draw = panel.draw
+
+        def draw_then_close() -> None:
+            draw()
+            panel.draw = draw
+            assert app.close_paint_room() is True
+
+        panel.draw = draw_then_close
+        _tick(1)
+        assert not app.paint_room_open
+        _tick(1)
         assert not picker.textures and picker.draft is None and not layer.popup_open
         assert lib.PaintLibrary(tmp_path / "paint").alpha_entry(entry.id) is not None
     finally:
