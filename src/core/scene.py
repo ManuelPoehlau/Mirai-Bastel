@@ -57,6 +57,7 @@ from dataclasses import dataclass, fields
 from enum import Enum
 from types import MappingProxyType
 
+from .animation import Animation
 from .history import HistoryStack
 from .ids import BoneId, IdAllocator, ObjectId
 from .mesh import Mesh
@@ -808,7 +809,7 @@ class Scene:
         # Implementierung. `rig` ist seit AD-028 ein geprüfter Wert (Property unten).
         self.morph_targets = None
         self._rig: Rig | None = None
-        self.animation = None
+        self._animation: Animation | None = None
 
     @classmethod
     def from_objects(
@@ -860,6 +861,21 @@ class Scene:
         if rig is not None and not isinstance(rig, Rig):
             raise TypeError(f"erwartet ein Rig oder None, nicht {rig!r}")
         self._rig = rig
+
+    # ------------------------------------------------------------------
+    # Animation (AD-046 §3)
+    # ------------------------------------------------------------------
+
+    @property
+    def animation(self) -> Animation | None:
+        """Die Keys auf Reglerwerten (AD-046) oder None (keine Animation, Datei unverändert)."""
+        return self._animation
+
+    @animation.setter
+    def animation(self, animation: Animation | None) -> None:
+        if animation is not None and not isinstance(animation, Animation):
+            raise TypeError(f"erwartet eine Animation oder None, nicht {animation!r}")
+        self._animation = animation
 
     # ------------------------------------------------------------------
     # Objekte (AD-021 §4.1, §4.5, §5.1)

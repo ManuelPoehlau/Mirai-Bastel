@@ -2,7 +2,7 @@
 
 **Status:** FROZEN (with authorized exceptions; see §7.1)
 **Datum:** 2026-08-27
-**Revidiert:** 2026-12-04 (AD-044 slice 1: `JawControl`, `Rig.jaw_controls`, the rotation validator shared with `LidControl`, format version 19); previously 2026-12-03 (AD-043 slice 1: `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`, format version 18); previously 2026-11-24 (AD-039 §9 S6: `RegionLook`, `SceneObject.look_regions`, format version 17); previously 2026-11-24 (AD-039 §10 S7: `LookMaps`, `LookMaterial.maps`, format version 16); previously 2026-11-21 (AD-038 §18 LD-2: `LookMaterial`, `SceneObject.look`, format version 15); previously 2026-11-18 (AD-037 Phase 1d: `PaintLayer`, `PaintStack`, `SceneObject.paint`, format version 14); previously 2026-11-18 (AD-036 slice 1: `SceneObject.bone`, format version 13); previously 2026-11-17 (AD-035 M1: `EyeSpec.sclera_texture`, format version 12); previously 2026-11-16 (Eye LookDev phase 4: `EyeIris`, `EyeLook.iris`, format version 11); previously 2026-11-16 (Eye LookDev phase 3: `EyeLook`, `EyeSpec.look`, format version 10); previously 2026-11-15 (AD-033 eyes: `EyeSpec`, `SceneObject.eye`, format version 9); previously 2026-11-02 (AD-028 skeleton and skinning: the WEIGHTS point-layer kind, `PackedWeights`, `BoneId`, `core.rig`, `Scene.rig: Rig | None`, format version 7); previously 2026-10-29 (AD-026 face-corner UVs on the Mesh, `SceneObject.texture`, format version 6); previously 2026-10-24 (object material: `ObjectMaterial`, `SceneObject.material`, format version 4); previously 2026-10-23 (object mirror pairs: `MirrorPair`, `Scene.mirror_pairs`, format version 3); previously 2026-10-21 (AD-023 §9: Mesh change journal, `MeshDeltaCommand`, vertex → edge index); previously 2026-10-15 (AD-021 M0: Scene objects, `ObjectId`, `Selection.objects`, format version 2); previously 2026-10-14 (AD-SYM-05 SS1: weighted transforms in the Core loop, `params["influence"]`); previously 2026-10-06 (WP Delete/Dissolve: `Mesh.dissolve_vertex/dissolve_edges/dissolve_faces` and `delete_vertices/delete_edges/delete_faces` added); previously 2026-10-01 (AD-017 K1 `Mesh.split_face` extension added, WP-KNIFE-00); previously 2026-09-24 (AD-SYM-02 symmetric Move extension added, WP-SYM-01 Slice 2); previously 2026-09-24 (AD-SYM-01 SymmetryDefinition extension added); previously 2026-09-22 (AD-017 split_edge(t) extension added); previously 2026-09-17 (AP-05 `add_edge()` precedent added; previously 2026-09-04, ADR-001 precedent added)
+**Revidiert:** 2026-12-05 (AD-046: `core.animation` - `Animation`, `Track`, `Key`, `Channel` -, `Scene.animation` checked, format version 20); previously 2026-12-04 (AD-044 slice 1: `JawControl`, `Rig.jaw_controls`, the rotation validator shared with `LidControl`, format version 19); previously 2026-12-03 (AD-043 slice 1: `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`, format version 18); previously 2026-11-24 (AD-039 §9 S6: `RegionLook`, `SceneObject.look_regions`, format version 17); previously 2026-11-24 (AD-039 §10 S7: `LookMaps`, `LookMaterial.maps`, format version 16); previously 2026-11-21 (AD-038 §18 LD-2: `LookMaterial`, `SceneObject.look`, format version 15); previously 2026-11-18 (AD-037 Phase 1d: `PaintLayer`, `PaintStack`, `SceneObject.paint`, format version 14); previously 2026-11-18 (AD-036 slice 1: `SceneObject.bone`, format version 13); previously 2026-11-17 (AD-035 M1: `EyeSpec.sclera_texture`, format version 12); previously 2026-11-16 (Eye LookDev phase 4: `EyeIris`, `EyeLook.iris`, format version 11); previously 2026-11-16 (Eye LookDev phase 3: `EyeLook`, `EyeSpec.look`, format version 10); previously 2026-11-15 (AD-033 eyes: `EyeSpec`, `SceneObject.eye`, format version 9); previously 2026-11-02 (AD-028 skeleton and skinning: the WEIGHTS point-layer kind, `PackedWeights`, `BoneId`, `core.rig`, `Scene.rig: Rig | None`, format version 7); previously 2026-10-29 (AD-026 face-corner UVs on the Mesh, `SceneObject.texture`, format version 6); previously 2026-10-24 (object material: `ObjectMaterial`, `SceneObject.material`, format version 4); previously 2026-10-23 (object mirror pairs: `MirrorPair`, `Scene.mirror_pairs`, format version 3); previously 2026-10-21 (AD-023 §9: Mesh change journal, `MeshDeltaCommand`, vertex → edge index); previously 2026-10-15 (AD-021 M0: Scene objects, `ObjectId`, `Selection.objects`, format version 2); previously 2026-10-14 (AD-SYM-05 SS1: weighted transforms in the Core loop, `params["influence"]`); previously 2026-10-06 (WP Delete/Dissolve: `Mesh.dissolve_vertex/dissolve_edges/dissolve_faces` and `delete_vertices/delete_edges/delete_faces` added); previously 2026-10-01 (AD-017 K1 `Mesh.split_face` extension added, WP-KNIFE-00); previously 2026-09-24 (AD-SYM-02 symmetric Move extension added, WP-SYM-01 Slice 2); previously 2026-09-24 (AD-SYM-01 SymmetryDefinition extension added); previously 2026-09-22 (AD-017 split_edge(t) extension added); previously 2026-09-17 (AP-05 `add_edge()` precedent added; previously 2026-09-04, ADR-001 precedent added)
 **Grundlage:** Hardening-Phasen A–E + Gesamtarchitektur-Review
 
 ## 1. Entscheidung
@@ -455,6 +455,40 @@ untouched: every existing signature's behaviour on a mesh without UVs (export: o
 vertex record shapes, point layers; (5) tests `tests/test_core_face_uvs.py` (every primitive incl. seams, journal
 exactness, file validation, random sequences against U1 and exact Undo), `tests/mesh_invariants.assert_uv_invariants`,
 `tests/test_obj_uvs.py`, `tests/test_point_layers.py` (the pinned export key list now ends with `"face_uvs"`).
+
+**Decision:** AD-046 animation data, Core part (2026-12-05; [AD-046](AD-046-ANIMATION-CORE-DATA.md) §3-§5 / §8 / §12.1;
+Manu 2026-12-05: „E1–E5 wie empfohlen“ - E5 releases this Core build - and „Jaw Open in neuer Session bauen“)
+
+Freeze rule (§7): (1) requirement - authored keys on control values must survive save / load (with ObjectId
+renumbering), Undo / Redo, bone / target / object deletes (as dead tracks, D7) and an older build (refused, not lost)
+(Manu 2026-12-05, D1 / D7); (2) not solvable with the public API: an untyped `Scene.animation` would be passed through
+unchecked and ungated, and the app's `"view"` section is dropped silently by an older build (AD-046 §2 B / C);
+(3) documented in AD-046 §3-§5; (4) smallest extension, **data only**: a new `src/core/animation.py` with `Key` (frozen:
+`frame` an int, `value` a finite float - ints converted, never clamped -, `interp` ∈ {`linear`, `smooth`}, default
+`smooth` `PROVISIONAL`), `Channel` (`kind` a non-empty string the Core does not interpret, `ref` up to 4 ints /
+non-empty strings, `object: ObjectId | None`, `dead_object` only without an object), `Track` (a channel and at least one
+key, frames strictly increasing) and `Animation` (`fps` in (0, 240], default 24; `start <= end`, default 1…48
+`PROVISIONAL`; `loop`, default false, E2; tracks in insertion order, channels unique except dead-object channels, which a
+load can make meet and which are all kept); pure updates `with_key` (insert / replace, the track created on demand),
+`without_key` (the last key removes the track; an empty `Animation` stays), `without_track`, `with_settings`, `track`,
+`remapped` (an `object` through the load's id map; an id not in it becomes `object None, dead_object True`, E3);
+`to_dict` / `from_dict` strict (unknown keys, nulls, a `dead_object` other than true refused). `src/core/scene.py`:
+`Scene.animation` becomes a checked property (`Animation | None`, `TypeError` otherwise), `None` the default.
+`src/core/serialization.py` writes **version 20** (E1: built before AD-045 slice 2, which now takes 21) at the top of the
+cascade whenever `scene.animation is not None` - an empty animation too - (else 4-19 as before and `"animation": null`,
+the same text); reads 2-20; invalid (the file is refused): a non-null `"animation"` in a file below 20 and every
+malformed value. Unknown kinds are valid and kept (D7). `Animation`, `Channel`, `Key`, `Track` exported from `core`.
+Not touched: `Rig` (no pruning on bone delete), `SceneObject`, `Mesh`, `HistoryStack` (`AnimationCommand` lives in
+`src/mirai`, like `RigCommand`), every existing signature. App side, outside the Core: `replace_scene` calls `remapped`.
+Existing tests unchanged except the assertions that pinned 20 as the first unknown version (`test_rig.py`,
+`test_eye_sclera.py`, `test_bone_link_format.py`, `test_paint_format.py`, `test_look_format.py`,
+`test_look_maps_format.py`, `test_look_regions_format.py`, `test_lid_control_format.py`, `test_jaw_control_format.py`:
+now 21, the read loops 2-20). (5) contract tests `tests/test_animation_core.py` (every value rule of §4 refused, the
+update semantics, `remapped` with the dead-object rule, the `Scene.animation` type check) and
+`tests/test_animation_format.py` (the §5.1 shape, round trip text-identical, the version by content incl. an empty
+animation at 20, two fixture scenes byte-identical without animation, 2-19 read with null, non-null below 20 and every
+malformed value refused with the input unchanged, an unknown kind kept through load and save, the dead-object marker,
+`replace_scene` remapping incl. a missing object).
 
 **Decision:** AD-044 slice 1, the jaw control of the rig, Core part (2026-12-04;
 [AD-044](AD-044-JAW-CONTROL.md) §3.3 / §3.5 / §17; Manu 2026-12-03: J2 „der rest wie empfohlen von dir“ - J2 is this

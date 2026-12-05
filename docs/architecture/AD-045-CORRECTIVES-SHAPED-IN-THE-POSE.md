@@ -8,6 +8,8 @@ ordered (Manu 2026-12-04: „Slice 1 in neuer Session bauen“)** — per §3 an
 „slice 2 in neuer session“)** — handoff §14; slice 3 open.
 **Note (2026-12-05):** [AD-046](AD-046-ANIMATION-CORE-DATA.md) (animation data, ACCEPTED 2026-12-05) also needs a new format
 version; whichever of the two is built first takes 20 and the other 21 (AD-046 §5.3, E1 decided so: „E1–E5 wie empfohlen“).
+**AD-046 was built first (2026-12-05): animation is format 20, so slice 2's drivers take 21** — every „format 20“ below
+reads 21 (`DRIVER_FORMAT_VERSION = 21`, written when a layer has a driver; files ≤ 20 load without drivers).
 **Baseline:** branch `claude/ecstatic-mendel-pkg3nq` @ `9d507df` (AD-044 slice 3). **Tags:** **[V]** read in code at
 the baseline · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the probe in §2.2, outside the
 repository) · **[H]** hypothesis.

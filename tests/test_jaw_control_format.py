@@ -6,7 +6,7 @@ rules of a control and of the rig's controls (§3.3) incl. the cross-check again
 shared with `LidControl`, `with_jaw_control` / `without_jaw_control`, every pure rig update carries the jaw controls
 (AD-043 review condition A, the method list pinned), `without_bone`'s rule, a rig without jaw controls is written exactly
 as before (same text, same version), v19 only with a control and the older text again without it (order-sensitive on
-the JSON text), versions 2-19 read, 20 is the first unknown, and invalid values refuse the file with the input unchanged.
+the JSON text), versions 2-20 read (20: animation, AD-046), 21 is the first unknown, and invalid values refuse the file with the input unchanged.
 """
 
 from __future__ import annotations
@@ -390,12 +390,12 @@ def test_the_gollum_scene_with_a_jaw_control_is_v19_and_keeps_everything_else():
 # -- older versions --------------------------------------------------------------------------------------------------
 
 
-def test_versions_2_to_19_read_without_jaw_controls_and_20_is_refused():
+def test_versions_2_to_20_read_without_jaw_controls_and_21_is_refused():
     data = json.loads(scene_to_json(_scene(_rig())))
-    for version in range(2, 20):
+    for version in range(2, 21):
         data["version"] = version
         assert scene_from_dict(data).rig.jaw_controls == ()
-    data["version"] = 20
+    data["version"] = 21
     with pytest.raises(ValueError):
         scene_from_dict(data)
 

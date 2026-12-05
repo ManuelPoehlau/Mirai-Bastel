@@ -2,8 +2,8 @@
 „Map-Pfade“ on Q-P3-2, „S7 jetzt vorziehen“) - contract tests (Core part).
 
 Pinned here: the value rules, a material without maps is written exactly as before (the v15 text, the same version),
-v16 only with maps and v15 again without them, a "maps" key below 16 and any invalid map group refuse the file, 20 is
-the first unknown version (17: the region materials, AD-039 §9; 18: lid controls, AD-043; 19: jaw controls, AD-044).
+v16 only with maps and v15 again without them, a "maps" key below 16 and any invalid map group refuse the file, 21 is
+the first unknown version (17: the region materials, AD-039 §9; 18: lid controls, AD-043; 19: jaw controls, AD-044; 20: animation, AD-046).
 """
 
 from __future__ import annotations
@@ -116,7 +116,7 @@ def test_maps_below_version_16_refuse_the_file_and_20_is_unknown():
     data["version"] = LOOK_FORMAT_VERSION
     with pytest.raises(ValueError):
         scene_from_dict(data)
-    data["version"] = 20  # 17: the region materials (AD-039 §9), 18: lid controls (AD-043), 19: jaw controls (AD-044)
+    data["version"] = 21  # 17: the region materials (AD-039 §9), 18: lid controls (AD-043), 19: jaw controls (AD-044)
     with pytest.raises(ValueError):
         scene_from_dict(data)
     plain = json.loads(scene_to_json(_scene(_look())))

@@ -122,8 +122,8 @@ def test_versions_2_to_12_read_without_links_and_20_is_refused():
         data["version"] = version
         assert all(obj.bone is None for obj in scene_from_dict(data).objects.values())
     data = json.loads(json.dumps(plain))
-    data["version"] = 20  # the first unknown (14: paint; 15: LookDev material, AD-038 §18; 16: its maps, AD-039 §10;
-    # 17: region materials, AD-039 §9; 18: lid controls, AD-043; 19: jaw controls, AD-044)
+    data["version"] = 21  # the first unknown (14: paint; 15: LookDev material, AD-038 §18; 16: its maps, AD-039 §10;
+    # 17: region materials, AD-039 §9; 18: lid controls, AD-043; 19: jaw controls, AD-044; 20: animation, AD-046)
     with pytest.raises(ValueError):
         scene_from_dict(data)
 

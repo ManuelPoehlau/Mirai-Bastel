@@ -146,6 +146,16 @@ ablehnt, statt die Regler still zu verlieren. Gelesen werden 2-19. Ungültig (di
 Regler für einen Knochen, ein Augen- oder Lidknochen eines Lid-Reglers, ein Gleiten ohne Drehung oder als Nullvektor
 geschrieben, keine echte Drehung, die Einheitsmatrix, 180°, ein Verlauf außerhalb von [0, 1]).
 
+Version 20 (Animation, AD-046 §5, Manu 2026-12-05 „E1–E5 wie empfohlen“ und „Jaw Open in neuer Session bauen“,
+CORE_V1_FREEZE §7.1) füllt den reservierten Platz: eine Scene mit Animation trägt `"animation": {"fps", "start", "end",
+"loop", "tracks": [{"kind", "ref", ["object"], ["dead_object"], "keys": [[frame, value, interp], ...]}, ...]}` (die Werte
+von `core.animation.Animation`; `object` ist eine ObjectId der Datei, `dead_object` steht nur als true). Nur geschrieben,
+wenn die Scene eine Animation hat - auch eine ohne Tracks - (sonst 4-19 wie bisher und `"animation": null`, Byte für Byte
+gleich), damit ein älterer Build die Datei ablehnt, statt die Keys still zu verlieren. Gelesen werden 2-20. Ungültig (die
+Datei wird abgelehnt): ein nicht-null `"animation"` in einer Datei unter 20 und jede ungültige Animation (§4 der AD). Eine
+unbekannte `kind` ist gültig und bleibt erhalten (ein toter Track, D7). Die Zahl 20: E1, wer zuerst gebaut wird; AD-045
+Slice 2 (Morph-Driver) bekommt damit die 21.
+
 Selection und History werden bewusst NICHT mitgespeichert - beides ist
 transienter UI-/Session-Zustand, kein persistenter Scene-Inhalt. Das
 Edit-Objekt dagegen ist Scene-Zustand und wird gespeichert (AD-021 §2).
@@ -155,6 +165,7 @@ from __future__ import annotations
 
 import json
 
+from .animation import Animation
 from .ids import BoneId, ObjectId
 from .mesh import LayerKind, Mesh
 from .rig import Rig
@@ -192,6 +203,8 @@ LOOK_REGIONS_FORMAT_VERSION = 17
 LID_CONTROL_FORMAT_VERSION = 18
 #: Written when the rig has jaw controls (`Rig.jaw_controls`, AD-044 §3.5).
 JAW_CONTROL_FORMAT_VERSION = 19
+#: Written when the scene has animation data (`Scene.animation`, AD-046 §5.2; E1: built before AD-045 slice 2).
+ANIMATION_FORMAT_VERSION = 20
 
 
 def scene_to_dict(scene: Scene) -> dict:
@@ -203,7 +216,9 @@ def scene_to_dict(scene: Scene) -> dict:
         obj.state is ObjectState.GROUP or obj.hidden or obj.parent is not None for obj in scene.objects.values()
     ) or (scene.rig is not None and bool(scene.rig.hidden_ids()))
     looks = [obj.eye.look for obj in objects if obj.eye is not None and obj.eye.look is not None]
-    if scene.rig is not None and scene.rig.jaw_controls:
+    if scene.animation is not None:
+        version = ANIMATION_FORMAT_VERSION
+    elif scene.rig is not None and scene.rig.jaw_controls:
         version = JAW_CONTROL_FORMAT_VERSION
     elif scene.rig is not None and scene.rig.lid_controls:
         version = LID_CONTROL_FORMAT_VERSION
@@ -242,7 +257,7 @@ def scene_to_dict(scene: Scene) -> dict:
         # Reservierte, aktuell leere Plätze für künftige Subsysteme (§12):
         "morph_targets": scene.morph_targets,
         "rig": None if scene.rig is None else scene.rig.to_dict(),
-        "animation": scene.animation,
+        "animation": None if scene.animation is None else scene.animation.to_dict(),
     }
 
 
@@ -255,7 +270,8 @@ def scene_from_dict(data: dict) -> Scene:
     if version in (2, 3, FORMAT_VERSION, LAYERS_FORMAT_VERSION, UV_FORMAT_VERSION, RIG_FORMAT_VERSION, GROUP_FORMAT_VERSION,
                    EYE_FORMAT_VERSION, EYE_LOOK_FORMAT_VERSION, EYE_IRIS_FORMAT_VERSION, EYE_SCLERA_FORMAT_VERSION,
                    BONE_LINK_FORMAT_VERSION, PAINT_FORMAT_VERSION, LOOK_FORMAT_VERSION, LOOK_MAPS_FORMAT_VERSION,
-                   LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION):
+                   LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION,
+                   ANIMATION_FORMAT_VERSION):
         scene = Scene.from_objects(
             (_object_from_dict(raw, version) for raw in data["objects"]),
             edit_object_id=ObjectId(data["edit_object"]),
@@ -279,7 +295,11 @@ def scene_from_dict(data: dict) -> Scene:
         raise ValueError(f"rig: \"jaw_controls\" erst ab Version {JAW_CONTROL_FORMAT_VERSION}, Datei {version}")
     scene.rig = None if raw_rig is None else Rig.from_dict(raw_rig)
     _check_links(scene)
-    scene.animation = data.get("animation")
+    raw_animation = data.get("animation")
+    if raw_animation is not None and version < ANIMATION_FORMAT_VERSION:
+        raise ValueError(f"\"animation\" erst ab Version {ANIMATION_FORMAT_VERSION}, Datei {version}")
+    # Malformed keys make the file invalid, like a malformed rig: the keys are the document (AD-046 §4.4).
+    scene.animation = None if raw_animation is None else Animation.from_dict(raw_animation)
     return scene
 
 
