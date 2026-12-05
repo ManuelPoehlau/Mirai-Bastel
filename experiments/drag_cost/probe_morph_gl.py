@@ -101,7 +101,11 @@ offset; the offsets are a smooth bump):
                  jaw control on its `Jaw` bone. Rows: `posed step` (70 <-> 72 %, `--steps` steps: the reference),
                  `rest->posed` (0 -> 70 %) and `posed->rest` (70 -> 0 %), `--reps` each, and `playback` (a 24-frame
                  triangle 0 -> 69 -> 0 % in 6 % steps, `--reps` loops: one crossing per loop). Each row counts the
-                 surface `RenderMesh` objects built new (`rebuilt`). Bar for `playback`: 41.7 ms (24 fps) incl. draw.
+                 surface `RenderMesh` objects built new (`rebuilt`; `by` names the edit surface with the chain's stages
+                 then, or an entry surface). Bar for `playback`: 41.7 ms (24 fps) incl. draw. A second line names the SubD
+                 state and the stages at rest (C1 finding 4). AD-046 §12.4 adds `clock playback`: the same triangle as
+                 jaw keys (1 / 12 / 24, linear, loop), played through the animation clock (`update_viewport(1/24)`,
+                 with the C1 surface hold); acceptance `rebuilt 0` after the first frame, max close to a posed step.
 
 Numbers from a container must be labelled as such (`docs/architecture/REFERENCE_HARDWARE.md` §4); only
 the reference PC decides the 16.7 ms bar. Output is plain ASCII.
@@ -912,6 +916,24 @@ def _surface_render_meshes(app) -> set:
     return {id(rm) for rm in meshes}
 
 
+def _chain_names(app) -> str:
+    """The surface chain's wanted stages now (`morph`, `skin`, `subd`; AD-046 C1 finding 4: which provider rebuilt)."""
+    names = {id(app.morph.provider): "morph", id(app.skin.provider): "skin", id(app.subdivision.provider): "subd"}
+    return "+".join(names.get(id(stage), "?") for stage in app.surface_chain.active()) or "none"
+
+
+def _rebuilt_by(app, before_edit, before_entries) -> list[str]:
+    """Which surface `RenderMesh` objects are new since `before_*`: `edit:<stages>` and / or `entry` (one tag each)."""
+    vp = app.viewport
+    tags = []
+    edit = vp.surface_render_mesh
+    if edit is not None and id(edit) != before_edit:
+        tags.append(f"edit:{_chain_names(app)}")
+    if {id(rm) for rm in vp.entry_surface_render_meshes.values()} - before_entries:
+        tags.append("entry")
+    return tags
+
+
 def rest_cross_rows(path: Path, steps: int, reps: int) -> list[str]:
     """Animation audit C1 rows (module docstring, `rest cross`)."""
     window, app = build_app(path)
@@ -922,15 +944,40 @@ def rest_cross_rows(path: Path, steps: int, reps: int) -> list[str]:
         setup = f"jaw-like rig, region 15 % ({weighted} points); {setup}"
     else:
         jaw, setup = _probe_jaw_setup(app)
-    lines = [f"{name:<26} {count:>6} V  jaw control: {setup}"]
+    subd = app.subdivision
+    lines = [f"{name:<26} {count:>6} V  jaw control: {setup}",
+             f"{name:<26} SubD view {subd.view} level {subd.level}; surface stages at rest {_chain_names(app)}"]
+    by: dict[str, list] = {}
+
+    def _parts():
+        vp = app.viewport
+        edit = vp.surface_render_mesh
+        return (None if edit is None else id(edit)), {id(rm) for rm in vp.entry_surface_render_meshes.values()}
 
     def step(value: int) -> tuple[float, float, float, int]:
         before = _surface_render_meshes(app)
+        parts = _parts()
         t0 = time.perf_counter()
         app.set_jaw_value(jaw, value, quiet=True)
         setter = (time.perf_counter() - t0) * 1000.0
         tick, draw = frame(app)
+        by.setdefault("row", []).extend(_rebuilt_by(app, *parts))
         return setter, tick, draw, len(_surface_render_meshes(app) - before)
+
+    def clock_step() -> tuple[float, float, float, int]:
+        """One app tick of 1/24 s through the animation clock (AD-046 §12.4): the evaluation is inside the tick."""
+        from pyglet import gl
+
+        before = _surface_render_meshes(app)
+        parts = _parts()
+        t0 = time.perf_counter()
+        app.update_viewport(1.0 / 24.0)
+        mid = time.perf_counter()
+        app.viewport.render()
+        gl.glFinish()
+        tick, draw = (mid - t0) * 1000.0, (time.perf_counter() - mid) * 1000.0
+        by.setdefault("row", []).extend(_rebuilt_by(app, *parts))
+        return 0.0, tick, draw, len(_surface_render_meshes(app) - before)
 
     def settle(value: int) -> None:
         app.set_jaw_value(jaw, value, quiet=True)
@@ -943,9 +990,11 @@ def rest_cross_rows(path: Path, steps: int, reps: int) -> list[str]:
         rebuilt = sum(s[3] for s in samples)
         total = Stats.of(totals)
         verdict = "ok" if total.p95 <= bar else "OVER"
-        return (f"{name:<26} {label:<12} n {len(samples):>4}  setter p50 {Stats.of(setters).p50:6.2f}"
+        tags = by.pop("row", [])
+        who = ", ".join(f"{tag} x{tags.count(tag)}" for tag in sorted(set(tags)))
+        return (f"{name:<26} {label:<14} n {len(samples):>4}  setter p50 {Stats.of(setters).p50:6.2f}"
                 f"  | tick {Stats.of(ticks).text()}  | draw p50 {Stats.of(draws).p50:6.2f}"
-                f"  | total {total.text()}  rebuilt {rebuilt:>3}  [{verdict} {bar:g} ms]")
+                f"  | total {total.text()}  rebuilt {rebuilt:>3}  [{verdict} {bar:g} ms]" + (f"  by {who}" if who else ""))
 
     settle(70)
     lines.append(row("posed step", [step(72 if i % 2 == 0 else 70) for i in range(steps)], THRESHOLD_P95_MS))
@@ -962,6 +1011,30 @@ def rest_cross_rows(path: Path, steps: int, reps: int) -> list[str]:
     played = [step(v) for _ in range(reps) for v in triangle]
     lines.append(row("playback", played, PLAYBACK_P95_MS))
     settle(0)
+    by.pop("row", None)
+    # AD-046 §12.4: the same triangle as keys (0 % at 1, 69 % at 12, 0 % at 24, linear), played through the animation
+    # clock with the C1 surface hold; the first frame may build the surfaces, every later one must not (`rebuilt 0`)
+    from core.animation import Key
+    from mirai.animation.channels import jaw_channel
+
+    channel = jaw_channel(jaw)
+    for frame_no, value in ((1, 0), (12, 69), (24, 0)):
+        app.set_animation_frame(frame_no)
+        app.set_jaw_value(jaw, value, quiet=True)
+        app.key_jaw_open(jaw)
+    track = app.scene.animation.track(channel)
+    app.scene.animation = app.scene.animation.with_key(channel, Key(1, 0.0, "linear")).with_key(
+        channel, Key(12, track.key_at(12).value, "linear"))
+    app.set_animation_settings(fps=24, start=1, end=24, loop=True)
+    app.set_animation_frame(1)
+    frame(app)
+    app.play_animation()
+    first = clock_step()
+    by.pop("row", None)
+    clocked = [clock_step() for _ in range(reps * 24 - 1)]
+    app.pause_animation()
+    lines.append(row("clock playback", clocked, PLAYBACK_P95_MS)
+                 + f"  (first frame: tick {first[1]:.2f} ms, rebuilt {first[3]})")
     window.close()
     return lines
 

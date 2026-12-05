@@ -1,7 +1,9 @@
 # AD-046 — Animation data in the Core: keys on control values in `Scene.animation`
 
-**Status:** **ACCEPTED (2026-12-05)** — Manu: „E1–E5 wie empfohlen“ (§10). Nothing is built yet; the Core part (§8)
-is built together with the Jaw Open end-to-end in a fresh session. **Jaw Open ordered (Manu 2026-12-05: „Jaw Open in
+**Status:** **ACCEPTED (2026-12-05)** — Manu: „E1–E5 wie empfohlen“ (§10). **Built 2026-12-05: the Core part (§8,
+format 20) and the Jaw Open end-to-end (§12)** — implementation note [§13](#13-implementation-note--jaw-open-end-to-end-built-2026-12-05);
+open: the reference-PC row `clock playback` and Manu's [Praxistest](#praxistest-für-manu-jaw-open-animieren-deutsch-ca-15-minuten).
+*Before:* nothing built; the Core part was to be built together with the Jaw Open end-to-end in a fresh session. **Jaw Open ordered (Manu 2026-12-05: „Jaw Open in
 neuer Session bauen“)** — handoff §12, a fresh session. **C1 measured on the reference PC (2026-12-05):** a
 jaw step through 0 % rebuilds the skin surfaces — ≈ 3.9 s per crossing at 87.5k, ≈ 115–125 ms on the Gollum head
 ([results](../../experiments/drag_cost/RESULTS_REST_CROSS_REFERENCE_PC_2026-12-05.md)); per Manu's decision 11 this
@@ -212,7 +214,8 @@ Channel(kind: str, ref: tuple[int | str, ...], object: ObjectId | None = None)
 ### 5.3 The number (E1)
 
 AD-045 slice 2 (ordered, not built) claims format 20 for morph drivers (F-11). Two builds cannot both write 20 for
-different content. **Proposal:** whichever of the two is built first takes **20** and the other takes **21**; each is
+different content. **Proposal (decided, E1; AD-046 was built first, 2026-12-05: animation = 20, AD-045 drivers = 21):**
+whichever of the two is built first takes **20** and the other takes **21**; each is
 placed in the cascade by its own content, and the reader accepts both once both exist. The ”first unknown version”
 assertions (`tests/test_jaw_control_format.py:395-398` and the files AD-043 §17 lists) move up by one with each.
 
@@ -401,3 +404,89 @@ AD-044 slice 1 entry is the precedent). **Milestone (Manu):** set Jaw Open → k
 Manu's workflow works in the app: set „Öffnen“ → diamond → another frame → change → diamond → Play → save → reload.
 Then: a §13 implementation note (built, measured [C]; open: the reference-PC row and Manu's Praxistest), the index row,
 and a German Praxistest for Manu (about 15 minutes).
+
+---
+
+## 13. Implementation note — Jaw Open end-to-end built (2026-12-05)
+
+Built as §12 orders, on `claude/amazing-wright-f5g7ii` (stage A `d331afa`, stage B `2da687f`, stage C and the probe in the
+commit of this note). `config/keymap.json` untouched, no keys (D9). Where §12 left a choice open:
+
+- **Stage A — Core** (`src/core/animation.py`, `Scene.animation` checked, `serialization` version **20**; the CORE_V1_FREEZE
+  §7.1 entry). AD-045 slice 2 had not landed (no `DRIVER_FORMAT_VERSION`), so animation took 20 (E1); AD-045 carries a
+  note that its drivers take 21. `dead_object` lives on `Channel` (it is part of the identity). **Uniqueness:** channels
+  are unique except dead-object channels — two morph tracks of two different deleted objects with the same layer id meet
+  on one `(kind, ref, None, dead)` after a load, and D7 forbids dropping either; `track()` / `without_track()` take the
+  first. A dead channel takes no keys. `without_key` / `without_track` raise on a missing key / track (the app checks
+  first). `with_settings` is keyword-only. The nine „first unknown version“ pins moved to 21.
+- **Stage B — app** (`src/mirai/animation/curves.py`, `channels.py`; `src/mirai/controllers/animation.py`
+  `AnimationController` / `AnimationCommand`; wiring and API in `Application`, names `PROVISIONAL`:
+  `animation_frame`, `animation_playing`, `animation_settings`, `set_animation_frame`, `step_animation`,
+  `jump_animation`, `play_animation`, `pause_animation`, `toggle_animation_play`, `set_animation_settings`,
+  `key_property` / `delete_key` / `animation_key_state` / `animation_key_frames` (any channel), `key_jaw_open` /
+  `delete_jaw_open_key` / `jaw_open_key_state`, `animation_tracks`, `delete_animation_track`). The kinds reach the app
+  through a small `_AnimationTargets` forwarder (rig, jaw value, the skeleton's setter, morph view open), so the
+  controller imports no other controller and `AppServices` gained no member.
+  - **Frame:** clamped to start…end (`PROVISIONAL`); a timeline set (scrub, field, step, jump) pauses playback.
+  - **Playback:** frame = the frame play started at + ⌊elapsed · fps + 1e-9⌋, stop at `end` (or wrap with `loop`);
+    Play at the end restarts at `start`. The tick sits in `update_viewport` before `sync_gaze`.
+  - **Key edit:** insert or replace at the current frame with the current integer value; a replaced key keeps its
+    interpolation, a new one is „Smooth“; an unchanged key is no History entry. `set_settings` with values equal to the
+    current ones (or the defaults while the scene has none) pushes nothing, so a scene without animation never gains an
+    empty `Animation` by accident.
+  - **Key state:** `modified` wins over `keyed` (a key here whose value the control no longer shows is „modified“).
+  - **D2 auto-pause:** `Application.set_jaw_value` (the panel's and the API's path) calls `manual_edit(channel)` first; the
+    evaluator calls the skeleton's setter directly with `evaluating` set, so its own sets never pause.
+  - **Load:** `reset()` in `init_scene` (stopped, start frame, curves shown), then `"view"."animation"` = `{"frame": n}`
+    applied last and evaluated there (a modified, unkeyed value is not restored — D2: a frame change re-evaluates).
+  - **C1 surface hold:** `SkinSurfaceProvider.hold` / `set_hold`; while set, `shown()` treats the rig as posed. Taken when
+    the timeline drives the frame or Play starts and a live posing track (`jaw.open`) exists; released (`PROVISIONAL`)
+    by the first recorded modelling step (`_record_selection_history(mesh_step=True)` while not playing), when no live
+    posing track remains (after a key / track delete, Undo, a removed control) and by a new scene. `posed()` and the D6
+    refusals are unchanged: at a 0 % frame under the hold modelling is allowed and the hold ends with it.
+- **Stage C — panel** (`src/gui/timeline_model.py` pure, `src/gui/timeline_panel.py`; `imgui_layer` chip „Zeit [+]“,
+  closed at start): a strip over the full width directly above the HUD (`STRIP_HEIGHT` 40 px); while it is open the two
+  zones end above it. Content: `|<` `<` Play/Pause `>` `>|`, „Bild“, the scrub slider over start…end with yellow key
+  marks (live tracks only; keys outside the range get no mark, E4), FPS / Start / Ende (committed on Enter / leaving the
+  field — one Undo step), Loop, and „tot: n“ with a tooltip listing dead tracks (D7). **The diamond** left of „Öffnen“
+  (`bone_panel._jaw_key`, `JawRow.key_state`) is drawn with the draw list (the default font has no ◆): filled yellow =
+  keyed, outlined yellow = animated, filled orange = modified, outlined red = dead, outlined grey = none; click = key,
+  Shift+click = delete the key at this frame. A dead jaw track has no slider row (its control is gone), so its marker is
+  the strip's „tot“.
+- **Tests:** `test_animation_core` (44), `test_animation_format` (32), `test_animation_curves` (5),
+  `test_application_animation` (16, on the Gollum head with the probe's jaw setup: §12.4's list; the C1 test counts
+  0 new surface `RenderMesh` across 2.5 played loops with three 0 % crossings — **5** with the hold switched off, checked
+  by hand), `test_gui_timeline_model` (4), `test_gui_timeline_window` (2, `xvfb-run`: Manu's workflow through the strip and
+  the diamond, the zones above the strip). `test_interaction_structure` lists `_animation` as a non-modal field.
+- **Probe** (`--only-rest-cross`): a second line per asset names the SubD state and the surface stages at rest; each row
+  names which surface rebuilt (`by edit:<stages>` / `entry`, C1 finding 4); the new row **`clock playback`** plays the
+  triangle as keys (1 / 12 / 24, linear, loop) through the animation clock with the hold. Container [C]
+  ([results](../../experiments/drag_cost/RESULTS_REST_CROSS_CLOCK_CONTAINER_2026-12-05.md)): `clock playback` rebuilt 0
+  on both assets. **Open:** the reference-PC run (`python experiments\drag_cost\probe_morph_gl.py --only-rest-cross
+  --reps 10`) and Manu's Praxistest below.
+
+## Praxistest für Manu: Jaw Open animieren (Deutsch, ca. 15 Minuten)
+
+`python src/main.py`, `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie speichern). Der Kiefer muss
+eingerichtet und „offen“ übernommen sein (AD-044-Praxistest; sonst zuerst dort Schritte 1–3).
+
+1. **Zeitleiste öffnen:** oben der Knopf **„Zeit [+]“**. Unten über der Statuszeile erscheint ein Streifen: `|<  <  Play
+   >  >|`, „Bild“, der Scrub-Regler, FPS 24, Start 1, Ende 48, Loop. Die Panels links und rechts enden darüber.
+2. **Bone-Panel → „Kiefer“ aufklappen.** Links neben „Öffnen“ sitzt ein grauer Rahmen-Diamant (nicht animiert).
+3. **Erster Key:** Bild 1, „Öffnen“ auf 0 %, **Diamant klicken** → gelb gefüllt. Im Scrub-Regler erscheint bei 1 eine
+   gelbe Marke. `Strg+Z` nimmt den Key zurück, `Strg+Y` setzt ihn wieder.
+4. **Zweiter Key:** Bild 24 (Regler ziehen oder „Bild“ eintippen), „Öffnen“ auf 70 % → der Diamant wird **orange** (von
+   Hand geändert, noch kein Key). Diamant klicken → gelb gefüllt.
+5. **Scrubben:** den Scrub-Regler hin und her ziehen. Der Kiefer öffnet und schließt weich („Smooth“); zwischen den Keys
+   ist der Diamant ein gelber Rahmen (animiert). Ist das Scrubben flüssig, auch beim Durchgang durch 0 %?
+6. **Abspielen:** `|<`, dann **Play**: 24 Bilder pro Sekunde, am Ende (Bild 48) bleibt es stehen. Loop anhaken und noch
+   einmal Play: es läuft im Kreis. Läuft es flüssig, ohne Hänger beim Schließen auf 0 %?
+7. **D2:** während es läuft, „Öffnen“ anfassen → das Abspielen pausiert, der Diamant wird orange. Ein Bild weiter
+   springt der Wert zurück auf die Kurve.
+8. **Key löschen:** auf einem Key-Bild **Shift+Klick** auf den Diamanten → der Key ist weg (ein Undo-Schritt).
+9. **Speichern und neu laden:** auf Bild 12 stellen, speichern, die Datei neu laden → sie öffnet auf Bild 12 mit
+   demselben Kiefer, die Keys sind da.
+10. **Gegenprobe Morph:** ein Morph-Ziel bearbeiten (Tab) und Play drücken → abgelehnt, die Statuszeile sagt warum.
+11. **Antwort:** „Jaw Open passt“ oder was stört (Diamant-Farben, Platz der Zeitleiste, Smooth als Standard, Bereich 1–48,
+    Scrubben / Abspielen flüssig?). Und bitte den Messlauf: `python experiments\drag_cost\probe_morph_gl.py
+    --only-rest-cross --reps 10` (die Ausgabe in den Chat; neu ist die Zeile `clock playback`).

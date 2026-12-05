@@ -3486,7 +3486,8 @@ class Application:
         """„Öffnen“ (AD-044 §4.1) of the jaw control on `bone` to whole percent in 0…100 (clamped). View state: no Undo
         step, saved with the scene's view; refused during an interaction. `quiet`: no status line (the panel's slider
         while dragged). An animated jaw pauses playback (AD-046 D2); the next frame change re-evaluates it."""
-        self._animation.manual_edit(jaw_channel(bone))
+        if isinstance(bone, int) and not isinstance(bone, bool):
+            self._animation.manual_edit(jaw_channel(bone))
         return self._skeleton.set_jaw_value(bone, percent, quiet)
 
     def jaw_value(self, bone) -> int:
@@ -3586,6 +3587,14 @@ class Application:
 
     def animation_key_frames(self, channel) -> tuple:
         return self._animation.key_frames(channel)
+
+    def animation_tracks(self) -> tuple:
+        """`(channel, label, live, key frames)` per track (the timeline's ticks and its dead-track marker, D7)."""
+        return self._animation.track_rows()
+
+    def delete_animation_track(self, channel) -> bool:
+        """A whole track removed (one Undo step); the only way a dead track goes (D7)."""
+        return self._animation.delete_track(channel)
 
     def key_jaw_open(self, bone) -> bool:
         """The diamond beside „Öffnen“ of the jaw control on `bone`."""

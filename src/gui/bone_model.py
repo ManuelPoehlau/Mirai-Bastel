@@ -334,6 +334,8 @@ class JawRow:
     capture_blocker: str | None
     manual: bool
     warnings: tuple[str, ...]
+    #: AD-046 §12.3: der Key-Zustand von „Öffnen“ bei diesem Bild (`Application.jaw_open_key_state`) - der Diamant
+    key_state: str = "none"
 
 
 @dataclass(frozen=True)
@@ -376,6 +378,7 @@ def jaw_panel_state(app) -> JawPanelState:
             curve=round(j.curve * 100.0), shown_curve=round(j.shown_curve * 100.0),
             capture_blocker=app.jaw_capture_blocker(j.bone), manual=j.manual,
             warnings=(f"{j.name!r}: {TEXT_OFF_PLANE}",) if j.off_plane else (),
+            key_state=app.jaw_open_key_state(j.bone),
         ))
     taken = {c.bone for c in rig.jaw_controls} | {b for c in rig.lid_controls for b in c.bone_ids()}
     owner = app.interaction_owner

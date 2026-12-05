@@ -17,6 +17,7 @@ keinen Dokumentzustand (nur die Eingabepuffer der Felder und die Regler-Startwer
 from __future__ import annotations
 
 from . import bone_model as bm
+from . import timeline_model as tm
 
 _CURRENT = (1.0, 0.8, 0.43, 1.0)  # wie das Edit-Objekt im Outliner
 _PLAIN = (0.88, 0.9, 0.94, 1.0)
@@ -437,6 +438,8 @@ class BonePanel:
     def _jaw_slider(self, row: bm.JawRow, named: bool) -> None:
         imgui, app = self.imgui, self.app
         key = int(row.bone)
+        self._jaw_key(row)
+        imgui.same_line()
         imgui.set_next_item_width(160.0)
         label = f"Öffnen {row.name}" if named else "Öffnen"
         changed, value = imgui.slider_int(f"{label}##jaw{key}", row.value, 0, 100, "%d %%",
@@ -450,6 +453,31 @@ class BonePanel:
             bm.set_jaw(app, row.bone, value, quiet=True)
         if imgui.is_item_deactivated_after_edit():
             bm.set_jaw(app, row.bone, app.jaw_value(row.bone))  # eine Statuszeile beim Loslassen
+            self.layer.last_note = app.status_message
+
+    def _jaw_key(self, row: bm.JawRow) -> None:
+        """AD-046 §12.3: der Key-Diamant links von „Öffnen“ (◆ Key hier, ◇ animiert, orange = von Hand geändert, rot =
+        tot); Klick = Key setzen, Shift+Klick = Key bei diesem Bild löschen (je ein Undo-Schritt). Gezeichnet, nicht als
+        Zeichen: die Standardschrift hat keine Rauten."""
+        imgui, app = self.imgui, self.app
+        key = int(row.bone)
+        look = tm.diamond(row.key_state)
+        size = imgui.get_frame_height()
+        pressed = imgui.invisible_button(f"##jawkey{key}", imgui.ImVec2(size, size))
+        self.layer._remember("bone_jaw_key", key)
+        a, b = imgui.get_item_rect_min(), imgui.get_item_rect_max()
+        cx, cy, r = (a.x + b.x) * 0.5, (a.y + b.y) * 0.5, size * 0.32
+        points = (imgui.ImVec2(cx, cy - r), imgui.ImVec2(cx + r, cy), imgui.ImVec2(cx, cy + r), imgui.ImVec2(cx - r, cy))
+        dl = imgui.get_window_draw_list()
+        color = imgui.get_color_u32(imgui.ImVec4(*look.color))
+        if look.filled:
+            dl.add_quad_filled(*points, color)
+        else:
+            dl.add_quad(*points, color, 1.5)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(look.tooltip)
+        if pressed:
+            tm.key_click(app, row.bone, imgui.get_io().key_shift)
             self.layer.last_note = app.status_message
 
     def _jaw_setup(self, js: bm.JawPanelState, row: bm.JawRow) -> None:

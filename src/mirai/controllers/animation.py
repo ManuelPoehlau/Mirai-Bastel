@@ -103,6 +103,25 @@ class AnimationController:
             return MODIFIED
         return KEYED if track.key_at(self.frame) is not None else ANIMATED
 
+    def track_rows(self) -> tuple:
+        """`(channel, label, live, key frames)` per track in the panel's order (insertion order, §3.1); a dead track is
+        labelled by its kind and reference (D7: marked, never dropped)."""
+        animation = self.animation
+        if animation is None:
+            return ()
+        rows = []
+        for track in animation.tracks:
+            channel = track.channel
+            live = kinds.is_live(channel, self.targets)
+            kind = kinds.kind_of(channel)
+            if live:
+                label = kind.label(channel, self.targets)
+            else:
+                ref = " ".join(str(item) for item in channel.ref)
+                label = f"{channel.kind} {ref}".strip() + (" (Objekt fehlt)" if channel.dead_object else "")
+            rows.append((channel, label, live, tuple(key.frame for key in track.keys)))
+        return tuple(rows)
+
     def live_posing(self) -> bool:
         animation = self.animation
         return animation is not None and any(
