@@ -2523,4 +2523,4 @@ attach only `GL_TEXTURE_2D`, no GL error); the 13 cube tests and the other LookD
    open LookDev, leave it open a minute. Expected: no NVIDIA dialog.
 3. If either still fails: the traceback or dialog text, and which step.
 
-**Open question [O]:** **Q-28-1:** Beide Abstürze weg (Punkte 1–2)?
+**Q-28-1 answered [O] (Manu, 2026-12-05):** „es hat beide Abstürze behoben“ - both crashes are gone on the reference PC.
