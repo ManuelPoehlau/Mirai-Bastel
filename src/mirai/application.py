@@ -146,6 +146,8 @@ from .symmetry_axis import current_axis
 from .symmetry import mirrored_selection
 from .symmetry_display import SymmetryDisplay
 from .resymmetrize import ResymPlan
+from .animation.channels import jaw_channel
+from .controllers.animation import AnimationController
 from .controllers.services import AppServices
 from .controllers.gestures import (
     CONSTRAINT_ONE_SHOT,
@@ -431,6 +433,30 @@ def _look_maps_resolved(look, scene_dir: Path):
     return dataclasses.replace(look, maps=dataclasses.replace(maps, **paths))
 
 
+class _AnimationTargets:
+    """What the animation controller's kinds reach of the app (AD-046 §12.2; `mirai.animation.channels`): the rig, the
+    jaw values and their setter (the skeleton controller's, so the evaluator's own sets never count as manual), and
+    whether a morph editing view is open (D12). Forwarded, so the controller imports no other controller."""
+
+    __slots__ = ("_app",)
+
+    def __init__(self, app) -> None:
+        self._app = app
+
+    @property
+    def rig(self):
+        return self._app.scene.rig
+
+    def jaw_value(self, bone) -> int:
+        return self._app._skeleton.jaw_values.get(bone)
+
+    def set_jaw_value(self, bone, percent, quiet: bool = True) -> bool:
+        return self._app._skeleton.set_jaw_value(bone, percent, quiet)
+
+    def morph_view_open(self) -> bool:
+        return self._app._morph.view is not None
+
+
 class Application:
     """Window-unabhängiger Produktions-Orchestrator."""
 
@@ -646,6 +672,10 @@ class Application:
         self._objects.lid_channels = self._skeleton.lid_channels
         # AD-044 §4.4: the jaw channels compose onto the jaw bones after the lids
         self._objects.jaw_channels = self._skeleton.jaw_channels
+        # AD-046 §12.2: keys on control values - the current frame, playback and key edits (Undo); the C1 surface hold
+        # keeps the skin stage's posed set while the timeline drives a posing track
+        self._animation = AnimationController(self._services, _AnimationTargets(self))
+        self._animation.hold_surfaces = self.skin.provider.set_hold
 
         # The Knife session (AD-017, `controllers.knife` since AD-027 M3): its settings live in the controller.
         self._knife = KnifeController(self._services)
@@ -877,6 +907,7 @@ class Application:
         self.morph.attach(self.viewport)
         self.skin.attach(self.viewport)  # a load starts at rest (the pose is not saved, AD-028 §6)
         self._skeleton.reset()
+        self._animation.reset()  # AD-046: stopped at the scene's start frame, its curves shown (a view section may move it)
         self._weight_view_follow()  # the view stays on across a load; the new scene's current bone is shown
         self._morph.ab.clear()
         self._morph.solo_restore.clear()
@@ -3454,7 +3485,8 @@ class Application:
     def set_jaw_value(self, bone, percent, quiet: bool = False) -> bool:
         """„Öffnen“ (AD-044 §4.1) of the jaw control on `bone` to whole percent in 0…100 (clamped). View state: no Undo
         step, saved with the scene's view; refused during an interaction. `quiet`: no status line (the panel's slider
-        while dragged)."""
+        while dragged). An animated jaw pauses playback (AD-046 D2); the next frame change re-evaluates it."""
+        self._animation.manual_edit(jaw_channel(bone))
         return self._skeleton.set_jaw_value(bone, percent, quiet)
 
     def jaw_value(self, bone) -> int:
@@ -3497,6 +3529,73 @@ class Application:
     def preview_jaw_curve(self, bone, k) -> bool:
         """The curve shown while the panel's slider is dragged (view only, not saved); `k` None ends the preview."""
         return self._skeleton.preview_jaw_curve(bone, k)
+
+    # -- AD-046 §12: animation (keys on control values; names PROVISIONAL) -----------------------------------------
+
+    @property
+    def animation_frame(self) -> int:
+        """The current frame (view state, saved under `"view"."animation"`)."""
+        return self._animation.frame
+
+    @property
+    def animation_playing(self) -> bool:
+        return self._animation.playing
+
+    def animation_settings(self):
+        """FPS, start, end and loop (`core.animation.Animation`; the defaults while the scene has no animation)."""
+        return self._animation.settings()
+
+    def set_animation_frame(self, frame) -> bool:
+        """The timeline's frame (scrub, field): clamped to start…end, pauses playback, re-evaluates the curves. View
+        state, no Undo step."""
+        return self._animation.set_frame(frame)
+
+    def step_animation(self, delta: int) -> bool:
+        """One frame (or `delta`) forward / back; view state."""
+        return self._animation.step(delta)
+
+    def jump_animation(self, to_end: bool) -> bool:
+        """To the start or the end frame; view state."""
+        return self._animation.jump(to_end)
+
+    def play_animation(self) -> bool:
+        """Real-time playback with frame skipping (D8); refused while a morph target's editing view is open (D12)."""
+        return self._animation.play()
+
+    def pause_animation(self) -> bool:
+        return self._animation.pause()
+
+    def toggle_animation_play(self) -> bool:
+        return self._animation.toggle_play()
+
+    def set_animation_settings(self, **changes) -> bool:
+        """`fps`, `start`, `end`, `loop` (E2): one Undo step; refused (status) for invalid values."""
+        return self._animation.set_settings(**changes)
+
+    def key_property(self, channel) -> bool:
+        """The diamond: a key at the current frame with the control's current value (one Undo step)."""
+        return self._animation.key_channel(channel)
+
+    def delete_key(self, channel) -> bool:
+        """Removes the key at the current frame (one Undo step); the last key removes the track (D2)."""
+        return self._animation.delete_key(channel)
+
+    def animation_key_state(self, channel) -> str:
+        """`keyed` · `animated` · `modified` · `dead` · `none` (`controllers.animation`)."""
+        return self._animation.key_state(channel)
+
+    def animation_key_frames(self, channel) -> tuple:
+        return self._animation.key_frames(channel)
+
+    def key_jaw_open(self, bone) -> bool:
+        """The diamond beside „Öffnen“ of the jaw control on `bone`."""
+        return self._animation.key_channel(jaw_channel(bone))
+
+    def delete_jaw_open_key(self, bone) -> bool:
+        return self._animation.delete_key(jaw_channel(bone))
+
+    def jaw_open_key_state(self, bone) -> str:
+        return self._animation.key_state(jaw_channel(bone))
 
     # -- AD-036: rigid parts follow a bone (Bone panel; no key) ------------------------------------------------------
 
@@ -6160,6 +6259,7 @@ class Application:
         self._orbit_anchor = None
         self._update_orbit_focus(self._focus_tracker.take(), (self._selection_snapshot(),), source="undo")
         self._skeleton.after_history()
+        self._animation.after_history()  # AD-046 §6: the restored curves at the current frame
         self._prune_ghost_selection()
         # AD-021 §4.6: refresh the view of the objects an object step touched; an object step
         # may be a placement (M2-2), so the pick caches re-project too (`ObjectController.placement_changed`).
@@ -6972,6 +7072,8 @@ class Application:
             # no change, `TranslatingHistory`): no mirror entry either, the stacks stay 1:1.
             self.history.swallowed = False
             return
+        if mesh_step:
+            self._animation.modelling_step()  # AD-046 C1: a modelling step ends the surface hold
         after = self._selection_snapshot()
         if focus:
             self._update_orbit_focus(change, (after, before))
@@ -8320,6 +8422,7 @@ class Application:
                 self._prepare_lookdev_step()
             self._objects.sync_highlight()
             self.paint_display.update()  # AD-037: the changed tiles of every painted object to its live texture
+            self._animation.tick(delta_t)  # AD-046 §12.2: playback (one bool check when idle), before the gaze
             self._objects.sync_gaze()
             self._push_region_tints()
             # skin first: the morph stage keeps its surface while a later stage (skin, SubD) reads it
