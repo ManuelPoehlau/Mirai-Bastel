@@ -4,7 +4,8 @@
 „In Pose modellieren können. zB für Korrekturen per Morphtarget nach dem Lid schließen, oder bei geöffnetem Kiefer“.
 **Decided (Manu, 2026-12-04):** K1–K5 as recommended — „K1–K5 wie empfohlen“ (§11). **Slice 1 (app, part A)
 ordered (Manu 2026-12-04: „Slice 1 in neuer Session bauen“)** — per §3 and §7 row 1 in a fresh session; the handoff is
-§12. Mode (M5): Production. **Slice 1 built (2026-12-04, §13)**; slices 2–3 (part B) open.
+§12. Mode (M5): Production. **Slice 1 built (2026-12-04, §13)**. **Slice 2 (Core, part B) ordered (Manu 2026-12-04:
+„slice 2 in neuer session“)** — handoff §14; slice 3 open.
 **Baseline:** branch `claude/ecstatic-mendel-pkg3nq` @ `9d507df` (AD-044 slice 3). **Tags:** **[V]** read in code at
 the baseline · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the probe in §2.2, outside the
 repository) · **[H]** hypothesis.
@@ -229,8 +230,9 @@ Manu 2026-12-04: „K1–K5 wie empfohlen“ — every row below is decided as i
 | K4 | Regler eines gesteuerten Targets: folgt nur, oder addiert? | folgt nur (ausgegraut) |
 | K5 | Verlauf linear 0–100 %, „ab / bis“ später? | ja |
 
-**Next step:** ~~slice 1 in a fresh session~~ built 2026-12-04 (§13). Next: Manu tries part A in the app (§13.5); then
-slice 2 (Core field, format 20) in a fresh session.
+**Next step:** ~~slice 1 in a fresh session~~ built 2026-12-04 (§13). Slice 2 (Core field, format 20) ordered for a
+fresh session (Manu 2026-12-04: „slice 2 in neuer session“; Claude Opus, effort high) — handoff §14. In parallel Manu
+tries part A in the app (§13.5).
 
 ## 12. Handoff — slice 1 (app, part A), ordered 2026-12-04
 
@@ -327,4 +329,64 @@ Before the private stage pair and the deferred symmetry report the posed-view st
 Brush Mode formen → Kiefer zu: die Korrektur sitzt im Target, die Ruheform ist unverändert. Zum Formen nur einer Seite
 (ein Lid): vorher Shift+S auf „aus“. Rückmeldung bitte: sitzt die Korrektur dort, wo du sie hingezogen hast; stört der
 Wechsel der Ansicht beim Regler-Ziehen; Zähne / Augen daneben richtig?
+
+## 14. Handoff — slice 2 (Core, part B's data), ordered 2026-12-04
+
+Ordered by Manu 2026-12-04: „slice 2 in neuer session“. Size L (a `src/core/` change, CORE_V1_FREEZE). Baseline: branch
+`claude/upbeat-clarke-5u8z3l` @ `16953e3` (slice 1). Read first: §4 (part B), §7 row 2, CORE_V1_FREEZE §7 / §7.1 (the
+AD-043 / AD-044 entries are the precedent: `LidControl` format 18, `JawControl` format 19), `src/core/mesh.py`
+`PointLayerInfo` and `set_point_layer_info`, `src/core/serialization.py` (`*_FORMAT_VERSION`, `scene_to_dict`).
+
+### 14.1 Scope
+
+Only the **data** of „a target follows a source“ — no evaluation, no panel, no app behaviour (that is slice 3):
+
+1. **`PointLayerInfo.driver`** — optional, default None (every existing layer and call unchanged). A frozen, validated
+   value (name `PROVISIONAL`, e.g. `MorphDriver`) with:
+   - `source`: the kind (`"jaw_open"` · `"lid_upper"` · `"lid_lower"`, §4.1) and the `BoneId` it names (the jaw bone of a
+     `JawControl`; the eye bone of a `LidControl` for a lid source — the lid is the kind);
+   - `a`, `b`: floats, the range of the source value mapped to 0…100 % (K5: stored now as `a = 0.0`, `b = 1.0`, so a
+     later „ab / bis“ is no format step); validated finite, `0 <= a < b <= 1`.
+   Allowed only on a VECTOR layer (a target); a WEIGHTS layer with a driver is a `MeshError`.
+2. **The journal and Undo:** setting / clearing a driver is one `set_point_layer_info` change — it already records
+   `layer_meta` (`Mesh.begin_change` / `MeshDeltaCommand`); verify that Undo / Redo restore the driver exactly and that
+   `Mesh.watch()` names it (`layers_touched`). No new journal record unless the review shows one is needed.
+3. **The file — format 20** (`DRIVER_FORMAT_VERSION = 20`, written only when some layer has a driver, else the version as
+   today): the layer entry of `"point_layers"` gains an additive `"driver": {"kind", "bone", "a", "b"}`. Read 2–20;
+   format ≤ 19 loads unchanged (no driver); a malformed driver or a driver in a file below 20 makes the file invalid
+   (nothing loaded), as for the lid / jaw controls. A driver whose bone the rig does not have **loads** (a dead source,
+   §4.3: it drives 0 % in slice 3) — the rig is not the mesh's to check.
+4. **Copies keep it:** everything that copies a `PointLayerInfo` carries the driver (split target —
+   `dataclasses.replace(info, …)` already does; Attach, Duplicate, object mirror, `export_state` / `load_state`,
+   `Mesh.from_state`). The review settles (§14.2) whether a mirrored copy flips a lid source's side.
+5. **CORE_V1_FREEZE:** a §7.1 entry (requirement, why the public API is not enough, smallest extension, tests) and the
+   „Revidiert“ line, as for AD-044 slice 1.
+
+### 14.2 To settle in the review of record (before building, unless Manu waives it — §7 row 2)
+
+- **Where the link lives:** `PointLayerInfo.driver` (§4.3, recommended: it travels with the target through delete, copy,
+  rename and Undo) or a table on `Rig` (rejected default: needs a remap on duplicate / attach). Confirm or overturn.
+- **The lid source's key:** eye bone + kind (as `LidControl` keys its lids, recommended) or the lid bone itself.
+- **Mirror:** does an object mirror (`Scene.mirror_pairs`) or a future „target L → R“ flip `"lid_upper"` of the left
+  eye to the right eye? Recommended for slice 2: the Core copies the value as it is; flipping is app behaviour (slice 3
+  or later), named in its own decision.
+- **Blink / combined sources:** out of scope (§9); the record must not block a later list of sources or in-betweens.
+
+### 14.3 Definition of Done
+
+- Contract tests: construction and validation (kinds, a/b range, WEIGHTS refused), equality / hashing of the frozen value;
+  `set_point_layer_info` with and without a driver as one Undo step, Redo exact, the watch's `layers_touched`;
+  `export_state` / `load_state` / `from_state` round-trip bit-exact; topology operations keep the layer info unchanged
+  (`tests/mesh_invariants.py` + a Loop Insert / Knife / Delete on a mesh with a driven target).
+- Serialization: save → load bit-exact with drivers (format 20 written only then); a format-19 file loads unchanged and
+  saves as 19 without drivers; malformed drivers and a driver below 20 rejected; a dead bone loads.
+- Copies: split target, Attach, Duplicate and the object mirror carry the driver (tests at the app level).
+- CORE_V1_FREEZE §7.1 entry; this AD's §15 implementation note; `docs/architecture/README.md` and `docs/ATELIER.md`.
+- Targeted tests per AGENTS §8a plus `tests/` fully (a `src/core` change); report skipped as skipped.
+
+### 14.4 Not in slice 2
+
+The evaluation (driven weight before the morph stage, the rest toggle, the dead-source text), the morph panel's
+„Folgt:“ row, the greyed slider and the Bone panel hint (all slice 3, §4.2–§4.4, §6); any key; any change to slice 1's
+posed view.
 
