@@ -136,16 +136,15 @@ class PaintPanel:
         """AD-037 §15: which channel strokes paint, and what the room shows."""
         imgui, app = self.imgui, self.app
         imgui.text("Kanal")
-        for i, (channel, label) in enumerate(pm.CHANNEL_ROWS):
-            if i != 3:
-                imgui.same_line()
+        for channel, label in pm.CHANNEL_ROWS:
+            self._wrap_radio(label)
             imgui.begin_disabled(st.stroking)
             if imgui.radio_button(f"{label}##channel", st.channel == channel):
                 app.set_paint_channel(channel)
             imgui.end_disabled()
         imgui.text("Ansicht")
         for view, label in pm.VIEW_ROWS:
-            imgui.same_line()
+            self._wrap_radio(label)
             imgui.begin_disabled(st.stroking)
             if imgui.radio_button(f"{label}##view", st.view == view):
                 app.set_paint_view(view)
@@ -153,6 +152,15 @@ class PaintPanel:
             if imgui.is_item_hovered():
                 imgui.set_tooltip(pm.VIEW_HINTS[view])
         imgui.separator()
+
+    def _wrap_radio(self, label: str) -> None:
+        """Keeps the next radio button on the line while it fits the panel's width, else starts a new line."""
+        imgui = self.imgui
+        style = imgui.get_style()
+        width = imgui.get_frame_height() + style.item_inner_spacing.x + imgui.calc_text_size(label).x
+        imgui.same_line()
+        if imgui.get_content_region_avail().x < width:
+            imgui.new_line()
 
     def _thumb(self, key, make, size: float, label: str) -> bool:
         """A small picture button (the picker's texture cache), or a text button without GL; True = clicked."""
