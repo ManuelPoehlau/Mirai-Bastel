@@ -8,6 +8,8 @@ mirror on and off, planar and wrapped placements.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -498,6 +500,12 @@ class _Imgui:
                 return False, False
             if name in ("collapsing_header", "begin_combo"):
                 return True
+            if name in ("calc_text_size", "get_content_region_avail"):  # the radio rows' wrap (AD-037 §15)
+                return SimpleNamespace(x=300.0, y=20.0)
+            if name == "get_style":
+                return SimpleNamespace(item_inner_spacing=SimpleNamespace(x=4.0, y=4.0))
+            if name == "get_frame_height":
+                return 20.0
             return False
         return call
 
