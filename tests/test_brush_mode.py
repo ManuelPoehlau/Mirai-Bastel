@@ -306,7 +306,7 @@ def test_the_application_edits_one_brush_at_a_time_and_reports_whether_it_change
         app.set_brush_settings("grab", radius_step=3)
     with pytest.raises(ValueError):
         app.set_brush_editing("grab")
-    assert [b.id for b in BRUSHES] == ["pinch", "inflate", "smooth", "relax"]
+    assert [b.id for b in BRUSHES] == ["pinch", "inflate", "smooth", "relax", "revert"]
     assert app.set_brush_curve("sharp") is True and app.soft_settings.curve == "sharp"
     assert app.set_brush_curve("sharp") is False
     with pytest.raises(ValueError):

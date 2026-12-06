@@ -163,6 +163,13 @@ class AppServices:
         return None if view is None else (view.base_obj.id, tuple(morph.view_shift))
 
     @property
+    def morph_base_mesh(self):
+        """The base mesh of the open morph target editing view, None without one. Reason for the member (Revert brush,
+        2026-12-06): the brush reads the rest positions; forwarded, so it does not import the morph controller."""
+        view = self._app._morph.view
+        return None if view is None else view.base_mesh
+
+    @property
     def soft_settings(self):
         """The sticky Soft Selection settings (`Application.soft_settings`). Reason for the member (AD-027 M6): a
         gesture reads them at `begin()`; Soft settings stay in `Application` (§3.4)."""

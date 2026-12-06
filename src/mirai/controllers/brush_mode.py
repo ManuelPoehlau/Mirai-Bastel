@@ -66,6 +66,7 @@ from ..interaction.session import (
     RunContext,
     Wheel,
 )
+from ..morph_isolate import REVERT_DAB_AMOUNT, revert_dab
 from ..mesh_geometry import circle_segments, mesh_center_and_radius
 from ..soft_selection import RADIUS_STEPS_PERCENT, SoftSettings, SoftSymmetryRefusal, world_radius_for
 from ..soft_selection.influence import curve_shape
@@ -123,6 +124,8 @@ BRUSHES: tuple[Brush, ...] = (
     Brush("inflate", "I", commands.BRUSH_INFLATE, commands.INFLATE, "Inflate", "Deflate"),
     Brush("smooth", "S", commands.BRUSH_SMOOTH, commands.SMOOTH, "Smooth"),
     Brush("relax", "R", commands.BRUSH_RELAX, commands.RELAX, "Relax"),
+    # Revert (2026-12-06): gated like Smooth (position-only), writes towards the base of a morph target's editing view
+    Brush("revert", "B", commands.BRUSH_REVERT, commands.SMOOTH, "Revert"),
 )
 BRUSH_BY_ID = {brush.id: brush for brush in BRUSHES}
 BRUSH_BY_COMMAND = {brush.command: brush for brush in BRUSHES}
@@ -248,6 +251,10 @@ class BrushStroke(GestureSession):
         self.pending: tuple | None = None
         self.pairing = None
         self._paired = False
+
+    @property
+    def label(self) -> str:
+        return self.brush.label  # Revert shares Smooth's gates, not its name
 
     # -- arming and ending ---------------------------------------------------------------------------------------
 
@@ -388,6 +395,12 @@ class BrushStroke(GestureSession):
             if brush.id in ("smooth", "relax"):
                 moved = smooth_dab(mesh, seeds, soft, relax=brush.id == "relax", pairing=self.pairing, mask=mask,
                                    amount=DAB_AMOUNT * strength)
+            elif brush.id == "revert":
+                base = services.morph_base_mesh
+                if base is None:
+                    return
+                moved = revert_dab(mesh, base, seeds, soft, pairing=self.pairing, mask=mask,
+                                   amount=REVERT_DAB_AMOUNT * strength)
             elif brush.id == "inflate":
                 moved = inflate_dab(mesh, seeds, soft, sign=sign, pairing=self.pairing, mask=mask, strength=strength)
             else:
@@ -555,6 +568,9 @@ class BrushModeSession:
         if input.value != "LEFT" or not input.modifiers <= {"ctrl", "shift"}:
             return True  # the other buttons and chords are inert (Alt chords never get here: the camera's)
         brush = mode.effective_brush()  # Shift at the press: Smooth for this stroke
+        if brush.id == "revert" and services.morph_base_mesh is None:
+            services.status("Revert: open a morph target's editing view first (Tab on the base)")
+            return True
         refusal = services.stroke_refusal(brush.stroke_command)
         if refusal is not None:
             if refusal.text is not None:

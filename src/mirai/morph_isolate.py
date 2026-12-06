@@ -7,6 +7,9 @@ been folded into it by `MorphController`; a fully masked or hidden vertex is sim
 - **Reset** (`reset_positions`): the editing view's point goes to `p + w * (b - p)` - `w == 1` is exactly `b`, so the
   offset written back is exactly zero. The view's own history translation turns that position change into the offset
   write, like every other shape edit on the view.
+- **Revert dab** (`revert_dab`, the Brush Mode's Revert brush): one dab of a stroke, the Soft field of the hit face's points
+  times `REVERT_DAB_AMOUNT` x the brush strength is the share of the way back to the base, from the current state (dabs
+  accumulate; at 1.0 a point is exactly `b`).
 - **Split** (`split_offsets`): the part `w * d` moves into a new target, the source keeps `d - w * d`. At `w == 1` the
   move is exact (`d` / zero), otherwise the two add up to `d` (up to one rounding), so the mix of both targets at the
   same weight is the mix the source had.
@@ -17,6 +20,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from core import Mesh, VertexId
+
+from .mask import mask_weights, unblocked
+from .soft_selection import soft_weights
 
 _ZERO = (0.0, 0.0, 0.0)
 
@@ -64,3 +70,29 @@ def split_name(taken: set[str], source: str, limit: int = 64) -> str:
         if name not in taken:
             return name
         n += 1
+
+
+#: PROVISIONAL: the share of the way back to the base one dab takes at full Soft weight and brush strength 100 %
+#: (with the stroke's spacing a point under the line gets about four dabs per pass).
+REVERT_DAB_AMOUNT = 0.25
+
+
+def revert_dab(view: Mesh, base: Mesh, seeds, soft, *, pairing=None, mask=None, amount: float = REVERT_DAB_AMOUNT) -> set:
+    """One Revert dab on the editing view `view` of `base`'s target (same contract as `smooth_stroke.dab`): the Soft field of
+    `seeds` (masked ones dropped first, the mask scaling the rest by `1 - m`), each point `weight x amount` of the way back
+    to its base position. Returns the moved points; raises `SoftSymmetryRefusal` like every Soft gesture."""
+    seeds = unblocked(seeds, mask)
+    if not seeds:
+        return set()
+    weights = mask_weights(soft_weights(view, seeds, soft, None if pairing is None else pairing.correspondence), (), mask)
+    moved: set = set()
+    for vid, w in weights.items():
+        share = min(1.0, w * amount)
+        if share <= 0.0 or not base.is_valid_vertex(vid):
+            continue
+        p, b = tuple(view.vertex_position(vid)), tuple(base.vertex_position(vid))
+        new = b if share >= 1.0 else tuple(p[i] + share * (b[i] - p[i]) for i in range(3))
+        if new != p:
+            view.set_vertex_position(vid, new)
+            moved.add(vid)
+    return moved

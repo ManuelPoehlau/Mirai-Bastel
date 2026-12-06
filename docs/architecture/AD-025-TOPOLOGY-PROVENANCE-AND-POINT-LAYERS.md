@@ -1095,6 +1095,15 @@ file format - only when a regional slider per target is wanted) and the revert b
 - **No keys.** Panel buttons and the `Application` methods only; a key follows Manu's practical test (`config/keymap.json`
   stays his).
 - Tests: `tests/test_morph_isolate.py`.
+- **B - the Revert brush** (2026-12-06, Manu: "Bau jetzt den Revert-Brush (B) im Brush Mode"). A fifth brush of the Brush
+  Mode (`Brush("revert", "B", ...)`, key `B` in the `brush` context, `PROVISIONAL`, not in `config/keymap.json`): each dab
+  takes the Soft field of the hit face's points (the brush's own radius, the sticky curve / metric / flow) `w x 0.25 x
+  strength` of the way back to the base (`morph_isolate.revert_dab`; dabs accumulate, the mask scales by `1 - m`, a fully
+  masked point stays). It runs on the editing view only - on the base the press says "open a morph target's editing view
+  first" and starts no stroke; the stroke's history entry goes through the view's translation like any shape edit, so
+  one stroke is one Undo step on the target's layer. Gated as Smooth (`stroke_command` = Smooth, the stroke keeps its own
+  label). Under a symmetry definition it pairs on the view's geometry like the other brushes (an asymmetric target skips the
+  dab with the usual Soft-symmetry refusal). Tests: `tests/test_morph_revert_brush.py`.
 
 ---
 
