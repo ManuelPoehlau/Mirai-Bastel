@@ -1409,6 +1409,11 @@ malen“. Values marked `PROVISIONAL` are agent-set. No key, no keymap entry, no
 - `tests/test_lookdev_shaders.py` (+1: the two defines and only their text), `tests/test_gui_imgui_window.py` (+1: the
   rows drawn, a relief stroke through the window uploads its texture, the "Kanal" view shows it, a stroke in LookDev
   inside the room updates the map LookDev draws, GL state as found, closing closes both).
+- Runs (container, 2026-12-06): `xvfb-run -a python -m pytest tests -q` 9325 passed, 8 skipped (the GL modules in a
+  combined run), 2 failed - the headless imgui stand-in lacked the radio rows' wrap calls, fixed in the stand-in and
+  re-run green (`test_brush_picker_model.py`, `test_paint_dynamics.py`, every paint-panel test: 42 passed);
+  `tests/test_gl_*.py` in its own process 527 passed; `experiments/morph_lab/tests` 49 passed;
+  `experiments/drag_cost`, `lookdev_pcss`, `lookdev_diffuse_area` tests 185 passed.
 - Sight check (container, `scenes/Gollum_Head_08.mirai.json`, 2026-12-06): four relief strokes (+1, radius 3 %) on the
   cheek read as raised bars with lit / shaded edges under „Dramatic“; the "Kanal" view shows them white on 128 grey.
 
