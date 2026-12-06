@@ -610,7 +610,8 @@ class Viewport:
                     skin.append(LookdevPass.program_key(look.albedo_source(regions) is not None and uvs, env_spec,
                                                         shadow, effects.dual_lobe, effects.thickness,
                                                         "roughness" in maps, "normal" in maps, "translucency" in maps,
-                                                        cube, regions, effects.area_diffuse, effects.soft_shadow))
+                                                        cube, regions, effects.area_diffuse, effects.soft_shadow,
+                                                        "specular" in maps, "relief" in maps))
             eye_shadow = shadow and effects.eye_shadow and casts
             eye_keys.extend(e + (eye_shadow, effects.area_diffuse) for e in eyes)
         return sorted(set(skin)), sorted(set(eye_keys))
@@ -848,7 +849,9 @@ class Viewport:
         if look is None:
             return (None,)
         live = tuple(getattr(d.albedo, "revision", None) for d in (look, *look.regions))
-        return (look, live)
+        # AD-037 §15: a painted channel's live map has the same counter
+        maps = tuple(getattr(source, "revision", None) for source in look.map_paths().values())
+        return (look, live + maps)
 
     def lookdev_prepare_needed(self) -> bool:
         """AD-038 §9: a GL viewport whose next LookDev frame would compile a program first."""

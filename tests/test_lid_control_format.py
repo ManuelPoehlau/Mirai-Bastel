@@ -5,7 +5,7 @@ The record is data only; what a slider does with it lives in `src/mirai` (slice 
 control and of the rig's controls (§3.4), `with_lid_control` / `without_lid_control`, every pure rig update carries the
 controls (review condition A), `without_bone`'s reference rules, a rig without controls is written exactly as before
 (same text, same version), v18 only with a control and the older text again without it (order-sensitive on the JSON
-text), versions 2-18 read without controls (19, the jaw controls of AD-044, and 20, animation of AD-046, too; 21 is the first unknown), and invalid
+text), versions 2-18 read without controls (19, the jaw controls of AD-044, 20, animation of AD-046, and 21, paint channels of AD-037 §15, too; 22 is the first unknown), and invalid
 values refuse the file with the input unchanged.
 """
 
@@ -287,12 +287,12 @@ def test_the_gollum_scene_with_controls_is_v18_and_keeps_everything_else():
 # -- older versions --------------------------------------------------------------------------------------------------
 
 
-def test_versions_2_to_20_read_without_controls_and_21_is_refused():
+def test_versions_2_to_21_read_without_controls_and_22_is_refused():
     data = json.loads(scene_to_json(_scene(_rig())))
-    for version in range(2, 21):  # 19: the jaw controls (AD-044)
+    for version in range(2, 22):  # 19: the jaw controls (AD-044)
         data["version"] = version
         assert scene_from_dict(data).rig.lid_controls == ()
-    data["version"] = 21
+    data["version"] = 22
     with pytest.raises(ValueError):
         scene_from_dict(data)
 

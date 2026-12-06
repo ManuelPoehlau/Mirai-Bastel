@@ -1625,6 +1625,15 @@ are a later AD-037 phase); OpenGL green-up by default; a preset keeps the maps; 
 
 ---
 
+**Addendum 2026-12-06 ([AD-037](AD-037-TEXTURE-PAINT.md) §15, painted channels):** the maps can also be painted in the
+Paint Room. A painted roughness / translucency channel replaces the loaded map as a live texture (`LookDraw` map
+fields take a path or a `LiveTexture`) and is read with `u_<kind>_map_scale` = 255 / 128 (128 = the material; a loaded
+map keeps 1, its white = the material, unchanged). Two painted-only kinds: **specular** (`SPECULAR_MAP`, unit 13, F0 ×
+the factor, at most level 1's 0.08) and **relief** (`RELIEF_MAP`, unit 14, a height whose UV gradient tilts the normal
+after the normal map, in the same screen-derivative frame; the key's lookups keep the geometric normal,
+`LD_GEO_NORMAL`). The „Maps“ effect switches them like the loaded maps. Program key 12 values, 14 only with a painted
+specular / relief map. No map = the sources before; the S7 / S5 pins with maps re-taken (the scale uniform).
+
 ## 21. Implementation note — S5 built (2026-11-24)
 
 **Kurzfassung (Deutsch):** Die Spiegelung des Studios auf der Haut kommt jetzt aus einem vorgefilterten Umgebungs-Cube

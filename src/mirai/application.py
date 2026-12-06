@@ -1896,9 +1896,12 @@ class Application:
         stays (it is the document's). True = it was open."""
         if self._paint_room.session is None:
             return False
+        if self._lookdev.open:  # AD-037 §15: LookDev opened inside the room closes first (its saved values are ours)
+            self.close_lookdev(status=None)
         obj = self._paint_room.obj
         state = self._paint_room.stop()
         self.paint_display.unprepare(obj)
+        self.paint_display.view_channel.pop(id(obj), None)
         display = self.display
         display.set_mode(state["mode"])
         display.set_wireframe_overlay(state["wire"])
@@ -2188,7 +2191,7 @@ class Application:
             return "LookDev: not while a gesture is held"
         return None
 
-    def open_lookdev(self) -> bool:
+    def open_lookdev(self, keep_paint: bool = False) -> bool:
         """Open the LookDev room (SPACE menu row; no key, D-L9): an open Eye Lab closes (LD-D14), an open Paint Room
         closes between strokes (its display values come back first); `mode` Shaded, no wire, no region colours, the
         eye tier "full" - saved for the exit. Camera, textures, light rig and selection are not touched (LD-D4), nor
@@ -2205,7 +2208,7 @@ class Application:
             return False
         if self.eye_lab_open:
             self.close_eye_lab()
-        if self._paint_room.session is not None:
+        if self._paint_room.session is not None and not keep_paint:
             self.close_paint_room(status="Paint Room closed")
         display = self.display
         saved = {"mode": display.mode, "wire": display.wireframe_overlay, "regions": display.region_tint,
@@ -3159,16 +3162,79 @@ class Application:
         return self._paint_room.set_active_layer(name)
 
     def add_paint_layer(self) -> bool:
-        """A transparent layer above the active one; it becomes the active one."""
+        """A transparent layer above the active one in the active channel (the channel's first when it has none; the
+        object needs paint already - its first stroke makes it); it becomes the active one."""
         room = self._paint_room
-        return room.layer_step(lambda: paint_layers_api.add(self.paint, room.obj, room.active_layer()))
+        return room.layer_step(lambda: paint_layers_api.add(self.paint, room.obj, room.active_layer(), room.channel))
+
+    # -- paint channels (AD-037 §15, Phase 5): view state, no Undo ---------------------------------------------------
+
+    @property
+    def paint_channel(self) -> str:
+        """The channel the room's strokes paint ("color", "roughness", "specular", "relief", "translucency")."""
+        return self._paint_room.channel
+
+    def set_paint_channel(self, channel: str) -> bool:
+        """The channel strokes paint. Its composite is prepared (shown by LookDev and the "Kanal" view before its first
+        stroke). True = changed."""
+        room = self._paint_room
+        if not room.set_channel(channel):
+            return False
+        if room.obj is not None:
+            self.paint_display.prepare(room.obj, *room.size(), channel)
+            self._apply_paint_view()
+        return True
+
+    @property
+    def paint_value(self) -> float | None:
+        """The brush value of the active grey channel (None on colour)."""
+        room = self._paint_room
+        return room.values.get(room.channel)
+
+    def set_paint_value(self, value: float) -> bool:
+        return self._paint_room.set_value(value)
+
+    @property
+    def paint_view(self) -> str:
+        """What the room shows: "lookdev" (LookDev opened inside it), "channel" (the active channel's composite on the
+        Worklight) or "color"."""
+        if self._lookdev.open and self.paint_room_open:
+            return "lookdev"
+        return "channel" if self._paint_room.channel_view else "color"
+
+    def set_paint_view(self, view: str) -> bool:
+        """The room's view (`paint_view`); "lookdev" opens the LookDev room inside the Paint Room (both panels, the
+        brush keeps painting), the others close it. View state only. True = the view is `view` now."""
+        if view not in ("color", "channel", "lookdev"):
+            raise ValueError(f"paint view one of color, channel, lookdev, got {view!r}")
+        if not self.paint_room_open:
+            return False
+        if view == "lookdev":
+            return self._lookdev.open or self.open_lookdev(keep_paint=True)
+        if self._lookdev.open:
+            self.close_lookdev(status=None)
+        self._paint_room.channel_view = view == "channel"
+        self._apply_paint_view()
+        self._set_status("Paint Room: Ansicht " + ("Kanal" if view == "channel" else "Farbe"))
+        return True
+
+    def _apply_paint_view(self) -> None:
+        room = self._paint_room
+        if room.obj is None:
+            return
+        views = self.paint_display.view_channel
+        if room.channel_view and room.channel != "color":
+            views[id(room.obj)] = room.channel
+        else:
+            views.pop(id(room.obj), None)
+        self._objects.sync_views()
 
     def delete_paint_layer(self, name: str) -> bool:
         room = self._paint_room
         stack = room.obj.paint if room.obj is not None else None
         below = None
         if stack is not None:
-            names = [layer.name for layer in stack.layers]
+            names = [layer.name for layer in stack.channel_layers(room.channel)]
             if name in names and len(names) > 1:
                 i = names.index(name)
                 below = names[i - 1] if i > 0 else names[1]
@@ -3200,7 +3266,7 @@ class Application:
         stack = room.obj.paint if room.obj is not None else None
         below = None
         if stack is not None:
-            names = [layer.name for layer in stack.layers]
+            names = [layer.name for layer in stack.channel_layers(room.channel)]
             if name in names and names.index(name) > 0:
                 below = names[names.index(name) - 1]
         return room.layer_step(lambda: paint_layers_api.merge_down(self.paint, room.obj, name), below)
@@ -4029,9 +4095,10 @@ class Application:
             notes.append(f"Fotos in {likeness_files.photo_dir(path).name}/")
         if missing:
             notes.append(f"image not found, path kept: {', '.join(sorted(missing))}")
-        if paint.written or paint.flats:
+        if paint.written or paint.flats or paint.channel_flats:
+            flats = [*paint.flats.values(), *paint.channel_flats.values()]
             notes.append(f"paint: {paint.written} layer image{'s' if paint.written != 1 else ''} written"
-                         + (f", flattened {', '.join(Path(p).name for p in paint.flats.values())}" if paint.flats else ""))
+                         + (f", flattened {', '.join(Path(p).name for p in flats)}" if flats else ""))
         self._set_status(f"Saved scene: {path}" + (f" ({'; '.join(notes)})" if notes else ""))
         return True
 

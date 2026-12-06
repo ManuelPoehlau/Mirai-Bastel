@@ -169,7 +169,10 @@ def test_no_map_keeps_the_m1_to_s4_sources():
 #: `lookdev_shaders.py` (`eb4c817`). With the cube off, the frame's programs stay exactly S7's.
 #: Re-taken 2026-11-24 with AD-039 §19.6 - §19.8 (the thickness: no light without tissue in front, decided on the 4
 #: texels and only on a facet facing away; the lookup without the normal offset; the scale 0.02) - `LD_THICKNESS_SRC` and the `THICKNESS` block changed; every pin without the thickness is unchanged.
-PINNED_S7_SKIN_SOURCES_SHA256 = "b353b52424df8cf02c68adad9faf42edd472f6f57fc5d3e46b3f90af74dd0eb8"
+#: Re-taken 2026-12-06 with AD-037 §15 (painted channels): the map blocks read `u_<kind>_map_scale` (1 a loaded map,
+#: 255 / 128 a painted channel) and `n_geo` is declared in its own `LD_GEO_NORMAL` block (set with a normal or relief
+#: map); every pin without maps is unchanged.
+PINNED_S7_SKIN_SOURCES_SHA256 = "ef6c5304e7c66340c228e876692b68bcda47ce97726b55d2023b35c36575ad4f"
 
 
 def test_the_cube_off_keeps_the_m1_to_s7_sources():
@@ -231,9 +234,10 @@ def test_each_map_has_its_define_and_only_its_text():
 
     locations = {"position": 0, "normal": 1}
     assert ls.SKIN_MAPS == ("ROUGHNESS_MAP", "NORMAL_MAP", "TRANSLUCENCY_MAP")
-    assert ls.MAP_UNITS == {"roughness": 9, "normal": 10, "translucency": 11}
+    assert ls.MAP_UNITS == {"roughness": 9, "normal": 10, "translucency": 11, "specular": 13, "relief": 14}
     assert set(ls.MAP_UNITS.values()).isdisjoint({0, ls.UV_UNIT, ls.ALBEDO_UNIT, 5, ls.SHADOW_UNIT,
                                                   ls.SHADOW_RAW_UNIT, 8, 12})
+    assert max(ls.MAP_UNITS.values()) <= 15  # GL 3.3 guarantees 16 fragment texture units
     for albedo, rough, normal, trans in itertools.product((False, True), repeat=4):
         if not (rough or normal or trans):
             continue
@@ -252,12 +256,39 @@ def test_each_map_has_its_define_and_only_its_text():
     assert "NORMAL_MAP" not in ls.LD_COMMON_SRC and "map_uv" not in ls.LD_COMMON_SRC
 
 
+def test_the_painted_specular_and_relief_maps_have_their_defines_and_only_their_text():
+    """AD-037 §15: `SPECULAR_MAP` scales F0 (every later `u_f0` reads the scaled value), `RELIEF_MAP` tilts the normal by
+    the painted height's UV gradient through the cotangent frame (its library with the relief alone) and makes the key
+    map's lookups take `n_geo`; off = no text. `LD_MAP_UV` with either."""
+    import itertools
+
+    locations = {"position": 0, "normal": 1}
+    assert ls.SKIN_PAINTED_MAPS == ("SPECULAR_MAP", "RELIEF_MAP")
+    for albedo, spec, relief, normal in itertools.product((False, True), repeat=4):
+        fs = ls.skin_sources(locations, albedo, True, True, True, True, False, normal, False,
+                             specular_map=spec, relief_map=relief)[2][0]
+        assert (fs.count("#define LD_MAP_UV 1\n") == 1) == (spec or relief or normal)
+        for name, on in (("SPECULAR_MAP", spec), ("RELIEF_MAP", relief), ("LD_GEO_NORMAL", normal or relief)):
+            assert (f"#define {name} 1\n" in fs) == on
+            assert (f"#ifdef {name}" in fs) == on
+        assert fs.count(ls.LD_NORMAL_MAP_SRC) == (1 if normal or relief else 0)
+        body = fs[fs.index("void main()"):]
+        assert ("ld_key_visibility(v_world_pos, n_geo, u_ld_light_dir[0])" in body) == (normal or relief)
+        assert ("#define u_f0 ld_f0_mapped" in body) == spec
+        assert ("texture(u_relief_map, map_uv" in body) == relief
+        if spec:  # the scaled F0 comes before its first use
+            assert body.index("#define u_f0 ld_f0_mapped") < body.index("ld_specular")
+
+
 #: AD-039 §9 / §22 (S6): the 4 S5 skin variants with every effect before S6 on, all three maps and the cube wherever it
 #: can be (`cube_env = env_spec`; `shadow`, `dual_lobe`, `thickness`, the three maps), taken from the code before S6
 #: changed `lookdev_shaders.py` (`dc4fe82`). With the region materials off, the frame's programs stay exactly S5's.
 #: Re-taken 2026-11-24 with AD-039 §19.6 - §19.8 (the thickness: no light without tissue in front, decided on the 4
 #: texels and only on a facet facing away; the lookup without the normal offset; the scale 0.02) - `LD_THICKNESS_SRC` and the `THICKNESS` block changed; every pin without the thickness is unchanged.
-PINNED_S5_SKIN_SOURCES_SHA256 = "be3500053fab44d0606085c7e68330bb76e8957d0e1f0ed2b4968dbdb2cb77c0"
+#: Re-taken 2026-12-06 with AD-037 §15 (painted channels): the map blocks read `u_<kind>_map_scale` (1 a loaded map,
+#: 255 / 128 a painted channel) and `n_geo` is declared in its own `LD_GEO_NORMAL` block (set with a normal or relief
+#: map); every pin without maps is unchanged.
+PINNED_S5_SKIN_SOURCES_SHA256 = "630a21cc3ecc822ddeb1682f7e6213a4da8bc9181c93e84c3a7431d8a09b6c24"
 
 
 def s5_skin_sources_digest(**effects) -> tuple[int, str]:

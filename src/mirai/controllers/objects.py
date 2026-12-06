@@ -1603,8 +1603,9 @@ class ObjectController:
         if highlighted or not self.services.display.show_texture:
             return None
         paint = self.services.paint_display
-        if paint.shows(obj):  # AD-037 §8 Phase 2: painted, or the Paint Room's object: its composite (base + layers), live
-            return paint.texture(obj)
+        live = paint.shown_texture(obj)  # AD-037 §8 Phase 2: painted, or the Paint Room's object: its composite, live
+        if live is not None:  # (AD-037 §15: or the channel the room's "Kanal" view shows)
+            return live
         if obj.texture is None:
             return None
         return obj.texture

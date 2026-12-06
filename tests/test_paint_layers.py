@@ -52,11 +52,11 @@ def _shown(app, obj):
     display = app.paint_display
     display.texture(obj)
     display.update()
-    return display._entries[id(obj)].composite.copy()
+    return display._entries[(id(obj), "color")].composite.copy()
 
 
 def _whole(app, obj):
-    return app.paint.composite(obj, app.paint_display._entries[id(obj)].base)
+    return app.paint.composite(obj, app.paint_display._entries[(id(obj), "color")].base)
 
 
 # -- the composite ------------------------------------------------------------------------------------------------------
@@ -356,7 +356,7 @@ def test_a_held_slider_recomposites_only_its_layer_and_equals_a_whole_composite(
     _stroke(app, dx=2.0)
     app.set_paint_active_layer("Ebene 2")
     _shown(app, obj)
-    entry = app.paint_display._entries[id(obj)]
+    entry = app.paint_display._entries[(id(obj), "color")]
     for value in (0.8, 0.5, 0.2):
         app.preview_paint_layer("Ebene 2", opacity=value)
         assert np.array_equal(_shown(app, obj), _whole(app, obj))

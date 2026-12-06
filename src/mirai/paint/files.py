@@ -15,6 +15,8 @@ absolute. A layer image outside that folder (after "Save as" elsewhere) is copie
 - per painted object one **flattened** PNG (P-4): the base texture (or the base colour) with every visible layer
   composited, RGB, for OBJ / GoZ / any other tool. Written when a layer was written or no flat image exists yet; the
   status line names it. The Core does not store it (derived data).
+- per painted grey channel (AD-037 §15) one more flattened PNG, `<object>_paint_<channel>_flat_…png`: the channel's
+  base with its visible layers, grey, in the painted scale (128 = the material's value / flat; `paint.channels`).
 
 **Pixels.** PNG rows are top first, the store's rows are v = 0 first (`mirai.paint.texel_map`): one flip on each read and
 write. 8 bit RGBA for layers; the base is read as the viewport reads it (`iris_import.read_rgba`) and resampled nearest
@@ -114,10 +116,14 @@ def read_base(obj: SceneObject, width: int, height: int) -> np.ndarray | tuple[f
     return object_base_color(obj) or DEFAULT_BASE_COLOR
 
 
-def flatten(store: PaintStore, obj: SceneObject) -> np.ndarray:
-    """The object's composite (base + visible layers), (h, w, 4) uint8, row 0 = v = 0."""
+def flatten(store: PaintStore, obj: SceneObject, channel: str = "color") -> np.ndarray:
+    """The object's `channel` composite (base + visible layers), (h, w, 4) uint8, row 0 = v = 0."""
     stack = obj.paint
-    return store.composite(obj, read_base(obj, stack.width, stack.height))
+    if channel == "color":
+        return store.composite(obj, read_base(obj, stack.width, stack.height))
+    from . import channels
+
+    return store.composite(obj, channels.read_base(obj, channel, stack.width, stack.height), None, channel)
 
 
 def _stem(obj: SceneObject, layer: str) -> str:
@@ -131,6 +137,8 @@ class PaintSave:
     stacks: dict[int, tuple[SceneObject, PaintStack]] = field(default_factory=dict)
     sources: list[tuple[SceneObject, str, str | None]] = field(default_factory=list)
     flats: dict[int, str] = field(default_factory=dict)
+    #: (object id, grey channel) -> its flattened PNG (AD-037 §15)
+    channel_flats: dict[tuple[int, str], str] = field(default_factory=dict)
     written: int = 0
 
     def apply(self, store: PaintStore) -> None:
@@ -184,12 +192,17 @@ def prepare_save(objects, store: PaintStore, scene_path: str | Path) -> PaintSav
                 plan.sources.append((obj, spec.name, image))
             layers.append(dataclasses.replace(spec, image=image))
         plan.stacks[int(obj.id)] = (obj, dataclasses.replace(stack, layers=tuple(layers)))
-        flat_name = texture_files.clean_stem(f"{obj.name}_paint_flat")
-        has_flat = directory.is_dir() and any(p.name.startswith(flat_name + "_") for p in directory.iterdir())
-        if wrote or not has_flat:
-            data = encode_png(flatten(store, obj)[::-1], PNG_LEVEL)
-            plan.flats[int(obj.id)] = str(texture_files.store(data, directory, texture_files.hashed_name(
-                flat_name, data, ".png")))
+        for channel in ("color", *(c for c in stack.channels if c != "color")):
+            stem = f"{obj.name}_paint_flat" if channel == "color" else f"{obj.name}_paint_{channel}_flat"
+            flat_name = texture_files.clean_stem(stem)
+            has_flat = directory.is_dir() and any(p.name.startswith(flat_name + "_") for p in directory.iterdir())
+            if wrote or not has_flat:
+                data = encode_png(flatten(store, obj, channel)[::-1], PNG_LEVEL)
+                path = str(texture_files.store(data, directory, texture_files.hashed_name(flat_name, data, ".png")))
+                if channel == "color":
+                    plan.flats[int(obj.id)] = path
+                else:
+                    plan.channel_flats[(int(obj.id), channel)] = path
     return plan
 
 

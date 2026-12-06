@@ -226,7 +226,7 @@ def test_the_live_texture_shows_the_composite_and_recomposites_only_changed_tile
     tiles = app.paint_display.update()
     assert 0 < tiles < 16 and app.paint_display.full_composites == full
     assert not np.array_equal(texture.rgba, composite)
-    expected = app.paint.composite(obj, app.paint_display._entries[id(obj)].base)
+    expected = app.paint.composite(obj, app.paint_display._entries[(id(obj), "color")].base)
     assert np.array_equal(texture.rgba, expected)
 
 
@@ -313,13 +313,13 @@ def test_the_composite_is_ready_when_the_room_opens_and_the_first_dab_only_adds_
     app.update_viewport(0.0)
     assert app.paint_display.full_composites == full
     assert app.viewport.render_mesh.material.texture is texture
-    expected = app.paint.composite(obj, app.paint_display._entries[id(obj)].base)
+    expected = app.paint.composite(obj, app.paint_display._entries[(id(obj), "color")].base)
     assert np.array_equal(texture.rgba, expected)
     app.dispatch_command(commands.UNDO)  # the first stroke and the paint go: the base again
     app.update_viewport(0.0)
     from mirai.paint.display import base_composite
 
-    base = app.paint_display._entries[id(obj)].base
+    base = app.paint_display._entries[(id(obj), "color")].base
     assert obj.paint is None and np.array_equal(texture.rgba, base_composite(base, 1024, 1024))
     app.dispatch_command(commands.REDO)
     app.update_viewport(0.0)

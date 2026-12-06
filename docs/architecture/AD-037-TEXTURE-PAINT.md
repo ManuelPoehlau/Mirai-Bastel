@@ -1,4 +1,4 @@
-# AD-037 — Texture paint: storage, data model, foundations (Phase 1), the Paint Room (Phase 2), layers and UV transfer (Phase 3), alpha tip and stroke queue (Phase 4a), jitter, scatter and spray (Phase 4b), library, presets and picker (Phase 4c)
+# AD-037 — Texture paint: storage, data model, foundations (Phase 1), the Paint Room (Phase 2), layers and UV transfer (Phase 3), alpha tip and stroke queue (Phase 4a), jitter, scatter and spray (Phase 4b), library, presets and picker (Phase 4c), material channels (Phase 5)
 
 **Status:** **DECIDED (Manu, 2026-11-18)**: „P-1 ja, P-2 ja, P-3 Go, P-4 ja, P-6 ja“ (the audit's addendum), the additive
 Core change and scene format v14 included. **IMPLEMENTED Phase 1 (2026-11-18, container: TESTED)** as built in §2–§6.
@@ -17,7 +17,7 @@ container: TESTED, every 4b gate met in the container; reference PC and Praxiste
 IMPLEMENTED 4c (the library: built-in and user alphas and presets in `~/.mirai_bastel/paint/`, references id → hash →
 name with the round-tip fallback, the picker and the import card, the starter-alpha generator with its contact sheets
 - **the starter set adopted in full, Manu 2026-11-26: „alle übernehmen für das starterset“**; 2026-11-26, container:
-TESTED, every 4c gate met in the container; reference PC and Praxistest: open) as built in §14** — [`ALPHA_BRUSH_STROKE_SYSTEM_PROPOSAL_2026-11-25.md`](../research/ALPHA_BRUSH_STROKE_SYSTEM_PROPOSAL_2026-11-25.md) (slices 4a–4c; **decisions P-18 … P-28: Manu 2026-11-25, „P-18 bis P-28 zugestimmt“**; user assets in `~/.mirai_bastel/paint/` and the procedural starter set: Manu 2026-11-25).
+TESTED, every 4c gate met in the container; reference PC and Praxistest: open) as built in §14**; **Phase 5 channels: Manu 2026-12-06** („Dasselbe + Durchscheinen“, „Ebene gehört einem Kanal“, „LookDev-Licht im Raum“); **IMPLEMENTED Phase 5, material channels (roughness, specular, relief, translucency; per-channel layers; the views Farbe / Kanal / LookDev-Licht; scene format v21; 2026-12-06, container: TESTED; reference PC and Praxistest: open) as built in §15** — [`ALPHA_BRUSH_STROKE_SYSTEM_PROPOSAL_2026-11-25.md`](../research/ALPHA_BRUSH_STROKE_SYSTEM_PROPOSAL_2026-11-25.md) (slices 4a–4c; **decisions P-18 … P-28: Manu 2026-11-25, „P-18 bis P-28 zugestimmt“**; user assets in `~/.mirai_bastel/paint/` and the procedural starter set: Manu 2026-11-25).
 **Basis:** [`TEXTURE_PAINT_ROOM_ARCHITECTURE_AUDIT_2026-11-18.md`](../research/TEXTURE_PAINT_ROOM_ARCHITECTURE_AUDIT_2026-11-18.md)
 (§3 storage, §4 architecture, §5 topology, §8 performance, §10 Phase 1). Implemented on `claude/brave-clarke-40728c` @
 `25154ac` (the audit and its decisions addendum).
@@ -146,6 +146,19 @@ Phase 1 legt das Fundament für den Paint Room, ohne dass schon gemalt wird:
   stehen dahinter als „… (4a)“.
 - Messung im Container: Import 1024² ≤ 0,11 s (Grenze 0,5), erstes Öffnen mit 50 Vorschaubildern 88 ms (Grenze 150),
   Alpha-Speicher höchstens 64 MiB. **Offen:** der Referenz-PC-Lauf, der Praxistest.
+
+**Phase 5 – Material-Kanäle (gebaut 2026-12-06, §15):**
+
+- **Kanal-Zeile** im Panel: Farbe / Rauheit / Specular / Relief / Durchscheinen (Deine Wahl „Dasselbe +
+  Durchscheinen“). Jede Ebene gehört einem Kanal (Mari-Modell, „Ebene gehört einem Kanal“); der Pinsel malt den aktiven
+  Kanal, der erste Strich legt „Rauheit 1“ usw. an (ein Undo-Schritt, Esc nimmt beides zurück).
+- **Werte:** 128 = das Material, in beide Richtungen malbar. Rauheit / Specular / Durchscheinen sind ein Faktor
+  (×0 … ×2, „Wert“-Regler statt Farbe), Relief eine Höhe (−1 … +1), die die Normale kippt – über Deiner ZBrush-Normal
+  Map. Eine geladene Rauheits-/Durchscheinen-Map ist der Start des Kanals; sie selbst wird nie überschrieben.
+- **Ansicht-Zeile:** Farbe / **Kanal** (Graubild im Arbeitslicht) / **LookDev-Licht** (Studio-Licht im Raum, malen geht
+  weiter; Deine Wahl). LookDev zeigt die gemalten Kanäle auch außerhalb des Raums.
+- **Speichern:** Szenenformat v21 (nur mit Kanal-Ebenen), je Kanal ein flaches Graubild `<Objekt>_paint_<kanal>_flat_….png`.
+- **Offen:** der Praxistest (unten), die vorläufigen Werte, eine Messzeile für den Referenz-PC.
 
 ## 1. Decisions (Manu, 2026-11-18)
 
@@ -1294,6 +1307,123 @@ Verbatim in [`RESULTS_PAINT_PHASE4C_CONTAINER_2026-11-26.md`](../../experiments/
   Pinsel".
 - No key for the picker or brush cycling (a proposal for Manu's "Taste passt" after the practical test).
 
+## 15. Phase 5 — material channels: roughness, specular, relief, translucency (built 2026-12-06)
+
+Built on `claude/paint-room-channels-maps-r08ehl` from `f0c8948`. Request (Manu, chat 2026-12-06): „Paint Room
+weiterbauen. Würde als nächstes die Kanäle angehen. Gerade bei Gollum, dessen Haut sehr wund ist, würde stark von
+Reflectiin/Specular/Gloss/Normal Maps profitieren. Man kann die Maps zwar schon zuweisen, aber noch nicht direkt in Mirai
+malen“. Values marked `PROVISIONAL` are agent-set. No key, no keymap entry, no new dependency.
+
+### 15.1 Decisions (Manu, 2026-12-06, asked before the build)
+
+- **Channels: „Dasselbe + Durchscheinen“** — besides the colour the room paints **Rauheit** (roughness), **Specular**
+  (the reflection level), **Relief** (a painted height that tilts the normal - above a loaded ZBrush normal map, which
+  stays the large form) and **Durchscheinen** (translucency). „Gloss“ is roughness read the other way (painted darker =
+  glossier); a separate gloss channel was not built.
+- **Layers: „Ebene gehört einem Kanal (Empfohlen)“** — Mari's model: a channel switch in the panel, each channel its own
+  layers, the brush paints the active channel.
+- **View: „LookDev-Licht im Raum (Empfohlen)“** — a switch in the room: **Farbe** (as before), **Kanal** (the active
+  channel as a grey image on the Worklight), **LookDev-Licht** (the studio light live while painting).
+
+### 15.2 The data (Core part; CORE_V1_FREEZE §7.1 addendum, format v21)
+
+- `PaintLayer.channel` (`core.scene.PAINT_CHANNELS` = ("color", "roughness", "specular", "relief", "translucency"),
+  default "color"; anything else `ValueError`). `PaintStack.channel_layers(channel)` (bottom first, the stack's order)
+  and `PaintStack.channels` (the channels with layers, in `PAINT_CHANNELS` order). Layer names stay unique in the whole
+  stack.
+- File: a layer writes `"channel"` only when it is not "color" (a colour stack is the same text as before, v14); the
+  scene is **version 21** (`PAINT_CHANNEL_FORMAT_VERSION`) at the top of the cascade when a stack has a grey channel;
+  reads 2-21; refused: a `"channel"` key below 21, `"channel": "color"` written out, an unknown channel.
+- **Format number:** AD-045 slice 2 (drivers) had been planned for 21 after AD-046 took 20 („whichever is built first“,
+  AD-046 §5.3). The channels were built first, so they take 21 and the drivers 22 (AD-045 header updated); no branch
+  held a version-21 build (checked 2026-12-06).
+
+### 15.3 Pixels and values — `mirai.paint.channels`
+
+- A grey layer is an RGBA layer like a colour one (R = G = B = the value, alpha = coverage): strokes, Undo, Esc, the
+  layer steps, the UV transfer, saving and the seam padding need no second path. `PaintStore.composite(obj, base, box,
+  channel)` composites the channel's visible layers over the channel's base; `take_changed(obj, channel)` and the live
+  textures (`PaintDisplay`, entries keyed `(object, channel)`) are per channel.
+- **128 is neutral on every grey channel** (`NEUTRAL`): roughness / specular / translucency are a **factor** on the
+  material's value, `byte / 128` (0 none, 128 the material, 255 ≈ ×2); relief is a **height** `(byte − 128) / 127` in
+  [-1, 1]. So a channel starts as "the material" and is painted in both directions.
+- **The base** of a channel: a loaded roughness / translucency map (`LookMaterial.maps`, AD-039 §20) at the stack size,
+  halved into the painted scale (`round(texel × 128 / 255)`: its white = the material, as the shader read it before);
+  without one, 128 everywhere. The loaded map is never written (P-4 for every channel). Specular and relief have no
+  loaded map kind; a loaded normal map stays under the relief.
+- **The brush value** per grey channel (`PaintRoomController.values`, the panel's "Wert" slider; view state, no Undo):
+  `DEFAULT_VALUES` = roughness ×0.5 (wetter), specular ×1.5, relief +0.6, translucency ×1.5 (`PROVISIONAL`); ranges
+  0-2, relief -1…+1. The stroke paints it as grey (`stroke_brush`); opacity, flow, hardness, the tip, the stroke
+  dynamics and the eraser (back to the base) work as on colour. Pick reads the active channel's value at the hit.
+- **Layers:** the channel's first stroke adds its first layer („Rauheit 1“, „Specular 1“, „Relief 1“,
+  „Durchscheinen 1“; `layers.free_name`) in the stroke's Undo step, as the object's first stroke makes the stack; Esc
+  takes both back. Layer steps (new / up / down / merge / clear / delete) stay inside the active channel; at most 8 per
+  channel (`MAX_LAYERS`, as before) and 16 in all (`MAX_TOTAL_LAYERS`, `PROVISIONAL`: 256 MiB at 2048²); the last layer
+  of a stack cannot be deleted (it can be cleared).
+- **Save:** per grey channel one more flattened PNG `<object>_paint_<channel>_flat_….png` (grey, painted scale; the
+  status line names it) beside the colour's.
+
+### 15.4 The shader — `viewport.lookdev_shaders`, `lookdev_pass`, `controllers.lookdev_room` (AD-039 §20 extended)
+
+- `LookdevRoom.look_draw` adds each grey channel the display shows (it has layers, or the room prepared it) as its
+  `LiveTexture` (`painted_maps`), in place of the loaded map it starts from; `LookDraw` map fields take a path or a live
+  texture.
+- Roughness / translucency: the S7 blocks read `texel × u_<kind>_map_scale` (1 for a loaded map - unchanged -,
+  `PAINTED_MAP_SCALE` = 255 / 128 for a painted channel). **Specular** (`SPECULAR_MAP`, unit 13): F0 × the factor,
+  at most `F0_MAX` = 0.08 (level 1's F0); every later use of F0 reads the scaled value. **Relief** (`RELIEF_MAP`, unit 14):
+  the height's UV gradient (central differences, one texel), × `RELIEF_DEPTH_UV` = 0.003 (`PROVISIONAL`: full height
+  ≈ 0.75 mm on a 25 cm UV square; the layer opacity lowers it), tilts the shading normal through the screen-derivative
+  frame of the normal map (`ld_cotangent_frame`), after the normal map. The key's shadow lookups keep the geometric
+  normal with either (`LD_GEO_NORMAL`).
+- Program key: 12 values as before; 14 (`+ specular_map, relief_map`) only when one of them is drawn. **No map = the
+  sources before** (no-map pins unchanged); the S7 / S5 pins with maps were re-taken (the map blocks gained their scale
+  uniform; `tests/test_lookdev_shaders.py`, the note at the pins).
+
+### 15.5 The room's view and panel
+
+- Panel (`gui.paint_panel`, `gui.paint_model`): row **Kanal** (Farbe / Rauheit / Specular / Relief / Durchscheinen),
+  row **Ansicht** (Farbe / Kanal / LookDev-Licht, tooltips), both disabled while a stroke runs; on a grey channel the
+  colour picker gives way to the **Wert** slider with its hint line; the layer list shows the active channel's layers
+  („Noch nichts im Kanal Rauheit - der erste Strich legt „Rauheit 1“ an“).
+- **Kanal:** the Worklight shows the active channel's composite as the object's texture (`PaintDisplay.view_channel`,
+  `shown_texture`); on "Farbe" it is the colour again. View state, no Undo; closing the room drops it.
+- **LookDev-Licht:** `Application.set_paint_view("lookdev")` opens the LookDev room **inside** the Paint Room
+  (`open_lookdev(keep_paint=True)`; both panels as tabs, the brush keeps painting, a stroke updates the live maps the
+  next LookDev frame draws). Switching back to Farbe / Kanal closes LookDev; closing the Paint Room closes LookDev first.
+  LookDev on its own (outside the room) draws the painted channels too - the paint is part of the material.
+
+### 15.6 Tests [C] (container, llvmpipe)
+
+- `tests/test_paint_format.py` (+3: one channel per layer, colour absent in the file, `channel_layers` / `channels`, v21
+  only with a channel, refused below), the format tests that pinned 21 as the first unknown now 22.
+- `tests/test_paint_channels.py` (13): values ↔ bytes; a channel's first stroke makes stack + layer in one Undo step,
+  on a painted object adds its layer and leaves the colour untouched, Esc takes it back; a loaded roughness map as the
+  halved base; layer steps inside a channel; the limits; Pick; the look draw carries live maps; the "Kanal" view;
+  LookDev inside the room and closing with it; the panel model; save → v21 + one flat PNG per channel → load gives the
+  same pixels.
+- `tests/test_gl_paint_channels.py` (7, own process): every skin variant with the painted maps links (with / without
+  the normal map, with the region slots); neutral channels change no pixel; painted roughness / specular of
+  byte b = the material at value × b / 128 (≤ 1 level), specular capped at level 1; translucency scales the backscatter;
+  the relief's gradient tilts the normal as the CPU twin (`RELIEF_DEPTH_UV` patched to 1 for a measurable tilt); units
+  13 / 14 unbound after a frame.
+- `tests/test_lookdev_shaders.py` (+1: the two defines and only their text), `tests/test_gui_imgui_window.py` (+1: the
+  rows drawn, a relief stroke through the window uploads its texture, the "Kanal" view shows it, a stroke in LookDev
+  inside the room updates the map LookDev draws, GL state as found, closing closes both).
+- Sight check (container, `scenes/Gollum_Head_08.mirai.json`, 2026-12-06): four relief strokes (+1, radius 3 %) on the
+  cheek read as raised bars with lit / shaded edges under „Dramatic“; the "Kanal" view shows them white on 128 grey.
+
+### 15.7 Not built / open
+
+- **Manu:** the Praxistest below; the values marked `PROVISIONAL` (the start values, `RELIEF_DEPTH_UV`, the labels, the
+  16-layer total).
+- **Reference PC:** no probe row yet for LookDev with painted maps (four more texture reads, the relief's five) - [H]
+  well inside the S7 row (`lookdev +maps`), since the maps are the same kind of lookup; a stroke on a grey channel is a
+  colour stroke's cost (the same path). A `probe_lookdev.py` row is the next measurement if a frame feels slow.
+- A loaded specular map kind and a "bake relief into the normal map" export (a tangent-space PNG for ZBrush / other
+  tools) are not built; the channel flats are the export for now.
+- The region materials (S6) take the painted factors like the object's material (a factor on each region's value).
+- No key for the channel or the view (a proposal for Manu's "Taste passt" after the Praxistest).
+
 ## Praxistest für Manu (Deutsch, ca. 5 Minuten, optional)
 
 Phase 1 hat nur einen sichtbaren Teil, die UV-Prüfung:
@@ -1446,3 +1576,30 @@ Neu oben im Panel: die **Pinsel-Zeile** (Vorschau, Name, „Pinsel …“) und d
     die Ausgabe bitte ins Repo oder in den Chat.
 
 Rückmeldung am liebsten mit einem Satz je Punkt; Aufbau und Werte sind vorläufig (P-23).
+
+## Praxistest Material-Kanäle (Phase 5) für Manu (Deutsch, ca. 15 Minuten)
+
+Neu im Panel ganz oben: **Kanal** und **Ansicht**. Keine neue Taste. Szene z. B. `scenes/Gollum_Head_08.mirai.json`,
+den Kopf als Edit-Objekt, SPACE → „Paint Room öffnen“.
+
+1. **Wunde Haut nass machen:** Kanal **Rauheit**. Statt der Farbe steht ein **Wert**-Regler (Start ×0,50 = halb so
+   rau = nasser). Ansicht **LookDev-Licht** – das Studio-Licht kommt, das LookDev-Panel liegt als Reiter neben dem Paint
+   Room. Über eine wunde Stelle malen: glänzt sie im Licht nasser? Mit ×1,6 eine trockene Kruste daneben.
+2. **Specular:** Kanal **Specular**, ×1,5 – heller Glanz (z. B. Nasenspitze, Lippen); ×0,3 – stumpfe Stellen. Ist die
+   Stärke spürbar, aber nicht übertrieben (begrenzt auf den Glanz von „Level 1“)?
+3. **Relief:** Kanal **Relief**, Wert +0,6, kleiner Radius: Narben / Krusten aufmalen, mit −0,5 Risse. Wirken sie im
+   LookDev-Licht erhaben bzw. vertieft, und liegen sie sauber über der ZBrush-Normal-Map? Ist die volle Höhe (+1) zu
+   stark oder zu schwach (`PROVISIONAL`, die Ebenen-Deckkraft dämpft)?
+4. **Durchscheinen:** Kanal **Durchscheinen**, ×1,8 an Ohr und Nasenflügel, Key-Licht von hinten (Licht-Richtung im
+   LookDev-Panel): mehr rotes Licht durch? ×0,3 macht eine Stelle dicht.
+5. **Ansicht Kanal:** zeigt den aktiven Kanal grau im Arbeitslicht (128-Grau = Material). Lassen sich die Striche so gut
+   kontrollieren? **Farbe** bringt die Farbe zurück.
+6. **Ebenen:** In jedem Kanal eigene Ebenen (Liste zeigt nur den aktiven Kanal). Radieren bringt den Kanal zurück zum
+   Material, die Pipette liest den Wert. Strg+Z / Esc wie bisher.
+7. **Speichern und neu laden:** Statuszeile nennt die flachen Kanal-PNGs; nach dem Laden ist alles wieder da, auch in
+   LookDev ohne Paint Room.
+8. Paint Room schließen: schließt LookDev mit, die Ansicht ist wie vorher.
+
+Rückmeldung am liebsten mit einem Satz je Punkt. Vorläufig (bitte korrigieren): die Startwerte (Rauheit ×0,5, Specular
+×1,5, Relief +0,6, Durchscheinen ×1,5), die Relief-Tiefe, die Namen, höchstens 16 Ebenen insgesamt. Eine Taste für Kanal
+oder Ansicht erst nach Deinem „Taste passt“.

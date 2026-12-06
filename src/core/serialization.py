@@ -100,6 +100,11 @@ Speichern still zu verlieren. Gelesen werden 2-14. Ungültig (die Datei wird abg
 14 und jeder ungültige Stapel. Was ein Ebenen-Bildpfad bedeutet (relativ zur Szene, `<Szene>_textures/`), entscheidet
 `src/mirai` (`mirai.paint.files`).
 
+Version 21 (Mal-Kanäle, AD-037 §15, Manu 2026-12-06) ist additiv: eine Ebene eines anderen Kanals als Farbe trägt
+`"channel"` (einer aus `core.scene.PAINT_CHANNELS`; fehlt = Farbe). Nur geschrieben, wenn eine Ebene einen anderen Kanal
+hat (sonst bleibt die Datei Zeichen für Zeichen gleich). Ungültig: ein `"channel"` in einer Datei unter 21 und
+`"channel": "color"` (die Farbe steht nie in der Datei).
+
 Version 15 (LookDev-Material, AD-038 §18 LD-2, Manu 2026-11-21 „LookDev LD-2 umsetzen“, CORE_V1_FREEZE §7.1) ist
 additiv: ein Objekt mit LookDev-Material trägt `"look": {"preset", "base_color", "albedo_source", "roughness",
 "specular", "wrap", "wrap_tint", "backscatter", "backscatter_color", "adjusted"}` (die Werte von
@@ -205,6 +210,8 @@ LID_CONTROL_FORMAT_VERSION = 18
 JAW_CONTROL_FORMAT_VERSION = 19
 #: Written when the scene has animation data (`Scene.animation`, AD-046 §5.2; E1: built before AD-045 slice 2).
 ANIMATION_FORMAT_VERSION = 20
+#: Written when any paint layer belongs to a material channel other than colour (`PaintLayer.channel`, AD-037 §15).
+PAINT_CHANNEL_FORMAT_VERSION = 21
 
 
 def scene_to_dict(scene: Scene) -> dict:
@@ -216,7 +223,9 @@ def scene_to_dict(scene: Scene) -> dict:
         obj.state is ObjectState.GROUP or obj.hidden or obj.parent is not None for obj in scene.objects.values()
     ) or (scene.rig is not None and bool(scene.rig.hidden_ids()))
     looks = [obj.eye.look for obj in objects if obj.eye is not None and obj.eye.look is not None]
-    if scene.animation is not None:
+    if any(obj.paint is not None and obj.paint.channels not in ((), ("color",)) for obj in objects):
+        version = PAINT_CHANNEL_FORMAT_VERSION
+    elif scene.animation is not None:
         version = ANIMATION_FORMAT_VERSION
     elif scene.rig is not None and scene.rig.jaw_controls:
         version = JAW_CONTROL_FORMAT_VERSION
@@ -271,7 +280,7 @@ def scene_from_dict(data: dict) -> Scene:
                    EYE_FORMAT_VERSION, EYE_LOOK_FORMAT_VERSION, EYE_IRIS_FORMAT_VERSION, EYE_SCLERA_FORMAT_VERSION,
                    BONE_LINK_FORMAT_VERSION, PAINT_FORMAT_VERSION, LOOK_FORMAT_VERSION, LOOK_MAPS_FORMAT_VERSION,
                    LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION,
-                   ANIMATION_FORMAT_VERSION):
+                   ANIMATION_FORMAT_VERSION, PAINT_CHANNEL_FORMAT_VERSION):
         scene = Scene.from_objects(
             (_object_from_dict(raw, version) for raw in data["objects"]),
             edit_object_id=ObjectId(data["edit_object"]),
@@ -381,7 +390,11 @@ def _paint_from(raw: dict, version: int) -> PaintStack | None:
         return None
     if version < PAINT_FORMAT_VERSION:
         raise ValueError(f"Objekt {raw.get('id')!r}: \"paint\" erst ab Version {PAINT_FORMAT_VERSION}, Datei {version}")
-    return PaintStack.from_dict(value)
+    stack = PaintStack.from_dict(value)
+    if version < PAINT_CHANNEL_FORMAT_VERSION and stack.channels not in ((), ("color",)):
+        raise ValueError(f"Objekt {raw.get('id')!r}: Mal-Kanäle erst ab Version {PAINT_CHANNEL_FORMAT_VERSION},"
+                         f" Datei {version}")
+    return stack
 
 
 def _bone_from(raw: dict, version: int) -> BoneId | None:
