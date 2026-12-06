@@ -337,6 +337,17 @@ METHOD_CLASSES: Mapping[str, str] = MappingProxyType(
         # AD-043 slice 3: the panel's reset of a lid bone's manual turn (the pose, view state) and the eye-weight count (reads)
         "reset_bone_pose": "non-mesh",
         "lid_eye_weight_counts": "non-mesh",
+        # AD-044 slice 2: jaw controls change the rig only (a `RigCommand`; the capture's companion writes view state), the
+        # „Öffnen“ values and the curve preview are view state; the blocker and the state only read
+        "set_jaw_value": "non-mesh",
+        "jaw_value": "non-mesh",
+        "jaw_state": "non-mesh",
+        "assign_jaw_bone": "non-mesh",
+        "clear_jaw_control": "non-mesh",
+        "capture_jaw_open": "non-mesh",
+        "jaw_capture_blocker": "non-mesh",
+        "set_jaw_curve": "non-mesh",
+        "preview_jaw_curve": "non-mesh",
         # AD-025 Phase 3: the target lifecycle (one layer-only Undo step each) and the editing view
         "create_morph_target": MORPH,
         "rename_morph_target": MORPH,
@@ -350,6 +361,8 @@ METHOD_CLASSES: Mapping[str, str] = MappingProxyType(
         # view's own translation), split writes a new layer and moves offsets on the base (it returns there first)
         "reset_morph_selection": MORPH,
         "split_morph_selection": MORPH,
+        # Manu 2026-12-03: an OBJ becomes a new target (a layer-only step, like New; refuses in the editing view)
+        "import_morph_target": MORPH,
     }
 )
 

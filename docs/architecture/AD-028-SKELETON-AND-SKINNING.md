@@ -407,13 +407,21 @@ measured and reported ("usable, not fluid" expected); the reference-PC run of th
   (`LidCaptureCommand`) puts the captured lid bones' user channels and that eye's lid sliders back to their
   capture-time values (bake semantics, the `MorphWeightsCommand` precedent; AD-043 §4.5, review condition C). Every
   other Undo leaves the pose alone as above.
+- *(2026-12-04, [AD-044](AD-044-JAW-CONTROL.md) slice 2)* **The jaw's „Öffnen“ values amend this section the same
+  way:** view state beside the pose and the lid values (`SkeletonController.jaw_values` / `last_jaw_values`), **saved** in
+  `"view"."jaw"` (a loaded scene opens with the jaw as saved and may open posed); the toggle takes them to rest and back
+  with the pose and the lid values. **„Offen übernehmen“ is the second command whose Undo touches the pose:** its
+  companion (`JawCaptureCommand`) puts the jaw bone's user channel and its „Öffnen“ value back to their capture-time
+  values (bake semantics, AD-044 §4.5). A rest edit of a jaw bone (`edit_bone`) carries its jaw control in world space in
+  the same Undo step (AD-044 §4.3); the remembered `last_pose` keeps the local rule above.
 
 ## 7. Editing while posed; placement while bound
 
 ### 7.1 Posed: position and topology edits refused (fail-closed)
 
 - **"Posed"** = some bone has a non-identity pose *(2026-12-03, AD-043 §5.1: or a lid control resolves to a non-zero
-  fraction on a lid bone with a captured closed rotation — a blink locks like a pose)*. **"Bound"** = the mesh has a WEIGHTS layer with a stored value and
+  fraction on a lid bone with a captured closed rotation — a blink locks like a pose; 2026-12-04, AD-044 §5: or a jaw
+  control with a captured open pose has a non-zero „Öffnen“ value — an open jaw locks like a pose)*. **"Bound"** = the mesh has a WEIGHTS layer with a stored value and
   `Scene.rig` exists.
 - While posed, a bound edit mesh refuses every command that changes its positions or topology — the layer gate's
   position-only, declared, resolved (`C`) and locked classes except Apply transform, and the host method
@@ -422,7 +430,11 @@ measured and reported ("usable, not fluid" expected); the reference-PC run of th
   posed; weights on a linked mesh are refused at any time (a part follows a bone or is weighted, not both).
 - **Allowed while posed:** weight commands (the point of a posed check), morph-layer commands and the editing view (it
   edits offsets at rest on its own unbound copy), rig commands, selection, display, navigation, Undo / Redo, Apply
-  transform.
+  transform. *(2026-12-04, [AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md) §3, slice 1: while posed and the base
+  bound, the editing view shows the **pose** — the mix with the target at 100 % and the other targets as dialled — and
+  every stroke on it is written back into the target through the point's skin map, `d_T += M_v⁻¹·Δ`, exactly; a point
+  whose map is ill-conditioned or folds refuses the stroke. Position and topology edits of the base in a pose stay
+  refused as above.)*
 - **Picking and the overlays sit on the posed surface** *(2026-11-17, Manu, [MODELING_ON_DEFORMED_SURFACES §16](../design/MODELING_ON_DEFORMED_SURFACES.md#16-decided-slice-picking-on-the-posed-surface-for-setting-weights-manu-2026-11-17))*:
   while posed and bound, hover, click, Box, Lasso and Paint hit the drawn, posed surface (the skin stage's, which includes
   a morph mix underneath), and so do the selection / hover / edge / face overlays, the wire, the Soft bands and the

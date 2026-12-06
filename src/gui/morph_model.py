@@ -6,7 +6,8 @@ und ruft bei einem Klick dieselben Wege wie die Tasten (`select_morph_target`, `
 Löschen je ein Undo-Schritt. Seit 2026-11-16 (Manu): Gewichte -100..200 %, mit der Szene gespeichert (`view_state`);
 „In Basis backen“ macht die Mischung zur Ruheform (ein Undo-Schritt, der auch die Regler zurückholt).
 Seit 2026-12-03 (Manu): „Auswahl auf Basis“ (Bearbeitungsansicht) und „Auswahl abspalten“ isolieren einen Teil des
-aktuellen Ziels - Soft-Abfall und Maske gelten, je ein Undo-Schritt.
+aktuellen Ziels - Soft-Abfall und Maske gelten, je ein Undo-Schritt. „Aus OBJ“ (Manu 2026-12-03): eine OBJ-Datei, die dieses
+Mesh verformt zeigt (gleiche Punkte in gleicher Reihenfolge), wird ein neues Ziel (`Application.import_morph_target`).
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ class MorphRow:
     current: bool
     editing: bool  # die Bearbeitungsansicht (Tab) zeigt dieses Ziel
     solo: bool
+    #: AD-046 §14.2: der Key-Zustand des Gewichts bei diesem Bild (`Application.animation_key_state`) - der Diamant
+    key_state: str = "none"
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,11 @@ class MorphPanelState:
         return self.can_lifecycle and len(self.rows) < MAX_TARGETS
 
     @property
+    def can_import(self) -> bool:
+        """„Aus OBJ“: wie „+ Neues Ziel“ nur an der Basis, solange Platz ist (Manu 2026-12-03)."""
+        return self.can_create
+
+    @property
     def can_edit(self) -> bool:
         """Der Knopf "Bearbeiten" (Tab): aus 1/2/3; "Zurück" in der Ansicht immer."""
         return self.view_open or not self.object_mode
@@ -93,6 +101,7 @@ def state(app) -> MorphPanelState:
             current=current,
             editing=view_open and current and name == editing,
             solo=lid == solo,
+            key_state=app.animation_key_state(app.morph_channel(lid)),
         )
         for lid, name, weight, current in app.morph_target_rows()
     )

@@ -17,6 +17,11 @@ gestures and the three stage-7 policies. Names, keys and texts `PROVISIONAL`.
   fraction (§5.1) and `6` takes both to rest and back (§5.2). The setup commands - assign, clear, capture („Geschlossen
   übernehmen“, with a companion that restores the captured user channels and the eye's sliders: bake semantics, §4.5)
   and „Rechts aus Links“ - are one `RigCommand` step each, at rest or in a pose, refused during an interaction.
+- **Jaw controls** (AD-044 slice 2, `mirai.jaw_controls`): the „Öffnen“ values `jaw_values` / `last_jaw_values` beside
+  the lid values (saved in `"view"."jaw"`); "posed" includes a jaw channel and `6` takes them with the pose and the lids
+  (§5). Assign, clear, curve and capture („Offen übernehmen“, symmetrized on the plane, with the bake-semantics companion
+  `JawCaptureCommand`) are one `RigCommand` step each; `edit_bone` of a jaw bone carries its control in world space in
+  the same step (§4.3); a pose gesture on an open jaw moves and turns it through the jaw channel (§17 point 4).
 - **Gesture kinds** (`gestures.GestureSession` subclasses - the second user of the one controller dependency,
   AD-027 §7.1 M7): `BoneGesture` (W/E/R in pose mode, also the gizmo at the bone head), `FalloffGesture`
   (fill from the selection, mouse = falloff width) and `WeightGesture` (the current bone's weight on the
@@ -42,7 +47,7 @@ from core.operations import MeshDeltaCommand, record_mesh_change
 from core.operations.transform import SEAM_TOLERANCE
 from core.rig import Rig, rest_frame
 
-from .. import bone_links, bone_mirror, eye_gaze, lid_controls, object_space, transform_space
+from .. import bone_links, bone_mirror, eye_gaze, jaw_controls, lid_controls, object_space, transform_space
 from ..interaction import commands
 from ..interaction.dial import DialAngle
 from ..interaction.session import Refusal, RunContext
@@ -229,6 +234,35 @@ class LidCaptureCommand:
         self._put({}, self.after_values)
 
 
+class JawCaptureCommand:
+    """AD-044 §4.5: the jaw capture's companion (bake semantics, AD-043 condition C) - the jaw bone's user channel and
+    its „Öffnen“ value at capture time: Undo puts them back, Redo the state right after the capture (the channel at rest,
+    „Öffnen“ = 100), whatever they show at that moment. View state only; the app's Undo shows it (`after_history`)."""
+
+    def __init__(self, skeleton: "SkeletonController", bone: BoneId, channel, before_value: int, after_value: int,
+                 description: str) -> None:
+        self.skeleton = skeleton
+        self.bone = bone
+        self.channel = channel
+        self.before_value = before_value
+        self.after_value = after_value
+        self.description = description
+
+    def _put(self, channel, value: int) -> None:
+        skeleton = self.skeleton
+        pose = {b: p for b, p in skeleton.pose.items() if b != self.bone}
+        if channel is not None:
+            pose[self.bone] = channel
+        skeleton.pose = pose
+        skeleton.jaw_values = skeleton.jaw_values.with_value(self.bone, value)
+
+    def undo(self) -> None:
+        self._put(self.channel, self.before_value)
+
+    def redo(self) -> None:
+        self._put(None, self.after_value)
+
+
 class ObjectLinkCommand:
     """AD-036 §4.4: links of objects to bones as one History entry: `(object, before, after)` per object (`BoneId` or
     None each)."""
@@ -276,14 +310,18 @@ class BoneGesture(_RigGesture):
         self.local = skeleton.pose.get(bone, REST)
         rig = skeleton.rig
         b = rig.bone(bone)
-        transforms = skin_transforms(rig, skeleton.pose)
+        # AD-044 §17 point 4: on an open jaw the shown channel is `L_jaw ∘ L_user`; the gesture works on the shown bone
+        # (its head, its parent as shown) and reaches the user channel through the jaw rotation
+        jaw = skeleton.jaw_channels().get(bone)
+        transforms = skin_transforms(rig, skeleton.pose if jaw is None else skeleton.pose_filter(skeleton.pose))
         parent = transforms.get(b.parent) if b.parent is not None else None
         pm = _I3 if parent is None else parent[0]
         self.parent_scale = _linear_scale(pm)
         rp = tuple(tuple(x / self.parent_scale for x in row) for row in pm)
         rc, _ = rest_frame(b)
-        # F maps the bone's local (rest-frame) directions to world through its parent's pose
-        self.frame = object_space.matmul3(rp, rc)
+        # F maps the bone's local (rest-frame) directions to world through its parent's pose; on an open jaw F·R_j, so
+        # a user delta `Fᵀ·d` shows as `F·R_j·R_jᵀ·Fᵀ·d = d` and a turn `Fᵀ·Q·F` of the user rotation as `Q` of the shown one
+        self.frame = object_space.matmul3(rp, rc if jaw is None else object_space.matmul3(rc, jaw.rotation))
         self.head = _affine_point(transforms.get(bone), b.head)
         self.axis = None
         self.mask = None  # Move: the constraint's mask in the constraint frame
@@ -779,6 +817,12 @@ class SkeletonController:
         self.lid_values: lid_controls.LidValues = lid_controls.ZERO
         self.last_lid_values: lid_controls.LidValues = lid_controls.ZERO
         self._lid_cache: tuple | None = None  # (rig, values, channels): the channels of the current rig and values
+        #: AD-044 §4.1 / §5: the „Öffnen“ values and the ones `6` brought to rest (view state, `jaw_controls`)
+        self.jaw_values: jaw_controls.JawValues = jaw_controls.ZERO
+        self.last_jaw_values: jaw_controls.JawValues = jaw_controls.ZERO
+        #: AD-044 §4.5: the panel's „Gleit-Verlauf“ while dragged, `(bone, k)` - view only, not saved, no Undo step
+        self.jaw_preview: tuple | None = None
+        self._jaw_cache: tuple | None = None  # (rig, values, preview, channels)
         self.current: Optional[BoneId] = None
         self.pose_mode = False
         #: the chain tool snaps to object pivots and bone ends (view state, not saved; the panel's checkbox)
@@ -834,9 +878,43 @@ class SkeletonController:
         return rig.bone(bone).name if rig is not None and rig.has_bone(bone) else "?"
 
     def posed(self) -> bool:
-        """AD-043 §5.1: the user's pose has a non-identity channel or a lid control resolves to a non-zero fraction on
-        a lid bone with a closed rotation."""
-        return is_posed(self.rig, self.pose) or bool(self.lid_channels())
+        """AD-043 §5.1 / AD-044 §5: the user's pose has a non-identity channel, a lid control resolves to a non-zero
+        fraction on a lid bone with a closed rotation, or a jaw control with an open pose has a non-zero value."""
+        return is_posed(self.rig, self.pose) or bool(self.lid_channels()) or bool(self.jaw_channels())
+
+    def pose_label(self) -> str:
+        """AD-045 §3.3: the shown pose in a few words for the texts of a morph view in the pose - the jaw „Öffnen“
+        values, the lid sliders (per side, the clamped sums of §4.1) and „Pose“ for a user pose; "" at rest."""
+        rig = self.rig
+        if rig is None:
+            return ""
+        parts = []
+        for control in rig.jaw_controls:
+            value = self.jaw_values.get(control.bone)
+            if value and rig.has_bone(control.bone):
+                parts.append(f"{self.bone_name(control.bone)} Öffnen {value} %")
+        values = self.lid_values
+        for control in rig.lid_controls:
+            if not rig.has_bone(control.eye):
+                continue
+            upper, lower = values.sums(control.eye)
+            side = lid_controls.side_label(rig, control.eye)
+            if upper:
+                parts.append(f"Oberlid {side} {upper} %")
+            if lower:
+                parts.append(f"Unterlid {side} {lower} %")
+        if is_posed(rig, self.pose):
+            parts.append("Pose")
+        return ", ".join(parts)
+
+    def jaw_channels(self) -> dict:
+        """`{jaw BoneId: BonePose}` of the current rig, „Öffnen“ values and curve preview (`jaw_controls.jaw_channels`),
+        cached per (rig, values, preview) - all immutable values."""
+        rig, values, preview = self.rig, self.jaw_values, self.jaw_preview
+        cache = self._jaw_cache
+        if cache is None or cache[0] is not rig or cache[1] != values or cache[2] != preview:
+            cache = self._jaw_cache = (rig, values, preview, jaw_controls.jaw_channels(rig, values, preview))
+        return cache[3]
 
     def lid_channels(self) -> dict:
         """`{lid BoneId: slider rotation}` of the current rig and lid values (`lid_controls.lid_channels`), cached per
@@ -897,6 +975,8 @@ class SkeletonController:
             chain.end(quiet=True)  # a loaded scene has no chain to continue
         self.pose, self.last_pose = {}, {}
         self.lid_values = self.last_lid_values = lid_controls.ZERO
+        self.jaw_values = self.last_jaw_values = jaw_controls.ZERO
+        self.jaw_preview = None
         self.current = None
         self.pose_mode = False
         for entry in self._bound.values():
@@ -919,6 +999,12 @@ class SkeletonController:
         eyes = () if rig is None else [c.eye for c in rig.lid_controls]
         self.lid_values = self.lid_values.only_eyes(eyes)
         self.last_lid_values = self.last_lid_values.only_eyes(eyes)
+        # AD-044 §5: a jaw value belongs to its control and goes with it, as a lid value does
+        jaws = () if rig is None else [c.bone for c in rig.jaw_controls]
+        self.jaw_values = self.jaw_values.only_bones(jaws)
+        self.last_jaw_values = self.last_jaw_values.only_bones(jaws)
+        if self.jaw_preview is not None and self.jaw_preview[0] not in jaws:
+            self.jaw_preview = None
         if self.current_bone is None:
             self.pose_mode = False
 
@@ -1253,17 +1339,20 @@ class SkeletonController:
         """`POSE_TOGGLE_REST` (§6): the pose <-> rest; from rest back to the last pose."""
         services = self.services
         if self.posed():
-            # AD-043 §5.2 (L4): the pose and the lid values go to rest together
+            # AD-043 §5.2 (L4) / AD-044 §5: the pose, the lid values and the jaw values go to rest together
             self.last_pose = dict(self.pose)
             self.last_lid_values = self.lid_values
             self.lid_values = lid_controls.ZERO
+            self.last_jaw_values = self.jaw_values
+            self.jaw_values = jaw_controls.ZERO
             self.set_pose({})
             services.status(f"Rest pose ({self.key_text(commands.POSE_TOGGLE_REST)} = back to the pose)")
             return True
         rig = self.rig
         last = {b: p for b, p in self.last_pose.items() if rig is not None and rig.has_bone(b)}
         last_lids = self.last_lid_values
-        if not last and last_lids.is_zero:
+        last_jaws = self.last_jaw_values
+        if not last and last_lids.is_zero and last_jaws.is_zero:
             services.status(
                 f"Pose: no pose yet ({self.key_text(commands.POSE_MODE)}, click the bone,"
                 f" hold {self.key_text(commands.ROTATE)})"
@@ -1271,6 +1360,8 @@ class SkeletonController:
             return False
         if not last_lids.is_zero:
             self.lid_values = last_lids
+        if not last_jaws.is_zero:
+            self.jaw_values = last_jaws
         self.set_pose(last)
         services.status(f"Pose again ({self.key_text(commands.POSE_TOGGLE_REST)} = rest pose)")
         return True
@@ -1325,6 +1416,22 @@ class SkeletonController:
         self.show_pose()
         if not quiet:
             services.status(f"{label}: {self.lid_slot_name(slot)} {self.lid_values.get(slot)} %")
+        return True
+
+    def set_lid_values(self, values) -> bool:
+        """The animation evaluator (AD-046 §14.1): several lid sliders `{slot: percent}` of one frame with one pose
+        update; no status line. Refused like `set_lid_value` (an interaction, an eye without a control)."""
+        if not values or self.services.interaction_owner is not None:
+            return False
+        rig = self.rig
+        lid_values = self.lid_values
+        for slot, percent in values.items():
+            eye, _kind = lid_controls.check_slot(slot)
+            if eye is not None and (rig is None or rig.lid_control(eye) is None):
+                return False
+            lid_values = lid_values.with_value(slot, int(round(percent)))
+        self.lid_values = lid_values
+        self.show_pose()
         return True
 
     def lid_slot_name(self, slot) -> str:
@@ -1557,6 +1664,199 @@ class SkeletonController:
         services.status(f"{label}: {name!r} → {other!r} (danach eigenständig; Strg+Z nimmt es zurück)")
         return True
 
+    # -- AD-044 slice 2: jaw controls (no keys; names and texts PROVISIONAL) -----------------------------------------
+
+    def _jaw_known(self, label: str, bone) -> Optional[Rig]:
+        """The rig when `bone` has a jaw control and no interaction runs, else None (status set)."""
+        services = self.services
+        if self._busy(label):
+            return None
+        rig = self.rig
+        if rig is None or bone is None or not rig.has_bone(bone) or rig.jaw_control(bone) is None:
+            services.status(f"{label}: {jaw_controls.TEXT_NO_CONTROL}")
+            return None
+        return rig
+
+    def set_jaw_value(self, bone, percent, quiet: bool = False) -> bool:
+        """„Öffnen“ (§4.1) of `bone`'s jaw control to whole percent, clamped to 0…100; view state, no History. Refused
+        during an interaction and for a bone without a control."""
+        services = self.services
+        label = "Kiefer"
+        if isinstance(percent, bool) or not isinstance(percent, (int, float)) or not math.isfinite(percent):
+            services.status(f"{label}: kein Prozentwert {percent!r}")
+            return False
+        rig = self._jaw_known(label, bone)
+        if rig is None:
+            return False
+        self.jaw_values = self.jaw_values.with_value(bone, int(round(percent)))
+        self.show_pose()
+        if not quiet:
+            services.status(f"{label}: Öffnen {rig.bone(bone).name!r} {self.jaw_values.get(bone)} %")
+        return True
+
+    def load_jaw_values(self, values: "jaw_controls.JawValues") -> None:
+        """A loaded scene's saved „Öffnen“ values (§5, the AD-043 L5 rule: it opens with the jaw as saved); entries for a
+        bone without a control are left out."""
+        rig = self.rig
+        self.jaw_values = values.only_bones(() if rig is None else [c.bone for c in rig.jaw_controls])
+        self.show_pose()
+
+    def _jaw_off_plane(self) -> tuple:
+        """The jaw bones off the edit mesh's symmetry plane while it has one (§10: a warning in the panel)."""
+        rig = self.rig
+        if rig is None or not rig.jaw_controls or self.services.scene.mesh.symmetry_definition is None:
+            return ()
+        plane, tolerance = self.mirror_plane(), self.mirror_tolerance()
+        return tuple(c.bone for c in rig.jaw_controls if not bone_mirror.on_plane(rig.bone(c.bone), plane, tolerance))
+
+    def jaw_state(self) -> "jaw_controls.JawState":
+        """What the panel reads (§10; AD-043 condition B: whether the jaw bone's user channel is not the identity)."""
+        return jaw_controls.jaw_state(self.rig, self.jaw_values, self.pose, self.jaw_preview, self._jaw_off_plane())
+
+    def _jaw_rig_step(self, after: Rig, description: str, extra: list = ()) -> None:
+        self.jaw_preview = None
+        self._push_rig(after, description, extra)
+        self._prune()
+        self.show_pose()
+
+    def assign_jaw_bone(self, bone) -> bool:
+        """„Kiefer einrichten“ (§3.3 / §4.5): `bone` gets a jaw control (no open pose yet, the default curve). One Undo
+        step, at rest or in a pose. Refused: a bone the rig does not have, a bone an eye object links to, and what the
+        Core refuses (an eye or lid bone of a lid control)."""
+        services = self.services
+        label = "Kiefer einrichten"
+        if self._busy(label):
+            return False
+        rig = self.rig
+        if rig is None or bone is None or not rig.has_bone(bone):
+            services.status(f"{label}: unbekannter Knochen {bone!r}")
+            return False
+        name = rig.bone(bone).name
+        if rig.jaw_control(bone) is not None:
+            services.status(f"{label}: {name!r} unverändert")
+            return False
+        if any(obj.eye is not None and obj.bone == bone for obj in self.services.scene.objects.values()):
+            services.status(f"{label}: {name!r} – {jaw_controls.TEXT_EYE_BONE}")
+            return False
+        try:
+            after = rig.with_jaw_control(jaw_controls.JawControl(BoneId(int(bone))))
+        except (ValueError, KeyError, TypeError) as exc:
+            services.status(f"{label}: {exc}")
+            return False
+        self._jaw_rig_step(after, f"Assign jaw {name!r}")
+        services.status(f"{label}: {name!r} (Strg+Z nimmt es zurück)")
+        return True
+
+    def clear_jaw_control(self, bone) -> bool:
+        """„Entfernen“: the bone's jaw control removed - one Undo step; its „Öffnen“ value goes with it."""
+        services = self.services
+        label = "Kiefer entfernen"
+        rig = self._jaw_known(label, bone)
+        if rig is None:
+            return False
+        name = rig.bone(bone).name
+        self._jaw_rig_step(rig.without_jaw_control(bone), f"Clear jaw {name!r}")
+        services.status(f"{label}: {name!r} (Strg+Z nimmt es zurück)")
+        return True
+
+    def set_jaw_curve(self, bone, k) -> bool:
+        """„Gleit-Verlauf“ (§4.2, J3): the control's `k` in [0, 1] - one Undo step; ends a live preview. A value equal to
+        the stored one commits nothing (the panel's drag without change)."""
+        services = self.services
+        label = "Gleit-Verlauf"
+        rig = self._jaw_known(label, bone)
+        if rig is None:
+            return False
+        control = rig.jaw_control(bone)
+        self.jaw_preview = None
+        try:
+            new = dataclasses.replace(control, curve=k)
+        except (ValueError, TypeError) as exc:
+            self.show_pose()
+            services.status(f"{label}: {exc}")
+            return False
+        if new == control:
+            self.show_pose()
+            return False
+        self._jaw_rig_step(rig.with_jaw_control(new), f"Jaw curve {rig.bone(bone).name!r}")
+        services.status(f"{label}: {rig.bone(bone).name!r} {round(new.curve * 100)} (Strg+Z nimmt es zurück)")
+        return True
+
+    def preview_jaw_curve(self, bone, k) -> bool:
+        """The panel's curve while dragged (§4.5): `k` shown for `bone` without a History step; `k` None ends the
+        preview (the stored curve shows again). A value outside [0, 1] is refused (the last preview stays)."""
+        if k is None:
+            if self.jaw_preview is None:
+                return False
+            self.jaw_preview = None
+            self.show_pose()
+            return True
+        rig = self.rig
+        if rig is None or bone is None or not rig.has_bone(bone) or rig.jaw_control(bone) is None:
+            return False
+        if isinstance(k, bool) or not isinstance(k, (int, float)) or not 0.0 <= k <= 1.0:
+            return False
+        self.jaw_preview = (bone, float(k))
+        self.show_pose()
+        return True
+
+    def _jaw_normal(self, rig: Rig, bone) -> Optional[tuple]:
+        """§6: the symmetry plane's normal in `bone`'s rest frame when the edit mesh has a symmetry plane and the bone
+        lies on it; None otherwise (nothing is symmetrized)."""
+        if self.services.scene.mesh.symmetry_definition is None:
+            return None
+        plane = self.mirror_plane()
+        if not bone_mirror.on_plane(rig.bone(bone), plane, self.mirror_tolerance()):
+            return None
+        return jaw_controls.normal_in_frame(rig, bone, plane.normal)
+
+    def jaw_capture_blocker(self, bone) -> Optional[str]:
+        """Why „Offen übernehmen“ cannot run for `bone` now (None = it can; pure, for the panel)."""
+        owner = self.services.interaction_owner
+        if owner is not None:
+            return f"not while the {owner} interaction runs"
+        rig = self.rig
+        if rig is None or bone is None or not rig.has_bone(bone):
+            return jaw_controls.TEXT_NO_CONTROL
+        return jaw_controls.plan_capture(rig, bone, self.pose, self.jaw_values, self._jaw_normal(rig, bone)).refusal
+
+    def capture_jaw_open(self, bone) -> bool:
+        """„Offen übernehmen“ (§4.5): the jaw bone's user rotation and slide become the open pose (symmetrized on the
+        plane, §6); in the same step the user channel goes to rest and „Öffnen“ to 100 % - the picture stays. One Undo
+        step: the `RigCommand` and the companion `JawCaptureCommand` (bake semantics, AD-043 condition C)."""
+        services = self.services
+        label = "Offen übernehmen"
+        rig = self._jaw_known(label, bone)
+        if rig is None:
+            return False
+        plan = jaw_controls.plan_capture(rig, bone, self.pose, self.jaw_values, self._jaw_normal(rig, bone))
+        if plan.refusal is not None:
+            services.status(f"{label}: {plan.refusal}")
+            return False
+        try:
+            after = rig.with_jaw_control(plan.control)
+        except (ValueError, KeyError) as exc:
+            services.status(f"{label}: {exc}")
+            return False
+        name = rig.bone(bone).name
+        companion = JawCaptureCommand(self, bone, self.pose[bone], self.jaw_values.get(bone), jaw_controls.MAX_PERCENT,
+                                      f"Capture open jaw {name!r}")
+        companion.redo()
+        self._jaw_rig_step(after, companion.description, [companion])
+        control = plan.control
+        slide = math.sqrt(sum(c * c for c in control.open_translation))
+        def de(value: float, digits: int) -> str:
+            return f"{value:.{digits}f}".replace(".", ",")
+
+        text = (f"{label}: {name!r} {de(jaw_controls.angle_degrees(control.open_rotation), 1)}°, Gleiten {de(slide, 3)}"
+                f"; Öffnen = 100 %")
+        symmetry = plan.symmetry
+        if symmetry is not None and symmetry.changed:
+            text += (f"; Kiefer symmetrisch übernommen ({de(symmetry.swing_degrees, 1)}° / {de(symmetry.side_slide, 3)}"
+                     f" korrigiert)")
+        services.status(text + " (Strg+Z nimmt es zurück)")
+        return True
+
     # -- Bone tool 01: the chain tool, editing a bone, the panel's weight values (2026-11-17) -------------------
 
     @staticmethod
@@ -1773,6 +2073,13 @@ class SkeletonController:
         try:
             new = dataclasses.replace(old, **changes)  # `Bone` validates: finite, a length > 0
             after = rig.with_bone(new)
+            # AD-044 §4.3: a jaw control keeps its open pose in world space across a rest edit - in the same rig value,
+            # so one Undo step restores bone and control together
+            jaw = after.jaw_control(bone)
+            if jaw is not None:
+                moved = jaw_controls.carried(jaw, old, new)
+                if moved is not jaw:
+                    after = after.with_jaw_control(moved)
         except (ValueError, TypeError) as exc:
             services.status(f"{label}: {exc}")
             return False

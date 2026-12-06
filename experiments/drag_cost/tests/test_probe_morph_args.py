@@ -57,3 +57,11 @@ def test_skin_rows_mode():
     assert args.only_skin and not args.only_phase4 and args.assets == list(probe.DEFAULT_ASSETS)
     assert probe.SKIN_REGIONS == (5, 15, 100)
     assert probe.SKIN_VARIANTS == ("plain", "morph 60 %", "SubD L2")
+
+
+def test_rest_cross_rows_default_to_the_gollum_scene_and_the_dense_fixture():
+    """Animation audit C1 (2026-12-05): `--only-rest-cross` measures the jaw's rest <-> posed transitions."""
+    args = probe.build_parser().parse_args(["--only-rest-cross", "--reps", "4"])
+    assert args.only_rest_cross and args.reps == 4 and args.assets == list(probe.DEFAULT_ASSETS)
+    assert [probe.resolve_mesh(a) for a in probe.REST_CROSS_ASSETS] == [REPO_ROOT / a for a in probe.REST_CROSS_ASSETS]
+    assert probe.PLAYBACK_P95_MS == 41.7

@@ -57,6 +57,7 @@ from dataclasses import dataclass, fields
 from enum import Enum
 from types import MappingProxyType
 
+from .animation import Animation
 from .history import HistoryStack
 from .ids import BoneId, IdAllocator, ObjectId
 from .mesh import Mesh
@@ -403,6 +404,10 @@ class EyeSpec:
 #: AD-037 §3: the blend modes a paint layer may name (the file stores the name). Phase 1: Normal only; Phase 3 adds
 #: Multiply (P-12, Manu 2026-11-19: "Normal + Multiply"). A build that knows fewer modes refuses a file naming another.
 PAINT_BLEND_MODES = ("normal", "multiply")
+#: AD-037 §15 (Phase 5, Manu 2026-12-06: "Dasselbe + Durchscheinen", "Ebene gehört einem Kanal"): the material channel a
+#: paint layer belongs to. "color" is the albedo (every layer before Phase 5); the others are grey values the LookDev
+#: material reads as maps (their meaning is `src/mirai`'s / `src/viewport`'s). The file stores the name; absent = "color".
+PAINT_CHANNELS = ("color", "roughness", "specular", "relief", "translucency")
 #: AD-037 §3: the largest paint-stack side in pixels (4096² is already "not on the reference PC", audit P-5).
 PAINT_MAX_SIZE = 8192
 
@@ -418,13 +423,15 @@ class PaintLayer:
     """One paint layer of an object's paint stack (AD-037 §3): its name, the image that holds its RGBA pixels, how it
     is composited. Data only. `image` is a plain path string like `SceneObject.texture` (its meaning - scene-relative
     on disk, the pixel layout - is `src/mirai`'s); `None` = a fully transparent layer that has no file yet. `opacity`
-    in [0, 1]; `blend` one of `PAINT_BLEND_MODES`."""
+    in [0, 1]; `blend` one of `PAINT_BLEND_MODES`; `channel` one of `PAINT_CHANNELS` (AD-037 §15; "color" = the albedo,
+    absent in the file - every layer before Phase 5 is a colour layer, its text unchanged)."""
 
     name: str
     image: str | None
     opacity: float = 1.0
     visible: bool = True
     blend: str = "normal"
+    channel: str = "color"
 
     def __post_init__(self) -> None:
         _clean_text(self.name, "paint layer name")
@@ -437,16 +444,21 @@ class PaintLayer:
             raise ValueError(f"paint layer visible: expected true or false, got {self.visible!r}")
         if self.blend not in PAINT_BLEND_MODES:
             raise ValueError(f"paint layer blend: one of {PAINT_BLEND_MODES}, got {self.blend!r}")
+        if self.channel not in PAINT_CHANNELS:
+            raise ValueError(f"paint layer channel: one of {PAINT_CHANNELS}, got {self.channel!r}")
 
     def to_dict(self) -> dict:
-        return {"name": self.name, "image": self.image, "opacity": self.opacity, "visible": self.visible,
-                "blend": self.blend}
+        out = {"name": self.name, "image": self.image, "opacity": self.opacity, "visible": self.visible,
+               "blend": self.blend}
+        return out if self.channel == "color" else out | {"channel": self.channel}  # absent = colour: v14 text stays
 
     @classmethod
     def from_dict(cls, raw: dict) -> "PaintLayer":
-        names = [f.name for f in fields(cls)]
-        if not isinstance(raw, dict) or set(raw) != set(names):
-            raise ValueError(f"paint layer: expected exactly {names}, got {raw!r}")
+        names = [f.name for f in fields(cls) if f.name != "channel"]
+        if not isinstance(raw, dict) or set(raw) - {"channel"} != set(names):
+            raise ValueError(f"paint layer: expected exactly {names} (and maybe \"channel\"), got {raw!r}")
+        if raw.get("channel", "") == "color":
+            raise ValueError("paint layer channel: absent, not \"color\", for a colour layer")
         return cls(**raw)
 
 
@@ -472,6 +484,16 @@ class PaintStack:
         if len({layer.name for layer in layers}) != len(layers):
             raise ValueError(f"paint layers: names must be unique, got {[layer.name for layer in layers]}")
         object.__setattr__(self, "layers", layers)
+
+    def channel_layers(self, channel: str) -> tuple[PaintLayer, ...]:
+        """The layers of one channel (AD-037 §15), bottom to top."""
+        return tuple(layer for layer in self.layers if layer.channel == channel)
+
+    @property
+    def channels(self) -> tuple[str, ...]:
+        """The channels that have layers, in `PAINT_CHANNELS` order."""
+        present = {layer.channel for layer in self.layers}
+        return tuple(c for c in PAINT_CHANNELS if c in present)
 
     def to_dict(self) -> dict:
         return {"width": self.width, "height": self.height, "layers": [layer.to_dict() for layer in self.layers]}
@@ -808,7 +830,7 @@ class Scene:
         # Implementierung. `rig` ist seit AD-028 ein geprüfter Wert (Property unten).
         self.morph_targets = None
         self._rig: Rig | None = None
-        self.animation = None
+        self._animation: Animation | None = None
 
     @classmethod
     def from_objects(
@@ -860,6 +882,21 @@ class Scene:
         if rig is not None and not isinstance(rig, Rig):
             raise TypeError(f"erwartet ein Rig oder None, nicht {rig!r}")
         self._rig = rig
+
+    # ------------------------------------------------------------------
+    # Animation (AD-046 §3)
+    # ------------------------------------------------------------------
+
+    @property
+    def animation(self) -> Animation | None:
+        """Die Keys auf Reglerwerten (AD-046) oder None (keine Animation, Datei unverändert)."""
+        return self._animation
+
+    @animation.setter
+    def animation(self, animation: Animation | None) -> None:
+        if animation is not None and not isinstance(animation, Animation):
+            raise TypeError(f"erwartet eine Animation oder None, nicht {animation!r}")
+        self._animation = animation
 
     # ------------------------------------------------------------------
     # Objekte (AD-021 §4.1, §4.5, §5.1)

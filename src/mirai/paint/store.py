@@ -53,6 +53,8 @@ class _Layer:
     source: str | None = None
     #: True when the pixels differ from `source` (a save writes them)
     dirty: bool = False
+    #: the channel the layer belongs to (AD-037 §15): which composite its changed tiles touch
+    channel: str = "color"
 
 
 @dataclass
@@ -60,7 +62,11 @@ class _ObjectPaint:
     obj: SceneObject
     size: tuple[int, int]
     layers: dict[str, _Layer] = field(default_factory=dict)
-    changed: set[tuple[int, int]] = field(default_factory=set)
+    #: per channel (AD-037 §15): the tiles whose composite changed since the last `take_changed`
+    changed: dict[str, set[tuple[int, int]]] = field(default_factory=dict)
+
+    def mark(self, channel: str, tiles) -> None:
+        self.changed.setdefault(channel, set()).update(tiles)
 
 
 def tiles_of(x0: int, y0: int, x1: int, y1: int) -> list[tuple[int, int]]:
@@ -159,7 +165,7 @@ class PaintStore:
             spec = next((layer for layer in obj.paint.layers if layer.name == name), None)
             if spec is None:
                 raise PaintError(f"{obj.name!r} has no paint layer {name!r}")
-            layer = _Layer(self._load(spec.image, entry.size), spec.image)
+            layer = _Layer(self._load(spec.image, entry.size), spec.image, channel=spec.channel)
             entry.layers[name] = layer
         return layer
 
@@ -205,9 +211,9 @@ class PaintStore:
         width, height = entry.size
         if rgba.shape != (height, width, 4):
             raise PaintError(f"pixels are {rgba.shape}, the stack is {width} x {height}")
-        source = self._layer(obj, name).source
-        entry.layers[name] = _Layer(np.ascontiguousarray(rgba, dtype=np.uint8).copy(), source, dirty)
-        entry.changed.update(tiles_of(0, 0, width, height))
+        old = self._layer(obj, name)
+        entry.layers[name] = _Layer(np.ascontiguousarray(rgba, dtype=np.uint8).copy(), old.source, dirty, old.channel)
+        entry.mark(old.channel, tiles_of(0, 0, width, height))
 
     def copy_object(self, source: SceneObject, target: SceneObject) -> None:
         """`target` (a copy of `source` with the same stack) starts with `source`'s current pixels."""
@@ -220,8 +226,9 @@ class PaintStore:
         if entry.size != src.size:
             return
         for name, layer in src.layers.items():
-            entry.layers[name] = _Layer(layer.rgba.copy(), layer.source, layer.dirty)
-        entry.changed.update(tiles_of(0, 0, *entry.size))
+            entry.layers[name] = _Layer(layer.rgba.copy(), layer.source, layer.dirty, layer.channel)
+        for channel in target.paint.channels:
+            entry.mark(channel, tiles_of(0, 0, *entry.size))
 
     def same_paint(self, a: SceneObject, b: SceneObject) -> bool:
         """True when `a` and `b` show the same paint: equal stacks and, where either has pixels in memory, equal pixels
@@ -236,13 +243,12 @@ class PaintStore:
                     return False
         return True
 
-    def take_changed(self, obj: SceneObject) -> set[tuple[int, int]]:
-        """The tiles whose composite changed since the last call (for the live texture)."""
+    def take_changed(self, obj: SceneObject, channel: str = "color") -> set[tuple[int, int]]:
+        """The tiles whose `channel` composite changed since the last call (for the live texture)."""
         entry = self._objects.get(id(obj))
         if entry is None or entry.obj is not obj:
             return set()
-        out, entry.changed = entry.changed, set()
-        return out
+        return entry.changed.pop(channel, set())
 
     def snapshot(self, obj: SceneObject, name: str) -> LayerSnapshot | None:
         """The layer's pixels as they are now, for an Undo step (None: not in memory - its image file holds them, or it
@@ -260,13 +266,15 @@ class PaintStore:
         entry = self._entry(obj)
         old = entry.layers.pop(name, None)
         if old is not None:
-            entry.changed.update(tiles_in(occupied(old.rgba)))
+            entry.mark(old.channel, tiles_in(occupied(old.rgba)))
         if snapshot is not None:
             if snapshot.shape != (entry.size[1], entry.size[0], 4):
                 raise PaintError(f"a snapshot of {snapshot.shape} does not fit the stack {entry.size}")
             rgba = snapshot.rgba if isinstance(snapshot, LivePixels) else snapshot.pixels()
-            entry.layers[name] = _Layer(rgba, snapshot.source, snapshot.dirty)
-            entry.changed.update(tiles_in(occupied(rgba)))
+            spec = next((layer for layer in obj.paint.layers if layer.name == name), None)
+            channel = spec.channel if spec is not None else (old.channel if old is not None else "color")
+            entry.layers[name] = _Layer(rgba, snapshot.source, snapshot.dirty, channel)
+            entry.mark(channel, tiles_in(occupied(rgba)))
 
     def load(self, obj: SceneObject, name: str) -> np.ndarray:
         """The layer's pixels, read from its image now if they are not in memory (a layer operation needs them)."""
@@ -274,8 +282,9 @@ class PaintStore:
 
     def _touched(self, obj: SceneObject, name: str, tiles) -> None:
         entry = self._entry(obj)
-        entry.layers[name].dirty = True
-        entry.changed.update(tiles)
+        layer = entry.layers[name]
+        layer.dirty = True
+        entry.mark(layer.channel, tiles)
 
     # -- strokes -------------------------------------------------------------------------------------------------
 
@@ -285,8 +294,9 @@ class PaintStore:
 
     # -- composite -----------------------------------------------------------------------------------------------
 
-    def composite(self, obj: SceneObject, base: np.ndarray, box: tuple[int, int, int, int] | None = None) -> np.ndarray:
-        """The visible layers over `base` ((h, w, 4) uint8 at the stack's size, or an RGB colour), bottom to top, each
+    def composite(self, obj: SceneObject, base: np.ndarray, box: tuple[int, int, int, int] | None = None,
+                  channel: str = "color") -> np.ndarray:
+        """The visible layers of `channel` (AD-037 §15) over `base` ((h, w, 4) uint8 at the stack's size, or an RGB colour), bottom to top, each
         with its opacity and blend: Normal `t + (c - t)·a`, Multiply `t + (t·c - t)·a` (straight alpha `a` = the
         pixel's alpha times the layer's opacity; `t`, `c` in 0-255, `c` scaled by 1/255 for Multiply), in `box` (x0, y0, x1, y1; default the whole image). Returns uint8 RGBA, alpha 255."""
         stack: PaintStack = obj.paint
@@ -297,7 +307,7 @@ class PaintStore:
         else:
             out = np.empty((y1 - y0, x1 - x0, 3), dtype=np.float32)
             out[...] = np.asarray(base, dtype=np.float32)[:3] * 255.0
-        for spec in stack.layers:
+        for spec in stack.channel_layers(channel):
             if not spec.visible or spec.opacity <= 0.0:
                 continue
             rgba = self.pixels(obj, spec.name)[y0:y1, x0:x1]

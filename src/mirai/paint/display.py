@@ -15,6 +15,12 @@ room opens, so the first dab only re-composites its tiles (Manu 2026-11-18: "Ers
 **Mipmaps** per frame (`MIPMAPS` "frame"; Manu 2026-11-18: with "deferred" the stroke showed less the steeper the surface
 was seen - the minified levels were the old image until the release). Only frames that uploaded a box regenerate them.
 Data flows store -> composite -> GPU only.
+
+**Channels** (AD-037 §15, Phase 5): an entry per (object, channel). The colour entry is the one described above; a grey
+channel's entry (`texture(obj, "roughness")`, ...) composites that channel's layers over its base
+(`channels.read_base`: a loaded map, else neutral grey) and is shown by the LookDev material as a map, or by the Paint
+Room's "Kanal" view as the object's texture. A channel without layers shows nothing (the loaded map, if any, is drawn
+as before) unless the room prepared it.
 """
 
 from __future__ import annotations
@@ -26,6 +32,7 @@ import numpy as np
 from core import SceneObject
 from viewport.live_texture import LiveTexture
 
+from . import channels as channels_api
 from . import files
 from .store import TILE, PaintStore, blend_into, occupied, tile_box, tile_view, tiles_in
 
@@ -48,6 +55,7 @@ def base_composite(base, width: int, height: int) -> np.ndarray:
 @dataclass
 class _Entry:
     obj: SceneObject
+    channel: str
     key: tuple
     base: object
     composite: np.ndarray
@@ -75,34 +83,52 @@ def _mark_runs(live: LiveTexture, grid: np.ndarray) -> None:
 
 
 def _one_layer(old, new) -> int | None:
-    """The index of the one layer whose opacity, visibility or blend is all that differs between two stacks, else None."""
-    if old is None or new is None or (old.width, old.height) != (new.width, new.height) \
-            or len(old.layers) != len(new.layers):
+    """The index of the one layer whose opacity, visibility or blend is all that differs between two channel stacks
+    (`_stack_part`), else None."""
+    if old is None or new is None or old[:2] != new[:2] or len(old[2]) != len(new[2]):
         return None
-    diff = [i for i, (a, b) in enumerate(zip(old.layers, new.layers)) if a != b]
+    diff = [i for i, (a, b) in enumerate(zip(old[2], new[2])) if a != b]
     if len(diff) != 1:
         return None
-    a, b = old.layers[diff[0]], new.layers[diff[0]]
+    a, b = old[2][diff[0]], new[2][diff[0]]
     return diff[0] if (a.name, a.image) == (b.name, b.image) else None
 
 
+def _stack_part(obj: SceneObject, channel: str):
+    """(width, height, the channel's layers) of `obj`'s stack; None when the channel has no layers (no paint there)."""
+    stack = obj.paint
+    if stack is None:
+        return None
+    layers = stack.channel_layers(channel)
+    return (stack.width, stack.height, layers) if layers else None
+
+
 class PaintDisplay:
-    def __init__(self, store: PaintStore, read_base=files.read_base) -> None:
+    def __init__(self, store: PaintStore, read_base=files.read_base, read_channel_base=channels_api.read_base) -> None:
         self.store = store
-        self._read_base = read_base
-        self._entries: dict[int, _Entry] = {}
-        #: objects shown through their composite although they have no paint yet (the Paint Room's object)
-        self._prepared: dict[int, SceneObject] = {}
+        self._read_colour_base = read_base
+        self._read_channel_base = read_channel_base
+        self._entries: dict[tuple[int, str], _Entry] = {}
+        #: (object, channel) shown through their composite although the channel has no paint yet (the Paint Room's)
+        self._prepared: dict[tuple[int, str], SceneObject] = {}
+        #: AD-037 §15: {id(obj): channel} - the Paint Room's "Kanal" view shows that channel's composite on the
+        #: Worklight in place of the colour (`shown_texture`)
+        self.view_channel: dict[int, str] = {}
         #: whole-image composites made (tests, the probe)
         self.full_composites = 0
         #: seconds the last `prepare` took to read the base image and to make the composite (the room's status line)
         self.last_prepare: tuple[float, float] | None = None
 
-    def _painted(self, obj: SceneObject) -> np.ndarray:
-        """The tiles the visible layers of `obj`'s stack have paint in."""
+    def _read_base(self, obj: SceneObject, channel: str, width: int, height: int):
+        if channel == "color":
+            return self._read_colour_base(obj, width, height)
+        return self._read_channel_base(obj, channel, width, height)
+
+    def _painted(self, obj: SceneObject, channel: str = "color") -> np.ndarray:
+        """The tiles the visible layers of `obj`'s `channel` have paint in."""
         stack = obj.paint
         grid = _grid(stack.height, stack.width)
-        for spec in stack.layers:
+        for spec in stack.channel_layers(channel):
             if spec.visible and spec.opacity > 0.0:
                 grid |= occupied(self.store.pixels(obj, spec.name))
         return grid
@@ -114,7 +140,7 @@ class PaintDisplay:
         tiles = tiles_in(grid)
         for tile in tiles:
             x0, y0, x1, y1 = tile_box(tile, stack.width, stack.height)
-            entry.composite[y0:y1, x0:x1] = self.store.composite(obj, entry.base, (x0, y0, x1, y1))
+            entry.composite[y0:y1, x0:x1] = self.store.composite(obj, entry.base, (x0, y0, x1, y1), entry.channel)
         _mark_runs(entry.live, grid)
         return len(tiles)
 
@@ -130,21 +156,22 @@ class PaintDisplay:
     def _one_layer_preview(self, entry: _Entry, i: int) -> None:
         """One layer's value changed (a held opacity slider): only its tiles change. What lies beneath it there is kept
         between frames (`entry.preview`), so a frame blends this layer and those above it only."""
-        obj, stack = entry.obj, entry.obj.paint
-        spec = stack.layers[i]
-        key = (spec.name, stack.layers[:i], stack.layers[i + 1:])
+        obj = entry.obj
+        layers = obj.paint.channel_layers(entry.channel)
+        spec = layers[i]
+        key = (spec.name, layers[:i], layers[i + 1:])
         cache = entry.preview
         if cache is None or cache[0] != key:
             pixels = self.store.pixels(obj, spec.name)
             grid = occupied(pixels)
             ys, xs = np.nonzero(grid)
             under = self._gather_base(entry, ys, xs)
-            for lower in stack.layers[:i]:
+            for lower in layers[:i]:
                 if lower.visible and lower.opacity > 0.0:
                     blend_into(under, tile_view(self.store.pixels(obj, lower.name))[ys, :, xs], lower.opacity,
                                lower.blend)
             above = [(tile_view(self.store.pixels(obj, upper.name))[ys, :, xs], upper)
-                     for upper in stack.layers[i + 1:] if upper.visible and upper.opacity > 0.0]
+                     for upper in layers[i + 1:] if upper.visible and upper.opacity > 0.0]
             own = tile_view(pixels)[ys, :, xs]
             cache = entry.preview = (key, grid, ys, xs, under, own[..., 3:4].astype(np.float32),
                                      own[..., :3].astype(np.float32), above)
@@ -162,55 +189,66 @@ class PaintDisplay:
         _mark_runs(entry.live, grid)
         entry.nonbase |= grid
 
-    def prepare(self, obj: SceneObject, width: int, height: int) -> None:
-        """Show `obj` through a composite of `width` x `height` from now on, painted or not (the Paint Room opens)."""
+    def prepare(self, obj: SceneObject, width: int, height: int, channel: str = "color") -> None:
+        """Show `obj`'s `channel` through a composite of `width` x `height` from now on, painted or not (the Paint Room
+        opens, or switches to that channel)."""
         import time
 
-        self._prepared[id(obj)] = obj
-        entry = self._entries.get(id(obj))
+        slot = (id(obj), channel)
+        self._prepared[slot] = obj
+        entry = self._entries.get(slot)
         if entry is not None and entry.obj is obj and entry.composite.shape[:2] == (height, width):
             self.last_prepare = (0.0, 0.0)
             return
         started = time.perf_counter()
-        base = self._read_base(obj, width, height)
+        base = self._read_base(obj, channel, width, height)
         read = time.perf_counter() - started
-        composite = base_composite(base, width, height) if obj.paint is None else \
-            np.ascontiguousarray(self.store.composite(obj, base))
-        if obj.paint is not None:
-            self.store.take_changed(obj)
+        painted = _stack_part(obj, channel) is not None and (obj.paint.width, obj.paint.height) == (width, height)
+        composite = np.ascontiguousarray(self.store.composite(obj, base, None, channel)) if painted else \
+            base_composite(base, width, height)
+        if painted:
+            self.store.take_changed(obj, channel)
         if entry is not None:
             _release(entry.live)
-        nonbase = _grid(height, width) if obj.paint is None else self._painted(obj)
-        self._entries[id(obj)] = _Entry(obj, self._key(obj), base, composite, LiveTexture(composite, mipmaps=MIPMAPS),
-                                        nonbase)
+        nonbase = self._painted(obj, channel) if painted else _grid(height, width)
+        self._entries[slot] = _Entry(obj, channel, self._key(obj, channel), base, composite,
+                                     LiveTexture(composite, mipmaps=MIPMAPS), nonbase)
         self.full_composites += 1
         self.last_prepare = (read, time.perf_counter() - started - read)
 
-    def unprepare(self, obj: SceneObject) -> None:
-        """The room closed: an object without paint shows its texture path again."""
-        self._prepared.pop(id(obj), None)
-        entry = self._entries.get(id(obj))
-        if entry is not None and entry.obj is obj and obj.paint is None:
-            _release(entry.live)
-            del self._entries[id(obj)]
+    def unprepare(self, obj: SceneObject, channel: str | None = None) -> None:
+        """The room closed (every channel; or `channel` left the room's view): an object without paint there shows its
+        texture path / loaded map again."""
+        for ch in (channels_api.CHANNELS if channel is None else (channel,)):
+            slot = (id(obj), ch)
+            self._prepared.pop(slot, None)
+            entry = self._entries.get(slot)
+            if entry is not None and entry.obj is obj and _stack_part(obj, ch) is None:
+                _release(entry.live)
+                del self._entries[slot]
 
-    def shows(self, obj: SceneObject) -> bool:
-        """True when `obj` is drawn through its composite (it is painted, or the Paint Room is open on it)."""
-        return obj.paint is not None or self._prepared.get(id(obj)) is obj
+    def shows(self, obj: SceneObject, channel: str = "color") -> bool:
+        """True when `obj`'s `channel` is drawn through its composite (it has layers there, or the Paint Room prepared
+        it). A stack with grey layers only shows its colour through the texture path as before."""
+        return self._prepared.get((id(obj), channel)) is obj or _stack_part(obj, channel) is not None
 
     @staticmethod
-    def _key(obj: SceneObject) -> tuple:
-        return (obj.paint, obj.texture, obj.material)
+    def _key(obj: SceneObject, channel: str) -> tuple:
+        if channel == "color":
+            return (_stack_part(obj, channel), obj.texture, obj.material)
+        return (_stack_part(obj, channel), channels_api.loaded_map(obj, channel))
 
-    def texture(self, obj: SceneObject) -> LiveTexture | None:
-        """The live texture `obj` shows (None when it shows none: no paint and not prepared)."""
-        if not self.shows(obj):
+    def texture(self, obj: SceneObject, channel: str = "color") -> LiveTexture | None:
+        """The live texture of `obj`'s `channel` (None when it shows none: no paint there and not prepared)."""
+        if not self.shows(obj, channel):
             return None
-        entry = self._entries.get(id(obj))
-        key = self._key(obj)
+        slot = (id(obj), channel)
+        entry = self._entries.get(slot)
+        key = self._key(obj, channel)
         if entry is not None and entry.obj is obj and entry.key == key:
             return entry.live
-        if obj.paint is None:  # prepared, the paint went (an Undo of the first stroke): the base again
+        part = key[0]
+        if part is None:  # prepared, the paint went (an Undo of the first stroke): the base again
             if entry is None or entry.obj is not obj:
                 return None
             entry.composite[...] = base_composite(entry.base, entry.composite.shape[1], entry.composite.shape[0])
@@ -218,39 +256,39 @@ class PaintDisplay:
             entry.nonbase = _grid(*entry.composite.shape[:2])
             entry.live.mark_all()
             return entry.live
-        stack = obj.paint
+        width, height = part[0], part[1]
         if (entry is not None and entry.obj is obj and entry.key[0] is None and entry.key[1:] == key[1:]
-                and entry.composite.shape[:2] == (stack.height, stack.width)):
+                and entry.composite.shape[:2] == (height, width)):
             # the stack came (the first stroke, its Redo): the composite is the base, and every pixel written since is in
             # a tile the store reports as changed - `update` composites those
             entry.key = key
             return entry.live
         if (entry is not None and entry.obj is obj and entry.key[0] is not None and entry.key[1:] == key[1:]
-                and entry.composite.shape[:2] == (stack.height, stack.width) and entry.nonbase is not None):
+                and entry.composite.shape[:2] == (height, width) and entry.nonbase is not None):
             # another stack of the same size over the same base (a layer's opacity, visibility, blend, order; a layer
             # added, deleted, merged): every tile outside the old and the new paint is the base on both sides
             old, entry.key = entry.key[0], key
-            changed_tiles = self.store.take_changed(obj)
-            one = _one_layer(old, stack)
+            changed_tiles = self.store.take_changed(obj, channel)
+            one = _one_layer(old, part)
             if one is not None and not changed_tiles and tile_view(entry.composite) is not None:
                 self._one_layer_preview(entry, one)  # only the pixels of that layer can show differently
                 return entry.live
             entry.preview = None
-            painted = self._painted(obj)
-            changed = _grid(stack.height, stack.width)
+            painted = self._painted(obj, channel)
+            changed = _grid(height, width)
             for tx, ty in changed_tiles:
                 changed[ty, tx] = True
             self._recomposite(entry, entry.nonbase | painted | changed)
             entry.nonbase = painted | changed
             return entry.live
         base = entry.base if (entry is not None and entry.obj is obj and entry.key[1:] == key[1:]
-                              and entry.composite.shape[:2] == (stack.height, stack.width)) else None
+                              and entry.composite.shape[:2] == (height, width)) else None
         if base is None:
-            base = self._read_base(obj, stack.width, stack.height)
-        composite = np.ascontiguousarray(self.store.composite(obj, base))
+            base = self._read_base(obj, channel, width, height)
+        composite = np.ascontiguousarray(self.store.composite(obj, base, None, channel))
         self.full_composites += 1
-        self.store.take_changed(obj)  # the whole image is new
-        painted = self._painted(obj)
+        self.store.take_changed(obj, channel)  # the whole image is new
+        painted = self._painted(obj, channel)
         if entry is not None and entry.obj is obj and entry.composite.shape == composite.shape:
             entry.composite[...] = composite  # the same array: the viewport keeps its texture, everything is re-sent
             entry.key, entry.base, entry.nonbase = key, base, painted
@@ -259,20 +297,30 @@ class PaintDisplay:
         if entry is not None:
             _release(entry.live)  # another size: a new texture (the viewport takes it with the next view sync)
         live = LiveTexture(composite, mipmaps=MIPMAPS)
-        self._entries[id(obj)] = _Entry(obj, key, base, composite, live, painted)
+        self._entries[slot] = _Entry(obj, channel, key, base, composite, live, painted)
         return live
+
+    def shown_texture(self, obj: SceneObject) -> LiveTexture | None:
+        """What the Worklight draws for `obj`: the channel the room's view names (prepared or painted), else the
+        colour composite when it shows one, else None (the texture path as before)."""
+        channel = self.view_channel.get(id(obj))
+        if channel is not None and self.shows(obj, channel):
+            return self.texture(obj, channel)
+        return self.texture(obj) if self.shows(obj) else None
 
     def update(self) -> int:
         """Re-composites the changed tiles of every shown painted object; returns how many tiles."""
         done = 0
-        for oid, entry in list(self._entries.items()):
-            obj = entry.obj
-            if obj.paint is None:
+        for entry in list(self._entries.values()):
+            obj, channel = entry.obj, entry.channel
+            if _stack_part(obj, channel) is None:
+                if entry.key[0] is not None and self.shows(obj, channel):
+                    self.texture(obj, channel)  # the channel's last layer went: the base again (or dropped)
                 continue  # kept: an Undo can bring the stack back with these pixels
-            if self._key(obj) != entry.key:
-                self.texture(obj)
+            if self._key(obj, channel) != entry.key:
+                self.texture(obj, channel)
                 continue
-            tiles = self.store.take_changed(obj)
+            tiles = self.store.take_changed(obj, channel)
             if not tiles:
                 continue
             entry.preview = None  # pixels changed under a held slider's cache
@@ -286,22 +334,23 @@ class PaintDisplay:
 
     def finish(self, obj: SceneObject) -> None:
         """A stroke ended on `obj`: its mipmaps follow (policy "deferred", AD-037 §7 P-B)."""
-        entry = self._entries.get(id(obj))
-        if entry is not None and entry.obj is obj:
-            entry.live.finish()
+        for (oid, _), entry in self._entries.items():
+            if oid == id(obj) and entry.obj is obj:
+                entry.live.finish()
 
-    def colour_at(self, obj: SceneObject, texel: int) -> tuple[float, float, float] | None:
-        """The composite's colour (0-1) at a flat texel index (the eyedropper: the albedo, not the lit frame colour)."""
-        if obj.paint is None:
+    def colour_at(self, obj: SceneObject, texel: int, channel: str = "color") -> tuple[float, float, float] | None:
+        """The `channel` composite's colour (0-1) at a flat texel index (the eyedropper: the albedo, or the channel's
+        grey value - not the lit frame colour). None when the channel shows nothing."""
+        if obj.paint is None or self.texture(obj, channel) is None:
             return None
-        self.texture(obj)
         self.update()
-        entry = self._entries[id(obj)]
+        entry = self._entries[(id(obj), channel)]
         pixel = entry.composite.reshape(-1, 4)[int(texel)]
         return tuple(float(c) / 255.0 for c in pixel[:3])
 
     def clear(self) -> None:
         """A scene reset: every live texture goes (its GL name with it when a context is current)."""
+        self.view_channel.clear()
         for entry in self._entries.values():
             _release(entry.live)
         self._entries.clear()

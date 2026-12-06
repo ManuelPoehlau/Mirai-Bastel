@@ -293,3 +293,143 @@ def test_lids_ctrl_click_types_a_number_and_it_is_clamped(lids_env):
     _tap(window, key.RETURN)
     _frame(window, 2)
     assert app.lid_value((eye, "blink")) == 100, app.status_message
+
+
+# -- AD-044 slice 3: the „Kiefer“ section in the real window (Gollum rigging scene) ------------------------------------
+
+
+@pytest.fixture()
+def jaw_env():
+    from tests.test_application_jaw import SCENE, _ids
+
+    if not SCENE.exists():
+        pytest.skip("the Gollum rigging scene is not in this checkout")
+    try:
+        window, app, layer = run.build(argv=["cube"])
+    except Exception as exc:
+        pytest.skip(f"kein GL/Display: {exc}")
+    app.load_scene("file", scene_path=SCENE, **production.GL_TYPES)
+    app.set_viewport_size(window.width, window.height)
+    _frame(window, 1)
+    layer.bone_open = True
+    _frame(window, 3)
+    _click(window, _center(_reveal(window, layer, ("bone_jaw", 0))))  # the section starts closed
+    _frame(window, 2)
+    yield window, app, layer, _ids(app)
+    layer.close()
+    window.close()
+
+
+def _open_by_hand(app, jaw):
+    from mirai.skinning import BonePose
+    from tests.test_application_jaw import OPEN, SLIDE_WORLD, _local_slide
+
+    app._skeleton.set_pose({jaw: BonePose(rotation=OPEN, translation=_local_slide(app, SLIDE_WORLD))})
+
+
+def _drag(window, start, end, steps=6):
+    """Press at `start`, move to `end` in steps (a frame each), release there (top-left coordinates)."""
+    x0, y0 = start[0], window.height - start[1]
+    x1, y1 = end[0], window.height - end[1]
+    window.dispatch_event("on_mouse_motion", x0, y0, 0, 0)
+    _frame(window, 1)
+    window.dispatch_event("on_mouse_press", x0, y0, mouse.LEFT, 0)
+    _frame(window, 1)
+    for i in range(1, steps + 1):
+        x, y = x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps
+        window.dispatch_event("on_mouse_drag", x, y, (x1 - x0) / steps, (y1 - y0) / steps, mouse.LEFT, 0)
+        _frame(window, 1)
+    window.dispatch_event("on_mouse_release", x1, y1, mouse.LEFT, 0)
+    _frame(window, 2)
+    window.dispatch_pending_events()
+
+
+def test_jaw_chosen_captured_slider_and_zero_through_the_panel(jaw_env):
+    window, app, layer, ids = jaw_env
+    jaw = ids["Kiefer"]
+    depth = len(app.history)
+    # an eye bone (`Auge_Links` links to it) is offered but refused, the status line says why
+    eye = ids["Bone_Auge_Links"]
+    _pick(window, layer, ("bone_jaw_new", 0), ("bone_jaw_new_choice", int(eye)))
+    assert app.scene.rig.jaw_controls == () and "Augenknochen" in app.status_message and len(app.history) == depth
+    _pick(window, layer, ("bone_jaw_new", 0), ("bone_jaw_new_choice", int(jaw)))
+    assert app.scene.rig.jaw_control(jaw) is not None, app.status_message
+    assert len(app.history) == depth + 1
+    _frame(window, 2)
+    # at rest: „Offen übernehmen“ greyed, nothing happens
+    _click(window, _center(_reveal(window, layer, ("bone_jaw_capture", int(jaw)))))
+    assert len(app.history) == depth + 1 and app.scene.rig.jaw_control(jaw).open_rotation is None
+    # opened by hand: „Handdrehung aktiv“; its reset clears it (the current bone stays), then again and capture
+    _open_by_hand(app, jaw)
+    app.select_bone(ids["Hals"])
+    _frame(window, 2)
+    _click(window, _center(_reveal(window, layer, ("bone_jaw_manual_reset", int(jaw)))))
+    assert app._skeleton.pose == {} and app.current_bone == ids["Hals"] and len(app.history) == depth + 1
+    _open_by_hand(app, jaw)
+    _frame(window, 2)
+    _click(window, _center(_reveal(window, layer, ("bone_jaw_capture", int(jaw)))))
+    assert app.scene.rig.jaw_control(jaw).open_rotation is not None, app.status_message
+    assert app.jaw_value(jaw) == 100 and len(app.history) == depth + 2
+    _frame(window, 2)
+    # the slider: a click at its left end = 0 % (view state, no Undo step); release writes one status line
+    x, y, w, h = _reveal(window, layer, ("bone_jaw_slider", int(jaw)), left=True)
+    _click(window, (x + w * 0.5, y + h / 2))
+    _frame(window, 2)
+    assert 0 < app.jaw_value(jaw) < 100 and len(app.history) == depth + 2
+    assert app.status_message == f"Kiefer: Öffnen 'Kiefer' {app.jaw_value(jaw)} %"
+    # „Kiefer auf 0“
+    _click(window, _center(_reveal(window, layer, ("bone_jaw_zero", 0))))
+    assert app.jaw_values.is_zero and not app.posed and len(app.history) == depth + 2
+    _frame(window, 2)
+    # „Entfernen“: one Undo step
+    _click(window, _center(_reveal(window, layer, ("bone_jaw_clear", int(jaw)))))
+    assert app.scene.rig.jaw_controls == () and len(app.history) == depth + 3
+
+
+def test_jaw_curve_drag_previews_and_commits_one_step_on_release(jaw_env):
+    window, app, layer, ids = jaw_env
+    jaw = ids["Kiefer"]
+    assert app.assign_jaw_bone(jaw)
+    _open_by_hand(app, jaw)
+    assert app.capture_jaw_open(jaw)
+    app.set_jaw_value(jaw, 50)
+    _frame(window, 2)
+    depth = len(app.history)
+    seen = []
+    original = app._skeleton.preview_jaw_curve
+
+    def spy(bone, k):
+        seen.append((len(app.history), k))
+        return original(bone, k)
+
+    app._skeleton.preview_jaw_curve = spy
+    x, y, w, h = _reveal(window, layer, ("bone_jaw_curve", int(jaw)), left=True)
+    _drag(window, (x + w * 0.5, y + h / 2), (x + w - 3, y + h / 2))
+    # while dragging: previews only (no History step), the release: one step with the last value
+    assert seen and all(n == depth for n, _ in seen) and seen[-1][1] > 0.9
+    assert len(app.history) == depth + 1, app.status_message
+    curve = app.scene.rig.jaw_control(jaw).curve
+    assert curve == seen[-1][1] and app._skeleton.jaw_preview is None
+    assert app.status_message.startswith("Gleit-Verlauf: 'Kiefer'")
+
+
+def test_jaw_ctrl_click_types_a_number_and_it_is_clamped(jaw_env):
+    window, app, layer, ids = jaw_env
+    jaw = ids["Kiefer"]
+    assert app.assign_jaw_bone(jaw)
+    _frame(window, 2)
+    rect = _reveal(window, layer, ("bone_jaw_slider", int(jaw)))
+    window.dispatch_event("on_key_press", key.LCTRL, key.MOD_CTRL)
+    _frame(window, 2)
+    _click(window, _center(rect), modifiers=key.MOD_CTRL)
+    window.dispatch_event("on_key_release", key.LCTRL, 0)
+    _frame(window, 2)
+    _tap(window, key.END)
+    for _ in range(6):
+        _tap(window, key.BACKSPACE)
+    for ch in "250":
+        window.dispatch_event("on_text", ch)
+        _frame(window, 1)
+    _tap(window, key.RETURN)
+    _frame(window, 2)
+    assert app.jaw_value(jaw) == 100, app.status_message

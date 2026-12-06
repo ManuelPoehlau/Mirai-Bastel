@@ -416,7 +416,7 @@ not a plan; the order is Manu's (Kurzfassung question 4):
 | 1, aligned query | selection, hover and overlays on the visible surface (also for weight setting in the pose); edits still at rest / refused in the pose. *Built: morph 2026-11-03 (§15), pose 2026-11-17 (§16)* | DS-F1, F2, F11; AC1, AC2 | a review of H7-R2; Manu on 6a (default or toggle) |
 | 2, morph modeling | topology on a dialled-in morph, exact (§5) | A, C (morph); AC3, AC5, AC6 | stage 1; R-3 for position edits |
 | 3, posed topology | topology in the pose under a chosen placement rule with an honest preview | B, C (bone), D; AC4, AC9 | stage 1; R-2; a change of S5 (own AD) |
-| 4, posed shaping | position edits and correctives in the pose (inverse deformation) | D; AC7, AC8 | R-3, R-4; the audit's Phase 7 |
+| 4, posed shaping | position edits and correctives in the pose (inverse deformation) | D; AC7, AC8 | R-3, R-4; the audit's Phase 7  *2026-12-04: proposed for morph targets as [AD-045](../architecture/AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md) (the editing view in the pose, exact inverse per point); **built for morph targets the same day (AD-045 slice 1, §13)** — position edits of the base in the pose stay refused (S5)* |
 
 ## 14. Recommended next step
 

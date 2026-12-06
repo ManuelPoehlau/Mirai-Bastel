@@ -100,6 +100,11 @@ Speichern still zu verlieren. Gelesen werden 2-14. Ungültig (die Datei wird abg
 14 und jeder ungültige Stapel. Was ein Ebenen-Bildpfad bedeutet (relativ zur Szene, `<Szene>_textures/`), entscheidet
 `src/mirai` (`mirai.paint.files`).
 
+Version 21 (Mal-Kanäle, AD-037 §15, Manu 2026-12-06) ist additiv: eine Ebene eines anderen Kanals als Farbe trägt
+`"channel"` (einer aus `core.scene.PAINT_CHANNELS`; fehlt = Farbe). Nur geschrieben, wenn eine Ebene einen anderen Kanal
+hat (sonst bleibt die Datei Zeichen für Zeichen gleich). Ungültig: ein `"channel"` in einer Datei unter 21 und
+`"channel": "color"` (die Farbe steht nie in der Datei).
+
 Version 15 (LookDev-Material, AD-038 §18 LD-2, Manu 2026-11-21 „LookDev LD-2 umsetzen“, CORE_V1_FREEZE §7.1) ist
 additiv: ein Objekt mit LookDev-Material trägt `"look": {"preset", "base_color", "albedo_source", "roughness",
 "specular", "wrap", "wrap_tint", "backscatter", "backscatter_color", "adjusted"}` (die Werte von
@@ -135,6 +140,27 @@ Datei unter 18 (ein älterer Leser würde den Schlüssel sonst still überlesen)
 Regler (ein unbekannter Knochen, zwei Regler für ein Auge, ein Lidknochen in zwei Reglern oder als Auge eines anderen,
 eine geschlossene Drehung ohne ihren Knochen, keine echte Drehung, die Einheitsmatrix, 180°).
 
+Version 19 (Kiefer-Regler, AD-044 §3.5, Manu 2026-12-03 J2 „wie empfohlen“ und 2026-12-04 „Slice 1 in neuer Session
+bauen“, CORE_V1_FREEZE §7.1) ist additiv: ein Rig mit Kiefer-Reglern trägt `"rig": {..., "jaw_controls": [{"bone",
+["open_rotation"], ["open_translation"], "curve"}, ...]}` (die Werte von `core.rig.JawControl`, aufsteigend nach `bone`;
+eine fehlende Drehung ist None, ein fehlendes Gleiten null - ein Gleiten von null wird nie geschrieben -, die Drehung
+eine 3x3-Matrix in Zeilen; eine leere Liste wird nie geschrieben). Nur geschrieben, wenn das Rig einen Kiefer-Regler hat
+(sonst 4-18 wie bisher, ein Rig ohne Kiefer-Regler bleibt Byte für Byte gleich), damit ein älterer Build die Datei
+ablehnt, statt die Regler still zu verlieren. Gelesen werden 2-19. Ungültig (die Datei wird abgelehnt): ein
+`"jaw_controls"` in einer Datei unter 19, eine leere Liste und jeder ungültige Regler (ein unbekannter Knochen, zwei
+Regler für einen Knochen, ein Augen- oder Lidknochen eines Lid-Reglers, ein Gleiten ohne Drehung oder als Nullvektor
+geschrieben, keine echte Drehung, die Einheitsmatrix, 180°, ein Verlauf außerhalb von [0, 1]).
+
+Version 20 (Animation, AD-046 §5, Manu 2026-12-05 „E1–E5 wie empfohlen“ und „Jaw Open in neuer Session bauen“,
+CORE_V1_FREEZE §7.1) füllt den reservierten Platz: eine Scene mit Animation trägt `"animation": {"fps", "start", "end",
+"loop", "tracks": [{"kind", "ref", ["object"], ["dead_object"], "keys": [[frame, value, interp], ...]}, ...]}` (die Werte
+von `core.animation.Animation`; `object` ist eine ObjectId der Datei, `dead_object` steht nur als true). Nur geschrieben,
+wenn die Scene eine Animation hat - auch eine ohne Tracks - (sonst 4-19 wie bisher und `"animation": null`, Byte für Byte
+gleich), damit ein älterer Build die Datei ablehnt, statt die Keys still zu verlieren. Gelesen werden 2-20. Ungültig (die
+Datei wird abgelehnt): ein nicht-null `"animation"` in einer Datei unter 20 und jede ungültige Animation (§4 der AD). Eine
+unbekannte `kind` ist gültig und bleibt erhalten (ein toter Track, D7). Die Zahl 20: E1, wer zuerst gebaut wird; AD-045
+Slice 2 (Morph-Driver) bekommt damit die 21.
+
 Selection und History werden bewusst NICHT mitgespeichert - beides ist
 transienter UI-/Session-Zustand, kein persistenter Scene-Inhalt. Das
 Edit-Objekt dagegen ist Scene-Zustand und wird gespeichert (AD-021 §2).
@@ -144,6 +170,7 @@ from __future__ import annotations
 
 import json
 
+from .animation import Animation
 from .ids import BoneId, ObjectId
 from .mesh import LayerKind, Mesh
 from .rig import Rig
@@ -179,6 +206,12 @@ LOOK_MAPS_FORMAT_VERSION = 16
 LOOK_REGIONS_FORMAT_VERSION = 17
 #: Written when the rig has lid controls (`Rig.lid_controls`, AD-043 §3.5).
 LID_CONTROL_FORMAT_VERSION = 18
+#: Written when the rig has jaw controls (`Rig.jaw_controls`, AD-044 §3.5).
+JAW_CONTROL_FORMAT_VERSION = 19
+#: Written when the scene has animation data (`Scene.animation`, AD-046 §5.2; E1: built before AD-045 slice 2).
+ANIMATION_FORMAT_VERSION = 20
+#: Written when any paint layer belongs to a material channel other than colour (`PaintLayer.channel`, AD-037 §15).
+PAINT_CHANNEL_FORMAT_VERSION = 21
 
 
 def scene_to_dict(scene: Scene) -> dict:
@@ -190,7 +223,13 @@ def scene_to_dict(scene: Scene) -> dict:
         obj.state is ObjectState.GROUP or obj.hidden or obj.parent is not None for obj in scene.objects.values()
     ) or (scene.rig is not None and bool(scene.rig.hidden_ids()))
     looks = [obj.eye.look for obj in objects if obj.eye is not None and obj.eye.look is not None]
-    if scene.rig is not None and scene.rig.lid_controls:
+    if any(obj.paint is not None and obj.paint.channels not in ((), ("color",)) for obj in objects):
+        version = PAINT_CHANNEL_FORMAT_VERSION
+    elif scene.animation is not None:
+        version = ANIMATION_FORMAT_VERSION
+    elif scene.rig is not None and scene.rig.jaw_controls:
+        version = JAW_CONTROL_FORMAT_VERSION
+    elif scene.rig is not None and scene.rig.lid_controls:
         version = LID_CONTROL_FORMAT_VERSION
     elif any(obj.look_regions for obj in objects):
         version = LOOK_REGIONS_FORMAT_VERSION
@@ -227,7 +266,7 @@ def scene_to_dict(scene: Scene) -> dict:
         # Reservierte, aktuell leere Plätze für künftige Subsysteme (§12):
         "morph_targets": scene.morph_targets,
         "rig": None if scene.rig is None else scene.rig.to_dict(),
-        "animation": scene.animation,
+        "animation": None if scene.animation is None else scene.animation.to_dict(),
     }
 
 
@@ -240,7 +279,8 @@ def scene_from_dict(data: dict) -> Scene:
     if version in (2, 3, FORMAT_VERSION, LAYERS_FORMAT_VERSION, UV_FORMAT_VERSION, RIG_FORMAT_VERSION, GROUP_FORMAT_VERSION,
                    EYE_FORMAT_VERSION, EYE_LOOK_FORMAT_VERSION, EYE_IRIS_FORMAT_VERSION, EYE_SCLERA_FORMAT_VERSION,
                    BONE_LINK_FORMAT_VERSION, PAINT_FORMAT_VERSION, LOOK_FORMAT_VERSION, LOOK_MAPS_FORMAT_VERSION,
-                   LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION):
+                   LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION,
+                   ANIMATION_FORMAT_VERSION, PAINT_CHANNEL_FORMAT_VERSION):
         scene = Scene.from_objects(
             (_object_from_dict(raw, version) for raw in data["objects"]),
             edit_object_id=ObjectId(data["edit_object"]),
@@ -260,9 +300,15 @@ def scene_from_dict(data: dict) -> Scene:
     raw_rig = data.get("rig")
     if isinstance(raw_rig, dict) and "lid_controls" in raw_rig and version < LID_CONTROL_FORMAT_VERSION:
         raise ValueError(f"rig: \"lid_controls\" erst ab Version {LID_CONTROL_FORMAT_VERSION}, Datei {version}")
+    if isinstance(raw_rig, dict) and "jaw_controls" in raw_rig and version < JAW_CONTROL_FORMAT_VERSION:
+        raise ValueError(f"rig: \"jaw_controls\" erst ab Version {JAW_CONTROL_FORMAT_VERSION}, Datei {version}")
     scene.rig = None if raw_rig is None else Rig.from_dict(raw_rig)
     _check_links(scene)
-    scene.animation = data.get("animation")
+    raw_animation = data.get("animation")
+    if raw_animation is not None and version < ANIMATION_FORMAT_VERSION:
+        raise ValueError(f"\"animation\" erst ab Version {ANIMATION_FORMAT_VERSION}, Datei {version}")
+    # Malformed keys make the file invalid, like a malformed rig: the keys are the document (AD-046 §4.4).
+    scene.animation = None if raw_animation is None else Animation.from_dict(raw_animation)
     return scene
 
 
@@ -344,7 +390,11 @@ def _paint_from(raw: dict, version: int) -> PaintStack | None:
         return None
     if version < PAINT_FORMAT_VERSION:
         raise ValueError(f"Objekt {raw.get('id')!r}: \"paint\" erst ab Version {PAINT_FORMAT_VERSION}, Datei {version}")
-    return PaintStack.from_dict(value)
+    stack = PaintStack.from_dict(value)
+    if version < PAINT_CHANNEL_FORMAT_VERSION and stack.channels not in ((), ("color",)):
+        raise ValueError(f"Objekt {raw.get('id')!r}: Mal-Kanäle erst ab Version {PAINT_CHANNEL_FORMAT_VERSION},"
+                         f" Datei {version}")
+    return stack
 
 
 def _bone_from(raw: dict, version: int) -> BoneId | None:

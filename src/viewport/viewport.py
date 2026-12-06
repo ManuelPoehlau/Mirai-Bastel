@@ -610,7 +610,8 @@ class Viewport:
                     skin.append(LookdevPass.program_key(look.albedo_source(regions) is not None and uvs, env_spec,
                                                         shadow, effects.dual_lobe, effects.thickness,
                                                         "roughness" in maps, "normal" in maps, "translucency" in maps,
-                                                        cube, regions, effects.area_diffuse, effects.soft_shadow))
+                                                        cube, regions, effects.area_diffuse, effects.soft_shadow,
+                                                        "specular" in maps, "relief" in maps))
             eye_shadow = shadow and effects.eye_shadow and casts
             eye_keys.extend(e + (eye_shadow, effects.area_diffuse) for e in eyes)
         return sorted(set(skin)), sorted(set(eye_keys))
@@ -848,7 +849,9 @@ class Viewport:
         if look is None:
             return (None,)
         live = tuple(getattr(d.albedo, "revision", None) for d in (look, *look.regions))
-        return (look, live)
+        # AD-037 §15: a painted channel's live map has the same counter
+        maps = tuple(getattr(source, "revision", None) for source in look.map_paths().values())
+        return (look, live + maps)
 
     def lookdev_prepare_needed(self) -> bool:
         """AD-038 §9: a GL viewport whose next LookDev frame would compile a program first."""
@@ -864,7 +867,20 @@ class Viewport:
                        for e in eyes)
                 or (any(e[3] and e[6] for e in eyes)  # AD-039 §26: the iris's disc-mean bake
                     and (self._eye_pass is None or self._eye_pass._table_area_program is None))
-                or self._lookdev_cube_studio(skin) is not None)
+                or self._lookdev_cube_studio(skin) is not None
+                or self._lookdev_accum_unprepared())
+
+    def _lookdev_accum_unprepared(self) -> bool:
+        """AD-040 §5 / §15.3: the room can refine with samples (a reachable configuration has `samples > 1`) and the
+        accumulator's programs are not compiled yet - unless the context is known to lack the accumulator."""
+        if not any(config.samples > 1 for config in (self._lookdev_reachable or ())):
+            return False
+        passes = self._lookdev_pass
+        if passes is None or passes.features is None:
+            return True
+        if not (passes.features.accum_rgba16f and passes.features.stored_frame):
+            return False
+        return passes.accum is None or not passes.accum.compiled
 
     def lookdev_cube_needed(self) -> bool:
         """AD-039 §8: the next LookDev frame would prefilter the environment cube first (a GL viewport only)."""
@@ -901,7 +917,12 @@ class Viewport:
                                   area_diffuse=area_diffuse)
             if iris and area_diffuse:  # AD-039 §26: the iris's disc-mean bake, before the frame
                 self.eye_pass.table_program(area=True)
-        return len(passes.programs) + len(self.eye_pass.programs) - before
+        compiled = 0
+        if self._lookdev_accum_unprepared():  # AD-040 §15.3: the accumulator's two programs, not on the first sample
+            passes.feature_report()
+            accum = passes.accumulator() if passes.features.stored_frame else None
+            compiled = 2 if accum is not None and accum.prepare() else 0
+        return len(passes.programs) + len(self.eye_pass.programs) - before + compiled
 
     def lookdev_frame(self) -> dict:
         """The LookDev frame dict for the bound camera (`lookdev_optics.frame_uniforms`), resolved again only when the

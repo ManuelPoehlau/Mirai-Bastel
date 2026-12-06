@@ -10,7 +10,9 @@ revised** after the Stage-0 probe (§12.1 point 3 done): stored frame first, the
 curve undone, then the whole jittered key; replaces §6; R-4 dropped (no bubble). **Stage 1 (§15.2, the stored frame)
 built 2026-12-01 (§15.10)**; reference-PC run done 2026-12-01 (still LookDev 1.4 / 1.5 % GPU busy, was 38 / 86 %;
 §15.10.4), Manu: fan quiet when still. **Stage 2 (§15.3, the linear accumulator) built 2026-12-01 (§15.11)**;
-reference-PC run (`probe.py --rows s2`) and Manu's practical test (§15.9 point 3) open, then Stage 3. Q-LD3B-4 (the
+reference-PC run done 2026-12-05 (§15.11.5: 8 samples in 0.4 / 0.75 s after the wait, framed / close; 10.4 /
+24.4 ms GPU per sample; 60 Hz held, the longest tick 43 ms; converged 1.5–1.7 % GPU busy); the first refinement's
+405 ms compile moved to the room's entry (§15.11.6); Manu's practical test (§15.9 point 3) open, then Stage 3. Q-LD3B-4 (the
 highlight, after Stage 3) and Q-LD3B-5 (Worklight, outside LD-3) open.
 Proposed 2026-11-25 (Architecture Gate). The number AD-040 follows
 AD-039. New class, file and panel names stay `PROVISIONAL` until built.
@@ -920,8 +922,9 @@ order (AD-039 §26 first, then Stage 3). Where they differ, §15.12 wins.
    §15.10.4; **passed**): the gates S1-*, `probe.py --rows e1` on the reference PC (the plain „lookdev still“ row must fall
    to the „stored“ row's ≈ 1.4 % GPU), Manu's practical test (fan, a still close-up, overlays, „Bild speichern“).
 3. **After Stage 2 and after Stage 3:** their gates, a reference-PC run of the sample cost, Manu's practical test.
-   Stage 2 built 2026-12-01 (§15.11; gates S2-* green in the container); `probe.py --rows s2` on the reference PC and
-   Manu's practical test (§15.11.5) open.
+   Stage 2 built 2026-12-01 (§15.11; gates S2-* green in the container); `probe.py --rows s2` on the reference PC
+   **done 2026-12-05** (§15.11.5, every expectation met but one first-use hitch, fixed in §15.11.6); Manu's practical
+   test (§15.11.5) open.
 
 ### 15.10 Implementation note — Stage 1 built (2026-12-01)
 
@@ -1142,7 +1145,38 @@ Runs: see §15.11.4.
 --quick --rows e1,e2,s2` - S-2 Hoch and Maximal converge with 8 samples („Fertig – 8 Samples“), E-2's checks colour
 0/255, depth 2.0 units, wire 0/255, `glGetError` 0 at the end.
 
-#### 15.11.5 Reference-PC run and practical test (§15.9 point 3, open)
+#### 15.11.5 Reference-PC run and practical test (§15.9 point 3)
+
+**Reference-PC run done (Manu, 2026-12-05; `probe.py --rows s2`, source `356c6340d9` = Stage 2 as built, on `main`;
+Gollum_Head_05, SubD 1, 1024×768, GeForce 9800 GTX+, Q9550, vsync on) [M-RPC]:**
+
+| Row (8 s of cycles) | cycles (not converged) | step → Converged p50 | samples | GPU / sample p50 | tick while refining p50 · max | samples' GPU share | converged GPU busy |
+|---|---|---|---|---|---|---|---|
+| Hoch, framed | 12 (0) | 701 ms | 8 | 10.35 ms | 17.0 · **405.3** ms | 12.4 % | 1.5 % |
+| Hoch, close | 8 (0) | 1054 ms | 8 | 24.42 ms | 17.0 · 42.0 ms | 19.1 % | 1.7 % |
+| Maximal, framed | 12 (0) | 697 ms | 8 | 10.50 ms | 17.0 · 17.1 ms | 12.1 % | 1.6 % |
+| Maximal, close | 8 (0) | 1054 ms | 8 | 24.32 ms | 17.0 · 42.8 ms | 18.8 % | 1.7 % |
+
+`glGetError` 0; VRAM free 305 → 216 MiB over the run (the 2048² map, the 256-sample cube, the stored frame and the
+accumulator of the whole session).
+
+- **Every refinement converges with 8 samples.** The time from the camera step includes the 0.3 s wait: the refinement
+  itself takes ≈ 0.4 s framed and ≈ 0.75 s close. The scheduler works as designed: 10.35 ms / 0.25 = 41 ms → a sample
+  every 3rd tick (≈ 21 % of the GPU while refining), 24.4 ms / 0.25 = 98 ms → every 6th tick (≈ 24 %). The share in
+  the table is over the whole cycle from the step (wait included), hence 12–19 %.
+- **Input latency:** the tick stays at 17.0 ms (p50, 60 Hz) while refining; the longest close-up tick is 42–43 ms
+  (one 24 ms sample plus the frame) - within the 50 ms ceiling (§4.2). Framed Maximal never exceeds one tick.
+- **One outlier:** 405 ms once in the first row - the first refinement of the process compiled the accumulator's two
+  programs on its first sample (they were compiled lazily). Fixed in §15.11.6: they compile on the room's entry.
+- **Converged = Stage 1's still image:** 1.5–1.7 % GPU busy (Stage 1: 1.4 / 1.5 %). Hoch and Maximal cost the same
+  per sample: the 2048² map and the 256-sample cube are rendered once and stay cached; S9 is in both idle tiers.
+- **Status line:** „Ruhe – Hoch · Fertig – 8 Samples, 1.1 s“ in the first row while its refinements took ≈ 0.4 s: the
+  time counts from the first Refine tick and keeps counting when the mean starts again inside Ruhe (Converged →
+  Refine, T-3). Something restarted the last mean of that row once (not seen in the other rows; not determinable from
+  the output). It changes no pixel; watch for it in the practical test (the status time much longer than the visible
+  smoothing).
+
+Command (repeatable):
 
 NVIDIA „Maximale Leistung bevorzugen“, repository root, `.venv312`:
 
@@ -1150,7 +1184,7 @@ NVIDIA „Maximale Leistung bevorzugen“, repository root, `.venv312`:
 python experiments\lookdev_progressive\probe.py --rows s2 | Tee-Object -FilePath lookdev_stage2.txt
 ```
 
-About 1 minute (8 s of cycles per idle tier and view, SubD 1). Expected: „to Converged“ well under 1 s in the framed
+About 1 minute (8 s of cycles per idle tier and view, SubD 1). Expected (met, above, except the first-use hitch): „to Converged“ well under 1 s in the framed
 view (8 samples at 25 % duty: 8 × sample ms / 0.25, at least 8 ticks), the tick while refining at most ≈ one sample
 (≤ 50 ms), the samples' GPU share ≈ 25 %, the converged room's GPU busy ≈ 1.5 % as Stage 1.
 
@@ -1237,3 +1271,19 @@ Beleg gilt.
 - Q-LD3B-6 (the eye look's soft highlight per sample) and Q-LD3B-7 (a per-sample „cell size“ instead of 0 against
   glints on the glossy eye) are decided on these results, not before.
 
+#### 15.11.6 Follow-up — the accumulator compiles on the room's entry (2026-12-05)
+
+- **Why:** §15.11.5's 405 ms tick: `Accumulator._program` compiled the add and composite programs on the first sample
+  of the process, against AD-040 §5 / I-10 (every program the room can reach compiles on entry, behind „LookDev: Shader
+  werden vorbereitet …“).
+- **Built:** `Accumulator.compiled` / `prepare()`; `Viewport._lookdev_accum_unprepared()` (a reachable configuration
+  has `samples > 1`, the context is not known to lack `accum_rgba16f` / `stored_frame`, the programs do not exist yet)
+  joins `lookdev_prepare_needed`, and `prepare_lookdev` compiles them. Switching „In Ruhe verfeinern“ on in the room
+  takes the same I-10 path. Refinement off compiles nothing for it.
+- **Not changed:** the `accum_rgba16f` feature check still compiles its own throwaway pair when the room probes its
+  features (once per context, at entry, behind the same status line).
+- **Test:** `tests/test_gl_lookdev_accum.py::test_the_accumulator_compiles_on_entry_not_on_the_first_sample`
+  (refinement off: no accumulator, nothing to prepare; on: the I-10 path compiles both; eight samples compile nothing).
+  Runs (container, 2026-12-05): `test_gl_lookdev_accum.py` 16, `test_gl_lookdev_quality.py` 20,
+  `test_gl_lookdev_stored.py` 18 passed (each in its own xvfb process); `test_lookdev_quality.py`,
+  `test_lookdev_room.py`, `test_gui_lookdev_model.py` 68 passed.

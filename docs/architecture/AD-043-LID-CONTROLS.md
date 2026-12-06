@@ -180,6 +180,11 @@ the rig must carry the setup); an older build opening the file.
   the lid poses with Upper / Lower) and a combination rule — speculative Core structure, against CORE_V1_FREEZE §1
   ("Zukünftige Systeme werden nicht vorsorglich in den Core eingebaut"). A's evaluation (§4.2) is generic; if a jaw or
   brow slider arrives, B is the format step then, with two consumers to design against.
+  *Addendum 2026-12-03:* the jaw slider arrived ([AD-044](AD-044-JAW-CONTROL.md) §3.2, PROPOSED; J2 „wie empfohlen“):
+  B is deferred again — the jaw needs a translation scaled through a curve, which a linear "pose at 100 %" record cannot
+  express; a third consumer re-opens B. *Built 2026-12-04* (AD-044 §17): `JawControl` / `Rig.jaw_controls`, format 19;
+  the closed-lid validator is shared with the jaw's open rotation (`core.rig._proper_turn`, same behaviour), and a
+  `Rig` refuses an eye or lid bone of a lid control as a jaw bone, whichever is added second.
 - **Why not C:** it works, but it splits rig data from the rig: every path that rebuilds a scene must carry it, Undo of
   a bone delete needs a companion, and an older build loses it silently. The only gain — no Core change — is the reason
   this AD stops for a second opinion rather than a reason to accept silent loss.
@@ -318,6 +323,8 @@ existing lid bone with a closed rotation. Read through `SkeletonController.posed
 the stage-7 refusal of position and topology edits (F-5), the HUD, the gaze's E2 gate in `shown_pose`
 (AD-036 §5.3: in a pose the gaze drives the eye bones — so with a blink at 50 % the gaze turns the eye bones, as with
 the jaw open). A slider with nothing to drive (no closed pose yet) is not posed.
+*Amended 2026-12-04 ([AD-044](AD-044-JAW-CONTROL.md) §5, slice 2):* "posed" also includes a jaw control with a captured
+open pose and a non-zero „Öffnen“ value (`SkeletonController.jaw_channels`); the lid rule above is unchanged.
 
 ### 5.2 The rest toggle (L4)
 
@@ -325,6 +332,8 @@ the jaw open). A slider with nothing to drive (no closed pose yet) is not posed.
 (`PROVISIONAL`), the sliders show 0; `6` again brings both back. A lid-only pose toggles too. This keeps the refusal's
 promise ("the mesh is posed (6 = rest pose)"). "Reset bone" clears the user channel only. Dragging a slider from rest
 starts a new pose (the old `last_*` is replaced the next time `6` goes to rest, as today).
+*Amended 2026-12-04 (AD-044 §5, slice 2):* `6` takes the jaw's „Öffnen“ values along (`last_jaw_values`) — pose, lid
+values and jaw values go to rest and come back together; a jaw-only pose toggles too. The lid values behave as above.
 
 ### 5.3 Saving the values (L5)
 

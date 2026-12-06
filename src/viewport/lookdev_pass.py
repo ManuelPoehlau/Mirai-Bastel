@@ -35,6 +35,12 @@
 - The background (§8): a full-screen triangle (one empty VAO), depth test and write off, the colours as picked; the
   depth test, depth mask and program are left as found.
 
+AD-037 §15 (painted channels): a map source may be a path or a `LiveTexture` (the Paint Room's channel composites,
+bound through `GLRenderStore.texture_binding`, uploaded first when it has pending boxes); two more map kinds,
+`specular` and `relief` (units 13 / 14, only painted), and a scale per grey map (`roughness_map_scale`, ...: 1 a loaded
+map, 255 / 128 a painted one). A key with either is 14 values (the soft shadow's 12 with its flags as they are, then
+`SPECULAR_MAP`, `RELIEF_MAP`); every key without them stays as it was.
+
 `LookDraw` is what the viewport needs per object (the app resolves it from the object, never from the Worklight
 packet: no selection tint, independent of the texture toggle - AD-038 §3.3).
 """
@@ -65,11 +71,17 @@ class LookDraw:
     backscatter: float = 0.0
     backscatter_color: tuple[float, float, float] = (1.0, 1.0, 1.0)
     albedo: object = None
-    roughness_map: str | None = None
-    normal_map: str | None = None
-    translucency_map: str | None = None
+    roughness_map: object = None
+    normal_map: object = None
+    translucency_map: object = None
     normal_strength: float = 1.0
     normal_green_down: bool = False
+    #: AD-037 §15: the painted specular and relief channels (a `LiveTexture`, or a path) and the grey maps' scales
+    specular_map: object = None
+    relief_map: object = None
+    roughness_map_scale: float = 1.0
+    translucency_map_scale: float = 1.0
+    specular_map_scale: float = 255.0 / 128.0
     regions: tuple = ()
     region_faces: tuple = ()
 
@@ -81,9 +93,11 @@ class LookDraw:
     def f0(self) -> float:
         return 0.08 * float(self.specular)
 
-    def map_paths(self) -> dict[str, str]:
-        """AD-039 S7: {"roughness" / "normal" / "translucency": path} of the maps it has."""
-        paths = {"roughness": self.roughness_map, "normal": self.normal_map, "translucency": self.translucency_map}
+    def map_paths(self) -> dict[str, object]:
+        """AD-039 S7: {"roughness" / "normal" / "translucency": source} of the maps it has; AD-037 §15 adds
+        "specular" / "relief". A source is a path or a `LiveTexture`."""
+        paths = {"roughness": self.roughness_map, "normal": self.normal_map, "translucency": self.translucency_map,
+                 "specular": self.specular_map, "relief": self.relief_map}
         return {kind: path for kind, path in paths.items() if path is not None}
 
     @property
@@ -111,9 +125,15 @@ class LookDraw:
                 "u_triangle_material": REGION_UNIT}
 
     def map_uniforms(self) -> dict:
+        from .lookdev_shaders import RELIEF_DEPTH_UV
+
         return {"u_roughness_map": MAP_UNITS["roughness"], "u_normal_map": MAP_UNITS["normal"],
                 "u_translucency_map": MAP_UNITS["translucency"], "u_normal_strength": float(self.normal_strength),
-                "u_normal_green": -1.0 if self.normal_green_down else 1.0}
+                "u_normal_green": -1.0 if self.normal_green_down else 1.0,
+                "u_specular_map": MAP_UNITS["specular"], "u_relief_map": MAP_UNITS["relief"],
+                "u_roughness_map_scale": float(self.roughness_map_scale),
+                "u_translucency_map_scale": float(self.translucency_map_scale),
+                "u_specular_map_scale": float(self.specular_map_scale), "u_relief_depth": RELIEF_DEPTH_UV}
 
     def uniforms(self) -> dict:
         return {"u_base_color": tuple(float(c) for c in self.base_color), "u_roughness": float(self.roughness),
@@ -240,7 +260,8 @@ class LookdevPass:
     def program_key(albedo_map: bool, env_spec: bool, shadow: bool = False, dual_lobe: bool = False,
                     thickness: bool = False, roughness_map: bool = False, normal_map: bool = False,
                     translucency_map: bool = False, cube_env: bool = False, regions: bool = False,
-                    area_diffuse: bool = False, soft_shadow: bool = False) -> tuple:
+                    area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
+                    relief_map: bool = False) -> tuple:
         """The skin program's cache key: the 5 values of S4, plus the three map flags when a map is drawn (S7), plus
         those and `CUBE_ENV` when the cube is (S5; only with `env_spec`), plus those, the cube flag and `REGIONS` when
         region materials are (S6), plus all of those and `AREA_DIFFUSE` when the soft light is on (S8), plus all of
@@ -250,6 +271,9 @@ class LookdevPass:
         key = (bool(albedo_map), bool(env_spec), bool(shadow), bool(dual_lobe), bool(thickness) and bool(shadow))
         maps = (bool(roughness_map), bool(normal_map), bool(translucency_map))
         cube = bool(cube_env) and bool(env_spec)
+        painted = (bool(specular_map), bool(relief_map))
+        if any(painted):  # AD-037 §15
+            return key + maps + (cube, bool(regions), bool(area_diffuse), bool(soft_shadow) and bool(shadow)) + painted
         if soft_shadow and shadow:
             return key + maps + (cube, bool(regions), bool(area_diffuse), True)
         if area_diffuse:
@@ -263,13 +287,15 @@ class LookdevPass:
     def program(self, albedo_map: bool, env_spec: bool, shadow: bool = False, dual_lobe: bool = False,
                 thickness: bool = False, roughness_map: bool = False, normal_map: bool = False,
                 translucency_map: bool = False, cube_env: bool = False, regions: bool = False,
-                area_diffuse: bool = False, soft_shadow: bool = False):
+                area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
+                relief_map: bool = False):
         from pyglet.graphics.shader import Shader, ShaderProgram
 
         from .gl_render_store import GLRenderStore, _register_sampler_buffer_uniform
 
         key = self.program_key(albedo_map, env_spec, shadow, dual_lobe, thickness, roughness_map, normal_map,
-                               translucency_map, cube_env, regions, area_diffuse, soft_shadow)
+                               translucency_map, cube_env, regions, area_diffuse, soft_shadow, specular_map,
+                               relief_map)
         program = self.programs.get(key)
         if program is None:
             _register_sampler_buffer_uniform()
@@ -313,9 +339,9 @@ class LookdevPass:
         texture = GLRenderStore.texture_binding(albedo) if uvs else None
         bound_maps = {}
         for kind, path in paths.items() if uvs else ():
-            image = GLRenderStore.texture(path)
-            if image is not None:
-                bound_maps[kind] = (image.target, image.id)
+            binding = GLRenderStore.texture_binding(path)  # a path through the cache, a LiveTexture uploaded first
+            if binding is not None:
+                bound_maps[kind] = binding
         if uvs and texture is None and not bound_maps:
             GLRenderStore.unbind_triangle_uvs(UV_UNIT)
             uvs = False
@@ -325,7 +351,8 @@ class LookdevPass:
         cube = cube if cube is not None and cube.ready and self.env_spec else None
         program = self.program(texture is not None, self.env_spec, shadow is not None, dual_lobe, thickness,
                                "roughness" in bound_maps, "normal" in bound_maps, "translucency" in bound_maps,
-                               cube is not None, regions, area_diffuse, soft_shadow)
+                               cube is not None, regions, area_diffuse, soft_shadow, "specular" in bound_maps,
+                               "relief" in bound_maps)
         program.use()
         active = program.uniforms  # pyglet builds this dict on every access: once per draw
         model = store.uniform_data("model_uniforms")

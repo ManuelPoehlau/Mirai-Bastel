@@ -614,6 +614,11 @@ Requirements taken from the Morph Lab (J-5 "daneben" KEEP, J-3 "relativ", F-11 w
    host `apply_mesh_change`) instead of a hook per gesture path. A push that keeps nothing sets `swallowed`, and the selection
    mirror skips its entry (the stacks stay 1:1). Undo / Redo change the base's layer; `TargetView.sync_from_base` brings the
    view back to `b + d` (or rebuilds it if an older step changed the topology).
+   *Amended 2026-12-04 ([AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md) §3 / §13, slice 1): while the rig is posed and the
+   base bound, the view's definition is the pose of the mix with the target at 100 % and the other targets as dialled
+   (`TargetView.context`, computed by a private `MixSurface` → `SkinSurface` pair, bit-identical to `skinning.evaluate` of
+   `morph_mix.evaluate`); `translate` writes `d_T + M_v⁻¹·(p − V_old)` per moved point instead of `p − b`. At rest
+   everything above is unchanged, bit for bit.*
 3. **Topology only on the base.** A second gate table for the view (`layer_declarations.view_refusal`): non-mesh and
    position-only commands and the morph keys run; every topology operation (also the H1-allowed Delete, Dissolve, Vertex
    Connect, Cap), Apply transform, `Shift+S`, saved-region edits, mode `4` and adding objects are refused with
@@ -1104,6 +1109,20 @@ file format - only when a regional slider per target is wanted) and the revert b
   one stroke is one Undo step on the target's layer. Gated as Smooth (`stroke_command` = Smooth, the stroke keeps its own
   label). Under a symmetry definition it pairs on the view's geometry like the other brushes (an asymmetric target skips the
   dab with the usual Soft-symmetry refusal). Tests: `tests/test_morph_revert_brush.py`.
+
+### OBJ as a morph target (Manu 2026-12-03, `PROVISIONAL`)
+
+- **„Aus OBJ ...“** in the morph panel (file browser, purpose `mesh`) -> `Application.import_morph_target(path, name=None)`
+  -> `MorphController.import_target`. The file is the edit object's mesh deformed (ZBrush / Blender round trip of
+  `export_obj`): the target is `file position - rest position` per point.
+- **Contract (`mirai.morph_import`).** Same point count in the same order (`all_vertex_ids` order, which is what the
+  export writes) and - when the file has faces - the same faces; otherwise refused with the reason before anything
+  changes. Positions are read as world space like the export writes them (`object_space.to_object`), so an exported
+  file imports with zero offsets ("equals the base" = refused). Only points that moved by more than `EPSILON` (1e-6 =
+  the 9 digits of the OBJ text) get a value: rounding noise must not fill the layer.
+- **Result.** New target named after the file (free name, `<name> 2`, ...), current, shown at 100 %; one Undo step with
+  `MorphWeightsCommand` as companion (Undo drops target and slider). Base only, at most `MAX_TARGETS`.
+- Tests: `tests/test_morph_import_obj.py`.
 
 ---
 

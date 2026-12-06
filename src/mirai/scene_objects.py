@@ -164,7 +164,9 @@ def replace_scene(scene: Scene, loaded: Scene) -> SceneObject:
         )
     scene.morph_targets = loaded.morph_targets
     scene.rig = loaded.rig
-    scene.animation = loaded.animation
+    # Morph tracks name objects by the file's ids: map them, and an id the file no longer holds becomes a dead-object
+    # channel rather than a guess (AD-046 §3.4, E3).
+    scene.animation = None if loaded.animation is None else loaded.animation.remapped(new_ids)
     return edit
 
 

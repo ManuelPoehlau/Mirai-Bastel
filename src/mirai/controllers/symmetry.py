@@ -203,7 +203,9 @@ class SymmetryController:
     def display_deferred(self) -> bool:
         # Plan A3 of WP-SYM-LAB-03 (`mirai.symmetry_display`): while W/E/R/T is armed or running
         # a pure position change is not re-derived; the markers still follow the moved vertices.
-        return self.services.interaction_owner == "transform"
+        # AD-045 §3.3: the same while a morph view in the pose is the edit object - its positions follow every pose
+        # step, its symmetry stays the base's (same IDs; re-derived on a topology or definition change).
+        return self.services.interaction_owner == "transform" or self.services.morph_view_posed
 
     # -- Shift+S (AD-SYM-04 A1) --------------------------------------------------------------------
 

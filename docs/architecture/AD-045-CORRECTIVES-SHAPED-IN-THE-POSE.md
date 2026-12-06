@@ -1,0 +1,399 @@
+# AD-045 — Correctives shaped in the pose: the target's editing view shows the pose, and a target can follow a lid or the jaw
+
+**Status:** **PROPOSED (2026-12-04)** — docs only; nothing built. Written from Manu's request (chat, 2026-12-04):
+„In Pose modellieren können. zB für Korrekturen per Morphtarget nach dem Lid schließen, oder bei geöffnetem Kiefer“.
+**Decided (Manu, 2026-12-04):** K1–K5 as recommended — „K1–K5 wie empfohlen“ (§11). **Slice 1 (app, part A)
+ordered (Manu 2026-12-04: „Slice 1 in neuer Session bauen“)** — per §3 and §7 row 1 in a fresh session; the handoff is
+§12. Mode (M5): Production. **Slice 1 built (2026-12-04, §13)**. **Slice 2 (Core, part B) ordered (Manu 2026-12-04:
+„slice 2 in neuer session“)** — handoff §14; slice 3 open.
+**Note (2026-12-05):** [AD-046](AD-046-ANIMATION-CORE-DATA.md) (animation data, ACCEPTED 2026-12-05) also needs a new format
+version; whichever of the two is built first takes 20 and the other 21 (AD-046 §5.3, E1 decided so: „E1–E5 wie empfohlen“).
+**AD-046 was built first (2026-12-05): animation is format 20, so slice 2's drivers take 21** — every „format 20“ below
+reads 21 (`DRIVER_FORMAT_VERSION = 21`, written when a layer has a driver; files ≤ 20 load without drivers).
+**Note (2026-12-06):** the Paint Room's material channels ([AD-037](AD-037-TEXTURE-PAINT.md) §15) were built before
+slice 2 and took **21** by the same rule („whichever is built first“), so the drivers take **22** — every „format 20“ /
+„21“ below for the drivers reads 22 (`DRIVER_FORMAT_VERSION = 22`; files ≤ 21 load without drivers).
+**Baseline:** branch `claude/ecstatic-mendel-pkg3nq` @ `9d507df` (AD-044 slice 3). **Tags:** **[V]** read in code at
+the baseline · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the probe in §2.2, outside the
+repository) · **[H]** hypothesis.
+**Size:** L (a decided product rule is changed — AD-028 §7.1 S5 for this one case — and slice 2 adds a Core field).
+
+## Kurzfassung für Manu (Deutsch)
+
+**Worum es geht:** Du schließt ein Lid (oder öffnest den Kiefer) mit dem Regler und willst die Form **in genau dieser
+Pose** korrigieren: die Lidkante über dem Augapfel, den eingefallenen Mundwinkel. Die Korrektur soll in einem Morph-Target
+landen, damit die Ruheform unberührt bleibt, und sie soll **nur dann** wirken, wenn das Lid zu / der Kiefer offen ist.
+
+**Heute:** In der Pose ist Verschieben am Kopf gesperrt (`6` = Ruhe). Tab öffnet zwar die Target-Ansicht neben dem Kopf
+— aber in **Ruhe**: du formst die Korrektur am geschlossenen Mund und siehst nur am Kopf daneben, was sie in der Pose
+bewirkt. Und kein Target folgt einem Regler; du müsstest es von Hand mitziehen.
+
+**Vorschlag — zwei Teile:**
+
+1. **Target in der Pose formen (Teil A).** Ist die Pose an (Lid zu, Kiefer offen), zeigt Tab die Target-Ansicht
+   **in der Pose**. Du arbeitest dort mit allen Werkzeugen, die heute auf der Ansicht gehen (W/E/R, Tweak, Soft, die
+   Pinsel Smooth/Relax/Inflate/Pinch, Loop Slide). Mirai rechnet jede Bewegung exakt in die Ruhe-Verschiebung des
+   Targets zurück — die Korrektur sitzt in der Pose genau da, wo du sie hingezogen hast. Gemessen am Gollum-Kopf
+   (Kiefer 25° und 40°, Lider 35° und 70°): Abweichung ≈ 10⁻¹⁶, also null. Die Ruheform bleibt unangetastet;
+   Topologie bleibt in der Pose gesperrt.
+2. **Target folgt Lid oder Kiefer (Teil B).** Ein Target lässt sich an eine Quelle hängen: „Kiefer Öffnen“ oder
+   „Oberlid / Unterlid links / rechts“ (der Schließ-Anteil). Dann ist sein Gewicht = der Wert der Quelle (z. B. Kiefer
+   0 → 100 % ⇒ Target 0 → 100 %). Damit wird aus dem Target ein echtes Korrektur-Target: Lid zu ⇒ Korrektur an. Das
+   wird mit der Szene gespeichert (neues Dateiformat 20).
+
+**Deine Entscheidungen** (je eine Zeile genügt):
+
+- **K1 — Zuerst bauen:** A und B zusammen (empfohlen: A allein ist schon nützlich, aber erst B macht daraus eine
+  Korrektur, die von selbst kommt und geht), oder nur A?
+- **K2 — Wo formst du?** **Daneben** wie heute (empfohlen: gleicher Mechanismus, du siehst links das Ergebnis mit
+  allen Regler-Werten und rechts die Arbeitsform) oder **an Ort und Stelle** (der Kopf wird während des Formens
+  ausgeblendet, die Ansicht liegt auf ihm)?
+- **K3 — Was zeigt die Ansicht?** Das Target bei **100 %** in der aktuellen Pose, alle anderen Targets so, wie sie
+  gerade stehen (empfohlen: genau das, was du am Ende siehst, wenn die Quelle voll ist).
+- **K4 — Regler eines gesteuerten Targets:** Er **folgt nur** der Quelle und ist im Morph-Panel ausgegraut, mit
+  „folgt Kiefer Öffnen“ (empfohlen), oder dein Regler-Wert wird **dazu addiert**?
+- **K5 — Verlauf:** zunächst **linear** von 0 bis 100 % der Quelle (empfohlen), mit „ab“-Wert (z. B. erst ab 30 %
+  Kiefer) als spätere Ergänzung — oder gleich mit „ab“ / „bis“?
+
+## 0. Request and what this AD does with it
+
+| Input | Here |
+|---|---|
+| Manu 2026-12-04: model in the pose, for corrections per morph target after closing the lid or with the jaw open | §3 (part A: shape a target in the pose), §4 (part B: a target follows a lid or the jaw) |
+| AD-043 §8.2 / AD-044 §8.2: correctives driven by the lid / jaw value named as later sources; „Its data … is its own AD“; blocker: „a target cannot be shaped while seeing the pose“ | this AD is that one; §3 removes the blocker |
+| MODELING_ON_DEFORMED_SURFACES §13 stage 4 („posed shaping: position edits and correctives in the pose (inverse deformation)“, R-3, R-4) | §3 is stage 4 for **morph targets only**; R-3 answered by construction (the edit goes into the open target, §3.2), R-4 by §2.2 and the refusal in §3.4 |
+| AD-028 §7.1 S5 („position and topology edits refused while posed“) | unchanged for the base mesh; the editing view is already allowed in a pose (§7.1 „morph-layer commands and the editing view“) — §3 changes what that view shows |
+
+## 1. Facts (verified at `9d507df`)
+
+| # | Fact | Where |
+|---|---|---|
+| F-1 | The editing view (`TargetView`) is a transient scene object: an ID-identical copy of the base at `b + d`, beside the base, never saved, never in History. Every history push goes through `TranslatingHistory`: the view's journal names the touched points, their offsets `p − b` are written into the target layer as **one** `MeshDeltaCommand` on the base, the view is re-derived (`_rederive`) | `src/mirai/morph_targets.py:241-360` [V] |
+| F-2 | Every position tool runs on the view unchanged (W/E/R, Tweak, Soft, Smooth, Relax, Loop Slide, Re-Symmetrize; the Brush Mode strokes go through the same gates); topology on the view is refused before it runs (`view_refusal`) with `translate` as the fail-closed backstop | `morph_targets.py:30-46`, `:293-324`; `layer_declarations.py` [V] |
+| F-3 | While posed the editing view is already allowed (AD-028 §7.1) and shows `b + d` **at rest**, unbound (it has no layers); the base beside it shows the pose | `AD-028 §7.1`, `AD-036 §8 row 16`; `morph_targets.view_state` [V] |
+| F-4 | LBS per point: `p' = c·p + Σ w_k·A_k·p`, `A_k` affine, `c = 1 − Σ w_k` of the posed keys; the input `p` is the morph mix (morph first, skin second). So `p' = M_v·p + t_v` with the 3×3 `M_v = c·I + Σ w_k·R_k` and `t_v = Σ w_k·c_k` — **linear in the morph offset** | `src/mirai/skinning.py:12-19`, `:195-220` [V] |
+| F-5 | The shown pose is view state: the manual channel, then gaze, lid sliders, jaw „Öffnen“ (`shown_pose` order); lid fraction per lid `f ∈ [−1, 1]`, jaw `f ∈ [0, 1]` | `lid_controls.py:1-20`, `jaw_controls.py:207-245`, AD-044 §4.4 [V] |
+| F-6 | Morph weights are view state per object and target (−100…200 %, saved in `"view"."morph"`); nothing drives a morph weight today (no driver anywhere in `src/`) | `morph_targets.py:12-14`, `view_state.py:137` [V] |
+| F-7 | A target is a VECTOR point layer; `PointLayerInfo` holds `name`, `kind`, `new_point` only | `src/core/mesh.py:114-133` [V] |
+
+## 2. The mathematics (why this part is easy, unlike posed topology)
+
+### 2.1 The rule
+
+With F-4, a point's posed position is `P = M_v·(b + Σ_i w_i·d_i) + t_v`. Moving the visible point by `Δ` while target
+`T` is shown at weight `w_T` gives exactly one new offset:
+
+    d_T' = d_T + M_v⁻¹·Δ / w_T
+
+At `w_T = 1` (K3) the division disappears. No approximation: unlike Blender's crazyspace for arbitrary modifiers,
+the deformation here is affine per point, so the inverse is exact. This is the „posed shaping“ case of
+MODELING_ON_DEFORMED_SURFACES §5 (morph column × skeleton column): *(T)* and *(M)* do not arise — no point is created —
+only the position attribution, which K3 fixes to the open target.
+
+### 2.2 Measured [C]
+
+Probe (scratch, not kept; re-runnable from this description): `scenes/Gollum_Head_09_rigging_02.mirai.json`, every
+bound mesh, a pose by `BonePose` rotation about X; per posed point `M_v` from the flat transforms, a random
+`Δ ∈ [−0.01, 0.01]³`, `d = M_v⁻¹Δ`, then `skinning.evaluate` of `b + d` against `evaluate(b) + Δ`.
+
+| Pose | posed points | cond(M_v) p50 / max | round-trip max error |
+|---|---|---|---|
+| Kiefer 25° | 628 / 704 | 1.00–1.01 / 1.024 | 2.6·10⁻¹⁶ |
+| Kiefer 40° | 628 / 704 | 1.00–1.02 / 1.064 | 2.0·10⁻¹⁶ |
+| Upper lids 35° | 378 | 1.022 / 1.049 | 2.0·10⁻¹⁶ |
+| Upper lids 70° | 378 | 1.087 / 1.221 | 2.3·10⁻¹⁶ |
+
+The worst case by construction (two bones at 0.5 / 0.5, relative angle `a`): cond 1.41 at 90°, 3.9 at 150°, 11.5 at
+170°, 115 at 179°, singular at 180°. Faces do not reach that (jaw ≤ 40°, lids ≤ 90°), so §3.4's refusal guards a case
+the face rig does not produce [C/H].
+
+## 3. Part A — the editing view in the pose
+
+### 3.1 What the view shows
+
+While the rig is posed (AD-028 §7.1's definition, incl. lids and jaw) and the base is bound, Tab opens the view at
+`V = M_v·(b + Σ_{i≠T} w_i·d_i + d_T) + t_v` — the pose with every other target as dialled and `T` at 100 % (K3), in the
+base's object space, placed beside the base as today (K2). At rest nothing changes (`V = b + d_T`, F-1). The view stays
+an unbound object without layers (F-3), so it is not skinned a second time and every tool sees plain positions.
+
+### 3.2 Writing back
+
+`TargetView.translate` keeps its shape (one `MeshDeltaCommand` on the base, only touched points); per touched point the
+new offset is `d_T + M_v⁻¹·(p_view − V_old)` instead of `p_view − b` (§2.1). `_rederive` writes `V` from the definition
+(the drift guard: the view is always a pure function of base, targets, weights, rig, pose). Undo / Redo stay exact
+because only the offset layer is in History; the view follows through `sync_from_base` as today.
+
+### 3.3 Pose changes while the view is open
+
+Pose, lid and jaw values are view state; a change re-derives the whole view (`retarget`'s path with the new `M_v`).
+Recommended: **the pose stays changeable** while the view is open (dial the lid half-closed, check, correct again); the
+next stroke uses the shown `M_v`. Changing the pose to rest turns the view into today's rest view. The status line
+names the state: „Target ‚Lid zu L‘ in der Pose (Oberlid L 100 %)“.
+
+### 3.4 Refusals (fail-closed)
+
+- Topology on the view: refused as today (F-2).
+- A point with `cond(M_v)` above a limit (`PROVISIONAL` 50) or `det ≤ 0`: the stroke is refused before it writes, with
+  „Pose zu stark verdreht an diesem Punkt — weniger Pose oder in Ruhe formen“. §2.2: faces do not reach it.
+- `w_T` other than 100 % (K3 rejected): the division by `w_T` — refused at 0 %.
+
+### 3.5 What the base and the other objects show
+
+The base beside the view shows the full result (the pose, the targets at their weights, a driven target at its source's
+value, §4). The view twins (eyes, teeth beside the view, AD-033 §14) are drawn **posed** with the view (a linked tooth
+follows the jaw; an eyeball does not move with the lid), so the lid is shaped against the eyeball and the lip against
+the teeth. Today they are drawn at rest beside the view (AD-036 §8 row 16) — this changes for the posed view only.
+
+## 4. Part B — a target follows a lid or the jaw
+
+### 4.1 Sources
+
+| Source | Value | Range used |
+|---|---|---|
+| Jaw „Öffnen“ of a `JawControl` (by jaw bone) | `f ∈ [0, 1]` | 0…1 |
+| Upper / lower lid of a `LidControl` (by eye bone + side) | `f ∈ [−1, 1]` (negative = wider open) | 0…1 (closing); negative → 0 |
+
+Further sources (gaze angle for the cornea bulge, AD-043 §8.2; lateral jaw, AD-044 §8.1) use the same record later.
+
+### 4.2 Rule
+
+Driven weight `w_T = round(100 · clamp((f − a) / (b − a), 0, 1))` with `a = 0`, `b = 1` (K5: linear; `a` / `b` stored now
+so a later „ab / bis“ is no format step). Evaluated after `shown_pose`, before the morph stage reads its weights; morph
+first, skin second keeps the corrective riding the pose (AD-028 §5.1). K4: a driven target's slider shows the driven
+value read-only.
+
+### 4.3 Where it lives (technical; settled in slice 2's review)
+
+The link is document data (it must survive save, undo and a renamed target), not view state. Recommended: an optional
+`driver` field on the target's `PointLayerInfo` (`source` = kind + BoneId [+ side], `a`, `b`), additive, format 20 —
+it is deleted, copied and mirrored with the target, and the WEIGHTS layer already keys mesh data by `BoneId`. A dead
+source (bone deleted, control cleared) drives 0 % and the panel says so. Alternative: a table on `Rig`
+(`ObjectId` + `LayerId` → source) — rejected as the default because it needs a remap on duplicate / attach. CORE_V1_FREEZE
+§7 applies (one Undo step to link / unlink, the journal's `layer_meta` record).
+
+### 4.4 Rest toggle
+
+`6` (rest) takes the pose to rest and with it every driven target to 0 %; back to the pose they follow again — the
+toggle shows the neutral face without correctives, as expected.
+
+## 5. Effect on decided documents (in the build slices' commits)
+
+| Document | Change |
+|---|---|
+| AD-028 §7.1 | the editing view in a pose shows the pose and maps back through `M_v⁻¹` (S5 for the base unchanged) |
+| AD-025 §15 (H4) | the view's definition gains the posed case |
+| AD-036 §8 row 16 | the twins beside a posed view are posed |
+| AD-043 §8.2 / AD-044 §8.2 | „built as AD-045“ |
+| MODELING_ON_DEFORMED_SURFACES §13 | stage 4 built for morph targets |
+| CORE_V1_FREEZE | `PointLayerInfo.driver`, format 20 (slice 2) |
+
+## 6. Interaction and panel (`PROVISIONAL`)
+
+- No new key: Tab as today; the status line names „in der Pose“.
+- Morph panel: per target a row „Folgt: —“ with a combo (Kiefer Öffnen · Oberlid L / R · Unterlid L / R) — one Undo
+  step per change; a driven target's weight slider greyed with „folgt Kiefer Öffnen (72 %)“.
+- Bone panel „Lider“ / „Kiefer“: a hint line „2 Korrektur-Targets folgen“ (read only).
+- Workflow: Lid-Regler 100 % → Target neu („Lid zu L“) → „Folgt: Oberlid L“ → Tab → formen → Tab.
+
+## 7. Slices and Definition of Done
+
+| Slice | Content | Done when |
+|---|---|---|
+| 1 (app) | §3: the posed view, the inverse write, re-derive on pose change, refusal, posed twins | `tests/test_posed_target_view.py`: oracle `evaluate(b + d') == V_old + Δ` (≤ 1e-12) for W/E/R, Soft, Smooth, a brush stroke, on the Gollum rigging scene with jaw and lid poses and a second target dialled; Undo / Redo exact; at rest bit-identical to today (existing view tests unchanged); topology refused; the singular refusal; a mutation check (`p − b` instead of `M⁻¹`) fails the oracle; the drag-cost probe row for a stroke on the posed view |
+| 2 (Core) | §4.3: `PointLayerInfo.driver`, format 20, load of 19 | contract tests, round-trip, journal record, CORE_V1_FREEZE entry; review of record unless Manu waives it |
+| 3 (app + panel) | §4.1–§4.4, §6 | driven weights from jaw and lids, the rest toggle, dead source, the panel rows; a scenario test: lid 100 % → new target → follow → shape in the pose → lid 0 % shows the rest shape bit-exact, 100 % shows the shaped pose |
+
+Slice 1 is useful on its own (K1 „nur A“).
+
+## 8. Risks and guards
+
+| Risk | Guard |
+|---|---|
+| The corrective looks right only at 100 % of the source (linear blend between) | expected for one corrective (industry practice: in-between targets later); K5's `a` / `b` and a later in-between list on the same record |
+| A pose change while the view is open confuses | status line names the pose; recommendation §3.3 is reversible to „pose locked while the view is open“ by one check |
+| Cost: re-deriving the whole view per pose step | the skin stage's array path (AD-032) already computes the same `M_v` columns; the view re-derive reuses it; measured in slice 1's probe row |
+| SubD shown | the view shows the cage as today; the posed SubD preview reads the posed cage (unchanged) |
+
+## 9. Not in scope
+
+Topology in the pose (MODELING_ON_DEFORMED_SURFACES stage 3, its own decision R-2); position edits of the **base** in
+the pose (S5 stays); combination correctives (two sources at once), in-between targets, gaze-angle sources, animation
+keys; DQ skinning.
+
+## 10. Cost
+
+Part A is mostly `morph_targets.TargetView` and `MorphController.edit_target` (+ the twins); part B is one Core field,
+the driver evaluation before the morph stage, and the panel row. No new subsystem.
+
+## 11. Decisions (Entscheidungen, Deutsch)
+
+Manu 2026-12-04: „K1–K5 wie empfohlen“ — every row below is decided as its recommendation.
+
+| # | Frage | Empfehlung (entschieden 2026-12-04) |
+|---|---|---|
+| K1 | A und B zusammen bauen, oder nur A? | beide, in drei Scheiben (§7) |
+| K2 | Formen daneben oder an Ort und Stelle? | daneben (wie heute) |
+| K3 | Ansicht: Target bei 100 %, andere Targets wie eingestellt? | ja |
+| K4 | Regler eines gesteuerten Targets: folgt nur, oder addiert? | folgt nur (ausgegraut) |
+| K5 | Verlauf linear 0–100 %, „ab / bis“ später? | ja |
+
+**Next step:** ~~slice 1 in a fresh session~~ built 2026-12-04 (§13). Slice 2 (Core field, format 20) ordered for a
+fresh session (Manu 2026-12-04: „slice 2 in neuer session“; Claude Opus, effort high) — handoff §14. In parallel Manu
+tries part A in the app (§13.5).
+
+## 12. Handoff — slice 1 (app, part A), ordered 2026-12-04
+
+Build §3 with the decided K2 (beside, as today) and K3 (the target at 100 %, the other targets as dialled). Scope:
+
+1. `morph_targets`: the view's definition gains the posed case — `V = M_v·(b + Σ_{i≠T} w_i·d_i + d_T) + t_v` for the
+   base's posed points, `b + d_T` elsewhere and at rest (bit-identical to today). Reuse the skin stage's transforms
+   (`skinning.skin_transforms` / `object_transforms` / the flat form, or the `SkinSurface` array path) — do not write a
+   second LBS. `translate`: `d_T + M_v⁻¹·(p_view − V_old)` per touched posed point, `p − b` elsewhere; one
+   `MeshDeltaCommand` as today.
+2. `MorphController.edit_target` / the app: open the posed view while posed and bound; re-derive the whole view on every
+   pose / lid / jaw / other-target weight change while it is open (§3.3: the pose stays changeable); the status line
+   names „in der Pose“.
+3. Refusal (§3.4): a stroke touching a point with `cond(M_v) > 50` or `det(M_v) ≤ 0` is refused before it writes.
+4. Twins (§3.5): the eyes / teeth beside a posed view are drawn posed (a linked tooth follows the jaw).
+5. Tests and DoD: §7 row 1 (oracle `evaluate(b + d') == V_old + Δ` ≤ 1e-12 for W/E/R, Soft, Smooth and a Brush Mode
+   stroke, on `scenes/Gollum_Head_09_rigging_02.mirai.json` with a jaw and a lid pose and a second target dialled; Undo /
+   Redo exact; rest view unchanged; topology refused; singular refusal; mutation check `p − b`); a probe row for a
+   stroke on the posed view. Update the documents of §5 that slice 1 touches (AD-028 §7.1, AD-025 §15, AD-036 §8 row
+   16, MODELING_ON_DEFORMED_SURFACES §13) in the same commit, and add the implementation note here as §13.
+
+Not in slice 1: the driver (part B, slices 2–3), any Core change, any key.
+
+## 13. Implementation note — slice 1 (part A), built 2026-12-04
+
+Built on `claude/ecstatic-mendel-pkg3nq` @ `63334c7` as ordered in §12, K2 (beside) and K3 (the target at 100 %, the other
+targets as dialled). No Core change, no key, no file change.
+
+### 13.1 What was built
+
+| Part | Where | What |
+|---|---|---|
+| Per-point skin map | `skinning.flat_transforms`, `skinning.point_affine` | the skin stage's own transforms in the hot-loop form; one point's LBS as `p -> M·p + t` (`M = c·I + Σ w_k·M_k`, `c` as in `skin_point`) |
+| The posed view | `morph_targets.PoseContext`, `TargetView.context` | the context is (rig, shown pose, base placement, weights layer, the other targets' weights; label and flat transforms derived, not compared). Posed, the view's positions come from a **private `MixSurface` → `SkinSurface` pair** over the base (the viewport stages' array paths, patched from the base's journal) — bit-identical to `skinning.evaluate(base, morph_mix.evaluate(base, w with T = 100 %))`, i.e. to the base beside it with the target at 100 %. At rest (`context` None) the view is `b + d` exactly as before; the pair is closed |
+| Writing back | `TargetView.translate` / `_posed_offsets` | per moved point `d_T + M_v⁻¹·(p − V_old)` (one batched `numpy.linalg.solve`), a point without a posed key `d_T + Δ`; still one `MeshDeltaCommand` on the base with only the target's values |
+| Refusal (§3.4) | `POSED_COND_LIMIT = 50` (`PROVISIONAL`), `POSED_REFUSAL` | a moved point with `det(M_v) <= 0`, `cond(M_v) > 50` or a non-finite map refuses the whole stroke before anything is written (the view's command is undone, as for topology); the text stays the status (`TranslatingHistory.refusal`, `AppServices.commit_status` in the W/E/R, Smooth-hold and Brush Mode commits) |
+| Following the pose (§3.3) | `MorphController.follow_pose` | on every shown-pose change (`Application._on_pose_shown`, before the linked objects redraw), at the end of every `MorphDisplay.refresh` (weight changes; the frame refresh retries) and after Undo / Redo (forced). A signature of the inputs keeps it cheap when nothing changed. `TargetView.set_context` **waits while the view's journal is not empty** (a gesture in progress: the stroke is written through the map it was drawn on, the view follows afterwards) |
+| Texts | `SkeletonController.pose_label`, `MorphController.status_text` | Tab: „Editing morph target 'X' in der Pose (Kiefer Öffnen 70 %) beside the base …“; the HUD's morph row „… editing target in der Pose (…) (beside the base)“; a flip pose ↔ rest with the view open names it („in Ruhe“ / „in der Pose“) |
+| Twins (§3.5) | `ObjectController._drawn_matrix(posed_twin)`, `posed_twin_keys`, `SkinSurfaceProvider.twin_keys` | beside a posed view each twin is its original **as drawn** (bone link, gaze, lid frame), shifted by the view's offset; a bound twin's entry gets its original's posed surface (the same table, a second key). Beside a view at rest: unchanged (AD-036 §5.5) |
+| Symmetry display | `SymmetryController.display_deferred` | while a posed view is the edit object the symmetry report is deferred as during a transform (its positions follow every pose step; the report is the base's, same IDs) — without this a jaw step cost +12–20 ms [C] |
+
+Reading of §12 point 1 („`b + d_T` elsewhere“): the formula is applied to **every** point of the posed view — a point
+without a posed key has `M_v = I`, so it shows `b + Σ_{i≠T} wᵢ·dᵢ + d_T`. Showing `b + d_T` there would leave a seam
+between posed and unposed points whenever another target is dialled.
+
+### 13.2 Tests
+
+`tests/test_posed_target_view.py` (12 tests, Gollum rigging scene, headless):
+
+- the oracle `evaluate(b + d') == V_old + Δ` on every point of the view, max error ≤ 1e-12, after W, E, R, Soft (W with
+  Soft on), Smooth (S hold) and a Brush Mode Inflate stroke, each in four poses (jaw 25° / 40°, upper lids 35° / 70°)
+  with a second target at 40 %; each step one Undo entry on the base touching only the target; the rest shape untouched;
+  the view equal (`==`) to the definition after every step; Undo of all six and Redo of all six exact (offsets and view);
+- a mutation (`p − b` instead of `M_v⁻¹`) fails the oracle (error > 1e-3);
+- the view follows a pose step, a second target's weight (and not its own weight, K3), goes back to `b + d` bit for bit at
+  rest and posed again with the lids; the jaw control „Öffnen“ path and its label;
+- a pose change during a W drag waits for the release; the stroke lands through the old map (≤ 1e-12); the next frame
+  follows;
+- topology refused on the posed view (the gate and the `translate` backstop);
+- the singular case (half on a jaw turned 180°, `det M = 0`) refuses before it writes, the refusal stays the status;
+- the twins: the linked lower teeth beside the view = their drawn matrix + the offset; a bound head's twin drawn from the
+  same posed table; at rest the twin surface is gone.
+
+Existing view tests unchanged and green (`test_morph_targets`, `test_morph_view_twins`, `test_morph_multi`, …).
+
+### 13.3 Measured [C] (container, llvmpipe; the reference PC decides)
+
+`experiments/drag_cost/probe_morph_gl.py --only-posed-view` (Gollum_Head_09_rigging_02, edit object 2962 V, jaw probe
+setup of `--only-jaw`, the second target at 40 %, 5 strokes / 200 steps):
+
+| Row | Result |
+|---|---|
+| W stroke of 36 points, release (offset write through the maps) | rest p50 7.6 ms · **posed p50 6.1 / p95 6.7 ms** |
+| frame after the release | rest p50 19.1 ms (the symmetry report, as before) · posed p50 0.8 ms |
+| „Öffnen“ step + frame, view closed | step p50 2.6 / p95 3.4 ms; draw p50 8.7 ms; total p95 14.3 ms |
+| „Öffnen“ step + frame, **posed view open** | step p50 6.0 / p95 9.8 ms; draw p50 12.3 ms (two heads + twins on llvmpipe); total p95 26.8 ms — over 16.7 ms in the container, by the software draw; reference-PC run open |
+
+Before the private stage pair and the deferred symmetry report the posed-view step was p50 18–20 ms.
+
+### 13.4 Limits (as built)
+
+- **Symmetry on the posed view pairs by the view's own positions** (as at rest): an asymmetric pose (one lid closed) or
+  an asymmetric target mix leaves points without a partner, and Smooth / the brushes refuse with „no mirror partner
+  (Shift+S)“; W/E/R mirror only what pairs. Shaping one lid: Shift+S off on the base first. Mirroring through the base's
+  pairing and the per-point maps is not in this slice.
+- The view's symmetry markers stay the ones computed when it opened (deferred, §13.1) until a topology or definition
+  change or the pose goes to rest.
+- One open view follows the pose; a second object's view is not a thing (unchanged).
+
+### 13.5 Try it (Deutsch, für Manu)
+
+`scenes/Gollum_Head_09_rigging_02.mirai.json` laden → Kiefer „Öffnen“ (oder ein Lid) hochziehen → ein Target wählen →
+`1` → **Tab**: die Ansicht daneben zeigt die Pose (Statuszeile „in der Pose …“) → mit W/E/R, Soft, Smooth oder im
+Brush Mode formen → Kiefer zu: die Korrektur sitzt im Target, die Ruheform ist unverändert. Zum Formen nur einer Seite
+(ein Lid): vorher Shift+S auf „aus“. Rückmeldung bitte: sitzt die Korrektur dort, wo du sie hingezogen hast; stört der
+Wechsel der Ansicht beim Regler-Ziehen; Zähne / Augen daneben richtig?
+
+## 14. Handoff — slice 2 (Core, part B's data), ordered 2026-12-04
+
+Ordered by Manu 2026-12-04: „slice 2 in neuer session“. Size L (a `src/core/` change, CORE_V1_FREEZE). Baseline: branch
+`claude/upbeat-clarke-5u8z3l` @ `16953e3` (slice 1). Read first: §4 (part B), §7 row 2, CORE_V1_FREEZE §7 / §7.1 (the
+AD-043 / AD-044 entries are the precedent: `LidControl` format 18, `JawControl` format 19), `src/core/mesh.py`
+`PointLayerInfo` and `set_point_layer_info`, `src/core/serialization.py` (`*_FORMAT_VERSION`, `scene_to_dict`).
+
+### 14.1 Scope
+
+Only the **data** of „a target follows a source“ — no evaluation, no panel, no app behaviour (that is slice 3):
+
+1. **`PointLayerInfo.driver`** — optional, default None (every existing layer and call unchanged). A frozen, validated
+   value (name `PROVISIONAL`, e.g. `MorphDriver`) with:
+   - `source`: the kind (`"jaw_open"` · `"lid_upper"` · `"lid_lower"`, §4.1) and the `BoneId` it names (the jaw bone of a
+     `JawControl`; the eye bone of a `LidControl` for a lid source — the lid is the kind);
+   - `a`, `b`: floats, the range of the source value mapped to 0…100 % (K5: stored now as `a = 0.0`, `b = 1.0`, so a
+     later „ab / bis“ is no format step); validated finite, `0 <= a < b <= 1`.
+   Allowed only on a VECTOR layer (a target); a WEIGHTS layer with a driver is a `MeshError`.
+2. **The journal and Undo:** setting / clearing a driver is one `set_point_layer_info` change — it already records
+   `layer_meta` (`Mesh.begin_change` / `MeshDeltaCommand`); verify that Undo / Redo restore the driver exactly and that
+   `Mesh.watch()` names it (`layers_touched`). No new journal record unless the review shows one is needed.
+3. **The file — format 20** (`DRIVER_FORMAT_VERSION = 20`, written only when some layer has a driver, else the version as
+   today): the layer entry of `"point_layers"` gains an additive `"driver": {"kind", "bone", "a", "b"}`. Read 2–20;
+   format ≤ 19 loads unchanged (no driver); a malformed driver or a driver in a file below 20 makes the file invalid
+   (nothing loaded), as for the lid / jaw controls. A driver whose bone the rig does not have **loads** (a dead source,
+   §4.3: it drives 0 % in slice 3) — the rig is not the mesh's to check.
+4. **Copies keep it:** everything that copies a `PointLayerInfo` carries the driver (split target —
+   `dataclasses.replace(info, …)` already does; Attach, Duplicate, object mirror, `export_state` / `load_state`,
+   `Mesh.from_state`). The review settles (§14.2) whether a mirrored copy flips a lid source's side.
+5. **CORE_V1_FREEZE:** a §7.1 entry (requirement, why the public API is not enough, smallest extension, tests) and the
+   „Revidiert“ line, as for AD-044 slice 1.
+
+### 14.2 To settle in the review of record (before building, unless Manu waives it — §7 row 2)
+
+- **Where the link lives:** `PointLayerInfo.driver` (§4.3, recommended: it travels with the target through delete, copy,
+  rename and Undo) or a table on `Rig` (rejected default: needs a remap on duplicate / attach). Confirm or overturn.
+- **The lid source's key:** eye bone + kind (as `LidControl` keys its lids, recommended) or the lid bone itself.
+- **Mirror:** does an object mirror (`Scene.mirror_pairs`) or a future „target L → R“ flip `"lid_upper"` of the left
+  eye to the right eye? Recommended for slice 2: the Core copies the value as it is; flipping is app behaviour (slice 3
+  or later), named in its own decision.
+- **Blink / combined sources:** out of scope (§9); the record must not block a later list of sources or in-betweens.
+
+### 14.3 Definition of Done
+
+- Contract tests: construction and validation (kinds, a/b range, WEIGHTS refused), equality / hashing of the frozen value;
+  `set_point_layer_info` with and without a driver as one Undo step, Redo exact, the watch's `layers_touched`;
+  `export_state` / `load_state` / `from_state` round-trip bit-exact; topology operations keep the layer info unchanged
+  (`tests/mesh_invariants.py` + a Loop Insert / Knife / Delete on a mesh with a driven target).
+- Serialization: save → load bit-exact with drivers (format 20 written only then); a format-19 file loads unchanged and
+  saves as 19 without drivers; malformed drivers and a driver below 20 rejected; a dead bone loads.
+- Copies: split target, Attach, Duplicate and the object mirror carry the driver (tests at the app level).
+- CORE_V1_FREEZE §7.1 entry; this AD's §15 implementation note; `docs/architecture/README.md` and `docs/ATELIER.md`.
+- Targeted tests per AGENTS §8a plus `tests/` fully (a `src/core` change); report skipped as skipped.
+
+### 14.4 Not in slice 2
+
+The evaluation (driven weight before the morph stage, the rest toggle, the dead-source text), the morph panel's
+„Folgt:“ row, the greyed slider and the Bone panel hint (all slice 3, §4.2–§4.4, §6); any key; any change to slice 1's
+posed view.
+

@@ -4,7 +4,9 @@ Phase 3: the layers; Phase 4a (§12): the tip and the Kreismaske; Phase 4b (§13
 summary while closed (proposal §7 area 4). Phase 4c (§14, proposal §7 areas 1 and 2): the **brush row** (the brush's
 preview, name, category, favourite, "geändert"; "Pinsel ..." opens the picker, `gui.brush_picker`; Speichern /
 Speichern als / Zurücksetzen while changed) and the **tip area** (the alpha's thumbnail opens the picker's Alphas tab;
-"Alpha fehlt" when the library cannot find it; Invertieren, Kontrast, Kreismaske with an alpha).
+"Alpha fehlt" when the library cannot find it; Invertieren, Kontrast, Kreismaske with an alpha). Phase 5 (§15): the
+**channel** row (Farbe / Rauheit / Specular / Relief / Durchscheinen), the **view** row (Farbe / Kanal / LookDev-Licht),
+and on a grey channel the brush's **value** in place of the colour; the layer list shows the active channel's layers.
 
 Drawn while `app.paint_room_open` (like the Eye Lab window); the logic is `gui.paint_model` (headless). Every brush value
 goes through `Application.set_paint_brush` (view state: not saved, no Undo step); every layer change is one Undo step
@@ -56,14 +58,25 @@ class PaintPanel:
         st = pm.state(app)
         brush = st.brush
         imgui.text_disabled(f"{st.header} - {st.surface}")
+        self._channels(st)
         for tool in pm.TOOLS:
             if imgui.radio_button(pm.tool_label(tool), brush.tool == tool):
                 app.set_paint_brush(tool=tool)
             imgui.same_line()
         imgui.new_line()
-        changed, colour = imgui.color_edit3("Farbe", list(brush.colour))
-        if changed:
-            app.set_paint_brush(colour=tuple(float(c) for c in colour))
+        if st.value is None:
+            changed, colour = imgui.color_edit3("Farbe", list(brush.colour))
+            if changed:
+                app.set_paint_brush(colour=tuple(float(c) for c in colour))
+        else:  # AD-037 §15: a grey channel paints a value
+            imgui.set_next_item_width(170.0)
+            lo, hi = st.value_range
+            changed, value = imgui.slider_float("Wert", float(st.value), lo, hi, st.value_text)
+            if changed:
+                app.set_paint_value(value)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(st.hint)
+            imgui.text_disabled(st.hint)
         imgui.separator()
         self._brush_row()
         self._tip(st)
@@ -118,6 +131,36 @@ class PaintPanel:
         if imgui.button("Schließen"):
             app.close_paint_room()
         self.picker.draw()
+
+    def _channels(self, st: pm.PaintPanelState) -> None:
+        """AD-037 §15: which channel strokes paint, and what the room shows."""
+        imgui, app = self.imgui, self.app
+        imgui.text("Kanal")
+        for channel, label in pm.CHANNEL_ROWS:
+            self._wrap_radio(label)
+            imgui.begin_disabled(st.stroking)
+            if imgui.radio_button(f"{label}##channel", st.channel == channel):
+                app.set_paint_channel(channel)
+            imgui.end_disabled()
+        imgui.text("Ansicht")
+        for view, label in pm.VIEW_ROWS:
+            self._wrap_radio(label)
+            imgui.begin_disabled(st.stroking)
+            if imgui.radio_button(f"{label}##view", st.view == view):
+                app.set_paint_view(view)
+            imgui.end_disabled()
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(pm.VIEW_HINTS[view])
+        imgui.separator()
+
+    def _wrap_radio(self, label: str) -> None:
+        """Keeps the next radio button on the line while it fits the panel's width, else starts a new line."""
+        imgui = self.imgui
+        style = imgui.get_style()
+        width = imgui.get_frame_height() + style.item_inner_spacing.x + imgui.calc_text_size(label).x
+        imgui.same_line()
+        if imgui.get_content_region_avail().x < width:
+            imgui.new_line()
 
     def _thumb(self, key, make, size: float, label: str) -> bool:
         """A small picture button (the picker's texture cache), or a text button without GL; True = clicked."""
@@ -284,7 +327,7 @@ class PaintPanel:
         imgui.separator()
         imgui.text("Ebenen")
         if not st.layers:
-            imgui.text_disabled(pm.NO_LAYERS)
+            imgui.text_disabled(st.no_layers)
             return
         for row in st.layers:
             imgui.push_id(f"layer {row.name}")

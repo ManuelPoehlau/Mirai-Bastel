@@ -581,6 +581,64 @@ def test_paint_room_panel_and_a_stroke_through_the_window_upload_the_live_textur
         window.close()
 
 
+def test_paint_channels_the_channel_view_and_lookdev_inside_the_room_through_the_window():
+    """AD-037 §15 (Phase 5): the panel draws the channel and view rows and a grey channel's value; a stroke on the relief
+    channel through the window uploads that channel's live texture (shown by the "Kanal" view); LookDev opens inside
+    the room, a stroke there paints the relief LookDev draws as a live map; frames leave the GL state as found; closing
+    the room closes LookDev too."""
+    try:
+        window, app, layer = run.build(argv=["cube"])
+    except Exception as exc:
+        pytest.skip(f"kein GL/Display: {exc}")
+
+    def _tick(app, window, n):
+        for _ in range(n):
+            app.update_viewport(0.0)
+            run.render_frame(window)
+
+    def _stroke(x0, y0):
+        window.dispatch_event("on_mouse_motion", x0, y0, 0, 0)
+        _tick(app, window, 1)
+        window.dispatch_event("on_mouse_press", x0, y0, mouse.LEFT, 0)
+        for i in range(1, 8):
+            window.dispatch_event("on_mouse_drag", x0 + 4 * i, y0, 4, 0, mouse.LEFT, 0)
+            _tick(app, window, 1)
+        window.dispatch_event("on_mouse_release", x0 + 28, y0, mouse.LEFT, 0)
+        _tick(app, window, 3)
+
+    try:
+        mesh = app.scene.mesh
+        for i, fid in enumerate(mesh.all_face_ids()):
+            mesh.set_face_uvs(fid, [(i / 6 + du / 6, dv) for du, dv in ((0, 0), (1, 0), (1, 1), (0, 1))])
+        app.viewport.on_topology_changed()
+        app.set_paint_resolution(1024)
+        assert app.open_paint_room() is True
+        assert app.set_paint_channel("relief") and app.set_paint_view("channel")
+        _tick(app, window, 3)
+        x0, y0 = window.width * 0.55, window.height * 0.5
+        _stroke(x0, y0)
+        obj = app.scene.edit_object
+        assert [layer_.channel for layer_ in obj.paint.layers] == ["relief"], app.status_message
+        relief = app.paint_display.texture(obj, "relief")
+        assert relief.gl_name is not None and relief.uploads >= 1
+        assert app.viewport.render_mesh.material.texture is relief  # the "Kanal" view shows the channel
+        assert app.set_paint_view("lookdev") and app.lookdev_open
+        _tick(app, window, 8)  # LookDev prepares its shaders behind the status line first
+        assert app.viewport.shading == "lookdev"
+        uploads = relief.uploads
+        _stroke(x0, y0 + 12)
+        assert len(app.history) == 2 and relief.uploads > uploads, app.status_message
+        assert app.lookdev.look_draw(obj).relief_map is relief
+        before = snapshot_gl_state()
+        _tick(app, window, 1)
+        assert snapshot_gl_state() == before
+        assert app.close_paint_room() is True and not app.lookdev_open
+        _tick(app, window, 2)
+    finally:
+        layer.close()
+        window.close()
+
+
 def test_paint_brush_picker_thumbnails_import_card_and_release(tmp_path):
     """AD-037 §14 Phase 4c: the picker popup in the real window - both tabs draw their thumbnails as GL textures (within
     the per-frame budget), the popup owns the mouse, choosing a preset sets the brush; the import card imports an alpha
@@ -641,8 +699,19 @@ def test_paint_brush_picker_thumbnails_import_card_and_release(tmp_path):
         _tick(2)
         assert entry is not None and app.paint_brush.tip.alpha == entry.id
         assert entry.path.parent == tmp_path / "paint" / "alphas"
-        assert app.close_paint_room() is True
-        _tick(2)
+        # the room's close button: the room closes inside the frame that has already drawn the thumbnails (crashed with
+        # GL_INVALID_OPERATION when they were freed before the render, Manu 2026-12-05)
+        draw = panel.draw
+
+        def draw_then_close() -> None:
+            draw()
+            panel.draw = draw
+            assert app.close_paint_room() is True
+
+        panel.draw = draw_then_close
+        _tick(1)
+        assert not app.paint_room_open
+        _tick(1)
         assert not picker.textures and picker.draft is None and not layer.popup_open
         assert lib.PaintLibrary(tmp_path / "paint").alpha_entry(entry.id) is not None
     finally:

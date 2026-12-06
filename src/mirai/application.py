@@ -146,6 +146,8 @@ from .symmetry_axis import current_axis
 from .symmetry import mirrored_selection
 from .symmetry_display import SymmetryDisplay
 from .resymmetrize import ResymPlan
+from .animation.channels import gaze_channels, jaw_channel, lid_channel, morph_channel
+from .controllers.animation import AnimationController
 from .controllers.services import AppServices
 from .controllers.gestures import (
     CONSTRAINT_ONE_SHOT,
@@ -431,6 +433,84 @@ def _look_maps_resolved(look, scene_dir: Path):
     return dataclasses.replace(look, maps=dataclasses.replace(maps, **paths))
 
 
+class _AnimationTargets:
+    """What the animation controller's kinds reach of the app (AD-046 §12.2 / §14.1; `mirai.animation.channels`): the
+    rig, the jaw and lid values and their setters (the skeleton controller's), the gaze pad's angles, the morph weights
+    of any object, and whether a morph editing view is open (D12). Forwarded, so the controller imports no other
+    controller. The evaluator's own sets never count as manual: they bypass `Application`'s manual paths or run while
+    `AnimationController.evaluating` is set."""
+
+    __slots__ = ("_app",)
+
+    def __init__(self, app) -> None:
+        self._app = app
+
+    @property
+    def rig(self):
+        return self._app.scene.rig
+
+    def jaw_value(self, bone) -> int:
+        return self._app._skeleton.jaw_values.get(bone)
+
+    def set_jaw_value(self, bone, percent, quiet: bool = True) -> bool:
+        return self._app._skeleton.set_jaw_value(bone, percent, quiet)
+
+    def lid_value(self, slot) -> int:
+        return self._app._skeleton.lid_values.get(slot)
+
+    def set_lid_values(self, values) -> bool:
+        return self._app._skeleton.set_lid_values(values)
+
+    def has_eyes(self) -> bool:
+        return self._app._objects.gaze_frame() is not None
+
+    def gaze_angles(self):
+        """(yaw, pitch) of the gaze now: the stored target in mode „Ziel“ (exact, not the last drawn point), the drawn
+        point in „Kamera“ / „Maus“, None in „Ruhe“ or without eyes."""
+        from .eye_gaze import pad_angles
+
+        app = self._app
+        gaze = app.display.eye_gaze
+        if gaze.mode == "rest":
+            return None
+        frame = app._objects.gaze_frame()
+        target = gaze.target if gaze.mode == "target" and gaze.target is not None else app._objects.gaze_drawn
+        return None if frame is None or target is None else pad_angles(frame, target)
+
+    def set_gaze_angles(self, yaw: float, pitch: float) -> bool:
+        return self._app.set_eye_gaze_angles(yaw, pitch)
+
+    def _object(self, object_id):
+        return self._app.scene.objects.get(object_id)
+
+    def morph_target_ids(self, object_id):
+        obj = self._object(object_id)
+        return None if obj is None else morph_target_ids(obj.mesh)
+
+    def morph_weight(self, object_id, layer_id) -> int:
+        return self._app._morph.display.provider.weight(object_id, layer_id)
+
+    def set_morph_weights(self, changes) -> bool:
+        display = self._app._morph.display
+        for object_id, layer_id, weight in changes:
+            display.provider.set_weight(object_id, weight, layer_id)
+        display.refresh()
+        return True
+
+    def object_name(self, object_id):
+        obj = self._object(object_id)
+        return None if obj is None else obj.name
+
+    def morph_target_name(self, object_id, layer_id):
+        obj = self._object(object_id)
+        if obj is None or layer_id not in morph_target_ids(obj.mesh):
+            return None
+        return obj.mesh.point_layer_info(layer_id).name
+
+    def morph_view_open(self) -> bool:
+        return self._app._morph.view is not None
+
+
 class Application:
     """Window-unabhängiger Produktions-Orchestrator."""
 
@@ -636,10 +716,24 @@ class Application:
         # AD-036 §5.2: in a pose the gaze drives the eye bones - the skin stage and the linked objects show the user's
         # pose with those channels replaced; a shown-pose change redraws the linked objects (§4.6).
         self._skeleton.pose_filter = self._objects.shown_pose
-        self._skeleton.on_pose_shown = self._objects.sync_views
+        self._skeleton.on_pose_shown = self._on_pose_shown
+        # AD-045 §3.3: an open morph view in the pose names it in its texts
+        self._morph.pose_label = self._skeleton.pose_label
+        # AD-045 §3.5: a bound twin beside a morph view in the pose shows its original's posed surface
+        self.skin.provider.twin_keys = self._objects.posed_twin_keys
         self._objects.refresh_pose = self._skeleton.show_pose
         # AD-043 §4.4: the lid sliders compose onto the lid bones after the gaze (`ObjectController.shown_pose`)
         self._objects.lid_channels = self._skeleton.lid_channels
+        # AD-044 §4.4: the jaw channels compose onto the jaw bones after the lids
+        self._objects.jaw_channels = self._skeleton.jaw_channels
+        # AD-046 §12.2: keys on control values - the current frame, playback and key edits (Undo); the C1 surface hold
+        # keeps the skin stage's posed set while the timeline drives a posing track
+        self._animation = AnimationController(self._services, _AnimationTargets(self))
+        self._animation.hold_surfaces = self.skin.provider.set_hold
+        self._animation.hold_morph = self._morph.display.provider.set_hold
+        # AD-046 §14.1 D2: a manual morph weight change of an animated target pauses playback
+        self._morph.manual_weight = lambda oid, lids: [self._animation.manual_edit(morph_channel(oid, lid))
+                                                       for lid in lids]
 
         # The Knife session (AD-017, `controllers.knife` since AD-027 M3): its settings live in the controller.
         self._knife = KnifeController(self._services)
@@ -871,6 +965,7 @@ class Application:
         self.morph.attach(self.viewport)
         self.skin.attach(self.viewport)  # a load starts at rest (the pose is not saved, AD-028 §6)
         self._skeleton.reset()
+        self._animation.reset()  # AD-046: stopped at the scene's start frame, its curves shown (a view section may move it)
         self._weight_view_follow()  # the view stays on across a load; the new scene's current bone is shown
         self._morph.ab.clear()
         self._morph.solo_restore.clear()
@@ -1147,6 +1242,12 @@ class Application:
         if self._lookdev.preparing:
             return "Kameraansicht: LookDev bereitet noch Shader vor"
         return None
+
+    def _on_pose_shown(self) -> None:
+        """A shown-pose change: an open morph view follows it (AD-045 §3.3; first, so its twins are drawn as it is
+        now), then the linked objects redraw (AD-036 §4.6)."""
+        self._morph.follow_pose()
+        self._objects.sync_views()
 
     def _likeness_shift(self) -> tuple[float, float, float]:
         """The morph editing view's camera translation (AD-042 §5.6), zero without one."""
@@ -1795,9 +1896,12 @@ class Application:
         stays (it is the document's). True = it was open."""
         if self._paint_room.session is None:
             return False
+        if self._lookdev.open:  # AD-037 §15: LookDev opened inside the room closes first (its saved values are ours)
+            self.close_lookdev(status=None)
         obj = self._paint_room.obj
         state = self._paint_room.stop()
         self.paint_display.unprepare(obj)
+        self.paint_display.view_channel.pop(id(obj), None)
         display = self.display
         display.set_mode(state["mode"])
         display.set_wireframe_overlay(state["wire"])
@@ -2087,7 +2191,7 @@ class Application:
             return "LookDev: not while a gesture is held"
         return None
 
-    def open_lookdev(self) -> bool:
+    def open_lookdev(self, keep_paint: bool = False) -> bool:
         """Open the LookDev room (SPACE menu row; no key, D-L9): an open Eye Lab closes (LD-D14), an open Paint Room
         closes between strokes (its display values come back first); `mode` Shaded, no wire, no region colours, the
         eye tier "full" - saved for the exit. Camera, textures, light rig and selection are not touched (LD-D4), nor
@@ -2104,7 +2208,7 @@ class Application:
             return False
         if self.eye_lab_open:
             self.close_eye_lab()
-        if self._paint_room.session is not None:
+        if self._paint_room.session is not None and not keep_paint:
             self.close_paint_room(status="Paint Room closed")
         display = self.display
         saved = {"mode": display.mode, "wire": display.wireframe_overlay, "regions": display.region_tint,
@@ -3058,16 +3162,79 @@ class Application:
         return self._paint_room.set_active_layer(name)
 
     def add_paint_layer(self) -> bool:
-        """A transparent layer above the active one; it becomes the active one."""
+        """A transparent layer above the active one in the active channel (the channel's first when it has none; the
+        object needs paint already - its first stroke makes it); it becomes the active one."""
         room = self._paint_room
-        return room.layer_step(lambda: paint_layers_api.add(self.paint, room.obj, room.active_layer()))
+        return room.layer_step(lambda: paint_layers_api.add(self.paint, room.obj, room.active_layer(), room.channel))
+
+    # -- paint channels (AD-037 §15, Phase 5): view state, no Undo ---------------------------------------------------
+
+    @property
+    def paint_channel(self) -> str:
+        """The channel the room's strokes paint ("color", "roughness", "specular", "relief", "translucency")."""
+        return self._paint_room.channel
+
+    def set_paint_channel(self, channel: str) -> bool:
+        """The channel strokes paint. Its composite is prepared (shown by LookDev and the "Kanal" view before its first
+        stroke). True = changed."""
+        room = self._paint_room
+        if not room.set_channel(channel):
+            return False
+        if room.obj is not None:
+            self.paint_display.prepare(room.obj, *room.size(), channel)
+            self._apply_paint_view()
+        return True
+
+    @property
+    def paint_value(self) -> float | None:
+        """The brush value of the active grey channel (None on colour)."""
+        room = self._paint_room
+        return room.values.get(room.channel)
+
+    def set_paint_value(self, value: float) -> bool:
+        return self._paint_room.set_value(value)
+
+    @property
+    def paint_view(self) -> str:
+        """What the room shows: "lookdev" (LookDev opened inside it), "channel" (the active channel's composite on the
+        Worklight) or "color"."""
+        if self._lookdev.open and self.paint_room_open:
+            return "lookdev"
+        return "channel" if self._paint_room.channel_view else "color"
+
+    def set_paint_view(self, view: str) -> bool:
+        """The room's view (`paint_view`); "lookdev" opens the LookDev room inside the Paint Room (both panels, the
+        brush keeps painting), the others close it. View state only. True = the view is `view` now."""
+        if view not in ("color", "channel", "lookdev"):
+            raise ValueError(f"paint view one of color, channel, lookdev, got {view!r}")
+        if not self.paint_room_open:
+            return False
+        if view == "lookdev":
+            return self._lookdev.open or self.open_lookdev(keep_paint=True)
+        if self._lookdev.open:
+            self.close_lookdev(status=None)
+        self._paint_room.channel_view = view == "channel"
+        self._apply_paint_view()
+        self._set_status("Paint Room: Ansicht " + ("Kanal" if view == "channel" else "Farbe"))
+        return True
+
+    def _apply_paint_view(self) -> None:
+        room = self._paint_room
+        if room.obj is None:
+            return
+        views = self.paint_display.view_channel
+        if room.channel_view and room.channel != "color":
+            views[id(room.obj)] = room.channel
+        else:
+            views.pop(id(room.obj), None)
+        self._objects.sync_views()
 
     def delete_paint_layer(self, name: str) -> bool:
         room = self._paint_room
         stack = room.obj.paint if room.obj is not None else None
         below = None
         if stack is not None:
-            names = [layer.name for layer in stack.layers]
+            names = [layer.name for layer in stack.channel_layers(room.channel)]
             if name in names and len(names) > 1:
                 i = names.index(name)
                 below = names[i - 1] if i > 0 else names[1]
@@ -3099,7 +3266,7 @@ class Application:
         stack = room.obj.paint if room.obj is not None else None
         below = None
         if stack is not None:
-            names = [layer.name for layer in stack.layers]
+            names = [layer.name for layer in stack.channel_layers(room.channel)]
             if name in names and names.index(name) > 0:
                 below = names[names.index(name) - 1]
         return room.layer_step(lambda: paint_layers_api.merge_down(self.paint, room.obj, name), below)
@@ -3137,9 +3304,11 @@ class Application:
         """Where every eye looks (`mirai.eye_gaze`, view state: not saved, no Undo step): any of `mode` ("rest" /
         "camera" / "mouse" / "target"), `focus` (eye radii) and `target` (a world point). Switching to "target" without
         a point freezes the point the eyes look at now; a new focus in "target" keeps the direction. An invalid value
-        is refused with the reason; True = it changed."""
+        is refused with the reason; True = it changed. An animated gaze pauses playback (AD-046 D2)."""
         from .eye_gaze import GazeState, pad_angles, pad_target
 
+        for channel in gaze_channels():
+            self._animation.manual_edit(channel)
         current = self.display.eye_gaze
         wanted = {"mode": current.mode, "focus": current.focus, "target": current.target, **changes}
         frame = self._objects.gaze_frame()
@@ -3381,7 +3550,12 @@ class Application:
     def set_lid_value(self, slot, percent, quiet: bool = False) -> bool:
         """A lid slider (AD-043 §4.1): `lid_controls.BLINK` („Blinzeln“, both eyes) or `(eye BoneId, "blink" | "upper" |
         "lower")` to whole percent in −100…100 (clamped). View state: no Undo step, saved with the scene's view; refused
-        during an interaction. `quiet`: no status line (the panel's slider while dragged)."""
+        during an interaction. `quiet`: no status line (the panel's slider while dragged). An animated slider pauses
+        playback (AD-046 D2); the next frame change re-evaluates it."""
+        try:
+            self._animation.manual_edit(lid_channel(slot))
+        except ValueError:
+            pass  # the setter refuses the slot with the reason
         return self._skeleton.set_lid_value(slot, percent, quiet)
 
     def lid_value(self, slot) -> int:
@@ -3436,6 +3610,162 @@ class Application:
         share on the eye bone (AD-043 §10 / §11: lid points belong to their lid bone only; the panel warns with the count,
         it fixes nothing). Cached."""
         return self._skeleton.eye_weight_counts()
+
+    # -- AD-044 slice 2: jaw controls (no keys; the panel is slice 3) ------------------------------------------------
+
+    def set_jaw_value(self, bone, percent, quiet: bool = False) -> bool:
+        """„Öffnen“ (AD-044 §4.1) of the jaw control on `bone` to whole percent in 0…100 (clamped). View state: no Undo
+        step, saved with the scene's view; refused during an interaction. `quiet`: no status line (the panel's slider
+        while dragged). An animated jaw pauses playback (AD-046 D2); the next frame change re-evaluates it."""
+        if isinstance(bone, int) and not isinstance(bone, bool):
+            self._animation.manual_edit(jaw_channel(bone))
+        return self._skeleton.set_jaw_value(bone, percent, quiet)
+
+    def jaw_value(self, bone) -> int:
+        """„Öffnen“ of the jaw control on `bone` in whole percent."""
+        return self._skeleton.jaw_values.get(bone)
+
+    @property
+    def jaw_values(self):
+        """All „Öffnen“ values (`jaw_controls.JawValues`, immutable)."""
+        return self._skeleton.jaw_values
+
+    def jaw_state(self):
+        """What the „Kiefer“ panel reads (`jaw_controls.JawState`): per control the bone, „Öffnen“, the captured angle
+        and slide, the stored and the shown curve, „Handdrehung aktiv“ (AD-043 condition B) and off the symmetry plane."""
+        return self._skeleton.jaw_state()
+
+    def assign_jaw_bone(self, bone) -> bool:
+        """„Kiefer einrichten“ (AD-044 §4.5): `bone` becomes a jaw (no open pose yet); one Undo step. Refused for a bone
+        an eye links to and for an eye / lid bone of a lid control."""
+        return self._skeleton.assign_jaw_bone(bone)
+
+    def clear_jaw_control(self, bone) -> bool:
+        """„Entfernen“: the jaw control on `bone` removed; one Undo step."""
+        return self._skeleton.clear_jaw_control(bone)
+
+    def capture_jaw_open(self, bone) -> bool:
+        """„Offen übernehmen“ (AD-044 §4.5): the jaw bone's manual rotation and slide become the open pose (symmetrized on
+        the symmetry plane, §6); the picture stays („Öffnen“ = 100 %). One Undo step that also restores the manual
+        channel and the value (bake semantics)."""
+        return self._skeleton.capture_jaw_open(bone)
+
+    def jaw_capture_blocker(self, bone) -> str | None:
+        """Why „Offen übernehmen“ cannot run for `bone` now (None = it can); pure, for the panel."""
+        return self._skeleton.jaw_capture_blocker(bone)
+
+    def set_jaw_curve(self, bone, k) -> bool:
+        """„Gleit-Verlauf“ (AD-044 §4.2): `k` in [0, 1] of the jaw control on `bone`; one Undo step, ends a preview."""
+        return self._skeleton.set_jaw_curve(bone, k)
+
+    def preview_jaw_curve(self, bone, k) -> bool:
+        """The curve shown while the panel's slider is dragged (view only, not saved); `k` None ends the preview."""
+        return self._skeleton.preview_jaw_curve(bone, k)
+
+    # -- AD-046 §12: animation (keys on control values; names PROVISIONAL) -----------------------------------------
+
+    @property
+    def animation_frame(self) -> int:
+        """The current frame (view state, saved under `"view"."animation"`)."""
+        return self._animation.frame
+
+    @property
+    def animation_playing(self) -> bool:
+        return self._animation.playing
+
+    def animation_settings(self):
+        """FPS, start, end and loop (`core.animation.Animation`; the defaults while the scene has no animation)."""
+        return self._animation.settings()
+
+    def set_animation_frame(self, frame) -> bool:
+        """The timeline's frame (scrub, field): clamped to start…end, pauses playback, re-evaluates the curves. View
+        state, no Undo step."""
+        return self._animation.set_frame(frame)
+
+    def step_animation(self, delta: int) -> bool:
+        """One frame (or `delta`) forward / back; view state."""
+        return self._animation.step(delta)
+
+    def jump_animation(self, to_end: bool) -> bool:
+        """To the start or the end frame; view state."""
+        return self._animation.jump(to_end)
+
+    def play_animation(self) -> bool:
+        """Real-time playback with frame skipping (D8); refused while a morph target's editing view is open (D12)."""
+        return self._animation.play()
+
+    def pause_animation(self) -> bool:
+        return self._animation.pause()
+
+    def toggle_animation_play(self) -> bool:
+        return self._animation.toggle_play()
+
+    def set_animation_settings(self, **changes) -> bool:
+        """`fps`, `start`, `end`, `loop` (E2): one Undo step; refused (status) for invalid values."""
+        return self._animation.set_settings(**changes)
+
+    def key_property(self, channel) -> bool:
+        """The diamond: a key at the current frame with the control's current value (one Undo step)."""
+        return self._animation.key_channel(channel)
+
+    def delete_key(self, channel) -> bool:
+        """Removes the key at the current frame (one Undo step); the last key removes the track (D2)."""
+        return self._animation.delete_key(channel)
+
+    def animation_key_state(self, channel) -> str:
+        """`keyed` · `animated` · `modified` · `dead` · `none` (`controllers.animation`)."""
+        return self._animation.key_state(channel)
+
+    def animation_key_frames(self, channel) -> tuple:
+        return self._animation.key_frames(channel)
+
+    def animation_tracks(self) -> tuple:
+        """`(channel, label, live, key frames)` per track (the timeline's ticks and its dead-track marker, D7)."""
+        return self._animation.track_rows()
+
+    def delete_animation_track(self, channel) -> bool:
+        """A whole track removed (one Undo step); the only way a dead track goes (D7)."""
+        return self._animation.delete_track(channel)
+
+    # -- AD-046 §14: lids, gaze and morph weights as animation channels (names `PROVISIONAL`) ---------------------
+
+    @staticmethod
+    def lid_channel(slot):
+        """The animation channel of a lid slider (`lid_controls.BLINK` or `(eye, "blink" | "upper" | "lower")`)."""
+        return lid_channel(slot)
+
+    @staticmethod
+    def gaze_channels() -> tuple:
+        """The gaze pad's two animation channels (yaw, pitch; degrees)."""
+        return gaze_channels()
+
+    def morph_channel(self, lid, object_id=None):
+        """The animation channel of a morph target's weight; `object_id` default: the document edit object (with a
+        target's editing view open, the base: §14.1, D12)."""
+        return morph_channel(self._morph.document_object.id if object_id is None else object_id, lid)
+
+    def key_gaze(self) -> bool:
+        """The gaze pad's diamond: yaw and pitch keyed together at this frame (one Undo step). Refused in gaze mode
+        „Ruhe“ („Blick erst aufs Pad setzen“)."""
+        return self._animation.key_channels(gaze_channels())
+
+    def delete_gaze_key(self) -> bool:
+        """Shift+click on the gaze pad's diamond: both keys at this frame removed (one Undo step)."""
+        return self._animation.delete_keys(gaze_channels())
+
+    def gaze_key_state(self) -> str:
+        """The gaze pad's diamond: the weaker state of yaw and pitch (modified > animated > keyed)."""
+        return self._animation.joint_key_state(gaze_channels())
+
+    def key_jaw_open(self, bone) -> bool:
+        """The diamond beside „Öffnen“ of the jaw control on `bone`."""
+        return self._animation.key_channel(jaw_channel(bone))
+
+    def delete_jaw_open_key(self, bone) -> bool:
+        return self._animation.delete_key(jaw_channel(bone))
+
+    def jaw_open_key_state(self, bone) -> str:
+        return self._animation.key_state(jaw_channel(bone))
 
     # -- AD-036: rigid parts follow a bone (Bone panel; no key) ------------------------------------------------------
 
@@ -3765,9 +4095,10 @@ class Application:
             notes.append(f"Fotos in {likeness_files.photo_dir(path).name}/")
         if missing:
             notes.append(f"image not found, path kept: {', '.join(sorted(missing))}")
-        if paint.written or paint.flats:
+        if paint.written or paint.flats or paint.channel_flats:
+            flats = [*paint.flats.values(), *paint.channel_flats.values()]
             notes.append(f"paint: {paint.written} layer image{'s' if paint.written != 1 else ''} written"
-                         + (f", flattened {', '.join(Path(p).name for p in paint.flats.values())}" if paint.flats else ""))
+                         + (f", flattened {', '.join(Path(p).name for p in flats)}" if flats else ""))
         self._set_status(f"Saved scene: {path}" + (f" ({'; '.join(notes)})" if notes else ""))
         return True
 
@@ -6099,6 +6430,7 @@ class Application:
         self._orbit_anchor = None
         self._update_orbit_focus(self._focus_tracker.take(), (self._selection_snapshot(),), source="undo")
         self._skeleton.after_history()
+        self._animation.after_history()  # AD-046 §6: the restored curves at the current frame
         self._prune_ghost_selection()
         # AD-021 §4.6: refresh the view of the objects an object step touched; an object step
         # may be a placement (M2-2), so the pick caches re-project too (`ObjectController.placement_changed`).
@@ -6911,6 +7243,8 @@ class Application:
             # no change, `TranslatingHistory`): no mirror entry either, the stacks stay 1:1.
             self.history.swallowed = False
             return
+        if mesh_step:
+            self._animation.modelling_step()  # AD-046 C1: a modelling step ends the surface hold
         after = self._selection_snapshot()
         if focus:
             self._update_orbit_focus(change, (after, before))
@@ -7129,6 +7463,12 @@ class Application:
         """The selected part of the current target (Soft falloff, mask protecting) moves into a new target (one Undo
         step; Manu 2026-12-03). From the editing view it returns to the base first."""
         return self._morph.split_selection(name)
+
+    def import_morph_target(self, path: str | Path, name: str | None = None):
+        """An OBJ that is the edit object's mesh deformed (same points, same order) becomes a new target, named after
+        the file, current and shown at 100 % (one Undo step; Manu 2026-12-03). Returns the new `LayerId` or None
+        (status set)."""
+        return self._morph.import_target(path, name)
 
     def rename_morph_target(self, name: str | None = None, lid=None) -> bool:
         """Renames the edit object's target (one Undo step); without `name` the next name of
@@ -8253,6 +8593,7 @@ class Application:
                 self._prepare_lookdev_step()
             self._objects.sync_highlight()
             self.paint_display.update()  # AD-037: the changed tiles of every painted object to its live texture
+            self._animation.tick(delta_t)  # AD-046 §12.2: playback (one bool check when idle), before the gaze
             self._objects.sync_gaze()
             self._push_region_tints()
             # skin first: the morph stage keeps its surface while a later stage (skin, SubD) reads it

@@ -574,7 +574,8 @@ class TransformGesture(GestureSession):
             # same snapshot.
             services.record_selection_history(before)
         outcome = f"{label} committed" if command is not None else f"{label}: no change"
-        services.status(outcome + constraint_suffix(self.space))
+        report = services.commit_status if command is not None else services.status
+        report(outcome + constraint_suffix(self.space))
 
     def abort(self) -> None:
         services = self.services
@@ -761,7 +762,7 @@ class _SlideGesture(GestureSession):
         services.history.push(MeshDeltaCommand(mesh=mesh, delta=delta, description=label))
         services.record_selection_history(self.selection_before)
         services.soft_preview_refresh()
-        services.status(f"{label} committed")
+        services.commit_status(f"{label} committed")
 
     def abort(self) -> None:
         before = self.before

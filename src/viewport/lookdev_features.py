@@ -9,10 +9,10 @@ S1 adds `depth_texture`: a DEPTH_COMPONENT24 texture with `GL_COMPARE_REF_TO_TEX
 `glCheckFramebufferStatus == COMPLETE` and `glGetError` 0. S4 adds `sampler_objects`: `glGenSamplers` succeeds and
 `glGetError` stays 0. S7 adds `texture_units`: `GL_MAX_TEXTURE_IMAGE_UNITS` covers the highest unit the skin binds
 + 1 - since S6 the triangles' material slots (`lookdev_shaders.REGION_UNIT`, 12; the maps use 9-11), so 13; S6's region
-materials need it too. S5 adds `cube_rgba16f`: an RGBA16F cube of the production size with every level
-allocated, each face of each level attached to an FBO in turn - every attachment `GL_FRAMEBUFFER_COMPLETE`, `glGetError`
-0 (the LD-0 (c) check; it does not detect the reference PC's defect with sampling an FBO-rendered cube, which
-`viewport.lookdev_cube.EnvCube` works around by copying the cube, AD-039 §11.1 run 4 / 5). AD-040 §4.1 (LD-3a) adds
+materials need it too. S5 adds `cube_rgba16f`: what `viewport.lookdev_cube.EnvCube` uses - a 2D RGBA16F target of
+the production size `GL_FRAMEBUFFER_COMPLETE` as an FBO's colour attachment, and an RGBA16F cube with every level
+allocated, `glGetError` 0. Since AD-039 §28 (2026-12-05) no cube is attached to an FBO, not even here: the reference
+PC's driver fails after a cube was a render target (§11.1 run 4 / 5). AD-040 §4.1 (LD-3a) adds
 `timer_query`: a `GL_TIME_ELAPSED` query begun and ended without a GL error (missing: Auto holds Mittel). AD-040 §15.2
 (LD-3b Stage 1) adds `stored_frame`: a colour + depth copy from the default framebuffer composited into a scratch
 framebuffer without a GL error (`lookdev_stored.check`); missing = the room draws every frame (today's behaviour) and,
@@ -112,9 +112,9 @@ def _sampler_objects() -> bool:
 
 
 def _cube_rgba16f() -> bool:
-    """An RGBA16F cube (`CUBE_SIZE`, `CUBE_LEVELS`), every face of every level as an FBO's colour attachment: complete
-    and no GL error. Leaves the framebuffers, the cube binding of unit 0 and the active unit as found and deletes what it
-    made."""
+    """The environment cube's needs (`CUBE_SIZE`, `CUBE_LEVELS`): a 2D RGBA16F target complete as an FBO's colour
+    attachment and an RGBA16F cube with every level allocated, no GL error. No cube is attached to an FBO (AD-039 §28).
+    Leaves the framebuffers, unit 0's 2D and cube bindings and the active unit as found and deletes what it made."""
     import ctypes
 
     from pyglet import gl
@@ -123,34 +123,37 @@ def _cube_rgba16f() -> bool:
 
     while gl.glGetError() != gl.GL_NO_ERROR:  # an earlier error must not fail this check
         pass
-    draw_fbo, read_fbo, bound, active = gl.GLint(), gl.GLint(), gl.GLint(), gl.GLint()
+    draw_fbo, read_fbo, bound_cube, bound_2d, active = gl.GLint(), gl.GLint(), gl.GLint(), gl.GLint(), gl.GLint()
     gl.glGetIntegerv(gl.GL_DRAW_FRAMEBUFFER_BINDING, ctypes.byref(draw_fbo))
     gl.glGetIntegerv(gl.GL_READ_FRAMEBUFFER_BINDING, ctypes.byref(read_fbo))
     gl.glGetIntegerv(gl.GL_ACTIVE_TEXTURE, ctypes.byref(active))
     gl.glActiveTexture(gl.GL_TEXTURE0)
-    gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_CUBE_MAP, ctypes.byref(bound))
-    texture, fbo = gl.GLuint(), gl.GLuint()
-    gl.glGenTextures(1, ctypes.byref(texture))
-    gl.glBindTexture(gl.GL_TEXTURE_CUBE_MAP, texture.value)
+    gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_CUBE_MAP, ctypes.byref(bound_cube))
+    gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D, ctypes.byref(bound_2d))
+    cube, target, fbo = gl.GLuint(), gl.GLuint(), gl.GLuint()
+    gl.glGenTextures(1, ctypes.byref(cube))
+    gl.glBindTexture(gl.GL_TEXTURE_CUBE_MAP, cube.value)
     for level in range(CUBE_LEVELS):
         side = CUBE_SIZE >> level
         for face in range(6):
             gl.glTexImage2D(gl.GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, level, gl.GL_RGBA16F, side, side, 0, gl.GL_RGBA,
                             gl.GL_FLOAT, None)
     gl.glTexParameteri(gl.GL_TEXTURE_CUBE_MAP, gl.GL_TEXTURE_MAX_LEVEL, CUBE_LEVELS - 1)
-    gl.glBindTexture(gl.GL_TEXTURE_CUBE_MAP, bound.value)
+    gl.glBindTexture(gl.GL_TEXTURE_CUBE_MAP, bound_cube.value)
+    gl.glGenTextures(1, ctypes.byref(target))
+    gl.glBindTexture(gl.GL_TEXTURE_2D, target.value)
+    gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA16F, CUBE_SIZE, CUBE_SIZE, 0, gl.GL_RGBA, gl.GL_FLOAT, None)
+    gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAX_LEVEL, 0)
+    gl.glBindTexture(gl.GL_TEXTURE_2D, bound_2d.value)
     gl.glGenFramebuffers(1, ctypes.byref(fbo))
     gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, fbo.value)
-    complete = True
-    for level in range(CUBE_LEVELS):
-        for face in range(6):
-            gl.glFramebufferTexture2D(gl.GL_FRAMEBUFFER, gl.GL_COLOR_ATTACHMENT0,
-                                      gl.GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, texture.value, level)
-            complete = complete and gl.glCheckFramebufferStatus(gl.GL_FRAMEBUFFER) == gl.GL_FRAMEBUFFER_COMPLETE
+    gl.glFramebufferTexture2D(gl.GL_FRAMEBUFFER, gl.GL_COLOR_ATTACHMENT0, gl.GL_TEXTURE_2D, target.value, 0)
+    complete = gl.glCheckFramebufferStatus(gl.GL_FRAMEBUFFER) == gl.GL_FRAMEBUFFER_COMPLETE
     gl.glBindFramebuffer(gl.GL_DRAW_FRAMEBUFFER, draw_fbo.value)
     gl.glBindFramebuffer(gl.GL_READ_FRAMEBUFFER, read_fbo.value)
     gl.glDeleteFramebuffers(1, ctypes.byref(fbo))
-    gl.glDeleteTextures(1, ctypes.byref(texture))
+    gl.glDeleteTextures(1, ctypes.byref(target))
+    gl.glDeleteTextures(1, ctypes.byref(cube))
     gl.glActiveTexture(active.value)
     return complete and gl.glGetError() == gl.GL_NO_ERROR
 
