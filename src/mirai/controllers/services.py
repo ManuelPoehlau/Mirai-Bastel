@@ -163,6 +163,13 @@ class AppServices:
         return None if view is None else (view.base_obj.id, tuple(morph.view_shift))
 
     @property
+    def morph_base_mesh(self):
+        """The base mesh of the open morph target editing view, None without one. Reason for the member (Revert brush,
+        2026-12-06): the brush reads the rest positions; forwarded, so it does not import the morph controller."""
+        view = self._app._morph.view
+        return None if view is None else view.base_mesh
+
+    @property
     def morph_view_posed(self) -> bool:
         """The open morph view shows the pose (AD-045 §3). Reason for the member (§3.5): its twins beside it are then
         drawn posed, as the base beside it is; forwarded like `morph_view_shift`."""

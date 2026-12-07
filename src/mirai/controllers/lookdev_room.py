@@ -147,12 +147,15 @@ class LookdevRoom:
         from .. import look_maps
 
         material = self.material(obj)
-        maps = material.maps if material.maps is not None and obj.mesh.has_face_uvs() else None
+        uvs = obj.mesh.has_face_uvs()
+        maps = material.maps if material.maps is not None and uvs else None
         extra = {}
         if maps is not None:
             extra = dict(roughness_map=look_maps.drawable(maps.roughness), normal_map=look_maps.drawable(maps.normal),
                          translucency_map=look_maps.drawable(maps.translucency),
                          normal_strength=maps.normal_strength, normal_green_down=maps.normal_green_down)
+        if uvs:
+            extra.update(self.painted_maps(obj))
         regions, faces = [], []
         mesh_regions = obj.mesh.face_regions
         for entry in self.drawn_regions(obj):
@@ -161,6 +164,25 @@ class LookdevRoom:
                 regions.append(self._draw(obj, entry.look))
                 faces.append(region.faces)
         return self._draw(obj, material, regions=tuple(regions), region_faces=tuple(faces), **extra)
+
+    def painted_maps(self, obj) -> dict:
+        """AD-037 §15: the LookDraw values of `obj`'s painted grey channels - each channel the Paint Room shows (it has
+        layers, or the room prepared it) as its live composite, in place of the loaded map it starts from, with the
+        painted scale (128 = the material's value)."""
+        from ..paint.channels import PAINTED_MAP_SCALE
+
+        paint = self.services.paint_display
+        out = {}
+        for channel in ("roughness", "translucency", "specular", "relief"):
+            if not paint.shows(obj, channel):
+                continue
+            live = paint.texture(obj, channel)
+            if live is None:
+                continue
+            out[f"{channel}_map"] = live
+            if channel != "relief":
+                out[f"{channel}_map_scale"] = PAINTED_MAP_SCALE
+        return out
 
     def _draw(self, obj, material: LookMaterial, **extra):
         from viewport.lookdev_pass import LookDraw

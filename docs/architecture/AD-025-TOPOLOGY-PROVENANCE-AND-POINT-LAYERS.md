@@ -212,7 +212,7 @@ negative. A weights layer accepts only `new_point = "interpolate"` (an unweighte
   `new_point` (`"interpolate"` | `"zero"`, H2; validated per kind). No merge field: the merge rule is the average (§13 M-5);
   another rule would be an additive field. `driver` (`MorphDriver | None`, a VECTOR layer only) added 2026-12-07 by
   [AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md) §15: the source a morph target follows (file key `"driver"` after
-  `"new_point"`, written only when set; scene format 20).
+  `"new_point"`, written only when set; scene format 22).
 - The mesh holds `_layer_meta: tuple[tuple[LayerId, PointLayerInfo], ...]` (order = display order) and
   `_layer_values: dict[LayerId, dict[VertexId, value]]`. Vector value: `tuple[float, float, float]`, finite; default
   `(0.0, 0.0, 0.0)`.
@@ -1102,6 +1102,15 @@ file format - only when a regional slider per target is wanted) and the revert b
 - **No keys.** Panel buttons and the `Application` methods only; a key follows Manu's practical test (`config/keymap.json`
   stays his).
 - Tests: `tests/test_morph_isolate.py`.
+- **B - the Revert brush** (2026-12-06, Manu: "Bau jetzt den Revert-Brush (B) im Brush Mode"). A fifth brush of the Brush
+  Mode (`Brush("revert", "B", ...)`, key `B` in the `brush` context, `PROVISIONAL`, not in `config/keymap.json`): each dab
+  takes the Soft field of the hit face's points (the brush's own radius, the sticky curve / metric / flow) `w x 0.25 x
+  strength` of the way back to the base (`morph_isolate.revert_dab`; dabs accumulate, the mask scales by `1 - m`, a fully
+  masked point stays). It runs on the editing view only - on the base the press says "open a morph target's editing view
+  first" and starts no stroke; the stroke's history entry goes through the view's translation like any shape edit, so
+  one stroke is one Undo step on the target's layer. Gated as Smooth (`stroke_command` = Smooth, the stroke keeps its own
+  label). Under a symmetry definition it pairs on the view's geometry like the other brushes (an asymmetric target skips the
+  dab with the usual Soft-symmetry refusal). Tests: `tests/test_morph_revert_brush.py`.
 
 ### OBJ as a morph target (Manu 2026-12-03, `PROVISIONAL`)
 

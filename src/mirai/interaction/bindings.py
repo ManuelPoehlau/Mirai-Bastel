@@ -360,6 +360,7 @@ def build_default_bindings() -> BindingSet:
         bs.set_default(_key(_letter, "ctrl"), _command, context=BRUSH_CONTEXT)
     bs.set_default(_key("s"), cmd.BRUSH_SMOOTH, context=BRUSH_CONTEXT)
     bs.set_default(_key("r"), cmd.BRUSH_RELAX, context=BRUSH_CONTEXT)
+    bs.set_default(_key("b"), cmd.BRUSH_REVERT, context=BRUSH_CONTEXT)  # 2026-12-06: Revert to the base (morph target view)
     # Selection steps (WP Toolbox Gaps A1): Shift+arrows = Manu 2026-10-23; Ctrl++ / Ctrl+-
     # (main keys and keypad, both "plus" / "minus") = Blender's Select More / Less, PROVISIONAL.
     bs.set_default(_key("plus", "ctrl"), cmd.SELECT_GROW)

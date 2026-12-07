@@ -6,7 +6,8 @@ Referenz-Ghost, Texturen, die SubD-Vorschau, die Morph-Regler (Gewichte und aktu
 AD-038 §18 LD-2, Abschnitt `"lookdev"`; die P3-Effekte als `"effects"`, optional gelesen, AD-039 §2.1) und die
 Likeness-Kameras (Abschnitt `"likeness"`, `mirai.likeness_files`, Q-LC-3 2026-11-27) und die Lid-Regler (Abschnitt
 `"lids"`, AD-043 §5.3: die Szene öffnet mit den Lidern wie gespeichert) und die Kiefer-Regler (Abschnitt `"jaw"`, AD-044
-§5: ebenso) sollen beim Öffnen einer gespeicherten Szene nicht neu
+§5: ebenso) und das aktuelle Bild der Animation (Abschnitt `"animation"`, AD-046 §12.2: zuletzt angewandt, dann werden die
+Kurven dort ausgewertet; die Keys selbst sind Dokument-Daten, `Scene.animation`, v20) sollen beim Öffnen einer gespeicherten Szene nicht neu
 eingestellt werden müssen. Der Zustand reist in der Szenendatei unter dem optionalen Schlüssel `"view"`
 (neben `objects`, `rig`, ...): `core.serialization` ignoriert unbekannte Schlüssel, das Core-Format
 (Version, Vertrag) bleibt unverändert, und ältere Builds lesen die Datei weiter (sie verlieren nur die Ansicht).
@@ -83,6 +84,7 @@ def capture(app) -> dict:
         "lookdev": _capture_lookdev(app._lookdev.studio),
         "lids": app._skeleton.lid_values.to_dict(),
         "jaw": app._skeleton.jaw_values.to_dict(),
+        "animation": {"frame": app.animation_frame},
     }
 
 
@@ -185,6 +187,7 @@ def apply(app, view: Any) -> list[str]:
         ("likeness", _apply_likeness),
         ("lids", _apply_lids),
         ("jaw", _apply_jaw),
+        ("animation", _apply_animation),  # last: the curves at the saved frame (AD-046 §12.2)
     ):
         if name not in view:
             continue
@@ -340,6 +343,16 @@ def _apply_jaw(app, raw: dict) -> None:
     """AD-044 §5: the saved „Öffnen“ values - the scene opens with the jaw as saved (it may open posed); an entry for a
     bone without a jaw control is left out, a malformed section is skipped (nothing set)."""
     app._skeleton.load_jaw_values(JawValues.from_dict(raw))
+
+
+def _apply_animation(app, raw: dict) -> None:
+    """AD-046 §12.2: the saved current frame (view state, no format change) - applied after every other section, then
+    the curves are evaluated at it, so the scene opens at the frame it was saved at; a malformed section is skipped (the
+    scene stays at its start frame)."""
+    frame = raw["frame"]
+    if isinstance(frame, bool) or not isinstance(frame, int):
+        raise ValueError(f"animation.frame: keine ganze Zahl {frame!r}")
+    app._animation.set_frame(frame, timeline=False, force=True)
 
 
 def _apply_lookdev(app, raw: dict) -> None:

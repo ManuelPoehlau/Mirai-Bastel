@@ -429,6 +429,29 @@ def test_the_cube_check_passes_here(gl_window):
     assert lookdev_features._cube_rgba16f()
 
 
+def test_no_cube_is_ever_a_render_target(gl_window, monkeypatch):
+    """AD-039 §28: the reference PC's driver fails after a cube was an FBO attachment (§11.1 run 4 / 5: a preset switch
+    left GL_INVALID_OPERATION behind, an entry once aborted with "more GPU memory than available"). The prefilter and
+    the feature check attach only 2D textures, and leave no GL error."""
+    from pyglet import gl
+
+    gl_window.switch_to()
+    attached = []
+    original = gl.glFramebufferTexture2D
+
+    def recording(fb, attachment, target, texture, level):
+        attached.append(target)
+        return original(fb, attachment, target, texture, level)
+
+    monkeypatch.setattr(gl, "glFramebufferTexture2D", recording)
+    built = EnvCube()
+    assert built.update(STUDIO) and built.update(preset("Soft Studio").studio) and built.prefilters == 2
+    assert lookdev_features._cube_rgba16f()
+    assert attached and set(attached) == {gl.GL_TEXTURE_2D}
+    assert gl.glGetError() == gl.GL_NO_ERROR
+    built.release()
+
+
 # -- the room: a preset switch prefilters behind the status line -----------------------------------------------------
 
 @pytest.fixture

@@ -1,9 +1,10 @@
 """AD-045 slice 2 (§14, CORE_V1_FREEZE §7.1 2026-12-07): the data of „a target follows a source“.
 
-Contract tests for `MorphDriver` and `PointLayerInfo.driver` (construction and validation, equality / hashing, a VECTOR
-layer only), the journal (link / unlink as one Undo step, Redo exact, the watch names the layers), the state round trip,
-topology operations keeping the layer info, and the file (format 20 only with a driver, ≤ 19 unchanged, a driver below 20
-and every malformed driver refused, a dead bone loads). The copies through the app live in `test_morph_driver_copies.py`.
+Contract tests for `MorphDriver` and `PointLayerInfo.driver` (construction and validation, equality / hashing, a
+VECTOR layer only), the journal (link / unlink as one Undo step, Redo exact, the watch names the layers), the state
+round trip, topology operations keeping the layer info, and the file (format 22 only with a driver - 20 is animation,
+21 paint channels -, every other file unchanged, a driver below 22 and every malformed driver refused, a dead bone
+loads). The copies through the app live in `test_morph_driver_copies.py`.
 """
 
 from __future__ import annotations
@@ -21,7 +22,8 @@ from core import DRIVER_KINDS, BoneId, HistoryStack, LayerKind, MorphDriver, Poi
 from core.mesh import Mesh, MeshError
 from core.operations import MeshDeltaCommand, record_mesh_change
 from core.serialization import (
-    DRIVER_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION, scene_from_dict, scene_from_json, scene_to_dict, scene_to_json,
+    ANIMATION_FORMAT_VERSION, DRIVER_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION, PAINT_CHANNEL_FORMAT_VERSION,
+    scene_from_dict, scene_from_json, scene_to_dict, scene_to_json,
 )
 from tests.mesh_invariants import assert_layer_invariants, assert_mesh_invariants
 from tests.test_mesh_change_journal import _grid, _random_op, _snapshot
@@ -230,10 +232,10 @@ def _scene(driver: MorphDriver | None = LID_L) -> Scene:
     return scene
 
 
-def test_a_driver_writes_v20_and_round_trips_to_the_same_text():
+def test_a_driver_writes_v22_and_round_trips_to_the_same_text():
     scene = _scene(JAW)
     data = scene_to_dict(scene)
-    assert data["version"] == DRIVER_FORMAT_VERSION == 20
+    assert data["version"] == DRIVER_FORMAT_VERSION == 22
     text = scene_to_json(scene)
     again = scene_from_json(text)
     assert scene_to_json(again) == text
@@ -261,19 +263,21 @@ def test_the_gollum_scene_loads_and_saves_unchanged():
     assert json.dumps(json.loads(scene_to_json(scene)), indent=2) == text
 
 
-def test_versions_2_to_20_read_files_without_drivers_and_21_is_refused():
+def test_versions_2_to_22_read_files_without_drivers_and_23_is_refused():
     data = scene_to_dict(_scene(None))
-    for version in range(2, 21):
+    for version in range(2, 23):
         data["version"] = version
         scene = scene_from_dict(json.loads(json.dumps(data)))
         assert all(scene.mesh.point_layer_info(lid).driver is None for lid in scene.mesh.point_layer_ids())
-    data["version"] = 21
+    data["version"] = 23
     with pytest.raises(ValueError):
         scene_from_dict(data)
 
 
-@pytest.mark.parametrize("version", [2, 5, JAW_CONTROL_FORMAT_VERSION])
-def test_a_driver_below_20_refuses_the_file(version):
+@pytest.mark.parametrize(
+    "version", [2, 5, JAW_CONTROL_FORMAT_VERSION, ANIMATION_FORMAT_VERSION, PAINT_CHANNEL_FORMAT_VERSION]
+)
+def test_a_driver_below_22_refuses_the_file(version):
     data = json.loads(scene_to_json(_scene(LID_L)))
     data["version"] = version
     text = json.dumps(data)

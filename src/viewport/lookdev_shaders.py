@@ -95,7 +95,7 @@ SHADOW_UNIT = 6
 #: AD-039 §2.4: the same map's raw depth through a sampler object without compare mode, S4.
 SHADOW_RAW_UNIT = 7
 #: AD-039 §2.4 / §10: the material's roughness, normal and translucency maps, S7.
-MAP_UNITS = {"roughness": 9, "normal": 10, "translucency": 11}
+MAP_UNITS = {"roughness": 9, "normal": 10, "translucency": 11, "specular": 13, "relief": 14}
 #: AD-039 §2.4 / §8: the studio's prefiltered environment cube, S5.
 CUBE_UNIT = 8
 #: AD-039 §2.4 / §9: the triangles' material slots (an R32F buffer texture), S6.
@@ -112,6 +112,14 @@ CUBE_SAMPLES = 64
 SKIN_EFFECTS = ("SHADOW", "DUAL_LOBE", "THICKNESS")
 #: S7's defines, one per map (AD-039 §10), in the key's order after `SKIN_EFFECTS`.
 SKIN_MAPS = ("ROUGHNESS_MAP", "NORMAL_MAP", "TRANSLUCENCY_MAP")
+#: AD-037 §15 (painted channels): the specular and relief maps' defines, in the key's order after `SKIN_MAPS` (only
+#: painted: no loaded map of these kinds).
+SKIN_PAINTED_MAPS = ("SPECULAR_MAP", "RELIEF_MAP")
+#: AD-037 §15: the largest F0 a specular map may give (the level 1's, `lookdev_material.f0`).
+F0_MAX = 0.08
+#: AD-037 §15: the painted relief's full height (byte 255 against 128) in UV units - its UV gradient, times this, is the
+#: tangent-space slope (`PROVISIONAL`: about 0.75 mm on a 25 cm UV square; the layer's opacity lowers it).
+RELIEF_DEPTH_UV = 0.003
 #: S7: a map's 8-bit value 128 is its zero (a flat normal map is (128, 128, 255): no tilt), so the decode is
 #: value x 255 / 128 - 1 (`PROVISIONAL`; twin `lookdev_optics.normal_map_tangent`).
 NORMAL_MAP_ZERO = 128.0 / 255.0
@@ -342,6 +350,7 @@ uniform samplerBuffer u_triangle_uvs;
 #endif
 #ifdef ROUGHNESS_MAP
 uniform sampler2D u_roughness_map;
+uniform float u_roughness_map_scale;  // 1 a loaded map, 255 / 128 a painted channel (AD-037 §15: 128 = x1)
 #endif
 #ifdef NORMAL_MAP
 uniform sampler2D u_normal_map;
@@ -350,6 +359,15 @@ uniform float u_normal_green;  // 1 OpenGL (green up), -1 DirectX (green down)
 #endif
 #ifdef TRANSLUCENCY_MAP
 uniform sampler2D u_translucency_map;
+uniform float u_translucency_map_scale;  // 1 a loaded map, 255 / 128 a painted channel (AD-037 §15: 128 = x1)
+#endif
+#ifdef SPECULAR_MAP
+uniform sampler2D u_specular_map;
+uniform float u_specular_map_scale;
+#endif
+#ifdef RELIEF_MAP
+uniform sampler2D u_relief_map;
+uniform float u_relief_depth;
 #endif
 out vec4 out_color;
 
@@ -391,25 +409,49 @@ void main() {{
     vec2 map_uv = map_on > 0.5 ? map_a * g_bary.x + texelFetch(u_triangle_uvs, map_t + 1).xy * g_bary.y
                                  + texelFetch(u_triangle_uvs, map_t + 2).xy * g_bary.z : vec2(0.0);
 #endif
-#ifdef NORMAL_MAP
-    // AD-039 §10: the normal map tilts the shading normal; the key map's lookups keep the geometric one
+#ifdef LD_GEO_NORMAL
+    // AD-039 §10 / AD-037 §15: a map tilts the shading normal; the key map's lookups keep the geometric one
     vec3 n_geo = n;
+#endif
+#ifdef NORMAL_MAP
     {{
         vec3 mapped = ld_normal_mapped(n, v_world_pos, map_uv, texture(u_normal_map, map_uv).rgb, u_normal_strength,
                                        u_normal_green);
         n = map_on > 0.5 ? mapped : n;
     }}
 #endif
+#ifdef RELIEF_MAP
+    // AD-037 §15: the painted relief (a height, 128 = flat) tilts the normal by its UV gradient (central differences,
+    // one texel; mipmapped like any map), over the normal map's tilt
+    {{
+        vec2 relief_step = 1.0 / vec2(textureSize(u_relief_map, 0));
+        vec2 relief_grad = vec2(texture(u_relief_map, map_uv + vec2(relief_step.x, 0.0)).r
+                                - texture(u_relief_map, map_uv - vec2(relief_step.x, 0.0)).r,
+                                texture(u_relief_map, map_uv + vec2(0.0, relief_step.y)).r
+                                - texture(u_relief_map, map_uv - vec2(0.0, relief_step.y)).r)
+                           / (2.0 * relief_step) * (255.0 / 127.0);
+        mat3 relief_frame = ld_cotangent_frame(n, dFdx(v_world_pos), dFdy(v_world_pos), dFdx(map_uv), dFdy(map_uv));
+        vec3 relief_n = relief_frame * vec3(-relief_grad * u_relief_depth, 1.0);
+        n = map_on > 0.5 && dot(relief_n, relief_n) > 1e-12 ? normalize(relief_n) : n;
+    }}
+#endif
     float nv = max(dot(n, v), 1e-4);
 #ifdef ROUGHNESS_MAP
     // AD-039 §10: the roughness map (a linear grey value) multiplies the material's roughness, before the specular AA
-    float alpha = u_roughness * mix(1.0, texture(u_roughness_map, map_uv).r, map_on);
+    float alpha = u_roughness * mix(1.0, texture(u_roughness_map, map_uv).r * u_roughness_map_scale, map_on);
     alpha *= alpha;
 #else
     float alpha = u_roughness * u_roughness;
 #endif
     alpha = sqrt(clamp(alpha * alpha + SPEC_AA_K * (dot(dndx, dndx) + dot(dndy, dndy)), 1e-6, 1.0));
     float rough = sqrt(alpha);
+#ifdef SPECULAR_MAP
+    // AD-037 §15: the painted specular channel scales the level (F0; 128 = the material's), at most level 1's F0;
+    // every later u_f0 of the body reads the scaled value
+    float ld_f0_mapped = min(u_f0 * mix(1.0, texture(u_specular_map, map_uv).r * u_specular_map_scale, map_on),
+                             {F0_MAX!r});
+#define u_f0 ld_f0_mapped
+#endif
     vec3 albedo = u_base_color;
 #ifdef ALBEDO_MAP
     {{
@@ -449,7 +491,7 @@ void main() {{
     // convex surface's own facets do not cut the wrap while a cast shadow in a crease keeps it dark
     {{
         float ndl = dot(n, u_ld_light_dir[0]);
-#ifdef NORMAL_MAP
+#ifdef LD_GEO_NORMAL
 #ifdef SOFT_SHADOW
         // AD-039 §24: both lookups with the penumbra of the key's disc (one blocker search, two PCFs)
         vec2 vis_soft = ld_key_shadow_soft(v_world_pos, n_geo, u_ld_light_dir[0]);
@@ -526,7 +568,7 @@ void main() {{
 #endif
 #ifdef TRANSLUCENCY_MAP
     // AD-039 §10: the translucency map (a linear grey value) scales the light through thin parts
-    back *= mix(1.0, texture(u_translucency_map, map_uv).r, map_on);
+    back *= mix(1.0, texture(u_translucency_map, map_uv).r * u_translucency_map_scale, map_on);
 #endif
     colour += u_backscatter * back * srgb_decode(u_backscatter_color) * albedo * u_ld_light_color[0];
     out_color = vec4(lookdev_output(colour), 1.0);
@@ -896,13 +938,15 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
                  dual_lobe: bool = False, thickness: bool = False, roughness_map: bool = False,
                  normal_map: bool = False, translucency_map: bool = False,
                  cube_env: bool = False, regions: bool = False,
-                 area_diffuse: bool = False, soft_shadow: bool = False) -> list[tuple[str, str]]:
+                 area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
+                 relief_map: bool = False) -> list[tuple[str, str]]:
     """The skin program (AD-038 §3.2): the textured Worklight program's vertex and geometry sources formatted with the
     Worklight program's attribute locations, the LookDev fragment source. Variants: `ALBEDO_MAP`, `ENV_SPEC`; P3
     (AD-039 §2.3): `SHADOW` (S1), `DUAL_LOBE` (S3), `THICKNESS` (S4, needs `shadow`); S7 (§10): `ROUGHNESS_MAP`,
     `NORMAL_MAP`, `TRANSLUCENCY_MAP` (with `LD_MAP_UV` for any of them); S5 (§8): `CUBE_ENV` (needs `env_spec`); S6 (§9):
     `REGIONS` (the material per triangle from its slot); S8 (§23): `AREA_DIFFUSE` (the lights' diffuse term as finite
-    emitters); S9 (§24): `SOFT_SHADOW` (the key's penumbra from the blocker distance; needs `shadow`). An effect that is
+    emitters); S9 (§24): `SOFT_SHADOW` (the key's penumbra from the blocker distance; needs `shadow`); AD-037 §15 (painted
+    channels): `SPECULAR_MAP`, `RELIEF_MAP` (`LD_GEO_NORMAL` with a normal or relief map). An effect that is
     off leaves no text behind
     (its library string is not appended, its body blocks are resolved away), so every effect off = M1's sources."""
     from .eye_shaders import _without
@@ -914,11 +958,13 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
         raise ValueError("SOFT_SHADOW softens the key's map lookups: it needs SHADOW (AD-039 §24)")
     if cube_env and not env_spec:
         raise ValueError("CUBE_ENV is the studio's reflection: it needs ENV_SPEC (AD-039 §8)")
-    maps = roughness_map or normal_map or translucency_map
+    maps = roughness_map or normal_map or translucency_map or specular_map or relief_map
     flags = (("ALBEDO_MAP", albedo_map), ("ENV_SPEC", env_spec), ("SHADOW", shadow), ("DUAL_LOBE", dual_lobe),
              ("THICKNESS", thickness), ("ROUGHNESS_MAP", roughness_map), ("NORMAL_MAP", normal_map),
              ("TRANSLUCENCY_MAP", translucency_map), ("LD_MAP_UV", maps), ("CUBE_ENV", cube_env),
-             ("REGIONS", regions), ("AREA_DIFFUSE", area_diffuse), ("SOFT_SHADOW", soft_shadow))
+             ("REGIONS", regions), ("AREA_DIFFUSE", area_diffuse), ("SOFT_SHADOW", soft_shadow),
+             ("SPECULAR_MAP", specular_map), ("RELIEF_MAP", relief_map),
+             ("LD_GEO_NORMAL", normal_map or relief_map))
     defines = "".join(f"#define {name} 1\n" for name, on in flags if on)
     body = SKIN_BODY
     for name, on in flags[2:]:
@@ -929,7 +975,7 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
                + (LD_THICKNESS_SRC if thickness else "")
                + (LD_SOFT_SHADOW_DEPTH_SRC if soft_shadow and not thickness else "")
                + (LD_SOFT_SHADOW_SRC if soft_shadow else "")
-               + (LD_NORMAL_MAP_SRC if normal_map else "") + (LD_CUBE_SRC if cube_env else ""))
+               + (LD_NORMAL_MAP_SRC if normal_map or relief_map else "") + (LD_CUBE_SRC if cube_env else ""))
     fragment = "#version 330 core\n" + defines + library + body
     return [(TEXTURED_VERTEX_SRC.format(**locations), "vertex"), (TEXTURED_GEOMETRY_SRC, "geometry"),
             (fragment, "fragment")]

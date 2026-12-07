@@ -18,6 +18,7 @@ import time
 from typing import Callable
 
 from . import outliner_model as om
+from . import timeline_model as tm
 from . import zone_layout as zl
 from .input_gate import InputGate, rect_hit
 from .menus import ATTACH_ENTRIES, attach_request
@@ -113,7 +114,10 @@ class ImguiLayer:
         self.bone_open = False
         self.likeness = None  # AD-042 §8.2: das Panel „Kamera“ (Knopf „Kamera“, Standard zu)
         self.likeness_open = False
+        self.timeline = None  # AD-046 §12.3: die Zeitleiste über dem HUD (Knopf „Zeit“, Standard zu)
+        self.timeline_open = False
         self.eye_lab = None  # Eye LookDev Phase 2 (I-1): das Eye-Lab-Fenster, offen solange `app.eye_lab_open`
+        self._release_paint = False
         self.paint = None  # AD-037 Phase 2: das Paint-Room-Panel, offen solange `app.paint_room_open`
         self.weight = None  # AD-041 §7: das Weight-Room-Panel, offen solange `app.weight_room_open`
         self.brush = None  # Brush Mode M1: das Brush-Mode-Panel, offen solange `app.brush_mode_open` (Knopf „Brush“ schaltet)
@@ -188,6 +192,9 @@ class ImguiLayer:
         from .likeness_panel import LikenessPanel
 
         self.likeness = LikenessPanel(imgui, self.app, self)
+        from .timeline_panel import TimelinePanel
+
+        self.timeline = TimelinePanel(imgui, self.app, self)
         if self.services is not None:
             from .goz_panel import GozPanel
             from .menus import Menus
@@ -389,6 +396,8 @@ class ImguiLayer:
         self._build()
         imgui.render()
         imgui.backends.opengl3_render_draw_data(imgui.get_draw_data())
+        if self._release_paint:
+            self.paint.release()
         if before is not None:
             restore_gl_state(before)
         self.frame_ms.append((time.perf_counter() - t0) * 1000.0)
@@ -437,6 +446,11 @@ class ImguiLayer:
             if imgui.small_button("Kamera " + ("[-]" if self.likeness_open else "[+]")):
                 self.likeness_open = not self.likeness_open
             self._remember("toggle", "likeness")
+        if self.timeline is not None:
+            imgui.same_line()
+            if imgui.small_button("Zeit " + ("[-]" if self.timeline_open else "[+]")):
+                self.timeline_open = not self.timeline_open
+            self._remember("toggle", "timeline")
         if self.brush is not None:
             imgui.same_line()
             if imgui.small_button("Brush " + ("[-]" if self.app.brush_mode_open else "[+]")):
@@ -455,7 +469,9 @@ class ImguiLayer:
         # AD-030 §15: the two zones (fixed windows). Between the bar, the chip row and the zones the centre is the viewport.
         w, h = self.window.get_size()
         inset_top, inset_bottom = self.hud_insets
-        left, right = zl.zone_rects(w, h, max(row_bottom, float(inset_top)) + 4.0, float(inset_bottom),
+        timeline = self.timeline is not None and self.timeline_open
+        left, right = zl.zone_rects(w, h, max(row_bottom, float(inset_top)) + 4.0,
+                                    tm.zone_bottom_inset(float(inset_bottom), timeline),
                                     self.open_panel, bool(listed) and self.zone.open)
         self.zone_rect_now = {"left": left, "right": right}
         self._drawn = set()
@@ -463,10 +479,13 @@ class ImguiLayer:
             rects.append(self._zone_window("Outliner", left, self._left_zone))
         if right is not None:
             rects.append(self._zone_window("Properties", right, lambda: self._right_zone(view)))
+        if timeline:  # AD-046 §12.3: the strip above the HUD, between the zones' ends and the HUD
+            rects.append(self._zone_window("Zeitleiste", tm.strip_rect(w, h, float(inset_bottom)), self.timeline.draw))
         if self.paint is not None and self.app.paint_room_open:
             rects.extend(self.paint.extra_rects)  # AD-037 §14: the import card (a floating window)
-        elif self.paint is not None:
-            self.paint.release()  # AD-037 §14: the picker's thumbnails live while the room is open
+        # AD-037 §14: the picker's thumbnails live while the room is open. They are freed after the render: the frame that
+        # closed the room has already drawn them, and a deleted texture in the draw data is GL_INVALID_OPERATION.
+        self._release_paint = self.paint is not None and not self.app.paint_room_open
         self.panel_rects = rects
         if self.menus is not None:
             self.menus.popups()

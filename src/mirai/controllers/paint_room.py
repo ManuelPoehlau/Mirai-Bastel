@@ -32,6 +32,11 @@ never draw again.
 **Pick** (the eyedropper): the composite's colour at the hit's UV (the albedo, not the lit frame colour); then the
 previous tool again (`PROVISIONAL`).
 
+**Channels** (Phase 5, AD-037 §15): the room paints one channel at a time (`channel`, view state; "color" on
+opening). A grey channel's stroke paints its value (`values`, `mirai.paint.channels`: a factor, or a height for relief)
+as a grey colour; the channel's first stroke adds its first layer ("Rauheit 1", ...) in the same Undo step, as the
+object's first stroke makes the stack. Pick reads the active channel's composite.
+
 **Layers** (Phase 3, AD-037 §11): strokes paint on the active layer (`active_layer`; view state, the top one by default),
 not on a hidden one; `layer_step` pushes a `mirai.paint.layers` step between strokes; a held opacity slider previews
 (`preview_layer`) and makes its one step on release.
@@ -70,6 +75,7 @@ from ..interaction.session import (
 )
 from ..mesh_geometry import mesh_center_and_radius
 from ..paint import brush as brush_api
+from ..paint import channels as channels_api
 from ..paint import dynamics as dynamics_api
 from ..paint import layers as layers_api
 from ..paint import library as library_api
@@ -81,7 +87,7 @@ from ..subdivision import SUBD_COMMANDS
 from viewport.overlay import TOOL_MIRROR_DIM_LAYER, TOOL_PREVIEW_LAYER
 from .services import AppServices
 
-#: The name of the first layer of a new stack (`PROVISIONAL`).
+#: The name of the first layer of a new stack (`PROVISIONAL`; a grey channel's: `layers.free_name`).
 FIRST_LAYER = "Ebene 1"
 #: P-5 (Manu 2026-11-18): 2048² default, 1024² the fast option, 4096² not offered on the reference PC.
 RESOLUTIONS = (2048, 1024)
@@ -247,6 +253,11 @@ class PaintRoomController:
         #: the stack before a held layer slider's first preview (`preview_layer`) and the stack it shows, None without one
         self._preview_before = None
         self._preview_shown = None
+        #: AD-037 §15: the channel strokes paint (view state), the brush value per grey channel, and whether the
+        #: Worklight view shows the active channel's composite instead of the colour ("Kanal")
+        self.channel = "color"
+        self.values = dict(channels_api.DEFAULT_VALUES)
+        self.channel_view = False
 
     @property
     def stroking(self) -> bool:
@@ -262,6 +273,8 @@ class PaintRoomController:
         self.obj = obj
         self.saved_view = saved_view
         self.active = None
+        self.channel = "color"
+        self.channel_view = False
         _, self._bounding_radius = mesh_center_and_radius(obj.mesh)
         self._bounding_radius = self._bounding_radius or 1.0
         self.session = PaintRoomSession(self)
@@ -435,23 +448,61 @@ class PaintRoomController:
     # -- layers (Phase 3) ---------------------------------------------------------------------------------------------
 
     def active_layer(self) -> str | None:
-        """The layer the next stroke paints on: the chosen one while it is in the stack, else the top one (None: the
-        object has no paint yet - the first stroke makes "Ebene 1")."""
+        """The layer the next stroke paints on: the chosen one while it is in the active channel, else the channel's top
+        one (None: the channel has no layer yet - the first stroke makes "Ebene 1" / "Rauheit 1" ...)."""
         stack = self.obj.paint if self.obj is not None else None
         if stack is None:
             return None
-        names = [layer.name for layer in stack.layers]
+        names = [layer.name for layer in stack.channel_layers(self.channel)]
+        if not names:
+            return None
         return self.active if self.active in names else names[-1]
 
     def set_active_layer(self, name: str) -> bool:
         stack = self.obj.paint if self.obj is not None else None
         if stack is None or name not in [layer.name for layer in stack.layers] or self.stroking:
             return False
+        self.channel = stack.layers[layers_api.index_of(stack, name)].channel
         changed = name != self.active_layer()
         self.active = name
         if changed:
             self.services.status(f"Paint: strokes paint on {name!r}")
         return changed
+
+    def set_channel(self, channel: str) -> bool:
+        """The channel strokes paint (refused while a stroke runs). True = changed."""
+        if channel not in channels_api.CHANNELS:
+            raise ValueError(f"paint channel one of {channels_api.CHANNELS}, got {channel!r}")
+        if self.stroking:
+            self.services.status("Paint: not while a stroke runs")
+            return False
+        if channel == self.channel:
+            return False
+        self.end_preview()
+        self.channel = channel
+        text = f"Paint: Kanal {channels_api.LABELS[channel]}"
+        if channels_api.is_grey(channel):
+            text += f" - {channels_api.HINTS[channel]}"
+        self.services.status(text)
+        return True
+
+    def set_value(self, value: float) -> bool:
+        """The brush value of the active grey channel (clamped to its range)."""
+        channel = self.channel
+        if not channels_api.is_grey(channel):
+            return False
+        lo, hi = channels_api.VALUE_RANGES[channel]
+        value = float(min(max(value, lo), hi))
+        if value == self.values[channel]:
+            return False
+        self.values[channel] = value
+        return True
+
+    def stroke_brush(self) -> brush_api.BrushSettings:
+        """The brush a stroke paints with: on a grey channel its colour is the channel's value as grey."""
+        if not channels_api.is_grey(self.channel):
+            return self.brush
+        return self.brush.with_(colour=channels_api.value_colour(self.channel, self.values[self.channel]))
 
     def layer_step(self, make, active: str | None = None) -> bool:
         """Runs `make()` (a `mirai.paint.layers` function returning a step, or None for "nothing changes") and pushes the
@@ -628,19 +679,32 @@ class PaintRoomController:
         if hit.uv is None:
             services.status("Paint: this face has no UVs - it cannot be painted (UV check: SPACE)")
         self._stack_command = None
+        channel = self.channel
         if obj.paint is None:
             width, height = self.size()
-            stack = PaintStack(width, height, (PaintLayer(FIRST_LAYER, None),))
+            first = FIRST_LAYER if channel == "color" else layers_api.free_name(None, channel)
+            stack = PaintStack(width, height, (PaintLayer(first, None, channel=channel),))
             self._stack_command = PaintStackCommand(obj, None, stack, "Paint: new paint")
             obj.paint = stack
+        elif not obj.paint.channel_layers(channel):  # AD-037 §15: the channel's first stroke makes its first layer
+            try:
+                command, name = layers_api.add(services.paint, obj, channel=channel)
+            except PaintError as exc:
+                services.status(f"Paint: {exc}")
+                return False
+            command.redo()
+            self._stack_command = command
+            self.active = name
         layer = self.active_layer()
         spec = obj.paint.layers[layers_api.index_of(obj.paint, layer)]
         if not spec.visible:  # (a new stack's layer is visible)
             services.status(f"Paint: the layer {layer!r} is hidden - show it to paint on it")
             return False
         label = "Erase stroke" if self.brush.tool == brush_api.TOOL_ERASE else "Paint stroke"
+        if channel != "color":
+            label += f" ({channels_api.LABELS[channel]})"
         recorder = services.paint.begin_stroke(obj, layer, label)
-        brush = self.brush
+        brush = self.stroke_brush()
         self._stroke = brush_api.PaintStroke(recorder, brush)
         self._surface = surface
         self._image = self.tip_image(brush)
@@ -737,7 +801,7 @@ class PaintRoomController:
         if command is None and stack_command is None:
             return False
         if command is None:
-            recorder.obj.paint = stack_command.before  # nothing was painted: no stack either
+            stack_command.undo()  # nothing was painted: no stack (or no new channel layer) either
             return False
         if stack_command is not None:
             command = CompositeCommand([stack_command, command], command.description)
@@ -762,7 +826,7 @@ class PaintRoomController:
         stroke.recorder.cancel()
         stack_command, self._stack_command = self._stack_command, None
         if stack_command is not None:
-            stack_command.obj.paint = stack_command.before
+            stack_command.undo()
         self.services.status("Paint stroke cancelled")
         return True
 
@@ -778,9 +842,18 @@ class PaintRoomController:
         if texel < 0:
             services.status("Pick: the UV lies outside 0-1")
             return False
-        colour = services.paint_display.colour_at(self.obj, texel) if self.obj.paint is not None else None
+        channel = self.channel
+        colour = services.paint_display.colour_at(self.obj, texel, channel) if self.obj.paint is not None else None
         if colour is None:
             colour = self._base_colour(texel)
+        if channels_api.is_grey(channel):  # AD-037 §15: the channel's value at the hit
+            value = channels_api.byte_to_value(channel, round(colour[0] * 255.0))
+            lo, hi = channels_api.VALUE_RANGES[channel]
+            self.values[channel] = float(min(max(value, lo), hi))
+            self.brush = self.brush.with_(tool=self._previous_tool)
+            services.status(f"Pick: {channels_api.LABELS[channel]} {channels_api.value_text(channel, self.values[channel])}"
+                            f" - {brush_api.TOOL_LABELS[self.brush.tool]}")
+            return False
         self.brush = self.brush.with_(colour=colour, tool=self._previous_tool)
         services.status(f"Pick: colour {tuple(round(c * 255) for c in colour)} - {brush_api.TOOL_LABELS[self.brush.tool]}")
         return False
@@ -789,7 +862,10 @@ class PaintRoomController:
         from ..paint import files
 
         width, height = self.size()
-        base = files.read_base(self.obj, width, height)
+        if channels_api.is_grey(self.channel):
+            base = channels_api.read_base(self.obj, self.channel, width, height)
+        else:
+            base = files.read_base(self.obj, width, height)
         if isinstance(base, np.ndarray):
             return tuple(float(c) / 255.0 for c in base.reshape(-1, 4)[texel][:3])
         return tuple(float(c) for c in base[:3])

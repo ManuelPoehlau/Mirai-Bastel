@@ -1418,6 +1418,22 @@ class SkeletonController:
             services.status(f"{label}: {self.lid_slot_name(slot)} {self.lid_values.get(slot)} %")
         return True
 
+    def set_lid_values(self, values) -> bool:
+        """The animation evaluator (AD-046 §14.1): several lid sliders `{slot: percent}` of one frame with one pose
+        update; no status line. Refused like `set_lid_value` (an interaction, an eye without a control)."""
+        if not values or self.services.interaction_owner is not None:
+            return False
+        rig = self.rig
+        lid_values = self.lid_values
+        for slot, percent in values.items():
+            eye, _kind = lid_controls.check_slot(slot)
+            if eye is not None and (rig is None or rig.lid_control(eye) is None):
+                return False
+            lid_values = lid_values.with_value(slot, int(round(percent)))
+        self.lid_values = lid_values
+        self.show_pose()
+        return True
+
     def lid_slot_name(self, slot) -> str:
         """„Blinzeln“, „Blinzeln L“, „Oberlid R“, „Unterlid <Augenknochen>“ (§4.1)."""
         eye, kind = lid_controls.check_slot(slot)

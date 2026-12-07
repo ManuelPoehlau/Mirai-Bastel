@@ -614,6 +614,10 @@ class SkinSurfaceProvider:
         self.wire_follows_surface = True
         #: show the edit object's surface at rest too while a later stage (SubD) reads it (§5.2)
         self.keep_edit_surface = False
+        #: AD-046 §12.2 (C1, decision 11): while animation playback or scrubbing drives a posing track, the posed set is
+        #: kept at rest too (an identity skin), so a 0 % crossing costs a posed step instead of a rebuild; set through
+        #: `set_hold` by the animation controller only. `posed()` is unchanged (decision 6).
+        self.hold = False
         self._surfaces: dict = {}
         self._dirty = False
         self._seen: tuple = ()
@@ -636,14 +640,21 @@ class SkinSurfaceProvider:
     def posed(self) -> bool:
         return is_posed(self._scene_of().rig, self.pose)
 
+    def set_hold(self, on: bool) -> None:
+        """The C1 surface hold (`hold`)."""
+        if bool(on) != self.hold:
+            self.hold = bool(on)
+            self._dirty = True
+
     def shown(self) -> dict:
         """ObjectId -> object of what the stage shows now: the edit object while posed (or kept, see
         `keep_edit_surface`), the bases beside it while posed and, AD-036 §4.6, every other drawn object with a
-        weights layer while posed (every object shows the pose) - each only with a weights layer."""
+        weights layer while posed (every object shows the pose) - each only with a weights layer. While `hold` is set
+        the posed set is shown at rest too (AD-046 C1)."""
         scene = self._scene_of()
         if scene.rig is None:
             return {}
-        posed = self.posed()
+        posed = self.posed() or self.hold
         out = {}
         edit = scene.edit_object
         if (posed or self.keep_edit_surface) and _has_weights(edit.mesh):

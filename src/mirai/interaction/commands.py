@@ -348,7 +348,10 @@ BRUSH_PINCH = "BrushPinch"
 BRUSH_INFLATE = "BrushInflate"
 BRUSH_SMOOTH = "BrushSmooth"
 BRUSH_RELAX = "BrushRelax"
-BRUSH_COMMANDS = (BRUSH_PINCH, BRUSH_INFLATE, BRUSH_SMOOTH, BRUSH_RELAX)
+#: Revert (Manu 2026-12-06, B of the isolating tools, `PROVISIONAL` key B): on a morph target's editing view the stroke takes the
+#: points back to the base shape (ZBrush's Morph Brush); refused elsewhere.
+BRUSH_REVERT = "BrushRevert"
+BRUSH_COMMANDS = (BRUSH_PINCH, BRUSH_INFLATE, BRUSH_SMOOTH, BRUSH_RELAX, BRUSH_REVERT)
 
 # INSET / BEVEL (2026-10-29, Manu "Inset (Polygons), Chamfer/Bevel (Edges, Vertices)", Grundfunktion;
 # `PROVISIONAL`): global hold keys like T. Hold + drag right/left = width, release commits, Esc restores

@@ -146,15 +146,15 @@ def test_the_version_follows_the_content():
 # -- older versions and invalid files --------------------------------------------------------------------------------
 
 
-def test_versions_2_to_13_read_without_paint_and_21_is_refused():
+def test_versions_2_to_13_read_without_paint_and_20_is_refused():
     plain = scene_to_dict(Scene())
-    for version in range(2, 21):  # 15: LookDev material (AD-038 §18), 16: its maps (AD-039 §10), 17: regions (§9), 18: lids,
+    for version in range(2, 23):  # 15: LookDev material (AD-038 §18), 16: its maps (AD-039 §10), 17: regions (§9), 18: lids,
         # 19: jaw (AD-044)
         data = json.loads(json.dumps(plain))
         data["version"] = version
         assert all(obj.paint is None for obj in scene_from_dict(data).objects.values())
     data = json.loads(json.dumps(plain))
-    data["version"] = 21  # 20: morph drivers (AD-045); the first unknown (18: lid controls, AD-043; 19: jaw controls, AD-044)
+    data["version"] = 23  # 22: morph drivers (AD-045); the first unknown (21: paint channels, AD-037 §15) (18: lid controls, AD-043; 19: jaw controls, AD-044; 20: animation, AD-046)
     with pytest.raises(ValueError):
         scene_from_dict(data)
 
@@ -186,3 +186,51 @@ def test_an_invalid_stack_refuses_the_file(edit):
     edit(data["objects"][0]["paint"])
     with pytest.raises(ValueError):
         scene_from_dict(data)
+
+
+# -- AD-037 §15 (Phase 5): material channels, format v21 ---------------------------------------------------------------
+
+
+def test_a_layer_names_one_channel_and_colour_is_absent_in_the_file():
+    from core.scene import PAINT_CHANNELS
+
+    assert PAINT_CHANNELS == ("color", "roughness", "specular", "relief", "translucency")
+    assert PaintLayer("a", None).channel == "color"
+    assert "channel" not in PaintLayer("a", None).to_dict()
+    rough = PaintLayer("r", None, channel="roughness")
+    assert rough.to_dict()["channel"] == "roughness" and PaintLayer.from_dict(rough.to_dict()) == rough
+    for bad in ("colour", "normal", "", None, 1):
+        with pytest.raises(ValueError):
+            PaintLayer("x", None, channel=bad)
+    with pytest.raises(ValueError):
+        PaintLayer.from_dict(PaintLayer("a", None).to_dict() | {"channel": "color"})
+    with pytest.raises(ValueError):
+        PaintLayer.from_dict(PaintLayer("a", None).to_dict() | {"extra": 1})
+
+
+def test_channel_layers_and_channels_in_order():
+    stack = _stack(layers=(PaintLayer("t", None, channel="translucency"), PaintLayer("c", None),
+                           PaintLayer("r1", None, channel="roughness"), PaintLayer("r2", None, channel="roughness")))
+    assert stack.channels == ("color", "roughness", "translucency")
+    assert [layer.name for layer in stack.channel_layers("roughness")] == ["r1", "r2"]
+    assert stack.channel_layers("relief") == ()
+
+
+def test_v21_only_with_a_channel_and_refused_below():
+    from core.serialization import ANIMATION_FORMAT_VERSION, PAINT_CHANNEL_FORMAT_VERSION
+
+    assert PAINT_CHANNEL_FORMAT_VERSION == 21 > ANIMATION_FORMAT_VERSION
+    data = _painted_dict()
+    assert data["version"] == PAINT_FORMAT_VERSION  # colour only: v14 as before
+    scene = Scene()
+    scene.mesh.add_vertex((0.0, 0.0, 0.0))
+    scene.edit_object.paint = _stack(layers=(PaintLayer("Paint 1", None), PaintLayer("Rauheit 1", None,
+                                                                                         channel="relief")))
+    text = scene_to_json(scene)
+    raw = json.loads(text)
+    assert raw["version"] == 21
+    assert scene_to_json(scene_from_json(text)) == text
+    for version in (PAINT_FORMAT_VERSION, ANIMATION_FORMAT_VERSION):
+        raw["version"] = version
+        with pytest.raises(ValueError, match="Kanäle"):
+            scene_from_dict(json.loads(json.dumps(raw)))

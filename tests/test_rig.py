@@ -220,7 +220,7 @@ def test_versions_2_to_8_are_read():
     assert data["version"] == 7
     loaded = scene_from_dict(data)
     assert loaded.rig == scene.rig and loaded.mesh.layer_items(lid) == scene.mesh.layer_items(lid)
-    data["version"] = 21  # 20: morph drivers (AD-045); the first unknown (9 eyes, AD-033; 10 / 11 eye / iris looks; 12 sclera map, AD-035; 13 links, AD-036; 14 paint, AD-037; 15 LookDev material, AD-038 §18; 16 its maps, AD-039 §10; 17 region materials, AD-039 §9; 18 lid controls, AD-043; 19 jaw controls, AD-044)
+    data["version"] = 23  # 22: morph drivers (AD-045); the first unknown (9 eyes, AD-033; 10 / 11 eye / iris looks; 12 sclera map, AD-035; 13 links, AD-036; 14 paint, AD-037; 15 LookDev material, AD-038 §18; 16 its maps, AD-039 §10; 17 region materials, AD-039 §9; 18 lid controls, AD-043; 19 jaw controls, AD-044; 20 animation, AD-046; 21 paint channels, AD-037 §15)
     with pytest.raises(ValueError):
         scene_from_dict(data)
 

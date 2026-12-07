@@ -25,6 +25,8 @@ class MorphRow:
     current: bool
     editing: bool  # die Bearbeitungsansicht (Tab) zeigt dieses Ziel
     solo: bool
+    #: AD-046 §14.2: der Key-Zustand des Gewichts bei diesem Bild (`Application.animation_key_state`) - der Diamant
+    key_state: str = "none"
 
 
 @dataclass(frozen=True)
@@ -99,6 +101,7 @@ def state(app) -> MorphPanelState:
             current=current,
             editing=view_open and current and name == editing,
             solo=lid == solo,
+            key_state=app.animation_key_state(app.morph_channel(lid)),
         )
         for lid, name, weight, current in app.morph_target_rows()
     )

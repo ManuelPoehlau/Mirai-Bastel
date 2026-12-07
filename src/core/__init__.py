@@ -13,6 +13,7 @@ from .ids import VertexId, EdgeId, FaceId, LayerId, ObjectId, BoneId
 from .mesh import (
     DRIVER_KINDS, FaceRegion, FaceRegions, LayerKind, Mesh, MorphDriver, PointLayerInfo, SymmetryDefinition, combine_values,
 )
+from .animation import Animation, Channel, Key, Track
 from .rig import Bone, JawControl, LidControl, Rig, rest_frame
 from .selection import Selection, SelectionMode
 from .history import HistoryStack, Command
@@ -37,6 +38,10 @@ __all__ = [
     "DRIVER_KINDS",
     "SymmetryDefinition",
     "combine_values",
+    "Animation",
+    "Channel",
+    "Key",
+    "Track",
     "Bone",
     "LidControl",
     "JawControl",

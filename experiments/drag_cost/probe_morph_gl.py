@@ -92,6 +92,24 @@ offset; the offsets are a smooth bump):
                  undone; then, with the posed view open, the „Öffnen“ sweep of `jaw` (each step re-derives the whole
                  view) against the same sweep with the view closed.
 
+- `rest cross`   (C1 of the animation audit 2026-12-05, `--only-rest-cross`; default assets the Gollum_Head_09 scene and
+                 the 87.5k fixture `experiments/drag_cost/fixtures/gollum_87k.obj`) what a jaw animation that passes
+                 through 0 % costs: when the shown pose becomes the rest, the skin stage drops its surfaces and the next
+                 non-zero value builds them again. Every value goes through `set_jaw_value(..., quiet=True)` (the path an
+                 animation would use), then the frame (setter / tick = `update_viewport` / draw split). A scene keeps
+                 its jaw setup (`jaw`); an `.obj` gets the jaw-like rig of the skin rows (region 15 %) and the same probe
+                 jaw control on its `Jaw` bone. Rows: `posed step` (70 <-> 72 %, `--steps` steps: the reference),
+                 `rest->posed` (0 -> 70 %) and `posed->rest` (70 -> 0 %), `--reps` each, and `playback` (a 24-frame
+                 triangle 0 -> 69 -> 0 % in 6 % steps, `--reps` loops: one crossing per loop). Each row counts the
+                 surface `RenderMesh` objects built new (`rebuilt`; `by` names the edit surface with the chain's stages
+                 then, or an entry surface). Bar for `playback`: 41.7 ms (24 fps) incl. draw. A second line names the SubD
+                 state and the stages at rest (C1 finding 4). AD-046 §12.4 adds `clock playback`: the same triangle as
+                 jaw keys (1 / 12 / 24, linear, loop), played through the animation clock (`update_viewport(1/24)`,
+                 with the C1 surface hold); acceptance `rebuilt 0` after the first frame, max close to a posed step.
+                 AD-046 §14.3 adds `clock blink` (the jaw triangle plus a keyed `Blinzeln` 0 / 100 / 0 %, the Gollum
+                 scene's left lid with a probe closure) and `clock morph` / `morph no hold` (a keyed weight 0 / 60 / 0 %
+                 alone, with and without the morph stage's C1 hold: does a 0 <-> non-zero weight rebuild the mix?).
+
 Numbers from a container must be labelled as such (`docs/architecture/REFERENCE_HARDWARE.md` §4); only
 the reference PC decides the 16.7 ms bar. Output is plain ASCII.
 """
@@ -126,6 +144,8 @@ DEFAULT_REPS = 5
 TOPOLOGY_OPS = ("knife", "loop insert", "extrude", "collapse")
 OCCUPANCIES = (15, 100)
 THRESHOLD_P95_MS = 16.7
+PLAYBACK_P95_MS = 41.7  # one frame at 24 fps (animation audit 2026-12-05, D8)
+REST_CROSS_ASSETS = ("scenes/Gollum_Head_09_rigging_02.mirai.json", "experiments/drag_cost/fixtures/gollum_87k.obj")
 SKIN_REGIONS = (5, 15, 100)
 SKIN_VARIANTS = ("plain", "morph 60 %", "SubD L2")
 LIDS_ASSET = "scenes/Gollum_Head_09_rigging_02.mirai.json"
@@ -166,6 +186,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="AD-043 §7.3: lid slider steps (Oberlid L, Blinzeln L, Blinzeln); default the Gollum_Head_09 scene")
     parser.add_argument("--only-jaw", action="store_true",
                         help="AD-044 §11: jaw steps (Oeffnen, Gleit-Verlauf preview); default the Gollum_Head_09 scene")
+    parser.add_argument("--only-rest-cross", action="store_true",
+                        help="animation audit C1: jaw rest <-> posed transitions and a playback triangle through 0 %%;"
+                             " default the Gollum_Head_09 scene and the 87.5k fixture")
     parser.add_argument("--only-posed-view", action="store_true",
                         help="AD-045: a stroke on the morph view in the pose, the jaw sweep with that view open")
     parser.add_argument("--memory", action="store_true",
@@ -623,6 +646,9 @@ def _header(args) -> list[str]:
         lines.append(f"Lid probe (AD-043 §7.3), {args.steps} slider steps per row; bar {THRESHOLD_P95_MS} ms p95 incl. draw")
     elif args.only_jaw:
         lines.append(f"Jaw probe (AD-044 §11), {args.steps} steps per row; bar {THRESHOLD_P95_MS} ms p95 incl. draw")
+    elif args.only_rest_cross:
+        lines.append(f"Rest-cross probe (animation audit C1, 2026-12-05), {args.steps} posed steps, {args.reps} transitions"
+                     f" / playback loops per row; bars {THRESHOLD_P95_MS} ms (step), {PLAYBACK_P95_MS} ms (24 fps) incl. draw")
     elif args.only_posed_view:
         lines.append(f"Posed view probe (AD-045 §7), {args.reps} strokes per row, {args.steps} jaw steps per row;"
                      f" bar {THRESHOLD_P95_MS} ms p95 incl. draw for the steps")
@@ -817,7 +843,7 @@ def lid_rows(path: Path, steps: int) -> list[str]:
     return lines
 
 
-def _probe_jaw_setup(app) -> tuple:
+def _probe_jaw_setup(app, bone_name: str = "Kiefer") -> tuple:
     """The scene's jaw control as saved; without one, a probe setup through the `Application` API (module docstring)."""
     from core.rig import rest_frame
     from mirai import lid_controls as lc
@@ -826,7 +852,7 @@ def _probe_jaw_setup(app) -> tuple:
     rig = app.scene.rig
     if rig.jaw_controls:
         return rig.jaw_controls[0].bone, "as saved"
-    jaw = next(b.id for b in rig.bones if b.name == "Kiefer")
+    jaw = next(b.id for b in rig.bones if b.name == bone_name)
     rb, _ = rest_frame(rig.bone(jaw))
     world = (0.0, -0.012, 0.03)
     local = tuple(sum(rb[k][i] * world[k] for k in range(3)) for i in range(3))  # R_b^T * world
@@ -880,6 +906,191 @@ def jaw_rows(path: Path, steps: int) -> list[str]:
         verdict = "ok" if total.p95 <= THRESHOLD_P95_MS else "OVER"
         lines.append(f"{name:<26} {label:<13} ({moved:>4} points moved)  step {step.text()}  | draw p50 {draw.p50:6.2f}"
                      f" p95 {draw.p95:6.2f}  | step + draw p95 {total.p95:6.2f}  [{verdict}]")
+    window.close()
+    return lines
+
+
+def _surface_render_meshes(app) -> set:
+    """Ids of the skin stage's surface `RenderMesh` objects now (the edit surface and every entry surface)."""
+    vp = app.viewport
+    meshes = list(vp.entry_surface_render_meshes.values())
+    if vp.surface_render_mesh is not None:
+        meshes.append(vp.surface_render_mesh)
+    return {id(rm) for rm in meshes}
+
+
+def _chain_names(app) -> str:
+    """The surface chain's wanted stages now (`morph`, `skin`, `subd`; AD-046 C1 finding 4: which provider rebuilt)."""
+    names = {id(app.morph.provider): "morph", id(app.skin.provider): "skin", id(app.subdivision.provider): "subd"}
+    return "+".join(names.get(id(stage), "?") for stage in app.surface_chain.active()) or "none"
+
+
+def _rebuilt_by(app, before_edit, before_entries) -> list[str]:
+    """Which surface `RenderMesh` objects are new since `before_*`: `edit:<stages>` and / or `entry` (one tag each)."""
+    vp = app.viewport
+    tags = []
+    edit = vp.surface_render_mesh
+    if edit is not None and id(edit) != before_edit:
+        tags.append(f"edit:{_chain_names(app)}")
+    if {id(rm) for rm in vp.entry_surface_render_meshes.values()} - before_entries:
+        tags.append("entry")
+    return tags
+
+
+def rest_cross_rows(path: Path, steps: int, reps: int) -> list[str]:
+    """Animation audit C1 rows (module docstring, `rest cross`)."""
+    window, app = build_app(path)
+    name, count = path.stem, len(app.scene.mesh.all_vertex_ids())
+    if app.scene.rig is None:
+        weighted = rig_region(app, 15)
+        jaw, setup = _probe_jaw_setup(app, "Jaw")
+        setup = f"jaw-like rig, region 15 % ({weighted} points); {setup}"
+    else:
+        jaw, setup = _probe_jaw_setup(app)
+    subd = app.subdivision
+    lines = [f"{name:<26} {count:>6} V  jaw control: {setup}",
+             f"{name:<26} SubD view {subd.view} level {subd.level}; surface stages at rest {_chain_names(app)}"]
+    by: dict[str, list] = {}
+
+    def _parts():
+        vp = app.viewport
+        edit = vp.surface_render_mesh
+        return (None if edit is None else id(edit)), {id(rm) for rm in vp.entry_surface_render_meshes.values()}
+
+    def step(value: int) -> tuple[float, float, float, int]:
+        before = _surface_render_meshes(app)
+        parts = _parts()
+        t0 = time.perf_counter()
+        app.set_jaw_value(jaw, value, quiet=True)
+        setter = (time.perf_counter() - t0) * 1000.0
+        tick, draw = frame(app)
+        by.setdefault("row", []).extend(_rebuilt_by(app, *parts))
+        return setter, tick, draw, len(_surface_render_meshes(app) - before)
+
+    def clock_step() -> tuple[float, float, float, int]:
+        """One app tick of 1/24 s through the animation clock (AD-046 §12.4): the evaluation is inside the tick."""
+        from pyglet import gl
+
+        before = _surface_render_meshes(app)
+        parts = _parts()
+        t0 = time.perf_counter()
+        app.update_viewport(1.0 / 24.0)
+        mid = time.perf_counter()
+        app.viewport.render()
+        gl.glFinish()
+        tick, draw = (mid - t0) * 1000.0, (time.perf_counter() - mid) * 1000.0
+        by.setdefault("row", []).extend(_rebuilt_by(app, *parts))
+        return 0.0, tick, draw, len(_surface_render_meshes(app) - before)
+
+    def settle(value: int) -> None:
+        app.set_jaw_value(jaw, value, quiet=True)
+        frame(app)
+        frame(app)
+
+    def row(label: str, samples: list, bar: float) -> str:
+        setters, ticks, draws = ([s[i] for s in samples] for i in range(3))
+        totals = [s[0] + s[1] + s[2] for s in samples]
+        rebuilt = sum(s[3] for s in samples)
+        total = Stats.of(totals)
+        verdict = "ok" if total.p95 <= bar else "OVER"
+        tags = by.pop("row", [])
+        who = ", ".join(f"{tag} x{tags.count(tag)}" for tag in sorted(set(tags)))
+        return (f"{name:<26} {label:<14} n {len(samples):>4}  setter p50 {Stats.of(setters).p50:6.2f}"
+                f"  | tick {Stats.of(ticks).text()}  | draw p50 {Stats.of(draws).p50:6.2f}"
+                f"  | total {total.text()}  rebuilt {rebuilt:>3}  [{verdict} {bar:g} ms]" + (f"  by {who}" if who else ""))
+
+    settle(70)
+    lines.append(row("posed step", [step(72 if i % 2 == 0 else 70) for i in range(steps)], THRESHOLD_P95_MS))
+    up, down = [], []
+    for _ in range(reps):
+        settle(0)
+        up.append(step(70))
+        frame(app)
+        down.append(step(0))
+    lines.append(row("rest->posed", up, PLAYBACK_P95_MS))
+    lines.append(row("posed->rest", down, PLAYBACK_P95_MS))
+    triangle = list(range(0, 70, 6)) + list(range(69, 0, -6))  # 0 … 66, 69 … 3: 24 frames, one crossing per loop
+    settle(0)
+    played = [step(v) for _ in range(reps) for v in triangle]
+    lines.append(row("playback", played, PLAYBACK_P95_MS))
+    settle(0)
+    by.pop("row", None)
+    # AD-046 §12.4: the same triangle as keys (0 % at 1, 69 % at 12, 0 % at 24, linear), played through the animation
+    # clock with the C1 surface hold; the first frame may build the surfaces, every later one must not (`rebuilt 0`)
+    from core.animation import Key
+    from mirai.animation.channels import jaw_channel
+
+    channel = jaw_channel(jaw)
+    for frame_no, value in ((1, 0), (12, 69), (24, 0)):
+        app.set_animation_frame(frame_no)
+        app.set_jaw_value(jaw, value, quiet=True)
+        app.key_jaw_open(jaw)
+    track = app.scene.animation.track(channel)
+    app.scene.animation = app.scene.animation.with_key(channel, Key(1, 0.0, "linear")).with_key(
+        channel, Key(12, track.key_at(12).value, "linear"))
+    app.set_animation_settings(fps=24, start=1, end=24, loop=True)
+    app.set_animation_frame(1)
+    frame(app)
+    app.play_animation()
+    first = clock_step()
+    by.pop("row", None)
+    clocked = [clock_step() for _ in range(reps * 24 - 1)]
+    app.pause_animation()
+    lines.append(row("clock playback", clocked, PLAYBACK_P95_MS)
+                 + f"  (first frame: tick {first[1]:.2f} ms, rebuilt {first[3]})")
+
+    def clock_row(label: str) -> str:
+        app.set_animation_frame(1)
+        frame(app)
+        app.play_animation()
+        first = clock_step()
+        by.pop("row", None)
+        samples = [clock_step() for _ in range(reps * 24 - 1)]
+        app.pause_animation()
+        return row(label, samples, PLAYBACK_P95_MS) + f"  (first frame: tick {first[1]:.2f} ms, rebuilt {first[3]})"
+
+    def linear_keys(channel, values) -> None:
+        animation = app.scene.animation
+        for frame_no, value in zip((1, 12, 24), values):
+            animation = animation.with_key(channel, Key(frame_no, float(value), "linear"))
+        app.scene.animation = animation
+
+    # AD-046 §14.3: `clock blink` - the jaw triangle with a keyed `Blinzeln` beside it (0 / 100 / 0 %, the probe's
+    # left lid setup: 27 deg about the upper lid's X, captured); only for a scene with the Gollum lid bones
+    from mirai import lid_controls as lc
+    from mirai.animation.channels import lid_channel, morph_channel
+    from mirai.skinning import BonePose
+
+    names = {b.name: b.id for b in app.scene.rig.bones}
+    if {"Bone_Auge_Links", "Bone_Upper_Lid_Left"} <= set(names):
+        eye, upper = names["Bone_Auge_Links"], names["Bone_Upper_Lid_Left"]
+        if app.scene.rig.lid_control(eye) is None:
+            app.assign_lid_bones(eye, upper, None)
+            app._skeleton.set_pose({upper: BonePose(rotation=lc.rodrigues((1.0, 0.0, 0.0), math.radians(27.0)))})
+            app.capture_lid_closed(eye)
+            app.set_lid_value(lc.BLINK, 0, quiet=True)
+        linear_keys(lid_channel(lc.BLINK), (0, 100, 0))
+        by.pop("row", None)
+        lines.append(clock_row("clock blink"))
+    else:
+        lines.append(f"{name:<26} clock blink    skipped: no Gollum lid bones")
+    # AD-046 §14.1: `clock morph` - a keyed weight alone (0 / 60 / 0 %, the other tracks removed) through the clock:
+    # does a 0 <-> non-zero weight rebuild the morph stage's surface? (`hold morph` on = the §15 hold, off = without)
+    from core.animation import Animation
+
+    app._animation.release_hold()
+    app.scene.animation = Animation(fps=24.0, start=1, end=24, loop=True)
+    app.set_animation_frame(1)
+    lid = app.create_morph_target("Probe")
+    linear_keys(morph_channel(app.scene.edit_object.id, lid), (0, 60, 0))
+    held = app._animation.hold_morph
+    by.pop("row", None)
+    lines.append(clock_row("clock morph"))
+    app._animation.hold_morph = lambda objects: held(frozenset())  # the measurement without the hold
+    app._animation.release_hold()
+    by.pop("row", None)
+    lines.append(clock_row("morph no hold"))
+    app._animation.hold_morph = held
     window.close()
     return lines
 
@@ -974,8 +1185,18 @@ def main(argv=None) -> int:
         return 0
     if (args.only_lids or args.only_jaw or args.only_posed_view) and args.assets == list(DEFAULT_ASSETS):
         args.assets = [LIDS_ASSET]
+    if args.only_rest_cross and args.assets == list(DEFAULT_ASSETS):
+        args.assets = list(REST_CROSS_ASSETS)
     paths = [resolve_mesh(a) for a in args.assets]
     lines = []
+    if args.only_rest_cross:
+        for path in paths:
+            rows = rest_cross_rows(path, args.steps, args.reps)
+            if not lines:
+                lines = _header(args)
+            lines += rows
+        print("\n".join(lines))
+        return 0
     if args.only_posed_view:
         for path in paths:
             rows = posed_view_rows(path, args.steps, args.reps)

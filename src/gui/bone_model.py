@@ -191,6 +191,8 @@ class LidSlider:
     slot: tuple
     label: str
     value: int
+    #: AD-046 §14.2: der Key-Zustand dieses Reglers bei diesem Bild (`Application.animation_key_state`) - der Diamant
+    key_state: str = "none"
 
 
 @dataclass(frozen=True)
@@ -247,11 +249,14 @@ def lid_panel_state(app) -> LidPanelState:
     rig = app.scene.rig
     ls = app.lid_state()
     counts = app.lid_eye_weight_counts() if ls.eyes else {}
-    sliders = [LidSlider(lc.BLINK, "Blinzeln", ls.blink)]
+    def keyed(slot) -> str:
+        return app.animation_key_state(app.lid_channel(slot))
+
+    sliders = [LidSlider(lc.BLINK, "Blinzeln", ls.blink, keyed(lc.BLINK))]
     for kind in lc.KINDS:
         for e in ls.eyes:
             value = {"blink": e.blink, "upper": e.upper_value, "lower": e.lower_value}[kind]
-            sliders.append(LidSlider((e.eye, kind), f"{_WORDS[kind]} {e.side}", value))
+            sliders.append(LidSlider((e.eye, kind), f"{_WORDS[kind]} {e.side}", value, keyed((e.eye, kind))))
     rows = []
     for e in ls.eyes:
         warnings = []
@@ -334,6 +339,8 @@ class JawRow:
     capture_blocker: str | None
     manual: bool
     warnings: tuple[str, ...]
+    #: AD-046 §12.3: der Key-Zustand von „Öffnen“ bei diesem Bild (`Application.jaw_open_key_state`) - der Diamant
+    key_state: str = "none"
 
 
 @dataclass(frozen=True)
@@ -376,6 +383,7 @@ def jaw_panel_state(app) -> JawPanelState:
             curve=round(j.curve * 100.0), shown_curve=round(j.shown_curve * 100.0),
             capture_blocker=app.jaw_capture_blocker(j.bone), manual=j.manual,
             warnings=(f"{j.name!r}: {TEXT_OFF_PLANE}",) if j.off_plane else (),
+            key_state=app.jaw_open_key_state(j.bone),
         ))
     taken = {c.bone for c in rig.jaw_controls} | {b for c in rig.lid_controls for b in c.bone_ids()}
     owner = app.interaction_owner

@@ -4,7 +4,7 @@ LD-D8 „A, Regionen wie vorgeschlagen“) - contract tests (Core part).
 Pinned here: the value rules (a `RegionLook` is a region name and a `LookMaterial`; at most `LOOK_REGIONS_MAX` per
 object, names unique, the order kept), an object without region materials is written exactly as before (the v16 / v15
 text, the same version), v17 only with them and the older text again without them, a "look_regions" key below 17, an
-empty list and any invalid entry refuse the file, 21 is the first unknown (20: morph drivers, AD-045) version (18: lid controls, AD-043; 19: jaw
+empty list and any invalid entry refuse the file, 23 is the first unknown (22: morph drivers, AD-045) version (21: paint channels; 20: animation, AD-046) (18: lid controls, AD-043; 19: jaw
 controls, AD-044).
 """
 
@@ -142,7 +142,7 @@ def test_region_materials_below_version_17_refuse_the_file_and_20_is_unknown():
         data["version"] = version
         with pytest.raises(ValueError):
             scene_from_dict(data)
-    data["version"] = 21  # 20: morph drivers (AD-045); 18: lid controls (AD-043), 19: jaw controls (AD-044)
+    data["version"] = 23  # 22: morph drivers (AD-045); 18: lid controls (AD-043), 19: jaw controls (AD-044)
     with pytest.raises(ValueError):
         scene_from_dict(data)
     plain = json.loads(scene_to_json(_scene(_look(maps=LookMaps(normal="n.png")))))

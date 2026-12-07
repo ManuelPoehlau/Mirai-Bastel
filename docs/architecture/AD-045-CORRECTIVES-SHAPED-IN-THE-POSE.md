@@ -7,6 +7,14 @@ ordered (Manu 2026-12-04: „Slice 1 in neuer Session bauen“)** — per §3 an
 §12. Mode (M5): Production. **Slice 1 built (2026-12-04, §13)**. **Slice 2 (Core, part B) ordered (Manu 2026-12-04:
 „slice 2 in neuer session“)** — handoff §14; review of record §14.5; **slice 2 built (2026-12-07, §15; Manu
 2026-12-07: „Slice 2 bauen“ — S2-1…S2-4 as recommended)**; slice 3 open.
+**Note (2026-12-05):** [AD-046](AD-046-ANIMATION-CORE-DATA.md) (animation data, ACCEPTED 2026-12-05) also needs a new format
+version; whichever of the two is built first takes 20 and the other 21 (AD-046 §5.3, E1 decided so: „E1–E5 wie empfohlen“).
+**AD-046 was built first (2026-12-05): animation is format 20, so slice 2's drivers take 21** — every „format 20“ below
+reads 21 (`DRIVER_FORMAT_VERSION = 21`, written when a layer has a driver; files ≤ 20 load without drivers).
+**Note (2026-12-06):** the Paint Room's material channels ([AD-037](AD-037-TEXTURE-PAINT.md) §15) were built before
+slice 2 and took **21** by the same rule („whichever is built first“), so the drivers take **22** — every „format 20“ /
+„21“ below for the drivers reads 22 (`DRIVER_FORMAT_VERSION = 22`; files ≤ 21 load without drivers). Built so
+(2026-12-07, §15).
 **Baseline:** branch `claude/ecstatic-mendel-pkg3nq` @ `9d507df` (AD-044 slice 3). **Tags:** **[V]** read in code at
 the baseline · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the probe in §2.2, outside the
 repository) · **[H]** hypothesis.
@@ -400,8 +408,8 @@ recommendation; R5–R6 are two points the reading surfaced that §14.2 did not 
 **R1 — Where the link lives: `PointLayerInfo.driver` (confirm §4.3).**
 - The layer's metadata already travels everywhere the target goes: rename is `set_point_layer_info(lid,
   dataclasses.replace(info, name=…))` (`morph.py:381`), split is `add_point_layer(dataclasses.replace(info, name=…))`
-  (`morph.py:681`), the object mirror copies the info as is (`object_mirror.py:120`), Duplicate goes through the mesh's
-  state, delete removes the `(lid, info)` pair, and every one of these is in the journal as one `layer_meta` record
+  (`morph.py:681`), the object mirror copies the info as is (`object_mirror.py:120`), Duplicate refuses an object with
+  targets (found while building, §15.1), delete removes the `(lid, info)` pair, and every one of these is in the journal as one `layer_meta` record
   (`Mesh._set_layer_meta`, `MeshChange.layer_meta`; `layers_touched` is true for a meta-only change, `mesh.py:411`). So
   link / unlink is one Undo step and Undo of a target delete brings the driver back — with **no new journal record**.
 - A table on `Rig` (`ObjectId` + `LayerId` → source) would need a remap on Duplicate / Attach / mirror, a cleanup on
@@ -477,8 +485,9 @@ Ordered by Manu 2026-12-04 („slice 2 in neuer session“); built after the rev
   journal record (R1). Rename (`dataclasses.replace`) and split keep it; delete + Undo brings it back.
 - **State:** `export_state` writes `"driver"` after `"new_point"` only when set (a state without drivers is the same
   text); `load_state` / `from_state` refuse a malformed driver before writing anything.
-- **File — format 20** (`DRIVER_FORMAT_VERSION`): written only when some layer has a driver; reads 2–20; a `"driver"` in
-  a file below 20 (version 1 included) and every malformed driver refuse the file (R6: the gate in the serializer, the
+- **File — format 22** (`DRIVER_FORMAT_VERSION`; 20 went to AD-046's animation and 21 to AD-037's paint channels, built
+  first — header note): written only when some layer has a driver; reads 2–22; a `"driver"` in a file below 22 (version
+  1 included) and every malformed driver refuse the file (R6: the gate in the serializer, the
   shape in the mesh).
 - **Attach** (`mirai.mesh_assembly`): a source target's info is copied with `dataclasses.replace(info, name=…)` instead
   of being rebuilt, so the driver travels (R5). The object mirror copies the value unchanged (R3). **Duplicate** still
@@ -486,15 +495,16 @@ Ordered by Manu 2026-12-04 („slice 2 in neuer session“); built after the rev
 
 ### 15.2 Tests
 
-- `tests/test_morph_driver.py` (51): the value rules and file form, equality / hashing, WEIGHTS refused; link / unlink /
+- `tests/test_morph_driver.py` (53): the value rules and file form, equality / hashing, WEIGHTS refused; link / unlink /
   relink as one Undo step with Redo exact and the watch; rename and delete with Undo; a refused change changes nothing;
   the state round trip (key order, no key without a driver, a malformed state changes nothing); Split / Knife / Delete
-  primitives and 150 random operations keep every layer info; v20 round trip on the JSON text, unchanged text without
-  drivers and for `Gollum_Head_09_rigging_02`, 2–20 read and 21 refused, a driver below 20 / in v1 refused with the
+  primitives and 150 random operations keep every layer info; v22 round trip on the JSON text, unchanged text without
+  drivers and for `Gollum_Head_09_rigging_02`, 2–22 read and 23 refused, a driver below 22 (19, 20, 21 included) / in v1 refused with the
   input untouched, malformed drivers and a driver on the weights layer refused, a dead bone loads.
 - `tests/test_morph_driver_copies.py` (6): rename, split (+ Undo), Attach (+ Undo / Redo), the object mirror, Duplicate's
   refusal, save / load through the app. Mutation check: the old Attach line (rebuilding the info) fails the Attach test.
-- Nine existing pins of „20 is the first unknown version“ moved to 21 (and 20 is read).
+- Ten existing pins of „22 is the first unknown version“ moved to 23 (and 22 is read), `test_animation_format.py`
+  included (merged with `main` 2026-12-07, where 20 / 21 were taken).
 
 ### 15.3 Limits (as built)
 
@@ -506,7 +516,8 @@ Ordered by Manu 2026-12-04 („slice 2 in neuer session“); built after the rev
 
 ### 15.4 Try it (Deutsch, für Manu)
 
-Noch nichts anzuklicken: Scheibe 2 ist nur das Datenmodell und das Dateiformat 20. Eine Datei ohne Verknüpfung bleibt
+Noch nichts anzuklicken: Scheibe 2 ist nur das Datenmodell und das Dateiformat 22
+(die 20 hat die Animation, die 21 die Mal-Kanäle). Eine Datei ohne Verknüpfung bleibt
 Byte für Byte, wie sie war, und alle älteren Dateien laden wie bisher.
 
 ### 15.5 Next — slice 3 (app + panel)

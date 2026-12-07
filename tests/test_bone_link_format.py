@@ -115,15 +115,15 @@ def test_the_gollum_scene_with_links_is_v13_and_keeps_everything_else():
 # -- older versions --------------------------------------------------------------------------------------------------
 
 
-def test_versions_2_to_12_read_without_links_and_21_is_refused():
+def test_versions_2_to_12_read_without_links_and_20_is_refused():
     plain = scene_to_dict(Scene())
     for version in range(2, 14):
         data = json.loads(json.dumps(plain))
         data["version"] = version
         assert all(obj.bone is None for obj in scene_from_dict(data).objects.values())
     data = json.loads(json.dumps(plain))
-    data["version"] = 21  # 20: morph drivers (AD-045); the first unknown (14: paint; 15: LookDev material, AD-038 §18; 16: its maps, AD-039 §10;
-    # 17: region materials, AD-039 §9; 18: lid controls, AD-043; 19: jaw controls, AD-044)
+    data["version"] = 23  # 22: morph drivers (AD-045); the first unknown (14: paint; 15: LookDev material, AD-038 §18; 16: its maps, AD-039 §10;
+    # 17: region materials, AD-039 §9; 18: lid controls, AD-043; 19: jaw controls, AD-044; 20: animation, AD-046; 21: paint channels, AD-037 §15)
     with pytest.raises(ValueError):
         scene_from_dict(data)
 

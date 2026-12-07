@@ -17,6 +17,8 @@ keinen Dokumentzustand (nur die Eingabepuffer der Felder und die Regler-Startwer
 from __future__ import annotations
 
 from . import bone_model as bm
+from . import key_diamond
+from . import timeline_model as tm
 
 _CURRENT = (1.0, 0.8, 0.43, 1.0)  # wie das Edit-Objekt im Outliner
 _PLAIN = (0.88, 0.9, 0.94, 1.0)
@@ -317,6 +319,11 @@ class BonePanel:
         imgui, app = self.imgui, self.app
         eye, kind = slider.slot
         key = ("all" if eye is None else int(eye), kind)
+        if key_diamond.draw(imgui, f"lidkey{key[0]}{kind}", slider.key_state):  # AD-046 §14.2
+            tm.channel_click(app, app.lid_channel(slider.slot), imgui.get_io().key_shift)
+            self.layer.last_note = app.status_message
+        self.layer._remember("bone_lid_key", key)
+        imgui.same_line()
         imgui.set_next_item_width(160.0)
         changed, value = imgui.slider_int(f"{slider.label}##lid{key[0]}{kind}", slider.value, -100, 100, "%d %%",
                                           imgui.SliderFlags_.always_clamp)
@@ -437,6 +444,8 @@ class BonePanel:
     def _jaw_slider(self, row: bm.JawRow, named: bool) -> None:
         imgui, app = self.imgui, self.app
         key = int(row.bone)
+        self._jaw_key(row)
+        imgui.same_line()
         imgui.set_next_item_width(160.0)
         label = f"Öffnen {row.name}" if named else "Öffnen"
         changed, value = imgui.slider_int(f"{label}##jaw{key}", row.value, 0, 100, "%d %%",
@@ -450,6 +459,17 @@ class BonePanel:
             bm.set_jaw(app, row.bone, value, quiet=True)
         if imgui.is_item_deactivated_after_edit():
             bm.set_jaw(app, row.bone, app.jaw_value(row.bone))  # eine Statuszeile beim Loslassen
+            self.layer.last_note = app.status_message
+
+    def _jaw_key(self, row: bm.JawRow) -> None:
+        """AD-046 §12.3: der Key-Diamant links von „Öffnen“ (◆ Key hier, ◇ animiert, orange = von Hand geändert, rot =
+        tot); Klick = Key setzen, Shift+Klick = Key bei diesem Bild löschen (je ein Undo-Schritt)."""
+        imgui, app = self.imgui, self.app
+        key = int(row.bone)
+        pressed = key_diamond.draw(imgui, f"jawkey{key}", row.key_state)
+        self.layer._remember("bone_jaw_key", key)
+        if pressed:
+            tm.key_click(app, row.bone, imgui.get_io().key_shift)
             self.layer.last_note = app.status_message
 
     def _jaw_setup(self, js: bm.JawPanelState, row: bm.JawRow) -> None:

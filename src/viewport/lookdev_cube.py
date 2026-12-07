@@ -8,16 +8,20 @@ environment, and the eye stays on the analytic studio (§8).
   corner fix (AD-039 C7). Twins: `lookdev_optics.cube_texel_directions` / `prefilter_ggx`.
 - **When** (`update(studio)`): only when the studio's *content* changes - the SH9 cache key (`Studio` is hashable,
   V21). Rotation and intensity stay uniforms (`u_ld_env_rot`, `u_ld_env_intensity`). `prefilters` counts the builds.
-- **The copy (AD-039 §11.1 run 4 / 5):** on the reference PC's card a cube *rendered* through an FBO samples once and
-  then fails every later draw (GL_OUT_OF_MEMORY); a cube *uploaded* from the CPU always works. So the prefilter renders
-  into a scratch cube, the chain is read back (`glGetTexImage`, RGBA float) and uploaded into a fresh cube, the one the
-  skin samples; the scratch cube and its FBO are deleted (the measured case M, every time). This is a workaround for an
-  observed driver defect, applied on every card (features are checked by function, never by GPU name, AD-039 §2.2).
-  Reference PC: 12 ms prefilter + 17-24 ms copy, once per studio content change - one frame's hitch, behind the room's
-  status line (`Application._set_lookdev_studio_state`).
-- **GL:** the prefilter runs inside the LookDev frame (or the room's preparation) through its own FBO and saves /
+- **No cube is ever a render target (AD-039 §11.1 run 4 / 5, §28):** on the reference PC's card (GeForce 9800 GTX+,
+  legacy driver) a cube *rendered* through an FBO samples once and then fails every later draw (GL_OUT_OF_MEMORY); a
+  cube *uploaded* from the CPU always works. Until 2026-12-05 the prefilter still rendered into a scratch cube and
+  copied it; on that card a preset switch then left a GL error behind (GL_INVALID_OPERATION, raised at the panel's
+  next GL call) and an entry once ended in the driver's "more GPU memory than available" abort. Now every face of
+  every level renders into one 2D RGBA16F target (`size`², the format the accumulator draws into on that card without
+  an error, AD-040 §15.1 E-3), is read back with `glReadPixels` (RGBA float) and uploaded into a fresh cube, the one the
+  skin samples; the target and its FBO are deleted. The texels are the scratch cube's (the same fragment, the same
+  RGBA16F rounding). Applied on every card (features are checked by function, never by GPU name, AD-039 §2.2).
+  Reference PC (scratch-cube variant): 12 ms prefilter + 17-24 ms copy, once per studio content change - one frame's
+  hitch, behind the room's status line (`Application._set_lookdev_studio_state`).
+- **GL:** the prefilter runs inside the LookDev frame (or the room's preparation) through its own FBO (a 2D target) and saves /
   restores what `KeyShadow._render` does (draw / read framebuffer, viewport, program, vertex array, depth / blend / cull
-  / scissor / polygon offset, depth mask) plus the active unit and its cube binding. No FBO stays bound.
+  / scissor / polygon offset, depth mask) plus the active unit and unit 8's cube and 2D bindings. No FBO stays bound.
   `GL_TEXTURE_CUBE_MAP_SEAMLESS` is the pass's business: on only around a skin draw that samples the cube.
 
 Owned by `LookdevPass` (created on the first LookDev frame with the effect on, deleted in its `release()`); nothing here
@@ -102,21 +106,21 @@ class EnvCube:
                                                             gl.GL_CULL_FACE, gl.GL_POLYGON_OFFSET_FILL)}
         gl.glActiveTexture(gl.GL_TEXTURE0 + CUBE_UNIT)
         saved["cube"] = geti(gl.GL_TEXTURE_BINDING_CUBE_MAP)
-        scratch, fbo, copy = gl.GLuint(), gl.GLuint(), gl.GLuint()
+        saved["2d"] = geti(gl.GL_TEXTURE_BINDING_2D)
+        target, fbo, copy = gl.GLuint(), gl.GLuint(), gl.GLuint()
         try:
-            # the scratch cube the prefilter renders into
-            gl.glGenTextures(1, ctypes.byref(scratch))
-            gl.glBindTexture(gl.GL_TEXTURE_CUBE_MAP, scratch.value)
-            for level in range(self.levels):
-                side = self.size >> level
-                for face in range(6):
-                    gl.glTexImage2D(gl.GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, level, gl.GL_RGBA16F, side, side, 0,
-                                    gl.GL_RGBA, gl.GL_FLOAT, None)
-            for name, value in _cube_parameters(gl):
-                gl.glTexParameteri(gl.GL_TEXTURE_CUBE_MAP, name, value)
-            gl.glBindTexture(gl.GL_TEXTURE_CUBE_MAP, 0)
+            # the 2D target every face of every level renders into (never a cube attachment, see the module doc)
+            gl.glGenTextures(1, ctypes.byref(target))
+            gl.glBindTexture(gl.GL_TEXTURE_2D, target.value)
+            gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA16F, self.size, self.size, 0, gl.GL_RGBA, gl.GL_FLOAT, None)
+            for name, value in ((gl.GL_TEXTURE_MIN_FILTER, gl.GL_NEAREST), (gl.GL_TEXTURE_MAG_FILTER, gl.GL_NEAREST),
+                                (gl.GL_TEXTURE_MAX_LEVEL, 0)):
+                gl.glTexParameteri(gl.GL_TEXTURE_2D, name, value)
+            gl.glBindTexture(gl.GL_TEXTURE_2D, 0)
             gl.glGenFramebuffers(1, ctypes.byref(fbo))
             gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, fbo.value)
+            gl.glFramebufferTexture2D(gl.GL_FRAMEBUFFER, gl.GL_COLOR_ATTACHMENT0, gl.GL_TEXTURE_2D, target.value, 0)
+            gl.glReadBuffer(gl.GL_COLOR_ATTACHMENT0)
             for cap in flags:
                 gl.glDisable(cap)
             gl.glDepthMask(gl.GL_FALSE)
@@ -124,30 +128,21 @@ class EnvCube:
             program.use()
             set_uniforms(program, lo.studio_uniforms(studio))
             gl.glBindVertexArray(self._vao)
+            gl.glGenTextures(1, ctypes.byref(copy))
             for level in range(self.levels):
                 side = self.size >> level
+                data = np.empty((side, side, 4), np.float32)
                 gl.glViewport(0, 0, side, side)
                 program["u_size"] = float(side)
                 program["u_roughness"] = lo.cube_level_roughness(level) if self.levels > 1 else 0.0
                 program["u_samples"] = 1 if level == 0 else self.samples
                 for face in range(6):
-                    gl.glFramebufferTexture2D(gl.GL_FRAMEBUFFER, gl.GL_COLOR_ATTACHMENT0,
-                                              gl.GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, scratch.value, level)
                     program["u_face"] = face
                     gl.glDrawArrays(gl.GL_TRIANGLES, 0, 3)
-            gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, 0)
-            # AD-039 §11.1 run 4 / 5: sample a CPU copy, never the FBO-rendered cube
-            gl.glGenTextures(1, ctypes.byref(copy))
-            for level in range(self.levels):
-                side = self.size >> level
-                data = np.empty((side, side, 4), np.float32)
-                for face in range(6):
-                    target = gl.GL_TEXTURE_CUBE_MAP_POSITIVE_X + face
-                    gl.glBindTexture(gl.GL_TEXTURE_CUBE_MAP, scratch.value)
-                    gl.glGetTexImage(target, level, gl.GL_RGBA, gl.GL_FLOAT, data.ctypes.data_as(ctypes.c_void_p))
+                    gl.glReadPixels(0, 0, side, side, gl.GL_RGBA, gl.GL_FLOAT, data.ctypes.data_as(ctypes.c_void_p))
                     gl.glBindTexture(gl.GL_TEXTURE_CUBE_MAP, copy.value)
-                    gl.glTexImage2D(target, level, gl.GL_RGBA16F, side, side, 0, gl.GL_RGBA, gl.GL_FLOAT,
-                                    data.ctypes.data_as(ctypes.c_void_p))
+                    gl.glTexImage2D(gl.GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, level, gl.GL_RGBA16F, side, side, 0,
+                                    gl.GL_RGBA, gl.GL_FLOAT, data.ctypes.data_as(ctypes.c_void_p))
             for name, value in _cube_parameters(gl):
                 gl.glTexParameteri(gl.GL_TEXTURE_CUBE_MAP, name, value)
             gl.glBindTexture(gl.GL_TEXTURE_CUBE_MAP, 0)
@@ -156,9 +151,10 @@ class EnvCube:
             gl.glBindFramebuffer(gl.GL_READ_FRAMEBUFFER, saved["read_fbo"])
             if fbo.value:
                 gl.glDeleteFramebuffers(1, ctypes.byref(fbo))
-            if scratch.value:
-                gl.glDeleteTextures(1, ctypes.byref(scratch))
+            if target.value:
+                gl.glDeleteTextures(1, ctypes.byref(target))
             gl.glBindTexture(gl.GL_TEXTURE_CUBE_MAP, saved["cube"])
+            gl.glBindTexture(gl.GL_TEXTURE_2D, saved["2d"])
             gl.glActiveTexture(saved["active"])
             gl.glViewport(*saved["viewport"])
             gl.glUseProgram(saved["program"])

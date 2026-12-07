@@ -625,6 +625,9 @@ class MorphSurfaceProvider:
         self.wire_follows_surface = True
         #: AD-025 Phase 4 (stage chain): show the edit object's mix even at 0 % while a later stage reads it
         self.keep_edit_surface = False
+        #: AD-046 §14.1 C1 (measured, §15): ObjectIds whose mix stays shown at 0 % while the animation timeline drives
+        #: their weights, so a keyed weight through 0 % costs a patch, not a surface rebuild; `set_hold` only
+        self.held: frozenset = frozenset()
         self.last_update_ms: Optional[float] = None
         self.last_changed = 0
 
@@ -702,7 +705,18 @@ class MorphSurfaceProvider:
             for oid, obj in scene.objects.items():
                 if obj.mesh is edit_mesh and oid not in out and morph_target_ids(obj.mesh):
                     out[oid] = (obj, {})
+        for oid in self.held:
+            obj = scene.objects.get(oid)
+            if obj is not None and oid not in out and morph_target_ids(obj.mesh):
+                out[oid] = (obj, {})
         return out
+
+    def set_hold(self, object_ids) -> None:
+        """The AD-046 C1 hold of the morph stage (`held`)."""
+        held = frozenset(object_ids)
+        if held != self.held:
+            self.held = held
+            self._dirty = True
 
     def wants_surface(self) -> bool:
         return bool(self.shown())

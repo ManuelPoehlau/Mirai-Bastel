@@ -11,6 +11,11 @@ served raises `PaintError` with the text for the status line.
   opacities baked in, so the composite stays the same (up to 8-bit rounding, `store.merge_pixels`);
 - `clear`: the layer transparent.
 
+**Channels** (AD-037 §15, Phase 5): every layer belongs to one channel; a new layer joins the channel of the layer it is
+added above (or the one named), moving and merging stay inside a channel (the next layer *of the same channel* above or
+beneath; layers of other channels between them do not composite with it). At most `MAX_LAYERS` per channel and
+`MAX_TOTAL_LAYERS` in a stack.
+
 Pixel changes are `PaintLayersCommand`s (the pixels leave the store into the step), value changes `PaintStackCommand`s.
 """
 
@@ -21,11 +26,14 @@ import dataclasses
 from core import PaintLayer, PaintStack, SceneObject
 from core.scene import PAINT_BLEND_MODES
 
+from .channels import NAME_STEMS
 from .store import (LayerSnapshot, PaintError, PaintLayersCommand, PaintStackCommand, PaintStore, blank,
                     merge_pixels)
 
-#: Layers per object at most (`PROVISIONAL`; audit §4.2: "1-8 layers"; each is 16 MiB in memory at 2048²).
+#: Layers per channel at most (`PROVISIONAL`; audit §4.2: "1-8 layers"; each is 16 MiB in memory at 2048²).
 MAX_LAYERS = 8
+#: Layers per stack at most, every channel together (`PROVISIONAL`, AD-037 §15: 256 MiB at 2048²).
+MAX_TOTAL_LAYERS = 16
 #: The name stem of a new layer ("Ebene 1" is the first stroke's, `controllers.paint_room.FIRST_LAYER`).
 NAME_STEM = "Ebene"
 #: German labels of the blend modes (the panel).
@@ -45,27 +53,51 @@ def index_of(stack: PaintStack, name: str) -> int:
     raise PaintError(f"no paint layer {name!r}")
 
 
-def free_name(stack: PaintStack) -> str:
-    taken = {layer.name for layer in stack.layers}
-    n = len(stack.layers) + 1
-    while f"{NAME_STEM} {n}" in taken:
+def free_name(stack: PaintStack | None, channel: str = "color") -> str:
+    """The first free "<stem> N" of `channel` (N from the channel's layer count + 1)."""
+    stem = NAME_STEMS.get(channel, NAME_STEM)
+    taken = set() if stack is None else {layer.name for layer in stack.layers}
+    n = (0 if stack is None else len(stack.channel_layers(channel))) + 1
+    while f"{stem} {n}" in taken:
         n += 1
-    return f"{NAME_STEM} {n}"
+    return f"{stem} {n}"
+
+
+def _neighbour(stack: PaintStack, i: int, step: int) -> int | None:
+    """The index of the next layer of layer i's channel above (`step` > 0) or beneath it; None at the channel's end."""
+    channel = stack.layers[i].channel
+    j = i + (1 if step > 0 else -1)
+    while 0 <= j < len(stack.layers):
+        if stack.layers[j].channel == channel:
+            return j
+        j += 1 if step > 0 else -1
+    return None
 
 
 def _with_layers(stack: PaintStack, layers) -> PaintStack:
     return dataclasses.replace(stack, layers=tuple(layers))
 
 
-def add(store: PaintStore, obj: SceneObject, above: str | None = None) -> tuple[PaintLayersCommand, str]:
-    """A transparent layer above `above` (default: the top); returns the step and the new layer's name."""
+def add(store: PaintStore, obj: SceneObject, above: str | None = None,
+        channel: str | None = None) -> tuple[PaintLayersCommand, str]:
+    """A transparent layer above `above` in its channel (default: the top of `channel`, colour when neither is
+    named); returns the step and the new layer's name."""
     stack = _stack(obj)
-    if len(stack.layers) >= MAX_LAYERS:
-        raise PaintError(f"at most {MAX_LAYERS} paint layers")
-    name = free_name(stack)
-    at = len(stack.layers) if above is None else index_of(stack, above) + 1
+    if above is not None:
+        channel = stack.layers[index_of(stack, above)].channel
+    channel = channel or "color"
+    if len(stack.channel_layers(channel)) >= MAX_LAYERS:
+        raise PaintError(f"at most {MAX_LAYERS} paint layers per channel")
+    if len(stack.layers) >= MAX_TOTAL_LAYERS:
+        raise PaintError(f"at most {MAX_TOTAL_LAYERS} paint layers in all channels")
+    name = free_name(stack, channel)
+    if above is not None:
+        at = index_of(stack, above) + 1
+    else:
+        own = [i for i, layer in enumerate(stack.layers) if layer.channel == channel]
+        at = own[-1] + 1 if own else len(stack.layers)
     layers = list(stack.layers)
-    layers.insert(at, PaintLayer(name, None))
+    layers.insert(at, PaintLayer(name, None, channel=channel))
     # the new name may still have pixels in the store (a layer of that name deleted earlier, whose step was dropped):
     # the step sets none, so the new layer is transparent
     return (PaintLayersCommand(store, obj, stack, _with_layers(stack, layers), {name: store.snapshot(obj, name)},
@@ -77,6 +109,8 @@ def delete(store: PaintStore, obj: SceneObject, name: str) -> PaintLayersCommand
     i = index_of(stack, name)
     if len(stack.layers) == 1:
         raise PaintError("the only paint layer cannot be deleted - clear it instead")
+    # AD-037 §15: the last layer of a grey channel (or of colour, while other channels have layers) may go - the
+    # channel then draws its loaded map / the texture again
     layers = list(stack.layers)
     del layers[i]
     return PaintLayersCommand(store, obj, stack, _with_layers(stack, layers), {name: store.snapshot(obj, name)},
@@ -103,11 +137,11 @@ def rename(store: PaintStore, obj: SceneObject, name: str, new: str) -> PaintLay
 
 
 def move(obj: SceneObject, name: str, step: int) -> PaintStackCommand:
-    """One place up (`step` +1, towards the top) or down (-1)."""
+    """One place up (`step` +1, towards the top) or down (-1) in its channel."""
     stack = _stack(obj)
     i = index_of(stack, name)
-    j = i + (1 if step > 0 else -1)
-    if not 0 <= j < len(stack.layers):
+    j = _neighbour(stack, i, step)
+    if j is None:
         raise PaintError(f"{name!r} is already the {'top' if step > 0 else 'bottom'} layer")
     layers = list(stack.layers)
     layers[i], layers[j] = layers[j], layers[i]
@@ -153,9 +187,10 @@ def _value_text(key: str, value) -> str:
 def merge_down(store: PaintStore, obj: SceneObject, name: str) -> PaintLayersCommand:
     stack = _stack(obj)
     i = index_of(stack, name)
-    if i == 0:
+    below = _neighbour(stack, i, -1)
+    if below is None:
         raise PaintError(f"{name!r} is the bottom layer - nothing to merge into")
-    upper, lower = stack.layers[i], stack.layers[i - 1]
+    upper, lower = stack.layers[i], stack.layers[below]
     if not (upper.visible and lower.visible):
         raise PaintError("merge down: show both layers first")
     if upper.blend != lower.blend:
@@ -164,7 +199,7 @@ def merge_down(store: PaintStore, obj: SceneObject, name: str) -> PaintLayersCom
     up_pixels, low_pixels = store.load(obj, upper.name), store.load(obj, lower.name)
     merged = merge_pixels(up_pixels, upper.opacity, low_pixels, lower.opacity, upper.blend)
     layers = list(stack.layers)
-    layers[i - 1] = dataclasses.replace(lower, opacity=1.0)
+    layers[below] = dataclasses.replace(lower, opacity=1.0)
     del layers[i]
     return PaintLayersCommand(
         store, obj, stack, _with_layers(stack, layers),
