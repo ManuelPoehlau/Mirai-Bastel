@@ -628,6 +628,12 @@ class MorphSurfaceProvider:
         #: AD-046 §14.1 C1 (measured, §15): ObjectIds whose mix stays shown at 0 % while the animation timeline drives
         #: their weights, so a keyed weight through 0 % costs a patch, not a surface rebuild; `set_hold` only
         self.held: frozenset = frozenset()
+        #: AD-045 §4 (slice 3): ObjectId -> {LayerId: driven weight} of every target that follows a lid or the jaw
+        #: (0 % included, so a driven target reads as driven at 0 %), and ObjectId -> {LayerId: why its source is dead}.
+        #: A derived overlay (`set_driven`, `mirai.morph_drivers`): it wins over the stored (manual) weight, which stays
+        #: underneath and comes back when the target is unlinked. Never saved.
+        self.driven: dict = {}
+        self.driven_dead: dict = {}
         self.last_update_ms: Optional[float] = None
         self.last_changed = 0
 
@@ -638,6 +644,7 @@ class MorphSurfaceProvider:
         self._surfaces.clear()
         self.weights.clear()
         self.current.clear()
+        self.driven, self.driven_dead = {}, {}
         self.surface_mesh = None
         self.entry_surfaces, self.entry_moved = {}, {}
         self._dirty = True
@@ -661,24 +668,57 @@ class MorphSurfaceProvider:
         self.current[object_id] = lid
 
     def weight(self, object_id, lid=None) -> int:
-        """The weight of `lid` (default: the current target) in whole percent."""
+        """The shown weight of `lid` (default: the current target) in whole percent: the driven one for a target that
+        follows a source (AD-045 §4), else the stored one."""
         lid = self.current_target(object_id) if lid is None else lid
+        driven = self.driven.get(object_id)
+        if driven is not None and lid in driven:
+            return driven[lid]
         return self.weights.get(object_id, {}).get(lid, REST_WEIGHT)
 
+    def manual_weight(self, object_id, lid) -> int:
+        """The stored (manual) weight of `lid`, whether or not a source drives it."""
+        return self.weights.get(object_id, {}).get(lid, REST_WEIGHT)
+
+    def is_driven(self, object_id, lid) -> bool:
+        """`lid` follows a source (AD-045 §4: its slider follows only, K4)."""
+        return lid in self.driven.get(object_id, ())
+
     def object_weights(self, object_id) -> dict:
-        """{LayerId: weight} of the object's targets other than 0 % (only targets that exist)."""
+        """{LayerId: weight} of the object's targets other than 0 % (only targets that exist): the stored weights with
+        every driven target's replaced by its driven weight (AD-045 §4)."""
         mesh = self._mesh_of(object_id)
         if mesh is None:
             return {}
         alive = set(morph_target_ids(mesh))
-        return {lid: w for lid, w in self.weights.get(object_id, {}).items() if lid in alive}
+        driven = self.driven.get(object_id, {})
+        out = {lid: w for lid, w in self.weights.get(object_id, {}).items() if lid in alive and lid not in driven}
+        out.update((lid, w) for lid, w in driven.items() if w != REST_WEIGHT and lid in alive)
+        return out
+
+    def driven_objects(self) -> frozenset:
+        """The objects with a target that follows a live source (the C1 hold of AD-046 keeps their mix at 0 %)."""
+        return frozenset(oid for oid, per in self.driven.items()
+                         if any(lid not in self.driven_dead.get(oid, ()) for lid in per))
+
+    def set_driven(self, driven: dict, dead: dict) -> bool:
+        """AD-045 §4: the driven overlay (`driven`: ObjectId -> {LayerId: weight}; `dead`: ObjectId -> {LayerId:
+        reason}). True (and dirty) when a shown weight changed."""
+        if driven == self.driven and dead == self.driven_dead:
+            return False
+        before = {oid: self.object_weights(oid) for oid in set(self.driven) | set(driven)}
+        self.driven, self.driven_dead = driven, dead
+        changed = any(self.object_weights(oid) != weights for oid, weights in before.items())
+        if changed:
+            self._dirty = True
+        return changed
 
     def set_weight(self, object_id, weight: int, lid=None) -> int:
         lid = self.current_target(object_id) if lid is None else lid
         weight = clamp_weight(weight)
         if lid is None:
             return weight
-        if weight != self.weight(object_id, lid):
+        if weight != self.manual_weight(object_id, lid):
             per = self.weights.setdefault(object_id, {})
             if weight == REST_WEIGHT:
                 per.pop(lid, None)
@@ -694,7 +734,7 @@ class MorphSurfaceProvider:
         while a later stage of the chain reads its mix, `keep_edit_surface`)."""
         scene = self._scene_of()
         out = {}
-        for oid in self.weights:
+        for oid in list(self.weights) + [o for o in self.driven if o not in self.weights]:
             obj = scene.objects.get(oid)
             if obj is None:
                 continue

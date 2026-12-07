@@ -68,11 +68,35 @@ class MorphPanel:
         imgui.separator()
         current = st.current
         if current is not None:
+            self._follow(st, current)
+        if current is not None:
             self._button(f"Löschen {current.name!r}", st.can_lifecycle, "delete", 0,
                          "nur an der Basis (Tab)" if st.view_open else None,
                          lambda: app.delete_morph_target(current.lid))
             imgui.same_line()
         imgui.text_disabled(st.count_text)
+
+    def _follow(self, st: mm.MorphPanelState, current: mm.MorphRow) -> None:
+        """AD-045 §6: „Folgt:“ des aktuellen Ziels - „—“ oder eine Quelle (Kiefer Öffnen, Ober- / Unterlid); jede Wahl ist
+        ein Undo-Schritt, nur an der Basis."""
+        imgui, app = self.imgui, self.app
+        imgui.text("Folgt:")
+        imgui.same_line()
+        imgui.set_next_item_width(_SLIDER_WIDTH)
+        imgui.begin_disabled(not st.can_lifecycle)
+        if imgui.begin_combo("##follow", st.current_follow):
+            for label, driver in st.follow_options:
+                picked = imgui.selectable(label, label == st.current_follow)[0]
+                self.layer._remember("morph_follow_option", label)
+                if picked and label != st.current_follow:
+                    app.set_morph_driver(driver, current.lid)
+                    self.layer.last_note = app.status_message
+            imgui.end_combo()
+        imgui.end_disabled()
+        self.layer._remember("morph_follow", current.lid)
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip("nur an der Basis (Tab)" if not st.can_lifecycle else
+                              current.follows or "Das Gewicht folgt einem Lid oder dem Kiefer (Korrektur-Target; Strg+Z)")
 
     def browse_obj(self) -> None:
         """„Aus OBJ ...“: der Datei-Browser (`gui.file_browser`); die Wahl wird ein Ziel (ein Undo-Schritt)."""
@@ -106,6 +130,8 @@ class MorphPanel:
         elif isinstance(action, tuple):
             app.rename_morph_target(action[1], row.lid)
         imgui.table_next_column()
+        # AD-045 §6 (K4): ein gesteuertes Gewicht folgt nur - Diamant und Regler ausgegraut, der Tooltip nennt die Quelle
+        imgui.begin_disabled(row.driven)
         if key_diamond.draw(imgui, "wkey", row.key_state):  # AD-046 §14.2: Gewicht der Basis keyen
             tm.channel_click(app, app.morph_channel(row.lid), imgui.get_io().key_shift)
             layer.last_note = app.status_message
@@ -113,12 +139,17 @@ class MorphPanel:
         imgui.same_line()
         # the diamond shares the weight column (the name column keeps its width): the slider is narrower by it
         imgui.set_next_item_width(_SLIDER_WIDTH - imgui.get_frame_height() - imgui.get_style().item_spacing.x)
-        changed, value = imgui.slider_int("##w", row.weight, MIN_WEIGHT, MAX_WEIGHT, "%d %%",
-                                          imgui.SliderFlags_.always_clamp)
+        changed, value = imgui.slider_int("##w", row.weight, MIN_WEIGHT, MAX_WEIGHT,
+                                          "folgt %d %%" if row.driven else "%d %%", imgui.SliderFlags_.always_clamp)
+        imgui.end_disabled()
         layer._remember("morph_weight", row.lid)
+        if row.follows and imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip(f"{row.follows} - der Regler folgt nur („Folgt: —“ löst)")
+        if row.driven:
+            changed = False
         if changed and value != row.weight:
             app.set_morph_weight(value, row.lid, quiet=True)
-        if imgui.is_item_deactivated_after_edit():
+        if not row.driven and imgui.is_item_deactivated_after_edit():
             app.set_morph_weight(app_weight(app, row.lid), row.lid)  # eine Statuszeile beim Loslassen
         imgui.table_next_column()
         if row.solo:

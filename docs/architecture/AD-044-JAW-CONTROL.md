@@ -341,7 +341,8 @@ Morph targets whose weights follow the jaw value (e.g. „Mundwinkel offen“) �
 `shown_pose`, the entry AD-043 §8.2 names for lid correctives; morph first, skin second keeps them riding the jaw. Its
 data (which target, which value range) is its own AD. **Blocker for authoring them comfortably:** a target cannot be
 shaped while seeing the pose (F-12) — that is the inverse-deformation work of MODELING_ON_DEFORMED_SURFACES, out of
-scope here.
+scope here. **Built as [AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md)** (2026-12-04 … 12-07): shaping in the pose
+(slice 1), the link `PointLayerInfo.driver` (slice 2), the driven weight from „Öffnen“ (slice 3, §16).
 
 ### 8.3 Animation
 

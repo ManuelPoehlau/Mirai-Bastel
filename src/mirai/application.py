@@ -204,6 +204,8 @@ from .topology.loop_ring import LoopRingError, edge_loop, edge_ring, edges_betwe
 from .topology import selection_steps
 from .subdivision import SUBD_COMMANDS, SubdivisionPreview, install_subd_bindings
 from .morph_targets import MORPH_COMMANDS, MorphDisplay, TranslatingHistory, install_morph_bindings, morph_target_ids
+from . import morph_drivers
+from .morph_drivers import DriverInputs
 from .skinning import SkinDisplay, skin_layer
 from .surface_chain import SurfaceChain
 from .surface_positions import SurfacePositions
@@ -510,6 +512,13 @@ class _AnimationTargets:
     def morph_view_open(self) -> bool:
         return self._app._morph.view is not None
 
+    def morph_follows(self, object_id, layer_id) -> Optional[str]:
+        """AD-045 §4: the text of a target that follows a source (its weight is not the timeline's), None = it does not."""
+        obj = self._object(object_id)
+        if obj is None or not self._app._morph.display.provider.is_driven(object_id, layer_id):
+            return None
+        return self._app._morph.follows_text(layer_id, obj)
+
 
 class Application:
     """Window-unabhängiger Produktions-Orchestrator."""
@@ -719,6 +728,9 @@ class Application:
         self._skeleton.on_pose_shown = self._on_pose_shown
         # AD-045 §3.3: an open morph view in the pose names it in its texts
         self._morph.pose_label = self._skeleton.pose_label
+        # AD-045 §4 (slice 3): driven morph weights follow the lid and jaw slider values
+        self._morph.driver_inputs = lambda: DriverInputs(
+            self.scene.rig, self._skeleton.lid_values, self._skeleton.jaw_values)
         # AD-045 §3.5: a bound twin beside a morph view in the pose shows its original's posed surface
         self.skin.provider.twin_keys = self._objects.posed_twin_keys
         self._objects.refresh_pose = self._skeleton.show_pose
@@ -731,6 +743,7 @@ class Application:
         self._animation = AnimationController(self._services, _AnimationTargets(self))
         self._animation.hold_surfaces = self.skin.provider.set_hold
         self._animation.hold_morph = self._morph.display.provider.set_hold
+        self._animation.driven_objects = self._morph.display.provider.driven_objects
         # AD-046 §14.1 D2: a manual morph weight change of an animated target pauses playback
         self._morph.manual_weight = lambda oid, lids: [self._animation.manual_edit(morph_channel(oid, lid))
                                                        for lid in lids]
@@ -1245,7 +1258,9 @@ class Application:
 
     def _on_pose_shown(self) -> None:
         """A shown-pose change: an open morph view follows it (AD-045 §3.3; first, so its twins are drawn as it is
-        now), then the linked objects redraw (AD-036 §4.6)."""
+        now), then the linked objects redraw (AD-036 §4.6). Before both: the driven morph weights follow the lid and
+        jaw values (AD-045 §4.2), so the view's context and the mix see them."""
+        self._morph.update_driven()
         self._morph.follow_pose()
         self._objects.sync_views()
 
@@ -4001,6 +4016,7 @@ class Application:
             skipped = view_state.apply(self, view)  # after the framing: the saved camera wins
             if skipped:
                 self._set_status(f"Scene view: could not restore {', '.join(skipped)}")
+        self._morph.update_driven()  # AD-045 §4: the loaded links and slider values
 
     def restore_camera_state(self) -> None:
         """The camera's fields were set from outside (`view_state`): leave a snapped standard view, refresh derived
@@ -7439,6 +7455,41 @@ class Application:
     def morph_target_rows(self) -> list[tuple]:
         """The morph panel's rows (AD-030 §13): (LayerId, name, weight, is_current) of the document edit object."""
         return self._morph.rows()
+
+    def morph_driver_options(self) -> list:
+        """AD-045 §6: the „Folgt:“ combo's sources now - `[(label, core.MorphDriver)]` (jaw controls, then upper / lower
+        lid per lid control); „—“ (unlink) is `set_morph_driver(None)`."""
+        return morph_drivers.source_options(self.scene.rig)
+
+    def morph_driver(self, lid=None):
+        """The `core.MorphDriver` a target of the document edit object follows (default: the current one), None = none."""
+        lid = self._morph.current_target if lid is None else lid
+        return None if lid is None else self._morph.driver_of(lid)
+
+    def morph_follows_text(self, lid) -> Optional[str]:
+        """„‚Lid zu L‘ folgt Oberlid L (72 %)“ (or „(tot: …)“) for a driven target of the document edit object."""
+        return self._morph.follows_text(lid)
+
+    def morph_driven(self, lid) -> bool:
+        """The target's weight follows a source (K4: its slider follows only)."""
+        return self._morph.display.provider.is_driven(self._morph.document_object.id, lid)
+
+    def set_morph_driver(self, driver, lid=None) -> bool:
+        """„Folgt:“ (AD-045 §6): link a target of the edit object to a source or unlink it (`None`); one Undo step, on the
+        base only. Refused during an interaction and on a target's editing view."""
+        return self._morph.set_driver(driver, lid)
+
+    def morph_followers(self, kinds) -> int:
+        """The Bone panel's hint (AD-045 §6): how many targets in the scene follow a source of `kinds`
+        (`morph_drivers.JAW_OPEN` / `LID_KINDS`)."""
+        count = 0
+        for obj in self.scene.objects.values():
+            mesh = obj.mesh
+            for lid in morph_target_ids(mesh):
+                driver = mesh.point_layer_info(lid).driver
+                if driver is not None and driver.kind in kinds:
+                    count += 1
+        return count
 
     @property
     def morph_solo_target(self):

@@ -630,6 +630,9 @@ untouched (D9). Where §14 left a choice open, or the build found something:
   deleted target / deleted object → dead, Undo → live; save → reload remaps the morph object and opens the same picture;
   a keyed weight through 0 % builds no new `RenderMesh`), `test_gui_animation_diamonds_window` (3, `xvfb-run`: one
   diamond click per panel). `test_application_animation`'s unknown-kind test now uses `tail.wag` (gaze is known).
+- **AD-045 slice 3 (2026-12-07):** a morph track on a target that follows a lid or the jaw is skipped (the source drives
+  it) and its diamond refuses („… - die Quelle keyen“); the C1 hold also holds the morph stage of objects with a live
+  driven target while a posing track holds the skin stage (AD-045 §16.1).
 - **Probe** (`--only-rest-cross`): `clock blink` (jaw + Blinzeln; head: rebuilt 0, tick p50 2.7 ms) and `clock morph` /
   `morph no hold`. **Open:** the reference-PC run and Manu's Praxistest below. Still open from §13.1: the 87.5k cost at
   0 % and the rare long tick (one 427 ms tick in the container's `clock playback` on 87.5k).

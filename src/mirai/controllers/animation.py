@@ -71,6 +71,9 @@ class AnimationController:
         self.hold_surfaces: Callable[[bool], None] = lambda on: None
         #: the C1 hold of the morph stage (§14.1, measured §15): the objects whose mix stays shown at 0 %
         self.hold_morph: Callable[[frozenset], None] = lambda objects: None
+        #: AD-045 §4 (slice 3): the objects with a target that follows a live lid / jaw source - held with the skin
+        #: stage, since a keyed jaw or lid drives their weight through 0 % too (wired to the morph provider)
+        self.driven_objects: Callable[[], frozenset] = frozenset
         self.held: bool = False
         self._origin = self.frame
         self._elapsed = 0.0
@@ -403,8 +406,9 @@ class AnimationController:
             self._apply_hold()
 
     def _apply_hold(self) -> None:
-        self.hold_surfaces(self.live_posing())
-        self.hold_morph(self.live_morph_objects())
+        posing = self.live_posing()
+        self.hold_surfaces(posing)
+        self.hold_morph(self.live_morph_objects() | (self.driven_objects() if posing else frozenset()))
 
     def release_hold(self) -> None:
         if self.held:

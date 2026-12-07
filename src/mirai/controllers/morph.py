@@ -26,6 +26,7 @@ from ..morph_isolate import reset_positions, split_name, split_offsets
 from ..scene_objects import clean_name
 from ..soft_selection import SoftSymmetryRefusal, soft_weights
 from ..symmetry import mirrored_selection
+from .. import morph_drivers
 from ..skinning import placement_of, skin_layer
 from ..morph_targets import (
     DRAG_PIXELS_PER_PERCENT as MORPH_DRAG_PIXELS_PER_PERCENT,
@@ -66,6 +67,8 @@ class MorphWeightHold:
         controller = self._controller
         if controller.current_target is None:
             controller.services.status("Morph weight: this mesh has no target (Ctrl+N makes one)")
+            return False
+        if controller.driven_refused(controller.current_target):
             return False
         if self.key is None:
             self.moved = False
@@ -124,6 +127,9 @@ class MorphController:
         #: AD-046 D2: called with (ObjectId, LayerIds) before a manual weight change (wired to the animation
         #: controller's `manual_edit`: an animated target pauses playback); the evaluator sets weights directly
         self.manual_weight = lambda object_id, layer_ids: None
+        #: AD-045 §4 (slice 3): what driven weights are computed from (wired to the skeleton controller's rig, lid and
+        #: jaw values); None = nothing drives
+        self.driver_inputs = lambda: None
         # what the open view's pose context was last computed from (rig, shown pose, base placement, weights, target)
         self._follow_key: tuple | None = None
         self.display.after_refresh = self.follow_pose
@@ -205,6 +211,93 @@ class MorphController:
             (lid, obj.mesh.point_layer_info(lid).name, provider.weight(obj.id, lid), lid == current)
             for lid in morph_target_ids(obj.mesh)
         ]
+
+    # -- AD-045 §4 (slice 3): a target follows a lid or the jaw -----------------------------------------------------
+
+    def driver_of(self, lid, obj=None):
+        """The `core.MorphDriver` of a target of `obj` (default: the document edit object), None = it follows nothing."""
+        obj = self.document_object if obj is None else obj
+        if lid not in morph_target_ids(obj.mesh):
+            return None
+        return obj.mesh.point_layer_info(lid).driver
+
+    def follows_text(self, lid, obj=None) -> str | None:
+        """„‚Lid zu L‘ folgt Oberlid L (72 %)“ - or with a dead source „… (tot: Knochen fehlt)“; None = not driven."""
+        obj = self.document_object if obj is None else obj
+        driver = self.driver_of(lid, obj)
+        if driver is None:
+            return None
+        provider = self.display.provider
+        source = morph_drivers.source_label(driver, self.services.scene.rig)
+        dead = provider.driven_dead.get(obj.id, {}).get(lid)
+        name = obj.mesh.point_layer_info(lid).name
+        state = f"tot: {dead}" if dead else f"{provider.weight(obj.id, lid)} %"
+        return f"‚{name}‘ folgt {source} ({state})"
+
+    def driven_refused(self, lid, label: str = "Morph weight") -> bool:
+        """K4: a driven target's weight follows only - a manual change is refused (status set)."""
+        obj = self.document_object
+        if not self.display.provider.is_driven(obj.id, lid):
+            return False
+        self.services.status(f"{label}: {self.follows_text(lid)} - Regler gesperrt („Folgt: —“ löst)")
+        return True
+
+    def update_driven(self) -> bool:
+        """AD-045 §4.2: re-derive every driven weight of the scene from the source values (after a shown-pose change,
+        a link change, Undo / Redo, a load) and refresh the mix when a shown weight changed. True = changed."""
+        inputs = self.driver_inputs()
+        driven: dict = {}
+        dead: dict = {}
+        if inputs is not None:
+            view_id = None if self.view is None else self.view.view_obj.id
+            for oid, obj in self.services.scene.objects.items():
+                if oid == view_id:
+                    continue
+                found = morph_drivers.driven_targets(obj.mesh, inputs)
+                if found:
+                    driven[oid] = {lid: d.weight for lid, d in found.items()}
+                    reasons = {lid: d.dead for lid, d in found.items() if d.dead is not None}
+                    if reasons:
+                        dead[oid] = reasons
+        changed = self.display.provider.set_driven(driven, dead)
+        if changed:
+            self.display.refresh()
+        return changed
+
+    def set_driver(self, driver, lid=None) -> bool:
+        """§6: „Folgt:“ - link a target of the edit object (default: the current one) to a source (`core.MorphDriver`),
+        or unlink it (`None`). One Undo step (`set_point_layer_info`, the `layer_meta` journal record); on the base
+        only, outside every interaction. The new link keeps the old one's `a` / `b` (K5: 0 / 1 today)."""
+        services = self.services
+        label = "Morph: Folgt"
+        if self._lifecycle_refuses(label):
+            return False
+        mesh = services.scene.mesh
+        lid = self.current_target if lid is None else lid
+        if lid is None or lid not in morph_target_ids(mesh):
+            services.status(f"{label}: this mesh has no target (Ctrl+N makes one)")
+            return False
+        info = mesh.point_layer_info(lid)
+        old = info.driver
+        if morph_drivers.same_source(old, driver):
+            return False
+        if driver is not None and old is not None:
+            driver = dataclasses.replace(driver, a=old.a, b=old.b)
+        rig = services.scene.rig
+        what = "—" if driver is None else morph_drivers.source_label(driver, rig)
+        services.mesh_transaction(
+            f"Morph target {info.name!r} folgt {what}",
+            lambda m: m.set_point_layer_info(lid, dataclasses.replace(info, driver=driver)),
+            moved_of=lambda _: set(),
+        )
+        self.solo_restore.pop(services.scene.edit_object_id, None)
+        self.update_driven()
+        self.display.refresh()
+        if driver is None:
+            services.status(f"Morph: {info.name!r} folgt nichts mehr - der Regler gilt wieder (Strg+Z nimmt es zurück)")
+        else:
+            services.status(f"Morph: {self.follows_text(lid)} - der Regler folgt nur (Strg+Z nimmt es zurück)")
+        return True
 
     @property
     def solo_target(self):
@@ -479,6 +572,8 @@ class MorphController:
         if lid is None:
             self.services.status("Morph weight: this mesh has no target (Ctrl+N makes one)")
             return False
+        if self.driven_refused(lid):
+            return False
         self.manual_weight(obj.id, (lid,))
         self.solo_restore.pop(obj.id, None)
         weight = self.display.provider.set_weight(obj.id, weight, lid)
@@ -504,6 +599,8 @@ class MorphController:
         obj = self.document_object
         ids = morph_target_ids(obj.mesh)
         if lid not in ids:
+            return False
+        if self.driven_refused(lid, "Morph solo"):
             return False
         self.manual_weight(obj.id, ids)
         provider = self.display.provider
@@ -539,7 +636,9 @@ class MorphController:
         for lid in ids:
             provider.set_weight(obj.id, MORPH_REST_WEIGHT, lid)
         self.display.refresh()
-        self.services.status("Morph: every target at 0 %")
+        driven = sum(1 for lid in ids if provider.is_driven(obj.id, lid))
+        follow = f" ({driven} folg{'en' if driven != 1 else 't'} weiter der Quelle)" if driven else ""
+        self.services.status(f"Morph: every target at 0 %{follow}")
         return True
 
     def bake_mix(self) -> bool:
@@ -561,6 +660,11 @@ class MorphController:
         weights = provider.object_weights(obj.id)
         if not weights:
             services.status(f"{label}: every target is at 0 % - nothing to bake")
+            return False
+        # AD-045 §4: a driven weight cannot go to 0 % - the baked correction would show twice
+        driven = [lid for lid in ids if lid in weights and provider.is_driven(obj.id, lid)]
+        if driven:
+            services.status(f"{label}: {self.follows_text(driven[0])} - erst die Quelle auf 0 (6 = Ruhe)")
             return False
         positions = bake_positions(mesh, weights)
         names = ", ".join(f"{mesh.point_layer_info(lid).name} {weights[lid]} %" for lid in ids if lid in weights)
@@ -928,6 +1032,7 @@ class MorphController:
         """After Undo / Redo: the dial state of undone carried targets goes (D11); the open view follows its base's
         offsets (or closes with its target)."""
         self._prune_attached()
+        self.update_driven()  # AD-045 §4: a link, a target or a rig step changes what is driven
         services = self.services
         view = self.view
         if view is None:

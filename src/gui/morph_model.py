@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from mirai.morph_drivers import same_source
 from mirai.morph_targets import MAX_TARGETS, REST_WEIGHT
 
 
@@ -27,6 +28,10 @@ class MorphRow:
     solo: bool
     #: AD-046 §14.2: der Key-Zustand des Gewichts bei diesem Bild (`Application.animation_key_state`) - der Diamant
     key_state: str = "none"
+    #: AD-045 §6: das Gewicht folgt einer Quelle (K4: der Regler ist ausgegraut) und der Text dazu
+    #: („‚Lid zu L‘ folgt Oberlid L (72 %)“ oder „… (tot: Knochen fehlt)“)
+    driven: bool = False
+    follows: str | None = None
 
 
 @dataclass(frozen=True)
@@ -35,6 +40,10 @@ class MorphPanelState:
     rows: tuple[MorphRow, ...]
     view_open: bool  # die Bearbeitungsansicht eines Ziels ist das Edit-Objekt
     object_mode: bool  # Modus 4: "Bearbeiten" geht nur aus 1/2/3
+    #: AD-045 §6: die Auswahl von „Folgt:“ - („—“, None) und je Quelle (Text, `core.MorphDriver`)
+    follow_options: tuple = (("—", None),)
+    #: was das aktuelle Ziel gerade folgt („—“ = nichts; eine tote Quelle mit ihrem Text)
+    current_follow: str = "—"
 
     @property
     def has_targets(self) -> bool:
@@ -48,7 +57,8 @@ class MorphPanelState:
     @property
     def can_bake(self) -> bool:
         """„In Basis backen“: an der Basis, sobald ein Regler nicht auf 0 % steht (Manu 2026-11-16)."""
-        return self.can_lifecycle and any(r.weight != REST_WEIGHT for r in self.rows)
+        return (self.can_lifecycle and any(r.weight != REST_WEIGHT for r in self.rows)
+                and not any(r.driven and r.weight != REST_WEIGHT for r in self.rows))  # AD-045 §4: erst die Quelle auf 0
 
     @property
     def can_reset(self) -> bool:
@@ -102,12 +112,21 @@ def state(app) -> MorphPanelState:
             editing=view_open and current and name == editing,
             solo=lid == solo,
             key_state=app.animation_key_state(app.morph_channel(lid)),
+            driven=app.morph_driven(lid),
+            follows=app.morph_follows_text(lid),
         )
         for lid, name, weight, current in app.morph_target_rows()
     )
+    options = (("—", None),) + tuple(app.morph_driver_options())
+    driver = app.morph_driver()
+    current = "—"
+    if driver is not None:
+        current = next((label for label, d in options[1:] if same_source(d, driver)), None) or "tot"
     return MorphPanelState(
         object_name=app.morph_document_object.name,
         rows=rows,
         view_open=view_open,
         object_mode=app.selection.mode.name == "OBJECT",
+        follow_options=options,
+        current_follow=current,
     )

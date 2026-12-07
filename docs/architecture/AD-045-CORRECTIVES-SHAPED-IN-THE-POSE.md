@@ -6,7 +6,8 @@
 ordered (Manu 2026-12-04: „Slice 1 in neuer Session bauen“)** — per §3 and §7 row 1 in a fresh session; the handoff is
 §12. Mode (M5): Production. **Slice 1 built (2026-12-04, §13)**. **Slice 2 (Core, part B) ordered (Manu 2026-12-04:
 „slice 2 in neuer session“)** — handoff §14; review of record §14.5; **slice 2 built (2026-12-07, §15; Manu
-2026-12-07: „Slice 2 bauen“ — S2-1…S2-4 as recommended)**; slice 3 open.
+2026-12-07: „Slice 2 bauen“ — S2-1…S2-4 as recommended)**; **slice 3 (app + panel) built (2026-12-07, §16; Manu
+2026-12-07: „AD_046 Slice 3“, confirmed as AD-045 slice 3 on a decision card)** — open: Manu's Praxistest (§16.6).
 **Note (2026-12-05):** [AD-046](AD-046-ANIMATION-CORE-DATA.md) (animation data, ACCEPTED 2026-12-05) also needs a new format
 version; whichever of the two is built first takes 20 and the other 21 (AD-046 §5.3, E1 decided so: „E1–E5 wie empfohlen“).
 **AD-046 was built first (2026-12-05): animation is format 20, so slice 2's drivers take 21** — every „format 20“ below
@@ -240,8 +241,8 @@ Manu 2026-12-04: „K1–K5 wie empfohlen“ — every row below is decided as i
 | K5 | Verlauf linear 0–100 %, „ab / bis“ später? | ja |
 
 **Next step:** ~~slice 1 in a fresh session~~ built 2026-12-04 (§13). ~~Slice 2 (Core field, format 20)~~ built
-2026-12-07 (§15). Slice 3 (the driven weight, the rest toggle, the panel row) open — §15.5. In parallel Manu tries part A
-in the app (§13.5).
+2026-12-07 (§15). ~~Slice 3 (the driven weight, the rest toggle, the panel row)~~ built 2026-12-07 (§16). Open: Manu's
+Praxistest of part A (§13.5) and of slice 3 (§16.6).
 
 ## 12. Handoff — slice 1 (app, part A), ordered 2026-12-04
 
@@ -526,3 +527,82 @@ Byte für Byte, wie sie war, und alle älteren Dateien laden wie bisher.
 follows only, greyed); the rest toggle drives every driven target to 0 %; a dead source drives 0 % and the panel says so;
 the morph panel's „Folgt:“ combo (one Undo step via `set_point_layer_info`), the Bone panel hint; the scenario test of §7
 row 3.
+
+## 16. Implementation note — slice 3 (app + panel, part B's behaviour), built 2026-12-07
+
+Ordered by Manu 2026-12-07 („AD_046 Slice 3“ — confirmed on a decision card as AD-045 slice 3: „Ja, AD-045 Slice 3
+bauen“), as §15.5 / §7 row 3 describe. No Core change, no format change (22), no key, `config/keymap.json` untouched.
+
+### 16.1 What was built
+
+| Part | Where | What |
+|---|---|---|
+| Source value and rule (§4.1, §4.2) | `mirai/morph_drivers.py` (new, pure) | `source_fraction`: the jaw „Öffnen“ fraction of the `JawControl` on the driver's bone, or the upper / lower lid fraction of the `LidControl` on the eye bone (the clamped slider sums of AD-043 §4.1); `driven_weight = round(100 · clamp((f − a) / (b − a), 0, 1))`, so a lid opened wider drives 0 % |
+| Dead source (§4.3) | `morph_drivers.dead_reason` | the rig lacks the bone („Knochen fehlt“), the control is gone („Kiefer / Lider nicht eingerichtet“) or the lid side has no bone („Oberlid fehlt“): driven to 0 %, the panel and the status say „tot: …“ |
+| Driven overlay | `MorphSurfaceProvider.driven` / `driven_dead` / `set_driven`, `weight`, `object_weights`, `is_driven`, `manual_weight` | a derived overlay (never saved): a driven target's shown weight is the driven one; its stored (manual) weight stays underneath and comes back on unlink |
+| Evaluation point | `MorphController.update_driven`, called from `Application._on_pose_shown` (before the open view follows, §3.3), after Undo / Redo, after a link change and after a load | „after `shown_pose`, before the morph stage reads its weights“ (§4.2); a refresh only when a shown weight changed |
+| K4 | `MorphController.driven_refused` in `set_weight` (slider, N / +/- / A-B tap), `solo`, the N hold; `MorphKind.key_refusal` | „Morph weight: ‚Lid zu L‘ folgt Oberlid L (72 %) - Regler gesperrt („Folgt: —“ löst)“; the diamond refuses („… - die Quelle keyen“); „Alle 0 %“ leaves driven targets following and says how many |
+| Rest toggle (§4.4) | nothing extra | `6` sets the lid and jaw values to zero, so the rule gives 0 % for every driven target; back to the pose they follow again |
+| Link („Folgt:“, §6) | `MorphController.set_driver`, `Application.set_morph_driver` / `morph_driver` / `morph_driver_options` / `morph_follows_text` / `morph_driven` / `morph_followers` (`PROVISIONAL`) | one Undo step through `set_point_layer_info` (the `layer_meta` record, slice 2); on the base only, outside every interaction (like rename); a new source keeps the old link's `a` / `b` |
+| Bake | `MorphController.bake_mix` | refused while a driven target is above 0 % („erst die Quelle auf 0 (6 = Ruhe)“) — its weight cannot go to 0 %, the correction would show twice |
+| Animation (AD-046) | `MorphKind.apply_all`, `AnimationController._apply_hold` | a morph track on a driven target is skipped (the source drives it); the C1 hold holds the morph stage of every object with a live driven target while a posing track holds the skin stage, so a keyed jaw drives the corrective through 0 % without a surface rebuild |
+| Morph panel (§6) | `gui/morph_model.py`, `gui/morph_panel.py` | a driven row: diamond and slider greyed, the slider reads „folgt 72 %“, its tooltip the full text; a „Folgt:“ combo (— · Kiefer Öffnen · Oberlid L / R · Unterlid L / R) **for the current target** above „Löschen“ |
+| Bone panel (§6) | `gui/bone_model.py`, `gui/bone_panel.py` | „Lider“ / „Kiefer“: a read-only line „2 Korrektur-Targets folgen“ |
+
+### 16.2 Decisions taken in the build (`PROVISIONAL`, Manu may overturn in the Praxistest)
+
+- **The source is the slider value**, not the posed bone: a hand-posed channel (E in pose mode) on the jaw or a lid bone
+  does not drive a corrective. §4.1 names the slider values; a bone-angle source would be a separate kind.
+- **„Folgt:“ sits once, for the current target**, not as a row per target as §6 sketches: a combo per row would widen
+  the table for every target. The driven rows still show their state (greyed slider, tooltip).
+- **A track keyed before the link does nothing while linked** (kept, not deleted; unlinking makes it work again).
+
+### 16.3 Tests
+
+- `tests/test_morph_follows.py` (12, Gollum rigging scene, headless): §7 row 3's scenario (lids captured at 100 % → new
+  target → „Folgt: Oberlid L“ → Tab → W in the pose → Tab: at 100 % the base shows the shaped view ≤ 1e-12, at 0 % the rest
+  picture **bit for bit**, at 50 % the definition); the rule incl. upper / lower sums and a wider-open lid; K4 on slider,
+  solo, N hold and diamond, unlink gives the manual weight back; one Undo step per link (Undo / Redo exact); refused on
+  the view; the source list; `6` to 0 % and back for a lid and a jaw target; a cleared lid control → 0 % „tot“, Undo →
+  live; save → reload keeps link, weight and picture; bake refused; a keyed jaw through 0 % while playing builds no new
+  surface `RenderMesh`; the panel models.
+- `tests/test_gui_morph_follow_window.py` (1, `xvfb-run`): the combo links and unlinks (one Undo step each), a click on
+  the greyed slider changes nothing.
+- Run green: the animation, lid, jaw, morph, skin, view-state and panel suites named in the commit (481 + 15 window tests).
+
+### 16.4 Limits (as built)
+
+- One corrective per source value range: linear 0–100 % (K5); in-between targets and combination correctives (two sources)
+  are not in scope (§9).
+- No probe row: the driven step adds one dict pass per pose step (objects × targets); the 0 % crossing during playback is
+  covered by the C1 hold (test above). A manual slider drag through 0 % rebuilds the mix surface once, as a manual weight
+  drag does today.
+- A mirrored copy follows the same eye (slice 2, R3).
+
+### 16.5 Next
+
+Manu's Praxistest (§16.6). Later, by need: `a` / `b` in the panel („ab / bis“, K5), gaze-angle sources (AD-043 §8.2).
+
+### 16.6 Praxistest für Manu (Deutsch, ca. 15 Minuten)
+
+`python src/main.py`, `scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie speichern). Ein Lid
+eingerichtet und „geschlossen“ übernommen (AD-043-Praxistest), der Kiefer eingerichtet (Jaw-Open-Praxistest).
+
+1. **Lid zu, neues Target:** Bone-Panel → „Lider“ → „Blinzeln L“ auf 100. Morph-Panel → „+ Neues Ziel“, umbenennen in
+   „Lid zu L“.
+2. **Folgt:** unter der Ziel-Tabelle „Folgt:“ → „Oberlid L“. Der Regler von „Lid zu L“ wird grau und zeigt „folgt 100 %“;
+   der Tooltip sagt „‚Lid zu L‘ folgt Oberlid L (100 %)“. Unter „Lider“ steht „1 Korrektur-Target folgt“.
+3. **In der Pose formen:** `1`, Shift+S auf „aus“, Tab → die Ansicht daneben zeigt das geschlossene Lid. Mit W / Smooth
+   die Lidkante über dem Augapfel korrigieren. Tab zurück.
+4. **Regler ziehen:** „Blinzeln L“ langsam von 100 auf 0 → die Korrektur geht mit, bei 0 ist der Kopf genau wie vorher.
+   Ein Oberlid weiter auf (negativ) → die Korrektur bleibt bei 0.
+5. **Gegenproben:** den grauen Regler anfassen → nichts passiert; `N` halten → abgelehnt mit „folgt Oberlid L“.
+   Der Key-Diamant daneben ist grau. „In Basis backen“ ist grau, solange das Lid zu ist.
+6. **`6`:** Ruhe → die Korrektur ist weg; nochmal `6` → Lid zu, Korrektur wieder da.
+7. **Kiefer:** ein zweites Target „Mund offen“, „Folgt: Kiefer Öffnen“, Kiefer öffnen → es geht mit. Mit der Zeitleiste:
+   Öffnen bei Bild 1 auf 0 und bei 24 auf 70 keyen, abspielen → die Korrektur läuft mit, flüssig?
+8. **Undo:** `Strg+Z` nimmt „Folgt“ zurück (Regler wieder frei, alter Wert), `Strg+Y` setzt es wieder.
+9. **Speichern und neu laden** mit halb geschlossenem Lid → gleiches Bild, „Folgt“ steht noch.
+10. **Antwort:** „Korrektur folgt passt“ oder was stört — besonders: „Folgt:“ nur einmal für das aktuelle Ziel statt in
+    jeder Zeile (§16.2)? Reicht die Quelle „Regler“, oder soll auch ein von Hand gedrehter Kiefer (Pose-Modus) die
+    Korrektur mitnehmen?

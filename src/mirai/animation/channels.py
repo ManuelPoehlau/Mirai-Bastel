@@ -276,14 +276,22 @@ class MorphKind(_Kind):
     def read(self, channel: Channel, targets) -> int:
         return targets.morph_weight(channel.object, self.layer(channel))
 
+    def key_refusal(self, channel: Channel, targets) -> str | None:
+        """AD-045 §4 (K4): a target that follows a lid or the jaw is keyed through its source."""
+        follows = targets.morph_follows(channel.object, self.layer(channel))
+        return None if follows is None else f"{follows} - die Quelle keyen"
+
     def apply(self, channel: Channel, value: float, targets) -> bool:
         return self.apply_all(((channel, value),), targets)
 
     def apply_all(self, items, targets) -> bool:
-        """Every changed weight of this frame, then one mix refresh."""
+        """Every changed weight of this frame, then one mix refresh. A target that follows a source (AD-045 §4) is
+        skipped: its source drives it (a track keyed before the link does nothing while it is linked)."""
         changes = []
         for channel, value in items:
             oid, lid, target = channel.object, self.layer(channel), self.normalize(value)
+            if targets.morph_follows(oid, lid) is not None:
+                continue
             if targets.morph_weight(oid, lid) != target:
                 changes.append((oid, lid, target))
         return bool(changes) and targets.set_morph_weights(changes)

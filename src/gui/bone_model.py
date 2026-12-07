@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from core import SelectionMode
 from mirai import jaw_controls as jc
 from mirai import lid_controls as lc
+from mirai import morph_drivers as md
 from mirai.interaction import commands
 from mirai.interaction.tools import resolve_selection_vertices
 from mirai.soft_selection import RADIUS_STEPS_PERCENT
@@ -223,6 +224,8 @@ class LidPanelState:
     eye_choices: tuple[tuple[object, str], ...]  # Knochen, die ein neues Auge sein können (noch kein Auge, kein Lid)
     posed: bool  # die Lider posieren das Rig gerade (§5.1)
     busy: str | None  # eine Interaktion läuft: Regler und Knöpfe gesperrt (der Text dazu)
+    #: AD-045 §6: „2 Korrektur-Targets folgen“ (nur Anzeige; "" = keins)
+    followers: str = ""
 
     @property
     def any_value(self) -> bool:
@@ -287,6 +290,7 @@ def lid_panel_state(app) -> LidPanelState:
         eye_choices=tuple((b.id, b.name) for b in rig.bones if b.id not in taken),
         posed=ls.posed,
         busy=None if owner is None else f"not while the {owner} interaction runs",
+        followers=followers_text(app.morph_followers(md.LID_KINDS)),
     )
 
 
@@ -349,6 +353,8 @@ class JawPanelState:
     bone_choices: tuple[tuple[object, str], ...]  # Knochen, die ein Kiefer werden können (keiner schon, kein Auge / Lid)
     posed: bool  # der Kiefer posiert das Rig gerade (§5)
     busy: str | None  # eine Interaktion läuft: Regler und Knöpfe gesperrt (der Text dazu)
+    #: AD-045 §6: „1 Korrektur-Target folgt“ (nur Anzeige; "" = keins)
+    followers: str = ""
 
     @property
     def any_value(self) -> bool:
@@ -392,7 +398,15 @@ def jaw_panel_state(app) -> JawPanelState:
         bone_choices=tuple((b.id, b.name) for b in rig.bones if b.id not in taken),
         posed=js.posed,
         busy=None if owner is None else f"not while the {owner} interaction runs",
+        followers=followers_text(app.morph_followers((md.JAW_OPEN,))),
     )
+
+
+def followers_text(count: int) -> str:
+    """AD-045 §6: der Hinweis unter „Lider“ / „Kiefer“."""
+    if not count:
+        return ""
+    return f"{count} Korrektur-Target{'s' if count != 1 else ''} folg{'en' if count != 1 else 't'}"
 
 
 def set_jaw(app, bone, value: int, quiet: bool = False) -> bool:

@@ -416,7 +416,8 @@ keys of the manual channel compose by the same "add" rule (§4.4). The panel wou
 - **Correctives per gaze angle** (the cornea bulge under the lid): morph targets on the head whose weights are driven
   by the eye bone's shown angle — a driver on morph weights read after `shown_pose`; morph first, skin second
   (AD-028 §5.1) keeps the bulge riding the lid. Its data (which target, which angle range) is its own AD; nothing here
-  blocks it.
+  blocks it. **Lid-closing correctives built as [AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md)** (slice 3, §16: a
+  target follows the upper / lower lid's closing fraction); gaze-angle sources use the same record later.
 - **DQ skinning** (AD-028 X-4) stays possible on the same weights; for points at 1.0 on a lid bone it changes nothing.
 
 ## 9. Effect on decided documents

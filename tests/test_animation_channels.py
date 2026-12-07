@@ -87,6 +87,9 @@ class _Targets:
         entry = self.objects.get(oid)
         return None if entry is None else entry[1].get(lid)
 
+    def morph_follows(self, oid, lid):  # AD-045 §4: no target follows a source here
+        return None
+
 
 EYE = BoneId(4)
 

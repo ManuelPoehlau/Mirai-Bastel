@@ -300,6 +300,8 @@ class BonePanel:
             if imgui.is_item_hovered():
                 imgui.set_tooltip("Verschieben und Topologie sind gesperrt wie in jeder Pose; 6 nimmt Pose und Lider "
                                   "zusammen weg und wieder her")
+        if ls.followers:  # AD-045 §6: nur Anzeige
+            imgui.text_disabled(ls.followers)
         imgui.begin_disabled(ls.busy is not None)
         for slider in ls.sliders:
             self._lid_slider(slider)
@@ -426,6 +428,8 @@ class BonePanel:
                                   "Kiefer zusammen weg und wieder her")
         if not js.jaws:
             imgui.text_disabled("Noch kein Kiefer: unter „Einrichten“ den Kieferknochen wählen")
+        if js.followers:  # AD-045 §6: nur Anzeige
+            imgui.text_disabled(js.followers)
         imgui.begin_disabled(js.busy is not None)
         for row in js.jaws:
             self._jaw_slider(row, len(js.jaws) > 1)
