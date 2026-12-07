@@ -390,3 +390,72 @@ The evaluation (driven weight before the morph stage, the rest toggle, the dead-
 „Folgt:“ row, the greyed slider and the Bone panel hint (all slice 3, §4.2–§4.4, §6); any key; any change to slice 1's
 posed view.
 
+
+### 14.5 Review of record — slice 2 (2026-12-07, before building; awaiting Manu)
+
+Verified at `84c3871` [V]; nothing in `src/` changed yet. Four points from §14.2, each with a finding and a
+recommendation; R5–R6 are two points the reading surfaced that §14.2 did not name.
+
+**R1 — Where the link lives: `PointLayerInfo.driver` (confirm §4.3).**
+- The layer's metadata already travels everywhere the target goes: rename is `set_point_layer_info(lid,
+  dataclasses.replace(info, name=…))` (`morph.py:381`), split is `add_point_layer(dataclasses.replace(info, name=…))`
+  (`morph.py:681`), the object mirror copies the info as is (`object_mirror.py:120`), Duplicate goes through the mesh's
+  state, delete removes the `(lid, info)` pair, and every one of these is in the journal as one `layer_meta` record
+  (`Mesh._set_layer_meta`, `MeshChange.layer_meta`; `layers_touched` is true for a meta-only change, `mesh.py:411`). So
+  link / unlink is one Undo step and Undo of a target delete brings the driver back — with **no new journal record**.
+- A table on `Rig` (`ObjectId` + `LayerId` → source) would need a remap on Duplicate / Attach / mirror, a cleanup on
+  target and object delete, and an Undo step that spans the mesh's history and the rig value at once. Rejected, as §4.3.
+- `BoneId` lives in `core.ids` (not in `core.rig`), so `mesh.py` can name it without importing the rig: the mesh keeps
+  treating bones as opaque ids (as the WEIGHTS keys), and the rig is not checked by the mesh (a dead bone loads, §14.1.3).
+- **Recommendation: confirm.** The value is `MorphDriver(source: str, bone: BoneId, a: float = 0.0, b: float = 1.0)`,
+  frozen, defined in `mesh.py` next to `PointLayerInfo` (name `PROVISIONAL`); `PointLayerInfo.driver: MorphDriver | None
+  = None` as the last field (every positional call stays valid).
+
+**R2 — Key of the lid source: eye bone + kind (confirm §14.1).**
+- `Rig.lid_controls` holds one `LidControl` per eye, keyed by `eye`; `upper` / `lower` are optional and replaceable
+  (`Rig.with_lid_control`, `rig.py:484`), and deleting a lid bone keeps the control (`without_side`, `rig.py:476`). The
+  lid fraction the driver will read is a per-(eye, side) value (`lid_controls.py`, F-5).
+- Keyed by the lid bone, re-assigning a lid bone in the panel would silently kill every corrective of that lid; keyed by
+  eye + `"lid_upper"` / `"lid_lower"` the corrective follows whatever bone the control names for that side. The jaw key is
+  the jaw bone (`JawControl.bone`, its only identity).
+- **Recommendation: confirm** — `source ∈ {"jaw_open", "lid_upper", "lid_lower"}`, `bone` = jaw bone or eye bone.
+
+**R3 — Mirror: the Core copies the value as it is.**
+- The rig has no left/right bone pairing (`rig.py`: no mirror relation between bones; AD-028 §8.6 S8 refuses mirroring a
+  weights layer for the same reason). The Core therefore cannot know which eye is the „other“ one.
+- Consequence to name honestly: an object mirror of a head whose target follows „Oberlid L“ gives a copy whose target
+  still follows the left eye. That copy has no weights layer (the mirror refuses one, `object_mirror.py:96`), so it is
+  unbound and the driver only takes effect once it is bound — and then the panel (slice 3) shows the source by name.
+- **Recommendation:** slice 2 copies the value unchanged everywhere; a flip (object mirror, or a later „Target L → R“)
+  is app behaviour with its own decision once bones can be paired. Not a format question: the record stays the same.
+
+**R4 — No block for later sources / combinations / in-betweens.**
+- New source kinds (gaze angle, lateral jaw, §4.1): the kinds are a closed tuple in the Core (`DRIVER_SOURCES`, like
+  `NEW_POINT_RULES` and `LayerKind`) so a typo is refused, not stored; a new kind is an additive entry with its own format
+  number (a file with an unknown kind is invalid for an older reader — fail-closed, as for a new `LayerKind`).
+- Combination correctives (two sources at once, §9) and in-betweens (a rise-and-fall instead of a ramp): both are later
+  additive fields on the same record or a later `"drivers"` list beside `"driver"`; neither changes what a format-20
+  `"driver"` means. `a` / `b` are stored now (K5), so „ab / bis“ needs no step.
+- **Recommendation:** one optional `driver` now (YAGNI on lists); nothing in the shape blocks the extensions.
+
+**R5 — Attach drops the driver today (to fix in slice 2).** `mesh_assembly.py:283` builds a fresh
+`PointLayerInfo(name, LayerKind.VECTOR, info.new_point)` for each attached target, which would lose a driver. Slice 2
+changes it to `dataclasses.replace(info, name=name)`, so §14.1.4's „Attach keeps it“ holds; the bones are the scene's
+one rig (`Scene.rig`), so the id keeps its meaning across objects. (The OBJ morph import creates a new target and
+rightly has no driver.)
+
+**R6 — The file gate lives in the serializer, the shape in the mesh.** `_parse_point_layers` (`mesh.py:2682`) has no
+version; the serializer already rejects version-gated keys before handing the state over (`"lid_controls"` /
+`"jaw_controls"` below 18 / 19, `serialization.py:276-279`). The same pattern: `scene_to_dict` writes 20 only when some
+layer has a driver; a `"driver"` in a layer entry of a file below 20 raises there; the mesh parses and validates the
+entry (`MorphDriver` raises `MeshError` → the file is invalid). `export_state` writes `"driver"` only when it is set, so
+every state without drivers stays byte-identical.
+
+**Decision needed (Deutsch):**
+
+| # | Frage | Empfehlung |
+|---|---|---|
+| S2-1 | Verknüpfung am Target (`PointLayerInfo.driver`) statt Tabelle am Rig? | ja, am Target |
+| S2-2 | Lid-Quelle über Augenknochen + „oben / unten“ (wie die Lid-Regler), nicht über den Lidknochen? | ja |
+| S2-3 | Spiegeln: Core kopiert unverändert, Seitenwechsel L↔R später als eigene App-Entscheidung? | ja |
+| S2-4 | Jetzt genau ein Driver pro Target; Listen / Kombinationen / In-betweens später additiv? | ja |
