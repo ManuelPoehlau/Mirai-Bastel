@@ -49,6 +49,18 @@ GL_STATE_NAMES = (
 )
 
 
+def _gl_checkpoint(label: str) -> None:
+    """DIAGNOSTIC, to remove once AD-039 §28's reference-PC crash on a studio switch is pinned down: the crash always
+    surfaces here, at the next pyglet-checked GL call after imgui's own (unchecked) native render - which only proves
+    an error was already pending, not which of our calls set it. Raises with `label` the moment it is first seen, so
+    the traceback names the exact stage instead of always blaming `restore_gl_state`."""
+    from pyglet import gl
+
+    code = gl.glGetError()
+    if code != gl.GL_NO_ERROR:
+        raise RuntimeError(f"GL error 0x{code:04x} at checkpoint: {label}")
+
+
 def snapshot_gl_state() -> dict:
     """Der GL-Zustand, den ein Overlay typischerweise leckt (Kriterium 2). Für den Vergleich vor/nach dem Layer."""
     from pyglet import gl
@@ -381,6 +393,7 @@ class ImguiLayer:
     def draw(self) -> None:
         self._ensure()
         t0 = time.perf_counter()
+        _gl_checkpoint("before imgui (after the viewport's own frame)")
         before = snapshot_gl_state() if self.guard_gl else None
         imgui = self._imgui
         io = imgui.get_io()
@@ -394,8 +407,10 @@ class ImguiLayer:
         imgui.backends.opengl3_new_frame()
         imgui.new_frame()
         self._build()
+        _gl_checkpoint("after _build() (panel Python code), before imgui.render()")
         imgui.render()
         imgui.backends.opengl3_render_draw_data(imgui.get_draw_data())
+        _gl_checkpoint("after imgui's own GL render (opengl3_render_draw_data)")
         if self._release_paint:
             self.paint.release()
         if before is not None:
