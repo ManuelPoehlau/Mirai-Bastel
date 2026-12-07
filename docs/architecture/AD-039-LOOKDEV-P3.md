@@ -2565,3 +2565,10 @@ cleared and printed **once** as a `[gl] …` line (codes, stale bindings, what i
 **Practical test (Manu, reference PC) [O]:** the default head scene, LookDev, all four presets twice; then Gollum the
 same. Expected: no crash. If a `[gl] …` line appears in the console, send it: it names whether the error came from a
 stale binding (then fixed by this change) or from imgui's own texture / draw (then the next step is there).
+
+**Practical test answered [O] (Manu, 2026-12-07):** „kein Crash mehr“ - default head, all four presets twice, no crash.
+The one report line named the cause: `[gl] stale bindings not restored: array_buffer=45` (bindings before the panels
+`texture_2d 8, program 0, vao 5, array_buffer 45`; imgui's atlas, texture 6, live) - the `GL_ARRAY_BUFFER` binding at
+the frame's end named a buffer that no longer existed, and imgui's unchecked re-bind of it was the GL_INVALID_OPERATION.
+No GL error was left by imgui's own render. Open (not blocking): which buffer is deleted while still bound on that driver
+(likely a pyglet vertex list / buffer freed after the frame's last draw bound it); the guard covers it either way.
