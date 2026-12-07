@@ -276,6 +276,9 @@ class Viewport:
         # The room (`Application`) sets them; with `shading == "worklight"` none of them is read.
         self._lookdev_config = None
         self._lookdev_reachable = None
+        # AD-039 §28 addendum (2026-12-07): `prepare_lookdev` set this when it skipped the accumulator's first compile
+        # because a cube rebuild ran in the same call - `Application._prepare_lookdev_step` loops once more for it.
+        self._lookdev_accum_deferred = False
         self._lookdev_tag = None
         self.lookdev_timing = False
         # AD-040 §15.2 (LD-3b Stage 1): the room's frame signature for this tick (`set_lookdev_config(key=...)`); None =
@@ -910,11 +913,6 @@ class Viewport:
         studio = self._lookdev_cube_studio(skin)
         if studio is not None:  # AD-039 §8: the cube's prefilter (and its copy) behind the same status line
             passes.env_cube().update(studio)
-            if self._lookdev_accum_unprepared():  # AD-040 §15.11 / AD-039 §28: a stale error from the cube's own FBO
-                from pyglet import gl                            # work must not fail the accumulator's compile below
-
-                while gl.glGetError() != gl.GL_NO_ERROR:
-                    pass
         for key in skin:
             passes.program(*key)
         for level, fit, look, iris, sclera, ld_shadow, area_diffuse in eyes:
@@ -923,11 +921,23 @@ class Viewport:
             if iris and area_diffuse:  # AD-039 §26: the iris's disc-mean bake, before the frame
                 self.eye_pass.table_program(area=True)
         compiled = 0
-        if self._lookdev_accum_unprepared():  # AD-040 §15.3: the accumulator's two programs, not on the first sample
+        accum_due = self._lookdev_accum_unprepared()
+        # AD-040 §15.3, never with a cube rebuild in the same call (AD-039 §28 addendum, 2026-12-07): a studio preset's
+        # first rebuild and the accumulator's first compile landed in one call once the two conditions could both be
+        # true together - untested on the reference PC when §28 was fixed. Studio is None here when the cube held
+        # already, or didn't need one this call; `_lookdev_accum_deferred` tells `_prepare_lookdev_step` to loop once
+        # more so the accumulator's turn, if any, still follows, alone.
+        self._lookdev_accum_deferred = accum_due and studio is not None
+        if accum_due and studio is None:
             passes.feature_report()
             accum = passes.accumulator() if passes.features.stored_frame else None
             compiled = 2 if accum is not None and accum.prepare() else 0
         return len(passes.programs) + len(self.eye_pass.programs) - before + compiled
+
+    def lookdev_accum_deferred(self) -> bool:
+        """AD-039 §28 addendum: the last `prepare_lookdev` skipped the accumulator's first compile because a cube
+        rebuild ran in the same call - one more preparing cycle is needed before the room is ready."""
+        return self._lookdev_accum_deferred
 
     def lookdev_frame(self) -> dict:
         """The LookDev frame dict for the bound camera (`lookdev_optics.frame_uniforms`), resolved again only when the

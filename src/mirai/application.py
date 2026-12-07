@@ -2237,7 +2237,10 @@ class Application:
         return True
 
     def _prepare_lookdev_step(self) -> None:
-        """Per tick while preparing: wait the frames that show the status line, then compile and switch."""
+        """Per tick while preparing: wait the frames that show the status line, then compile and switch. A cube
+        rebuild never shares a call with the accumulator's first compile (`Viewport.prepare_lookdev`, AD-039 §28
+        addendum); if one is still pending after the other, one more preparing cycle follows before the room shows
+        the new frame."""
         import time
 
         room = self._lookdev
@@ -2245,10 +2248,15 @@ class Application:
         if room.preparing > 0:
             return
         start = time.perf_counter()
-        if self.viewport is not None:
+        viewport = self.viewport
+        if viewport is not None:
             self._push_lookdev_effects(room.studio)
-        count = self.viewport.prepare_lookdev() if self.viewport is not None else 0
+        count = viewport.prepare_lookdev() if viewport is not None else 0
         seconds = time.perf_counter() - start
+        if viewport is not None and viewport.lookdev_accum_deferred():
+            room.preparing = self.LOOKDEV_PREPARE_FRAMES
+            self._set_status("LookDev: Shader werden vorbereitet …")
+            return
         self._apply_lookdev()
         if count:
             self._set_status(f"{self.lookdev_status()} ({count} Shader in {seconds:.1f} s vorbereitet)")
