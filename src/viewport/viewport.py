@@ -912,6 +912,7 @@ class Viewport:
         before = len(passes.programs) + len(self.eye_pass.programs)
         studio = self._lookdev_cube_studio(skin)
         if studio is not None:  # AD-039 §8: the cube's prefilter (and its copy) behind the same status line
+            print(f"[diag] cube rebuild - skin keys about to draw: {skin}")  # DIAGNOSTIC, to remove with the others
             passes.env_cube().update(studio)
         for key in skin:
             passes.program(*key)
