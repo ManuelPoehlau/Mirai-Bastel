@@ -146,6 +146,16 @@ ablehnt, statt die Regler still zu verlieren. Gelesen werden 2-19. Ungültig (di
 Regler für einen Knochen, ein Augen- oder Lidknochen eines Lid-Reglers, ein Gleiten ohne Drehung oder als Nullvektor
 geschrieben, keine echte Drehung, die Einheitsmatrix, 180°, ein Verlauf außerhalb von [0, 1]).
 
+Version 20 (Morph-Driver, AD-045 §4.3 / §14, Manu 2026-12-07 „Slice 2 bauen“ auf das Review §14.5, CORE_V1_FREEZE
+§7.1) ist additiv: ein Morph-Target, das einer Quelle folgt, trägt im Layer-Eintrag von `"point_layers"` (nach
+`"new_point"`) `"driver": {"kind", "bone", "a", "b"}` (die Werte von `core.mesh.MorphDriver`; alle vier Schlüssel immer
+geschrieben; ohne Driver fehlt der Schlüssel). Nur geschrieben, wenn ein Layer einen Driver hat (sonst 4-19 wie bisher,
+Byte für Byte gleich), damit ein älterer Build die Datei ablehnt, statt die Verknüpfung still zu verlieren. Gelesen werden
+2-20. Ungültig (die Datei wird abgelehnt): ein `"driver"` in einer Datei unter 20, ein `null`, eine unbekannte Quelle,
+fehlende oder fremde Schlüssel, eine Knochen-ID, die keine nicht negative ganze Zahl ist, `a` / `b` außerhalb von
+`0 <= a < b <= 1` und ein Driver an einem Gewichts-Layer. Ob das Rig den Knochen hat, prüft die Datei nicht: ein Driver
+auf einen fehlenden Knochen lädt (eine tote Quelle, AD-045 §4.3).
+
 Selection und History werden bewusst NICHT mitgespeichert - beides ist
 transienter UI-/Session-Zustand, kein persistenter Scene-Inhalt. Das
 Edit-Objekt dagegen ist Scene-Zustand und wird gespeichert (AD-021 §2).
@@ -192,6 +202,8 @@ LOOK_REGIONS_FORMAT_VERSION = 17
 LID_CONTROL_FORMAT_VERSION = 18
 #: Written when the rig has jaw controls (`Rig.jaw_controls`, AD-044 §3.5).
 JAW_CONTROL_FORMAT_VERSION = 19
+#: Written when a morph target follows a source (`PointLayerInfo.driver`, AD-045 §14).
+DRIVER_FORMAT_VERSION = 20
 
 
 def scene_to_dict(scene: Scene) -> dict:
@@ -203,7 +215,9 @@ def scene_to_dict(scene: Scene) -> dict:
         obj.state is ObjectState.GROUP or obj.hidden or obj.parent is not None for obj in scene.objects.values()
     ) or (scene.rig is not None and bool(scene.rig.hidden_ids()))
     looks = [obj.eye.look for obj in objects if obj.eye is not None and obj.eye.look is not None]
-    if scene.rig is not None and scene.rig.jaw_controls:
+    if any(_has_driver(obj.mesh) for obj in objects):
+        version = DRIVER_FORMAT_VERSION
+    elif scene.rig is not None and scene.rig.jaw_controls:
         version = JAW_CONTROL_FORMAT_VERSION
     elif scene.rig is not None and scene.rig.lid_controls:
         version = LID_CONTROL_FORMAT_VERSION
@@ -250,12 +264,35 @@ def _has_weights(mesh: Mesh) -> bool:
     return any(mesh.point_layer_info(lid).kind is LayerKind.WEIGHTS for lid in mesh.point_layer_ids())
 
 
+def _has_driver(mesh: Mesh) -> bool:
+    return any(mesh.point_layer_info(lid).driver is not None for lid in mesh.point_layer_ids())
+
+
+def _check_drivers_allowed(data: dict, version: int) -> None:
+    """AD-045 §14.1.3: a `"driver"` in a layer entry of a file below 20 refuses the file (an older reader
+    would otherwise drop the link silently, as it does for the rig controls)."""
+    if version >= DRIVER_FORMAT_VERSION:
+        return
+    if version >= 2:
+        states = [(raw.get("id"), raw.get("mesh")) for raw in data.get("objects") or () if isinstance(raw, dict)]
+    else:
+        states = [(None, data.get("mesh"))]
+    for oid, state in states:
+        # a malformed shape is the mesh parser's to refuse; this gate only looks for the key
+        layers = state.get("point_layers") if isinstance(state, dict) else None
+        for entry in layers if isinstance(layers, list) else ():
+            if isinstance(entry, dict) and "driver" in entry:
+                raise ValueError(f"Objekt {oid!r}: \"driver\" erst ab Version {DRIVER_FORMAT_VERSION}, Datei {version}")
+
+
 def scene_from_dict(data: dict) -> Scene:
     version = data.get("version")
     if version in (2, 3, FORMAT_VERSION, LAYERS_FORMAT_VERSION, UV_FORMAT_VERSION, RIG_FORMAT_VERSION, GROUP_FORMAT_VERSION,
                    EYE_FORMAT_VERSION, EYE_LOOK_FORMAT_VERSION, EYE_IRIS_FORMAT_VERSION, EYE_SCLERA_FORMAT_VERSION,
                    BONE_LINK_FORMAT_VERSION, PAINT_FORMAT_VERSION, LOOK_FORMAT_VERSION, LOOK_MAPS_FORMAT_VERSION,
-                   LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION):
+                   LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION,
+                   DRIVER_FORMAT_VERSION):
+        _check_drivers_allowed(data, version)
         scene = Scene.from_objects(
             (_object_from_dict(raw, version) for raw in data["objects"]),
             edit_object_id=ObjectId(data["edit_object"]),
@@ -267,6 +304,7 @@ def scene_from_dict(data: dict) -> Scene:
             ),
         )
     elif version == 1:
+        _check_drivers_allowed(data, version)
         scene = Scene()
         scene.mesh = Mesh.from_state(data["mesh"])
     else:

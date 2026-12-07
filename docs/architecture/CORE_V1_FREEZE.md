@@ -2,7 +2,7 @@
 
 **Status:** FROZEN (with authorized exceptions; see §7.1)
 **Datum:** 2026-08-27
-**Revidiert:** 2026-12-04 (AD-044 slice 1: `JawControl`, `Rig.jaw_controls`, the rotation validator shared with `LidControl`, format version 19); previously 2026-12-03 (AD-043 slice 1: `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`, format version 18); previously 2026-11-24 (AD-039 §9 S6: `RegionLook`, `SceneObject.look_regions`, format version 17); previously 2026-11-24 (AD-039 §10 S7: `LookMaps`, `LookMaterial.maps`, format version 16); previously 2026-11-21 (AD-038 §18 LD-2: `LookMaterial`, `SceneObject.look`, format version 15); previously 2026-11-18 (AD-037 Phase 1d: `PaintLayer`, `PaintStack`, `SceneObject.paint`, format version 14); previously 2026-11-18 (AD-036 slice 1: `SceneObject.bone`, format version 13); previously 2026-11-17 (AD-035 M1: `EyeSpec.sclera_texture`, format version 12); previously 2026-11-16 (Eye LookDev phase 4: `EyeIris`, `EyeLook.iris`, format version 11); previously 2026-11-16 (Eye LookDev phase 3: `EyeLook`, `EyeSpec.look`, format version 10); previously 2026-11-15 (AD-033 eyes: `EyeSpec`, `SceneObject.eye`, format version 9); previously 2026-11-02 (AD-028 skeleton and skinning: the WEIGHTS point-layer kind, `PackedWeights`, `BoneId`, `core.rig`, `Scene.rig: Rig | None`, format version 7); previously 2026-10-29 (AD-026 face-corner UVs on the Mesh, `SceneObject.texture`, format version 6); previously 2026-10-24 (object material: `ObjectMaterial`, `SceneObject.material`, format version 4); previously 2026-10-23 (object mirror pairs: `MirrorPair`, `Scene.mirror_pairs`, format version 3); previously 2026-10-21 (AD-023 §9: Mesh change journal, `MeshDeltaCommand`, vertex → edge index); previously 2026-10-15 (AD-021 M0: Scene objects, `ObjectId`, `Selection.objects`, format version 2); previously 2026-10-14 (AD-SYM-05 SS1: weighted transforms in the Core loop, `params["influence"]`); previously 2026-10-06 (WP Delete/Dissolve: `Mesh.dissolve_vertex/dissolve_edges/dissolve_faces` and `delete_vertices/delete_edges/delete_faces` added); previously 2026-10-01 (AD-017 K1 `Mesh.split_face` extension added, WP-KNIFE-00); previously 2026-09-24 (AD-SYM-02 symmetric Move extension added, WP-SYM-01 Slice 2); previously 2026-09-24 (AD-SYM-01 SymmetryDefinition extension added); previously 2026-09-22 (AD-017 split_edge(t) extension added); previously 2026-09-17 (AP-05 `add_edge()` precedent added; previously 2026-09-04, ADR-001 precedent added)
+**Revidiert:** 2026-12-07 (AD-045 slice 2: `MorphDriver`, `DRIVER_KINDS`, `PointLayerInfo.driver`, format version 20); previously 2026-12-04 (AD-044 slice 1: `JawControl`, `Rig.jaw_controls`, the rotation validator shared with `LidControl`, format version 19); previously 2026-12-03 (AD-043 slice 1: `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`, format version 18); previously 2026-11-24 (AD-039 §9 S6: `RegionLook`, `SceneObject.look_regions`, format version 17); previously 2026-11-24 (AD-039 §10 S7: `LookMaps`, `LookMaterial.maps`, format version 16); previously 2026-11-21 (AD-038 §18 LD-2: `LookMaterial`, `SceneObject.look`, format version 15); previously 2026-11-18 (AD-037 Phase 1d: `PaintLayer`, `PaintStack`, `SceneObject.paint`, format version 14); previously 2026-11-18 (AD-036 slice 1: `SceneObject.bone`, format version 13); previously 2026-11-17 (AD-035 M1: `EyeSpec.sclera_texture`, format version 12); previously 2026-11-16 (Eye LookDev phase 4: `EyeIris`, `EyeLook.iris`, format version 11); previously 2026-11-16 (Eye LookDev phase 3: `EyeLook`, `EyeSpec.look`, format version 10); previously 2026-11-15 (AD-033 eyes: `EyeSpec`, `SceneObject.eye`, format version 9); previously 2026-11-02 (AD-028 skeleton and skinning: the WEIGHTS point-layer kind, `PackedWeights`, `BoneId`, `core.rig`, `Scene.rig: Rig | None`, format version 7); previously 2026-10-29 (AD-026 face-corner UVs on the Mesh, `SceneObject.texture`, format version 6); previously 2026-10-24 (object material: `ObjectMaterial`, `SceneObject.material`, format version 4); previously 2026-10-23 (object mirror pairs: `MirrorPair`, `Scene.mirror_pairs`, format version 3); previously 2026-10-21 (AD-023 §9: Mesh change journal, `MeshDeltaCommand`, vertex → edge index); previously 2026-10-15 (AD-021 M0: Scene objects, `ObjectId`, `Selection.objects`, format version 2); previously 2026-10-14 (AD-SYM-05 SS1: weighted transforms in the Core loop, `params["influence"]`); previously 2026-10-06 (WP Delete/Dissolve: `Mesh.dissolve_vertex/dissolve_edges/dissolve_faces` and `delete_vertices/delete_edges/delete_faces` added); previously 2026-10-01 (AD-017 K1 `Mesh.split_face` extension added, WP-KNIFE-00); previously 2026-09-24 (AD-SYM-02 symmetric Move extension added, WP-SYM-01 Slice 2); previously 2026-09-24 (AD-SYM-01 SymmetryDefinition extension added); previously 2026-09-22 (AD-017 split_edge(t) extension added); previously 2026-09-17 (AP-05 `add_edge()` precedent added; previously 2026-09-04, ADR-001 precedent added)
 **Grundlage:** Hardening-Phasen A–E + Gesamtarchitektur-Review
 
 ## 1. Entscheidung
@@ -455,6 +455,45 @@ untouched: every existing signature's behaviour on a mesh without UVs (export: o
 vertex record shapes, point layers; (5) tests `tests/test_core_face_uvs.py` (every primitive incl. seams, journal
 exactness, file validation, random sequences against U1 and exact Undo), `tests/mesh_invariants.assert_uv_invariants`,
 `tests/test_obj_uvs.py`, `tests/test_point_layers.py` (the pinned export key list now ends with `"face_uvs"`).
+
+**Decision:** AD-045 slice 2, a morph target follows a source, Core part (2026-12-07;
+[AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md) §4.3 / §14 / §15; Manu 2026-12-04: „K1–K5 wie empfohlen“ - K1 orders
+part B - and „slice 2 in neuer session“; 2026-12-07: „Slice 2 bauen“ on the review of record §14.5, whose S2-1 to S2-4
+are built as recommended)
+
+Freeze rule (§7): (1) requirement - the link „this target follows the jaw's Öffnen / a lid's closing share“ is document
+data: it must survive Undo, save / load, rename, split, Attach, the object mirror and delete with the target (Manu
+2026-12-04, AD-045 §4); (2) not solvable with the public API: a value saved with the scene and carried with a point layer
+must be part of the layer's metadata (an app-level table keyed by object and layer would need a remap on every copy and
+an Undo step across the mesh and the rig, §14.5 R1; an older build would drop it silently); (3) documented in AD-045
+§4.3 / §14.5; (4) smallest extension, **data only**: `src/core/mesh.py` gains `DRIVER_KINDS = ("jaw_open", "lid_upper",
+"lid_lower")` and `MorphDriver` (frozen: `kind` in `DRIVER_KINDS`; `bone` a non-negative `BoneId` - the jaw bone, or the
+eye bone for a lid source, §14.5 R2 - opaque to the mesh, never checked against the rig, so a missing bone is a dead
+source that loads; `a` / `b` finite numbers with `0 <= a < b <= 1`, stored as float, `-0.0` normalized, default 0 / 1;
+`to_dict` / `from_dict` with exactly the keys `kind`, `bone`, `a`, `b` - missing, unknown, null and a non-int bone
+refused; every refusal a `MeshError`) and `PointLayerInfo.driver: MorphDriver | None = None` (fourth field; a driver on a
+WEIGHTS layer refused). Link / unlink is `set_point_layer_info` - the existing `layer_meta` journal record, one Undo step,
+`layers_touched` in a watch; no new journal record. `export_state` writes `"driver"` after `"new_point"` in a layer
+entry only when it is set (a state without drivers is the same text); `load_state` / `from_state` parse it fail-closed
+before anything is written. `src/core/serialization.py` writes **version 20** (`DRIVER_FORMAT_VERSION`) only when a
+layer has a driver (else 4-19 as before); reads 2-20; invalid (the file is refused): a `"driver"` in a layer entry of a
+file below 20 (incl. version 1) and every malformed driver. `MorphDriver`, `DRIVER_KINDS` exported from `core`. Not
+touched: `LayerKind`, the layer values and their storage, the change journal's records, `Rig`, `LidControl`,
+`JawControl`, every existing signature (`PointLayerInfo(name, kind, new_point)` keeps working); no NumPy in the Core.
+Outside the Core one line: `mirai.mesh_assembly` (Attach) now copies a source target's info with `dataclasses.replace`
+(it rebuilt it and would have dropped the driver, §14.5 R5). The object mirror copies the value unchanged (no side flip,
+§14.5 R3); Duplicate still refuses an object with point layers. What a driver does (the weight from the source, the rest
+toggle, the panel) is `src/mirai`'s (slice 3). Existing tests unchanged except the nine assertions that pinned 20 as the
+first unknown version (`test_rig.py`, `test_eye_sclera.py`, `test_bone_link_format.py`, `test_paint_format.py`,
+`test_look_format.py`, `test_look_maps_format.py`, `test_look_regions_format.py`, `test_lid_control_format.py`,
+`test_jaw_control_format.py`: now 21, and 20 read). (5) contract tests `tests/test_morph_driver.py` (the value rules,
+equality / hashing, WEIGHTS refused, the file form; link / unlink / relink as one Undo step with Redo exact and the
+watch, rename and delete with Undo, a refused change changing nothing; the state round trip with the key order and no key
+without a driver, a malformed state changing nothing; Split / Knife / Delete primitives and 150 random operations keeping
+every layer info; the v20 round trip on the JSON text, unchanged text without drivers and for the Gollum rigging scene,
+2-20 read and 21 refused, a driver below 20 and in a v1 file refused with the input untouched, every malformed driver and
+a driver on the weights layer refused, a dead bone loads) and `tests/test_morph_driver_copies.py` (rename, split with
+Undo, Attach with Undo / Redo, the object mirror, Duplicate's refusal, save / load through the app).
 
 **Decision:** AD-044 slice 1, the jaw control of the rig, Core part (2026-12-04;
 [AD-044](AD-044-JAW-CONTROL.md) §3.3 / §3.5 / §17; Manu 2026-12-03: J2 „der rest wie empfohlen von dir“ - J2 is this

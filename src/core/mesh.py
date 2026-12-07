@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from .corner_uvs import (
     UV, FaceUVs, lerp_uv, mean_uv, polygon_weights, same_uv, uv_tuple, weighted_uv,
 )
-from .ids import VertexId, EdgeId, FaceId, IdAllocator, LayerId
+from .ids import BoneId, VertexId, EdgeId, FaceId, IdAllocator, LayerId
 from .layer_storage import WEIGHTS_KEY_LIMIT, WEIGHTS_WIDTH, LayerSlots, PackedValues, PackedWeights
 
 Position = tuple[float, float, float]
@@ -110,15 +110,75 @@ _VECTOR_DEFAULT: LayerValue = (0.0, 0.0, 0.0)
 _ORIGIN_SUM_TOLERANCE = 1e-9
 
 
+#: AD-045 §4.1 / §14.5 R2: what a morph target can follow - the jaw's „Öffnen“ (keyed by the jaw bone of a
+#: `JawControl`) and the closing share of an upper / lower lid (keyed by the eye bone of a `LidControl`). Names
+#: PROVISIONAL; a new source is an additive entry with its own format version (§14.5 R4).
+DRIVER_KINDS = ("jaw_open", "lid_upper", "lid_lower")
+_DRIVER_KEYS = ("kind", "bone", "a", "b")
+
+
+def _driver_range_value(value, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise MeshError(f"MorphDriver.{what} muss eine Zahl sein: {value!r}")
+    value = float(value)
+    if not math.isfinite(value):
+        raise MeshError(f"MorphDriver.{what} muss endlich sein: {value!r}")
+    return value + 0.0  # one spelling of zero: -0.0 becomes +0.0
+
+
+@dataclass(frozen=True)
+class MorphDriver:
+    """AD-045 §4 / §14 (slice 2, data only): a morph target follows a source. `kind` names the source
+    (`DRIVER_KINDS`), `bone` the bone that keys it (the jaw bone or the eye bone; an opaque id here - the
+    mesh does not check the rig, a bone the rig lacks is a dead source, §4.3), `a` / `b` the range of the
+    source value mapped to 0...100 % (K5: linear, `0 <= a < b <= 1`). What the value is and how it drives
+    the weight is `src/mirai`'s (slice 3)."""
+
+    kind: str
+    bone: BoneId
+    a: float = 0.0
+    b: float = 1.0
+
+    def __post_init__(self) -> None:
+        if self.kind not in DRIVER_KINDS:
+            raise MeshError(f"Unbekannte Driver-Quelle: {self.kind!r}")
+        if not isinstance(self.bone, BoneId):
+            raise MeshError(f"MorphDriver.bone: erwartet eine BoneId, nicht {self.bone!r}")
+        if int(self.bone) < 0:
+            raise MeshError(f"MorphDriver.bone: BoneId negativ: {int(self.bone)}")
+        a = _driver_range_value(self.a, "a")
+        b = _driver_range_value(self.b, "b")
+        if not 0.0 <= a < b <= 1.0:
+            raise MeshError(f"MorphDriver: braucht 0 <= a < b <= 1, nicht a={a!r}, b={b!r}")
+        object.__setattr__(self, "a", a)
+        object.__setattr__(self, "b", b)
+
+    def to_dict(self) -> dict:
+        return {"kind": self.kind, "bone": int(self.bone), "a": self.a, "b": self.b}
+
+    @classmethod
+    def from_dict(cls, raw) -> "MorphDriver":
+        """The file form, strict: exactly the four keys (all are always written), the bone a non-negative int."""
+        if not isinstance(raw, dict) or set(raw) != set(_DRIVER_KEYS):
+            raise MeshError(f"Ungültiger Driver (erwartet genau {list(_DRIVER_KEYS)}): {raw!r}")
+        bone = raw["bone"]
+        if isinstance(bone, bool) or not isinstance(bone, int):
+            raise MeshError(f"Driver: Knochen-ID muss eine ganze Zahl sein: {bone!r}")
+        return cls(raw["kind"], BoneId(bone), raw["a"], raw["b"])
+
+
 @dataclass(frozen=True)
 class PointLayerInfo:
     """Description of one point layer: a non-empty name (unique per mesh), its kind (never changes)
     and the new-point rule (H2): `"interpolate"` = a vertex created with an origin gets the weighted
-    combination of its sources' values, `"zero"` = it gets the default. Merges always average (H3)."""
+    combination of its sources' values, `"zero"` = it gets the default. Merges always average (H3).
+    `driver` (AD-045 §14, a VECTOR layer only): the source the target follows, None = none; it is layer
+    metadata, so it travels with the layer through rename, copy, delete and Undo (§14.5 R1)."""
 
     name: str
     kind: LayerKind = LayerKind.VECTOR
     new_point: str = "interpolate"
+    driver: MorphDriver | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name:
@@ -130,6 +190,11 @@ class PointLayerInfo:
         if self.kind is LayerKind.WEIGHTS and self.new_point != "interpolate":
             # an unweighted new vertex would be unbound (AD-025 §4.1)
             raise MeshError("Ein Gewichts-Layer erlaubt nur new_point='interpolate'.")
+        if self.driver is not None:
+            if not isinstance(self.driver, MorphDriver):
+                raise MeshError(f"PointLayerInfo.driver erwartet MorphDriver oder None: {self.driver!r}")
+            if self.kind is not LayerKind.VECTOR:
+                raise MeshError("Nur ein Vektor-Layer (Morph-Target) kann einer Quelle folgen.")
 
 
 def _vector_value(value) -> LayerValue:
@@ -2205,7 +2270,8 @@ class Mesh:
     def _export_point_layers(self, meta: tuple | None = None, values_of=None) -> list | None:
         """Additive key `"point_layers"` (AD-025 §4.2): None without layers (L5), else one entry
         per layer in display order, vertex IDs ascending (deterministic JSON text). A vector value
-        is `[x, y, z]`, a weights value `[[key, w], ...]` (AD-028 §3.6)."""
+        is `[x, y, z]`, a weights value `[[key, w], ...]` (AD-028 §3.6). `"driver"` (AD-045 §14) only
+        when the layer has one, so every state without drivers stays the same text."""
         meta = self._layer_meta if meta is None else meta
         if not meta:
             return None
@@ -2216,6 +2282,7 @@ class Mesh:
                 "name": info.name,
                 "kind": info.kind.value,
                 "new_point": info.new_point,
+                **({} if info.driver is None else {"driver": info.driver.to_dict()}),
                 "values": (
                     {int(vid): [[k, w] for k, w in value] for vid, value in sorted(values_of(lid).items())}
                     if info.kind is LayerKind.WEIGHTS
@@ -2695,7 +2762,9 @@ def _parse_point_layers(raw, vertex_records: dict) -> tuple[tuple, dict]:
                 kind = LayerKind(entry["kind"])
             except ValueError:
                 raise MeshError(f"Unbekannte Layer-Art: {entry['kind']!r}") from None
-            info = PointLayerInfo(entry["name"], kind, entry["new_point"])
+            # AD-045 §14.1.3: absent = no driver; a written null is never produced and is refused
+            driver = MorphDriver.from_dict(entry["driver"]) if "driver" in entry else None
+            info = PointLayerInfo(entry["name"], kind, entry["new_point"], driver)
             if info.name in names or lid in values:
                 raise MeshError(f"Doppelter Punkt-Layer: {info.name!r} / {int(lid)}")
             names.add(info.name)

@@ -116,7 +116,7 @@ def test_maps_below_version_16_refuse_the_file_and_20_is_unknown():
     data["version"] = LOOK_FORMAT_VERSION
     with pytest.raises(ValueError):
         scene_from_dict(data)
-    data["version"] = 20  # 17: the region materials (AD-039 §9), 18: lid controls (AD-043), 19: jaw controls (AD-044)
+    data["version"] = 21  # 20: morph drivers (AD-045); 17: the region materials (AD-039 §9), 18: lid controls (AD-043), 19: jaw controls (AD-044)
     with pytest.raises(ValueError):
         scene_from_dict(data)
     plain = json.loads(scene_to_json(_scene(_look())))

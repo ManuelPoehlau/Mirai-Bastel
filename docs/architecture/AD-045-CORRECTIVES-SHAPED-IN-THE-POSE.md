@@ -5,7 +5,8 @@
 **Decided (Manu, 2026-12-04):** K1–K5 as recommended — „K1–K5 wie empfohlen“ (§11). **Slice 1 (app, part A)
 ordered (Manu 2026-12-04: „Slice 1 in neuer Session bauen“)** — per §3 and §7 row 1 in a fresh session; the handoff is
 §12. Mode (M5): Production. **Slice 1 built (2026-12-04, §13)**. **Slice 2 (Core, part B) ordered (Manu 2026-12-04:
-„slice 2 in neuer session“)** — handoff §14; slice 3 open.
+„slice 2 in neuer session“)** — handoff §14; review of record §14.5; **slice 2 built (2026-12-07, §15; Manu
+2026-12-07: „Slice 2 bauen“ — S2-1…S2-4 as recommended)**; slice 3 open.
 **Baseline:** branch `claude/ecstatic-mendel-pkg3nq` @ `9d507df` (AD-044 slice 3). **Tags:** **[V]** read in code at
 the baseline · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the probe in §2.2, outside the
 repository) · **[H]** hypothesis.
@@ -230,9 +231,9 @@ Manu 2026-12-04: „K1–K5 wie empfohlen“ — every row below is decided as i
 | K4 | Regler eines gesteuerten Targets: folgt nur, oder addiert? | folgt nur (ausgegraut) |
 | K5 | Verlauf linear 0–100 %, „ab / bis“ später? | ja |
 
-**Next step:** ~~slice 1 in a fresh session~~ built 2026-12-04 (§13). Slice 2 (Core field, format 20) ordered for a
-fresh session (Manu 2026-12-04: „slice 2 in neuer session“; Claude Opus, effort high) — handoff §14. In parallel Manu
-tries part A in the app (§13.5).
+**Next step:** ~~slice 1 in a fresh session~~ built 2026-12-04 (§13). ~~Slice 2 (Core field, format 20)~~ built
+2026-12-07 (§15). Slice 3 (the driven weight, the rest toggle, the panel row) open — §15.5. In parallel Manu tries part A
+in the app (§13.5).
 
 ## 12. Handoff — slice 1 (app, part A), ordered 2026-12-04
 
@@ -391,7 +392,7 @@ The evaluation (driven weight before the morph stage, the rest toggle, the dead-
 posed view.
 
 
-### 14.5 Review of record — slice 2 (2026-12-07, before building; awaiting Manu)
+### 14.5 Review of record — slice 2 (2026-12-07; decided: Manu 2026-12-07 „Slice 2 bauen“ — S2-1…S2-4 as recommended)
 
 Verified at `84c3871` [V]; nothing in `src/` changed yet. Four points from §14.2, each with a finding and a
 recommendation; R5–R6 are two points the reading surfaced that §14.2 did not name.
@@ -459,3 +460,58 @@ every state without drivers stays byte-identical.
 | S2-2 | Lid-Quelle über Augenknochen + „oben / unten“ (wie die Lid-Regler), nicht über den Lidknochen? | ja |
 | S2-3 | Spiegeln: Core kopiert unverändert, Seitenwechsel L↔R später als eigene App-Entscheidung? | ja |
 | S2-4 | Jetzt genau ein Driver pro Target; Listen / Kombinationen / In-betweens später additiv? | ja |
+
+## 15. Implementation note — slice 2 (Core, part B's data), built 2026-12-07
+
+Ordered by Manu 2026-12-04 („slice 2 in neuer session“); built after the review of record §14.5 (Manu 2026-12-07:
+„Slice 2 bauen“ — S2-1…S2-4 as recommended). Baseline `84c3871`. CORE_V1_FREEZE §7.1 entry 2026-12-07.
+
+### 15.1 What was built
+
+- **`core.mesh.MorphDriver`** (frozen; exported from `core` with `DRIVER_KINDS`): `kind` ∈ `("jaw_open", "lid_upper",
+  "lid_lower")`, `bone` a non-negative `BoneId` (the jaw bone; the eye bone for a lid source, R2), `a` / `b` floats with
+  `0 <= a < b <= 1` (default 0 / 1, K5), `to_dict` / `from_dict` strict (exactly `kind`, `bone`, `a`, `b`). Every
+  refusal is a `MeshError`. The mesh never checks the rig: a bone the rig lacks is a dead source and loads (§4.3).
+- **`PointLayerInfo.driver: MorphDriver | None = None`** (fourth field; a VECTOR layer only). Link / unlink is
+  `set_point_layer_info` — the existing `layer_meta` journal record, one Undo step, `layers_touched` in a watch; no new
+  journal record (R1). Rename (`dataclasses.replace`) and split keep it; delete + Undo brings it back.
+- **State:** `export_state` writes `"driver"` after `"new_point"` only when set (a state without drivers is the same
+  text); `load_state` / `from_state` refuse a malformed driver before writing anything.
+- **File — format 20** (`DRIVER_FORMAT_VERSION`): written only when some layer has a driver; reads 2–20; a `"driver"` in
+  a file below 20 (version 1 included) and every malformed driver refuse the file (R6: the gate in the serializer, the
+  shape in the mesh).
+- **Attach** (`mirai.mesh_assembly`): a source target's info is copied with `dataclasses.replace(info, name=…)` instead
+  of being rebuilt, so the driver travels (R5). The object mirror copies the value unchanged (R3). **Duplicate** still
+  refuses an object with point layers („a copy is not supported yet“) — there is no copy that could lose a driver.
+
+### 15.2 Tests
+
+- `tests/test_morph_driver.py` (51): the value rules and file form, equality / hashing, WEIGHTS refused; link / unlink /
+  relink as one Undo step with Redo exact and the watch; rename and delete with Undo; a refused change changes nothing;
+  the state round trip (key order, no key without a driver, a malformed state changes nothing); Split / Knife / Delete
+  primitives and 150 random operations keep every layer info; v20 round trip on the JSON text, unchanged text without
+  drivers and for `Gollum_Head_09_rigging_02`, 2–20 read and 21 refused, a driver below 20 / in v1 refused with the
+  input untouched, malformed drivers and a driver on the weights layer refused, a dead bone loads.
+- `tests/test_morph_driver_copies.py` (6): rename, split (+ Undo), Attach (+ Undo / Redo), the object mirror, Duplicate's
+  refusal, save / load through the app. Mutation check: the old Attach line (rebuilding the info) fails the Attach test.
+- Nine existing pins of „20 is the first unknown version“ moved to 21 (and 20 is read).
+
+### 15.3 Limits (as built)
+
+- Nothing visible yet: no weight follows a driver, no panel row, no key (slice 3, §14.4).
+- A mirrored copy follows the same eye as the original (R3); a side flip needs bone pairing and its own decision.
+- A GoZ round trip's conflict fingerprint (`interop.goz.manifest.layers_fingerprint`) does not include the driver: a
+  link changed while ZBrush holds the mesh is not reported as a conflict — harmless: `src/interop` never writes layer
+  metadata (no `add_point_layer` / `set_point_layer_info` there [V]), so the link survives the return.
+
+### 15.4 Try it (Deutsch, für Manu)
+
+Noch nichts anzuklicken: Scheibe 2 ist nur das Datenmodell und das Dateiformat 20. Eine Datei ohne Verknüpfung bleibt
+Byte für Byte, wie sie war, und alle älteren Dateien laden wie bisher.
+
+### 15.5 Next — slice 3 (app + panel)
+
+§4.1–§4.4 and §6: evaluate the driven weight after `shown_pose`, before the morph stage reads weights (K4: the slider
+follows only, greyed); the rest toggle drives every driven target to 0 %; a dead source drives 0 % and the panel says so;
+the morph panel's „Folgt:“ combo (one Undo step via `set_point_layer_info`), the Bone panel hint; the scenario test of §7
+row 3.

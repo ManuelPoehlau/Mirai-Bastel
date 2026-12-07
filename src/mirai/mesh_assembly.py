@@ -52,7 +52,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from core import FaceId, FaceRegion, FaceRegions, LayerId, Mesh, ObjectId, SceneObject, SymmetryDefinition, VertexId
 from core.mesh import LayerKind, PointLayerInfo
@@ -280,7 +280,8 @@ def _plan_layers(mesh: Mesh, sources: list[SceneObject]) -> _LayerPlan:
                 name = _free(f"{src.name}{NAME_SEPARATOR}{info.name}", taken)
                 taken.add(name)
                 vectors += 1
-                plan.append((lid, PointLayerInfo(name, LayerKind.VECTOR, info.new_point)))
+                # the driver travels with the target (AD-045 §14.5 R5); the bones are the scene's one rig
+                plan.append((lid, replace(info, name=name)))
             else:  # a kind this kernel has no rule for: refuse rather than drop it
                 raise AssemblyRefused(f"{src.name!r}: layer {info.name!r} has an unsupported kind {info.kind!r}")
         per_source[src.id] = plan

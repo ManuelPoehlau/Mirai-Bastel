@@ -10,7 +10,9 @@ vollständige Modeling-Feature-Menge.
 """
 
 from .ids import VertexId, EdgeId, FaceId, LayerId, ObjectId, BoneId
-from .mesh import FaceRegion, FaceRegions, LayerKind, Mesh, PointLayerInfo, SymmetryDefinition, combine_values
+from .mesh import (
+    DRIVER_KINDS, FaceRegion, FaceRegions, LayerKind, Mesh, MorphDriver, PointLayerInfo, SymmetryDefinition, combine_values,
+)
 from .rig import Bone, JawControl, LidControl, Rig, rest_frame
 from .selection import Selection, SelectionMode
 from .history import HistoryStack, Command
@@ -31,6 +33,8 @@ __all__ = [
     "Mesh",
     "LayerKind",
     "PointLayerInfo",
+    "MorphDriver",
+    "DRIVER_KINDS",
     "SymmetryDefinition",
     "combine_values",
     "Bone",

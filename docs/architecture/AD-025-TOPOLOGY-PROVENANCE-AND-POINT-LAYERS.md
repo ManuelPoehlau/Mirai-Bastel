@@ -210,7 +210,9 @@ negative. A weights layer accepts only `new_point = "interpolate"` (an unweighte
 - `LayerId(ElementId)` in `core/ids.py`: monotonic, never reused, counter forward only (AD-001; the `ObjectId` precedent).
 - `PointLayerInfo` (frozen): `name` (non-empty, unique per mesh), `kind` (`LayerKind.VECTOR`; `WEIGHTS` built with Phase 6, [AD-028](AD-028-SKELETON-AND-SKINNING.md) §3.3),
   `new_point` (`"interpolate"` | `"zero"`, H2; validated per kind). No merge field: the merge rule is the average (§13 M-5);
-  another rule would be an additive field.
+  another rule would be an additive field. `driver` (`MorphDriver | None`, a VECTOR layer only) added 2026-12-07 by
+  [AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md) §15: the source a morph target follows (file key `"driver"` after
+  `"new_point"`, written only when set; scene format 20).
 - The mesh holds `_layer_meta: tuple[tuple[LayerId, PointLayerInfo], ...]` (order = display order) and
   `_layer_values: dict[LayerId, dict[VertexId, value]]`. Vector value: `tuple[float, float, float]`, finite; default
   `(0.0, 0.0, 0.0)`.
