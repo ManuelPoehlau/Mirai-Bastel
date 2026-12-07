@@ -61,6 +61,33 @@ def _gl_checkpoint(label: str) -> None:
         raise RuntimeError(f"GL error 0x{code:04x} at checkpoint: {label}")
 
 
+def _gl_sampler_leak_check() -> None:
+    """DIAGNOSTIC, to remove with `_gl_checkpoint`: `backdrop_pass.py`'s own state guard treats a sampler object left
+    bound on unit 0 as something imgui's simple OpenGL3 backend does not expect or clear itself (it saves and restores
+    `GL_SAMPLER_BINDING` there before its own draw) - but nothing in `viewport/` saves it, even though `eye_pass.py`
+    and `lookdev_shadow.py` bind sampler objects (on other units) during the LookDev frame. Prints only when a unit
+    0-15 has a non-zero sampler bound, right before imgui would run - silent on every normal frame."""
+    import ctypes
+
+    from pyglet import gl
+
+    active = gl.GLint()
+    gl.glGetIntegerv(gl.GL_ACTIVE_TEXTURE, ctypes.byref(active))
+    found = []
+    for unit in range(16):
+        gl.glActiveTexture(gl.GL_TEXTURE0 + unit)
+        sampler = gl.GLint()
+        gl.glGetIntegerv(gl.GL_SAMPLER_BINDING, ctypes.byref(sampler))
+        if sampler.value:
+            tex2d, texcube = gl.GLint(), gl.GLint()
+            gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D, ctypes.byref(tex2d))
+            gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_CUBE_MAP, ctypes.byref(texcube))
+            found.append((unit, sampler.value, tex2d.value, texcube.value))
+    gl.glActiveTexture(active.value)
+    if found:
+        print(f"[diag] sampler object(s) still bound before imgui: {found} (active unit was {active.value - gl.GL_TEXTURE0})")
+
+
 def snapshot_gl_state() -> dict:
     """Der GL-Zustand, den ein Overlay typischerweise leckt (Kriterium 2). Für den Vergleich vor/nach dem Layer."""
     from pyglet import gl
@@ -394,6 +421,7 @@ class ImguiLayer:
         self._ensure()
         t0 = time.perf_counter()
         _gl_checkpoint("before imgui (after the viewport's own frame)")
+        _gl_sampler_leak_check()
         before = snapshot_gl_state() if self.guard_gl else None
         imgui = self._imgui
         io = imgui.get_io()
