@@ -2533,3 +2533,35 @@ attach only `GL_TEXTURE_2D`, no GL error); the 13 cube tests and the other LookD
 3. If either still fails: the traceback or dialog text, and which step.
 
 **Q-28-1 answered [O] (Manu, 2026-12-05):** „es hat beide Abstürze behoben“ - both crashes are gone on the reference PC.
+
+### 28 addendum — imgui's native render isolated, its GL error no longer fatal (2026-12-07)
+
+**Report (Manu, 2026-12-07) [M-RPC]:** the default head scene crashes again on the first studio switch after LookDev's
+entry (`RuntimeError: GL error 0x0502 at checkpoint: after imgui's own GL render`); `Gollum_Head_09_angry_test`
+survives three switches. The diagnostic checkpoints (commits f40e624, ebc4dad) put the error *inside*
+`opengl3_render_draw_data`: the checkpoint right before it was clean, no sampler object was bound. The cube-name and
+scratch-target fixes of the same day (15648cd, 7f8f575) did not change it.
+
+**Container findings [V] [M-C]:** the reported steps (default head, room entry, all four presets twice, the panels on)
+on llvmpipe with every texture / VAO / buffer / FBO / sampler `glGen*` / `glDelete*` traced: no delete of a name that is
+not live, no GL error; at imgui's entry the bound program, VAO, array buffer and unit 0's 2D texture are live objects.
+Not reproducible here - the defect needs the reference PC's driver.
+
+**What imgui does unchecked:** it `glGet`s the program, unit 0's 2D texture and sampler, the VAO and the array buffer
+at entry and re-binds them at its end. A name that is no longer an object by then (deleted while still bound elsewhere
+in the object space, a program flagged for deletion) fails that re-bind with GL_INVALID_OPERATION in native code; the
+next pyglet-checked call then raised and ended the app.
+
+**Change (`gui/imgui_layer.py`):** `isolate_gl_bindings()` hands the backend unit 0 with no texture and no sampler, no
+program, VAO, array or pixel-unpack buffer; `restore_isolated_bindings()` re-binds each saved name only if it is still a
+live object (`glIs*`, the check imgui itself does for the program, its #6220) - a stale one stays 0; `restore_gl_state`
+does the same for program / VAO / array buffer. Any GL error flag left pending before or after imgui's render is
+cleared and printed **once** as a `[gl] …` line (codes, stale bindings, what imgui was handed, imgui's textures with
+`glIsTexture`) - the app goes on. The checkpoints, the sampler scan and the cube rebuild's `[diag]` print are removed.
+
+**Tests:** `tests/test_gui_imgui_window.py::test_layer_survives_a_gl_error_left_pending_and_reports_it_once`,
+`::test_isolated_bindings_restore_only_live_names`; the GL-state tests of the layer and the LookDev window green.
+
+**Practical test (Manu, reference PC) [O]:** the default head scene, LookDev, all four presets twice; then Gollum the
+same. Expected: no crash. If a `[gl] …` line appears in the console, send it: it names whether the error came from a
+stale binding (then fixed by this change) or from imgui's own texture / draw (then the next step is there).

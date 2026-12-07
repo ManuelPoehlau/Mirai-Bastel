@@ -49,43 +49,99 @@ GL_STATE_NAMES = (
 )
 
 
-def _gl_checkpoint(label: str) -> None:
-    """DIAGNOSTIC, to remove once AD-039 §28's reference-PC crash on a studio switch is pinned down: the crash always
-    surfaces here, at the next pyglet-checked GL call after imgui's own (unchecked) native render - which only proves
-    an error was already pending, not which of our calls set it. Raises with `label` the moment it is first seen, so
-    the traceback names the exact stage instead of always blaming `restore_gl_state`."""
-    from pyglet import gl
-
-    code = gl.glGetError()
-    if code != gl.GL_NO_ERROR:
-        raise RuntimeError(f"GL error 0x{code:04x} at checkpoint: {label}")
-
-
-def _gl_sampler_leak_check() -> None:
-    """DIAGNOSTIC, to remove with `_gl_checkpoint`: `backdrop_pass.py`'s own state guard treats a sampler object left
-    bound on unit 0 as something imgui's simple OpenGL3 backend does not expect or clear itself (it saves and restores
-    `GL_SAMPLER_BINDING` there before its own draw) - but nothing in `viewport/` saves it, even though `eye_pass.py`
-    and `lookdev_shadow.py` bind sampler objects (on other units) during the LookDev frame. Prints only when a unit
-    0-15 has a non-zero sampler bound, right before imgui would run - silent on every normal frame."""
+def _geti(gl, name) -> int:
     import ctypes
 
+    value = gl.GLint()
+    gl.glGetIntegerv(name, ctypes.byref(value))
+    return value.value
+
+
+def isolate_gl_bindings() -> dict:
+    """Hand imgui's native OpenGL3 backend a clean slate (AD-039 §28, the reference-PC crash on a LookDev studio
+    switch): unit 0 active with no 2D texture and no sampler object, no program, no vertex array, no array or
+    pixel-unpack buffer. Returns what was bound, for `restore_isolated_bindings`.
+
+    Why: `opengl3_render_draw_data` backs up exactly these names with `glGet` and re-binds them at its end, unchecked.
+    A name that is no longer a live object by then - a texture deleted while still bound (in another context of the
+    object space, or a pyglet `Texture` collected at an odd moment), a program flagged for deletion - makes that
+    re-bind fail with GL_INVALID_OPERATION inside native code, and the first pyglet-checked call after it took the
+    blame and ended the app. With zeros imgui has nothing to re-bind that could be stale; the names are re-bound here,
+    each only if it still is an object (`restore_isolated_bindings`)."""
     from pyglet import gl
 
-    active = gl.GLint()
-    gl.glGetIntegerv(gl.GL_ACTIVE_TEXTURE, ctypes.byref(active))
-    found = []
-    for unit in range(16):
-        gl.glActiveTexture(gl.GL_TEXTURE0 + unit)
-        sampler = gl.GLint()
-        gl.glGetIntegerv(gl.GL_SAMPLER_BINDING, ctypes.byref(sampler))
-        if sampler.value:
-            tex2d, texcube = gl.GLint(), gl.GLint()
-            gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D, ctypes.byref(tex2d))
-            gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_CUBE_MAP, ctypes.byref(texcube))
-            found.append((unit, sampler.value, tex2d.value, texcube.value))
-    gl.glActiveTexture(active.value)
-    if found:
-        print(f"[diag] sampler object(s) still bound before imgui: {found} (active unit was {active.value - gl.GL_TEXTURE0})")
+    saved = {"active": _geti(gl, gl.GL_ACTIVE_TEXTURE)}
+    gl.glActiveTexture(gl.GL_TEXTURE0)
+    saved["texture_2d"] = _geti(gl, gl.GL_TEXTURE_BINDING_2D)
+    saved["sampler"] = _geti(gl, gl.GL_SAMPLER_BINDING)
+    saved["program"] = _geti(gl, gl.GL_CURRENT_PROGRAM)
+    saved["vao"] = _geti(gl, gl.GL_VERTEX_ARRAY_BINDING)
+    saved["array_buffer"] = _geti(gl, gl.GL_ARRAY_BUFFER_BINDING)
+    saved["unpack_buffer"] = _geti(gl, gl.GL_PIXEL_UNPACK_BUFFER_BINDING)
+    gl.glBindTexture(gl.GL_TEXTURE_2D, 0)
+    gl.glBindSampler(0, 0)
+    gl.glUseProgram(0)
+    gl.glBindVertexArray(0)
+    gl.glBindBuffer(gl.GL_ARRAY_BUFFER, 0)
+    gl.glBindBuffer(gl.GL_PIXEL_UNPACK_BUFFER, 0)
+    return saved
+
+
+def _live(gl, kind: str, name: int) -> bool:
+    """`name` (non-zero) still names an object of `kind` - the check imgui itself does for the program (#6220)."""
+    test = {"texture_2d": gl.glIsTexture, "sampler": gl.glIsSampler, "program": gl.glIsProgram,
+            "vao": gl.glIsVertexArray, "array_buffer": gl.glIsBuffer, "unpack_buffer": gl.glIsBuffer}[kind]
+    return bool(test(name))
+
+
+def restore_isolated_bindings(saved: dict) -> list[str]:
+    """Re-bind what `isolate_gl_bindings` took away, each name only if it is still a live object; a stale one stays
+    0 (binding it would be GL_INVALID_OPERATION). Returns the stale ones as "kind=name" (empty on a normal frame)."""
+    from pyglet import gl
+
+    stale = []
+
+    def live(kind):
+        name = saved[kind]
+        if name and not _live(gl, kind, name):
+            stale.append(f"{kind}={name}")
+            return 0
+        return name
+
+    gl.glActiveTexture(gl.GL_TEXTURE0)
+    gl.glBindTexture(gl.GL_TEXTURE_2D, live("texture_2d"))
+    gl.glBindSampler(0, live("sampler"))
+    gl.glUseProgram(live("program"))
+    gl.glBindVertexArray(live("vao"))
+    gl.glBindBuffer(gl.GL_ARRAY_BUFFER, live("array_buffer"))
+    gl.glBindBuffer(gl.GL_PIXEL_UNPACK_BUFFER, live("unpack_buffer"))
+    gl.glActiveTexture(saved["active"])
+    return stale
+
+
+def drain_gl_errors() -> list[int]:
+    """Every pending GL error flag (GL may hold more than one), cleared."""
+    from pyglet import gl
+
+    codes = []
+    while len(codes) < 16:
+        code = gl.glGetError()
+        if code == gl.GL_NO_ERROR:
+            break
+        codes.append(code)
+    return codes
+
+
+def _imgui_textures(imgui) -> list[tuple]:
+    """(GL name, status, still a texture) of every texture imgui's backend manages (the font atlas) - for the report."""
+    from pyglet import gl
+
+    data = imgui.get_draw_data()
+    rows = []
+    for tex in (data.textures if data is not None and data.textures is not None else ()):
+        name = int(tex.tex_id or 0)
+        rows.append((name, str(tex.status).rsplit(".", 1)[-1], bool(gl.glIsTexture(name)) if name else None))
+    return rows
 
 
 def snapshot_gl_state() -> dict:
@@ -123,9 +179,11 @@ def restore_gl_state(state: dict) -> None:
     ):
         (gl.glEnable if state[flag] else gl.glDisable)(cap)
     gl.glBlendFunc(state["blend_src"], state["blend_dst"])
-    gl.glUseProgram(state["program"])
-    gl.glBindVertexArray(state["vao"])
-    gl.glBindBuffer(gl.GL_ARRAY_BUFFER, state["array_buffer"])
+    # a name that stopped being an object meanwhile stays 0 (`isolate_gl_bindings`, AD-039 §28)
+    gl.glUseProgram(state["program"] if state["program"] and _live(gl, "program", state["program"]) else 0)
+    gl.glBindVertexArray(state["vao"] if state["vao"] and _live(gl, "vao", state["vao"]) else 0)
+    buffer = state["array_buffer"]
+    gl.glBindBuffer(gl.GL_ARRAY_BUFFER, buffer if buffer and _live(gl, "array_buffer", buffer) else 0)
     gl.glActiveTexture(state["active_texture"])
     gl.glViewport(*state["viewport"])
     gl.glDepthMask(state["depth_mask"])
@@ -172,6 +230,7 @@ class ImguiLayer:
 
         self._blocked = blocked or (lambda: False)
         self.guard_gl = guard_gl
+        self._gl_reported: set = set()  # `_report_gl`: each kind of GL report once per session
         self.open_panel = open_panel
         self.collapsed: set = set()  # reiner Ansichtszustand des Panels (kein Dokumentzustand)
         self.collapsed_bones: set = set()
@@ -420,8 +479,8 @@ class ImguiLayer:
     def draw(self) -> None:
         self._ensure()
         t0 = time.perf_counter()
-        _gl_checkpoint("before imgui (after the viewport's own frame)")
-        _gl_sampler_leak_check()
+        # first, before any checked call would raise on it: pyglet already checks every call of the viewport's own
+        pending = drain_gl_errors()
         before = snapshot_gl_state() if self.guard_gl else None
         imgui = self._imgui
         io = imgui.get_io()
@@ -435,15 +494,36 @@ class ImguiLayer:
         imgui.backends.opengl3_new_frame()
         imgui.new_frame()
         self._build()
-        _gl_checkpoint("after _build() (panel Python code), before imgui.render()")
         imgui.render()
+        isolated = isolate_gl_bindings()
         imgui.backends.opengl3_render_draw_data(imgui.get_draw_data())
-        _gl_checkpoint("after imgui's own GL render (opengl3_render_draw_data)")
+        # AD-039 §28: imgui's backend is native and unchecked - an error it left must not surface at the next checked
+        # call and end the app. Cleared here and reported (once per kind), with what the backend was handed.
+        errors = drain_gl_errors()
+        stale = restore_isolated_bindings(isolated)
+        if pending or errors or stale:
+            self._report_gl(pending, errors, stale, isolated)
         if self._release_paint:
             self.paint.release()
         if before is not None:
             restore_gl_state(before)
         self.frame_ms.append((time.perf_counter() - t0) * 1000.0)
+
+    def _report_gl(self, pending: list[int], errors: list[int], stale: list[str], isolated: dict) -> None:
+        key = (tuple(pending), tuple(errors), bool(stale))
+        if key in self._gl_reported:
+            return
+        self._gl_reported.add(key)
+        parts = []
+        if pending:
+            parts.append("pending before the panels: " + ", ".join(f"0x{c:04x}" for c in pending))
+        if errors:
+            parts.append("left by imgui's GL render: " + ", ".join(f"0x{c:04x}" for c in errors))
+        if stale:
+            parts.append("stale bindings not restored: " + ", ".join(stale))
+        handed = {k: v for k, v in isolated.items() if k != "active"}
+        print(f"[gl] {'; '.join(parts)} - bindings before the panels {handed}, imgui textures "
+              f"{_imgui_textures(self._imgui)} (cleared, the app goes on; reported once)", flush=True)
 
     def _build(self) -> None:
         imgui = self._imgui

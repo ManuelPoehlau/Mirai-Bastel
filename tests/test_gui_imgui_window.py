@@ -187,6 +187,65 @@ def test_motion_over_panel_does_not_reach_application_hover(env):
     assert calls["motion"] == 0
 
 
+def _unchecked(fn):
+    """The same GL entry point without pyglet's error check, to leave an error pending the way native code does."""
+    import ctypes
+
+    return type(fn).from_address(ctypes.addressof(fn))
+
+
+def test_layer_survives_a_gl_error_left_pending_and_reports_it_once(capsys):
+    """AD-039 §28 (Manu 2026-12-07, a studio switch on the default head ended the app): imgui's OpenGL3 backend is
+    native and unchecked - an error flag it (or anything unchecked before it) leaves must not end the app at the next
+    pyglet-checked call. The layer clears it and prints one report."""
+    from pyglet import gl
+
+    try:
+        window, app, layer = run.build(argv=["cube"])
+    except Exception as exc:
+        pytest.skip(f"kein GL/Display: {exc}")
+    try:
+        window.switch_to()
+        run.render_frame(window)
+        capsys.readouterr()
+        for _ in range(2):
+            before = snapshot_gl_state()
+            _unchecked(gl.glActiveTexture)(0x1234)  # GL_INVALID_ENUM, left pending
+            layer.draw()
+            assert snapshot_gl_state() == before and gl.glGetError() == gl.GL_NO_ERROR
+        out = capsys.readouterr().out
+        assert out.count("[gl]") == 1 and "0x0500" in out
+    finally:
+        layer.close()
+        window.close()
+
+
+def test_isolated_bindings_restore_only_live_names():
+    """A name that stopped being an object between the backup and the restore stays 0 instead of failing the bind
+    (GL_INVALID_OPERATION) - the trap imgui's own backup/restore falls into; live names come back as they were."""
+    from pyglet import gl
+
+    from gui.imgui_layer import isolate_gl_bindings, restore_isolated_bindings
+
+    try:
+        window, app, layer = run.build(argv=["cube"])
+    except Exception as exc:
+        pytest.skip(f"kein GL/Display: {exc}")
+    try:
+        window.switch_to()
+        run.render_frame(window)
+        saved = isolate_gl_bindings()
+        assert restore_isolated_bindings(saved) == [] and isolate_gl_bindings() == saved
+        restore_isolated_bindings(saved)
+        stale = dict(saved, texture_2d=987654, vao=987655)
+        assert restore_isolated_bindings(stale) == ["texture_2d=987654", "vao=987655"]
+        assert gl.glGetError() == gl.GL_NO_ERROR
+        assert isolate_gl_bindings()["texture_2d"] == 0
+    finally:
+        layer.close()
+        window.close()
+
+
 def test_layer_leaves_gl_state_as_found():
     try:
         window, app, layer = run.build(argv=["cube"])
