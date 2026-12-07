@@ -19,6 +19,13 @@ environment, and the eye stays on the analytic studio (§8).
   RGBA16F rounding). Applied on every card (features are checked by function, never by GPU name, AD-039 §2.2).
   Reference PC (scratch-cube variant): 12 ms prefilter + 17-24 ms copy, once per studio content change - one frame's
   hitch, behind the room's status line (`Application._set_lookdev_studio_state`).
+- **The sampled cube's own name is never recycled** (addendum, 2026-12-07, a second reference-PC crash on a studio
+  switch recurring after §28): a rebuild re-uploads into the existing `GL_TEXTURE_CUBE_MAP` name instead of generating
+  a fresh one and deleting the old - `update()`'s own size never changes, so every rebuild's texture is the same shape.
+  Until now a rebuild deleted the old name right after the new one was current, freeing it for the driver to hand back
+  out on the very next `glGenTextures` anywhere in the frame (a `LiveTexture` upload, a buffer texture, imgui's own
+  backend); a stale reference to the old name used after that point would address a differently-typed object. Suspect,
+  not confirmed on the reference PC - the sandbox here has no card old enough to show the fault either way.
 - **GL:** the prefilter runs inside the LookDev frame (or the room's preparation) through its own FBO (a 2D target) and saves /
   restores what `KeyShadow._render` does (draw / read framebuffer, viewport, program, vertex array, depth / blend / cull
   / scissor / polygon offset, depth mask) plus the active unit and unit 8's cube and 2D bindings. No FBO stays bound.
@@ -128,7 +135,10 @@ class EnvCube:
             program.use()
             set_uniforms(program, lo.studio_uniforms(studio))
             gl.glBindVertexArray(self._vao)
-            gl.glGenTextures(1, ctypes.byref(copy))
+            if self._texture:  # AD-039 §28 addendum (2026-12-07): the same name every rebuild, never freed and
+                copy.value = self._texture  # regenerated - no name a stale reference elsewhere could end up reused as
+            else:
+                gl.glGenTextures(1, ctypes.byref(copy))
             for level in range(self.levels):
                 side = self.size >> level
                 data = np.empty((side, side, 4), np.float32)
@@ -162,8 +172,6 @@ class EnvCube:
             gl.glDepthMask(saved["depth_mask"])
             for cap, on in flags.items():
                 (gl.glEnable if on else gl.glDisable)(cap)
-        if self._texture:
-            gl.glDeleteTextures(1, ctypes.byref(gl.GLuint(self._texture)))
         self._texture = copy.value
         self._studio = studio
         self.prefilters += 1
