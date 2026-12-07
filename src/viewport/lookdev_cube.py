@@ -70,6 +70,8 @@ class EnvCube:
         self._studio = None
         self._program = None
         self._vao = 0
+        self._scratch = 0  # the 2D render target every rebuild prefilters into (addendum 2026-12-07: kept, not
+        self._scratch_fbo = 0  # regenerated each time, for the same reason as the cube's own name below)
 
     @property
     def ready(self) -> bool:
@@ -116,18 +118,29 @@ class EnvCube:
         saved["2d"] = geti(gl.GL_TEXTURE_BINDING_2D)
         target, fbo, copy = gl.GLuint(), gl.GLuint(), gl.GLuint()
         try:
-            # the 2D target every face of every level renders into (never a cube attachment, see the module doc)
-            gl.glGenTextures(1, ctypes.byref(target))
-            gl.glBindTexture(gl.GL_TEXTURE_2D, target.value)
-            gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA16F, self.size, self.size, 0, gl.GL_RGBA, gl.GL_FLOAT, None)
-            for name, value in ((gl.GL_TEXTURE_MIN_FILTER, gl.GL_NEAREST), (gl.GL_TEXTURE_MAG_FILTER, gl.GL_NEAREST),
-                                (gl.GL_TEXTURE_MAX_LEVEL, 0)):
-                gl.glTexParameteri(gl.GL_TEXTURE_2D, name, value)
-            gl.glBindTexture(gl.GL_TEXTURE_2D, 0)
-            gl.glGenFramebuffers(1, ctypes.byref(fbo))
-            gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, fbo.value)
-            gl.glFramebufferTexture2D(gl.GL_FRAMEBUFFER, gl.GL_COLOR_ATTACHMENT0, gl.GL_TEXTURE_2D, target.value, 0)
-            gl.glReadBuffer(gl.GL_COLOR_ATTACHMENT0)
+            # the 2D target every face of every level renders into (never a cube attachment, see the module doc);
+            # AD-039 §28 addendum (2026-12-07): kept across rebuilds, like the cube's own name below
+            if self._scratch:
+                target.value = self._scratch
+            else:
+                gl.glGenTextures(1, ctypes.byref(target))
+                gl.glBindTexture(gl.GL_TEXTURE_2D, target.value)
+                gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA16F, self.size, self.size, 0, gl.GL_RGBA, gl.GL_FLOAT,
+                                None)
+                for name, value in ((gl.GL_TEXTURE_MIN_FILTER, gl.GL_NEAREST),
+                                    (gl.GL_TEXTURE_MAG_FILTER, gl.GL_NEAREST), (gl.GL_TEXTURE_MAX_LEVEL, 0)):
+                    gl.glTexParameteri(gl.GL_TEXTURE_2D, name, value)
+                gl.glBindTexture(gl.GL_TEXTURE_2D, 0)
+                self._scratch = target.value
+            if self._scratch_fbo:
+                fbo.value = self._scratch_fbo
+                gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, fbo.value)
+            else:
+                gl.glGenFramebuffers(1, ctypes.byref(fbo))
+                gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, fbo.value)
+                gl.glFramebufferTexture2D(gl.GL_FRAMEBUFFER, gl.GL_COLOR_ATTACHMENT0, gl.GL_TEXTURE_2D, target.value, 0)
+                gl.glReadBuffer(gl.GL_COLOR_ATTACHMENT0)
+                self._scratch_fbo = fbo.value
             for cap in flags:
                 gl.glDisable(cap)
             gl.glDepthMask(gl.GL_FALSE)
@@ -159,10 +172,6 @@ class EnvCube:
         finally:
             gl.glBindFramebuffer(gl.GL_DRAW_FRAMEBUFFER, saved["draw_fbo"])
             gl.glBindFramebuffer(gl.GL_READ_FRAMEBUFFER, saved["read_fbo"])
-            if fbo.value:
-                gl.glDeleteFramebuffers(1, ctypes.byref(fbo))
-            if target.value:
-                gl.glDeleteTextures(1, ctypes.byref(target))
             gl.glBindTexture(gl.GL_TEXTURE_CUBE_MAP, saved["cube"])
             gl.glBindTexture(gl.GL_TEXTURE_2D, saved["2d"])
             gl.glActiveTexture(saved["active"])
@@ -229,6 +238,12 @@ class EnvCube:
         if self._texture:
             gl.glDeleteTextures(1, ctypes.byref(gl.GLuint(self._texture)))
             self._texture = 0
+        if self._scratch_fbo:
+            gl.glDeleteFramebuffers(1, ctypes.byref(gl.GLuint(self._scratch_fbo)))
+            self._scratch_fbo = 0
+        if self._scratch:
+            gl.glDeleteTextures(1, ctypes.byref(gl.GLuint(self._scratch)))
+            self._scratch = 0
         self._studio = None
         if self._program is not None:
             self._program.delete()
