@@ -910,6 +910,11 @@ class Viewport:
         studio = self._lookdev_cube_studio(skin)
         if studio is not None:  # AD-039 §8: the cube's prefilter (and its copy) behind the same status line
             passes.env_cube().update(studio)
+            if self._lookdev_accum_unprepared():  # AD-040 §15.11 / AD-039 §28: a stale error from the cube's own FBO
+                from pyglet import gl                            # work must not fail the accumulator's compile below
+
+                while gl.glGetError() != gl.GL_NO_ERROR:
+                    pass
         for key in skin:
             passes.program(*key)
         for level, fit, look, iris, sclera, ld_shadow, area_diffuse in eyes:
