@@ -201,7 +201,7 @@ def test_the_app_frame_leaves_the_same_gl_state_with_and_without_the_backdrop(gl
     for lookdev in (False, True):
         if lookdev:
             app.open_lookdev()
-            for _ in range(app.LOOKDEV_PREPARE_FRAMES + 1):
+            for _ in range(app.lookdev.PREPARE_FRAMES + 1):
                 _frame(gl_window, app)
             assert app.viewport.shading == "lookdev"
         _frame(gl_window, app)
@@ -248,7 +248,7 @@ def test_the_photo_lies_on_the_studio_background(gl_window, tmp_path):
     app = _app(gl_window, 640, 480)
     _camera(app)
     app.open_lookdev()
-    for _ in range(app.LOOKDEV_PREPARE_FRAMES + 1):
+    for _ in range(app.lookdev.PREPARE_FRAMES + 1):
         _frame(gl_window, app)
     assert app.viewport.shading == "lookdev"
     plain = _frame(gl_window, app)

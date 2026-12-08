@@ -74,7 +74,7 @@ def test_terms_add_up_to_today(room):
         og.settle(window, app, capture)
         terms = run.term_images(window, app, capture)
     finally:
-        app._set_lookdev_studio_state(saved)
+        app.lookdev.set_studio_state(saved)
         og.settle(window, app, capture)
     v = g["valid"]
     total = terms["k1"] + terms["fill"] + terms["rim"] + terms["env"]

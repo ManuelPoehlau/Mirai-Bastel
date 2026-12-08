@@ -358,6 +358,18 @@ class AppServices:
         went through `Application._execute`, which flushes first; the gesture keeps that order."""
         self._app.flush_hover()
 
+    @property
+    def scene_path(self):
+        """The scene's file (`Path`), None before the first save. Reason for the member (Application split step 1,
+        2026-12-08): the LookDev room's „Bild speichern“ writes beside the scene file."""
+        return self._app.scene_path
+
+    def apply_display(self) -> None:
+        """Hand the `DisplayState` to the viewport (`Application._apply_display`). Reason for the member (Application
+        split step 1, 2026-12-08): the LookDev room sets and restores display values when it opens and closes; display
+        stays in `Application` (AD-027 §3.4)."""
+        self._app._apply_display()
+
     def set_light(self, **changes) -> bool:
         """The Worklight's edit path (`Application.set_light`). Reason for the member (AD-027 M4): the light drag
         (a hold key, `controllers.pointer_tools`) turns the key light; display and the Worklight look stay in

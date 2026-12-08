@@ -277,7 +277,7 @@ class Viewport:
         self._lookdev_config = None
         self._lookdev_reachable = None
         # AD-039 §28 addendum (2026-12-07): `prepare_lookdev` set this when it skipped the accumulator's first compile
-        # because a cube rebuild ran in the same call - `Application._prepare_lookdev_step` loops once more for it.
+        # because a cube rebuild ran in the same call - `LookdevRoom.prepare_step` loops once more for it.
         self._lookdev_accum_deferred = False
         self._lookdev_tag = None
         self.lookdev_timing = False
@@ -925,7 +925,7 @@ class Viewport:
         # AD-040 §15.3, never with a cube rebuild in the same call (AD-039 §28 addendum, 2026-12-07): a studio preset's
         # first rebuild and the accumulator's first compile landed in one call once the two conditions could both be
         # true together - untested on the reference PC when §28 was fixed. Studio is None here when the cube held
-        # already, or didn't need one this call; `_lookdev_accum_deferred` tells `_prepare_lookdev_step` to loop once
+        # already, or didn't need one this call; `_lookdev_accum_deferred` tells `LookdevRoom.prepare_step` to loop once
         # more so the accumulator's turn, if any, still follows, alone.
         self._lookdev_accum_deferred = accum_due and studio is not None
         if accum_due and studio is None:

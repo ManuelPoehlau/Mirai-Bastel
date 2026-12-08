@@ -366,7 +366,7 @@ def _apply_lookdev(app, raw: dict) -> None:
     preset = raw["preset"]
     if preset not in STUDIOS:
         raise ValueError(f"unknown LookDev studio {preset!r}")
-    ranges = app.LOOKDEV_STUDIO_RANGES
+    ranges = app.lookdev.STUDIO_RANGES
     values: dict[str, Any] = {}
     for name in LOOKDEV_VALUES:
         value = raw[name]
@@ -394,7 +394,7 @@ def _apply_lookdev(app, raw: dict) -> None:
             raise ValueError("background colours need 0 .. 1")
         colours.append(colour)
     values["background"] = (colours[0], colours[1])
-    light_ranges = app.LOOKDEV_LIGHT_RANGES
+    light_ranges = app.lookdev.LIGHT_RANGES
     for light in ("key", "fill", "rim"):
         entry = raw[light]
         if not isinstance(entry, dict):
@@ -409,4 +409,4 @@ def _apply_lookdev(app, raw: dict) -> None:
         values[light] = StudioLight(**light_values)
     values["effects"] = _lookdev_effects(raw.get("effects"), app._lookdev.studio.effects)
     state = dataclasses.replace(STUDIOS[preset], **values)  # an unknown tone curve raises ValueError here
-    app._set_lookdev_studio_state(state)
+    app.lookdev.set_studio_state(state)

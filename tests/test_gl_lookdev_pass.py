@@ -457,7 +457,7 @@ def test_save_lookdev_image_writes_the_png(gl_window, tmp_path):
     app.frame_scene()
     assert app.save_lookdev_image(tmp_path / "x.png") is False and "only inside" in app.status_message
     app.open_lookdev()
-    for _ in range(app.LOOKDEV_PREPARE_FRAMES + 1):
+    for _ in range(app.lookdev.PREPARE_FRAMES + 1):
         app.update_viewport(0.0)
         _frame(gl_window, app.viewport)
     assert app.viewport.shading == "lookdev"

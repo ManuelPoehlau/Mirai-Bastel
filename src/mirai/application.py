@@ -422,9 +422,6 @@ class CommandGate:
 #: Eye LookDev phase 5: imported iris images of a scene that has no file yet (gitignored; `save_scene_file` copies them
 #: beside the scene). Like `config/eye_presets/`, relative to the repository root.
 EYE_IMPORT_DIR = Path(__file__).resolve().parents[2] / "eye_import"
-#: AD-038 §18 (LD-2): "Bild speichern" of a scene that has no file yet (gitignored; with a file: `<stem>_lookdev/`
-#: beside it).
-LOOKDEV_IMAGE_DIR = Path(__file__).resolve().parents[2] / "lookdev_images"
 
 
 def _look_maps_resolved(look, scene_dir: Path):
@@ -757,7 +754,7 @@ class Application:
         # The Brush Mode (Manu 2026-11-29, M1): its session in the slot, the per-brush settings and the button-free stroke.
         self._brush = BrushModeController(self._services, self._gestures)
         # The LookDev room (AD-038 §2): view configuration + session studio and materials; no interaction session.
-        self._lookdev = LookdevRoom(self._services)
+        self._lookdev = LookdevRoom(self._services, self._objects)
         self._likeness = LikenessSession()  # AD-042: session likeness cameras and the camera view (view state only)
         # WP-KNIFE-01 UX2b: any Shift key held, as the window reports it
         # (`set_shift_held`). Only the Knife's hover reads it (the midpoint before
@@ -2182,8 +2179,9 @@ class Application:
 
     # -- the LookDev room (AD-038 §2: a configuration of the same window, no interaction session) -----------------
 
-    #: The LookDev frames shown before the room's programs compile, so the status line is on screen during the stall.
-    LOOKDEV_PREPARE_FRAMES = 2
+    # The room runs itself (`controllers.lookdev_room.LookdevRoom`, Application split step 1, 2026-12-08). Here: what
+    # spans rooms (`lookdev_refusal`, `open_lookdev`, `_quality_held`), the framing (navigation) and the public entry
+    # points the panel, `main.py` and the tests call.
 
     @property
     def lookdev_open(self) -> bool:
@@ -2191,7 +2189,7 @@ class Application:
 
     @property
     def lookdev(self) -> LookdevRoom:
-        """The room's session state (studio, materials) - read by the panel; changed through the setters below."""
+        """The room (studio, materials, quality) - read by the panel; changed through the setters below."""
         return self._lookdev
 
     def lookdev_refusal(self) -> str | None:
@@ -2208,10 +2206,8 @@ class Application:
 
     def open_lookdev(self, keep_paint: bool = False) -> bool:
         """Open the LookDev room (SPACE menu row; no key, D-L9): an open Eye Lab closes (LD-D14), an open Paint Room
-        closes between strokes (its display values come back first); `mode` Shaded, no wire, no region colours, the
-        eye tier "full" - saved for the exit. Camera, textures, light rig and selection are not touched (LD-D4), nor
-        pose, morph, gaze or SubD (R-1). View state only: no Undo, nothing saved. The programs the room draws compile
-        before the first LookDev frame, behind a status line (§9). Refused with a status line; True = open."""
+        closes between strokes (its display values come back first), then the room enters (`LookdevRoom.enter`). View
+        state only: no Undo, nothing saved. Refused with a status line; True = open."""
         if self._lookdev.open:
             return True
         self._paint_room.settle()  # AD-037 §12: a finishing stroke is finished first (bounded)
@@ -2225,448 +2221,17 @@ class Application:
             self.close_eye_lab()
         if self._paint_room.session is not None and not keep_paint:
             self.close_paint_room(status="Paint Room closed")
-        display = self.display
-        saved = {"mode": display.mode, "wire": display.wireframe_overlay, "regions": display.region_tint,
-                 "tier": display.eye_tier}
-        display.set_mode(DisplayMode.SHADED)
-        display.set_wireframe_overlay(False)
-        display.region_tint = False
-        display.eye_tier = "full"
-        self._lookdev.start(saved)
-        self._apply_display()
-        self._objects.sync_views()  # the LookDraws, no selection tint (LD-D3)
-        self._set_hovered(None)
-        viewport = self.viewport
-        self._start_quality()
-        if viewport is not None:
-            # AD-039: the effects its programs need, the studio its environment cube shows; AD-040 §5: every
-            # configuration the quality manager can reach
-            self._push_lookdev_effects(self._lookdev.studio)
-        if viewport is not None and viewport.lookdev_prepare_needed():
-            self._lookdev.preparing = self.LOOKDEV_PREPARE_FRAMES
-            self._set_status("LookDev: Shader werden vorbereitet …")
-        else:
-            self._apply_lookdev()
-            self._set_status(self.lookdev_status())
-            self._lookdev_feature_status()
+        self._lookdev.enter()
         return True
-
-    def _prepare_lookdev_step(self) -> None:
-        """Per tick while preparing: wait the frames that show the status line, then compile and switch. A cube
-        rebuild never shares a call with the accumulator's first compile (`Viewport.prepare_lookdev`, AD-039 §28
-        addendum); if one is still pending after the other, one more preparing cycle follows before the room shows
-        the new frame."""
-        import time
-
-        room = self._lookdev
-        room.preparing -= 1
-        if room.preparing > 0:
-            return
-        start = time.perf_counter()
-        viewport = self.viewport
-        if viewport is not None:
-            self._push_lookdev_effects(room.studio)
-        count = viewport.prepare_lookdev() if viewport is not None else 0
-        seconds = time.perf_counter() - start
-        if viewport is not None and viewport.lookdev_accum_deferred():
-            room.preparing = self.LOOKDEV_PREPARE_FRAMES
-            self._set_status("LookDev: Shader werden vorbereitet …")
-            return
-        self._apply_lookdev()
-        if count:
-            self._set_status(f"{self.lookdev_status()} ({count} Shader in {seconds:.1f} s vorbereitet)")
-        else:  # AD-039 §8: only the environment cube was prefiltered (a studio preset switch)
-            self._set_status(f"{self.lookdev_status()} (Umgebung in {seconds:.2f} s vorbereitet)")
-        self._lookdev_feature_status()
-
-    def _lookdev_feature_status(self) -> None:
-        """AD-039 §2.2: a P3 feature this GL context lacks turns its effect off; its status line is shown once."""
-        notices = self.viewport.take_lookdev_notices() if self.viewport is not None else []
-        if notices:
-            self._set_status(" · ".join(notices))
 
     def close_lookdev(self, status: str | None = "LookDev closed") -> bool:
-        """Close the room: the display values as they were when it opened, the Worklight again. The session studio and
-        materials stay for the next opening. True = it was open."""
-        if not self._lookdev.open:
-            return False
-        saved = self._lookdev.stop()
-        self._lookdev.preview.clear()  # a held material preview ends without a step
-        self._stop_quality()
-        display = self.display
-        display.set_mode(saved["mode"])
-        display.set_wireframe_overlay(saved["wire"])
-        display.region_tint = saved["regions"]
-        display.eye_tier = saved["tier"]
-        self._apply_lookdev()
-        self._apply_display()
-        self._objects.sync_views()  # every LookDraw cleared: the entries are exactly today's
-        if status is not None:
-            self._set_status(status)
-        self._refresh_hover()
-        return True
-
-    def _apply_lookdev(self) -> None:
-        """The viewport's shading from the room: "lookdev" with the session studio while open and prepared."""
-        viewport = self.viewport
-        if viewport is None:
-            return
-        room = self._lookdev
-        if room.open and not room.preparing:
-            viewport.set_shading("lookdev", room.studio)
-        elif room.open and viewport.shading == "lookdev":
-            pass  # AD-039 §2.1: an effect's programs compile behind the status line; the frame before stays until then
-        elif viewport.shading != "worklight":
-            viewport.set_shading("worklight")
-
-    # The studio (AD-038 §6): view state - no Undo, saved in `view.lookdev` (§18). The materials (§7): document data
-    # since LD-2 (`SceneObject.look`, one Undo step each).
-
-    def _set_lookdev_studio_state(self, state) -> bool:
-        """The session studio. AD-039 §8: a new studio *content* (a preset) whose environment cube is not prefiltered
-        yet takes the I-10 path - the frame before stays one frame with the status line, then the prefilter (12 ms +
-        the copy's 17-24 ms on the reference PC, §11.1 run 5). True = it waits for that."""
-        room, viewport = self._lookdev, self.viewport
-        room.studio = state
-        if room.open and not room.preparing and viewport is not None and viewport.shading == "lookdev":
-            self._push_lookdev_effects(state)
-            if viewport.lookdev_prepare_needed():
-                room.preparing = self.LOOKDEV_PREPARE_FRAMES
-                self._set_status("LookDev: Umgebung wird vorbereitet …" if viewport.lookdev_cube_needed()
-                                 else "LookDev: Shader werden vorbereitet …")
-                return True
-        self._apply_lookdev()
-        return False
-
-    def set_lookdev_studio_preset(self, name: str) -> bool:
-        """Pick a studio preset (`mirai.lookdev_presets`): lights, environment, exposure, background; the P3 effect
-        switches stay. True = changed."""
-        import dataclasses
-
-        from . import lookdev_presets
-
-        try:
-            state = lookdev_presets.preset(name)
-        except ValueError as exc:
-            self._set_status(str(exc))
-            return False
-        # AD-039 §2.1: the effect switches are the room's, not the preset's - a preset switch keeps them
-        state = dataclasses.replace(state, effects=self._lookdev.studio.effects)
-        if state == self._lookdev.studio:
-            return False
-        if not self._set_lookdev_studio_state(state):
-            self._set_status(f"LookDev: Studio {name!r}")
-        return True
-
-    #: (low, high) of the studio's numeric values; a value outside is refused with a status line
-    LOOKDEV_STUDIO_RANGES = {"rotation": (-360.0, 360.0), "env_intensity": (0.0, 8.0), "exposure": (-6.0, 6.0)}
-    LOOKDEV_LIGHT_RANGES = {"intensity": (0.0, 10.0), "azimuth": (-360.0, 360.0), "elevation": (-90.0, 90.0),
-                            "kelvin": (2500.0, 10000.0), "size": (0.0, 1.0)}
-
-    def set_lookdev_studio(self, **changes) -> bool:
-        """Change the session studio: `rotation` (degrees about the vertical; lights and environment together),
-        `env_intensity`, `exposure` (EV), `tone_curve` ("reinhard" / "clamp"), `follow_camera` ("Licht folgt Kamera"),
-        `background` ((bottom rgb, top rgb), display values as picked), `background_gradient`. Rotation, intensity and
-        exposure are uniforms: SH9 is never re-projected for them. True = changed."""
-        import dataclasses
-
-        state = self._lookdev.studio
-        for name, value in changes.items():
-            bounds = self.LOOKDEV_STUDIO_RANGES.get(name)
-            if bounds is not None and not (bounds[0] <= float(value) <= bounds[1]):
-                self._set_status(f"LookDev: {name} needs {bounds[0]:g} .. {bounds[1]:g}")
-                return False
-        if "background" in changes:
-            bottom, top = changes["background"]
-            changes["background"] = (tuple(float(c) for c in bottom), tuple(float(c) for c in top))
-            if not all(0.0 <= c <= 1.0 for colour in changes["background"] for c in colour):
-                self._set_status("LookDev: background colours need 0 .. 1")
-                return False
-        try:
-            wanted = dataclasses.replace(state, **changes)
-        except (TypeError, ValueError) as exc:
-            self._set_status(f"LookDev: {exc}")
-            return False
-        if wanted == state:
-            return False
-        self._set_lookdev_studio_state(wanted)
-        return True
-
-    def set_lookdev_light(self, which: str, **changes) -> bool:
-        """Change the key, fill or rim of the session studio: `on`, `intensity`, `azimuth`, `elevation`, `kelvin`,
-        `size` (the highlight's softness). Directions are in the studio's frame (fixed to the world, LD-D5). True =
-        changed."""
-        import dataclasses
-
-        from viewport.lookdev_optics import LIGHT_NAMES
-
-        if which not in LIGHT_NAMES:
-            self._set_status(f"LookDev: light {which!r} is not one of {', '.join(LIGHT_NAMES)}")
-            return False
-        for name, value in changes.items():
-            bounds = self.LOOKDEV_LIGHT_RANGES.get(name)
-            if bounds is not None and not (bounds[0] <= float(value) <= bounds[1]):
-                self._set_status(f"LookDev: {which} {name} needs {bounds[0]:g} .. {bounds[1]:g}")
-                return False
-        state = self._lookdev.studio
-        try:
-            light = dataclasses.replace(getattr(state, which), **changes)
-        except TypeError as exc:
-            self._set_status(f"LookDev: {exc}")
-            return False
-        if light == getattr(state, which):
-            return False
-        self._set_lookdev_studio_state(dataclasses.replace(state, **{which: light}))
-        return True
-
-    def set_lookdev_effect(self, name: str, on: bool) -> bool:
-        """AD-039 §2.1: switch one P3 effect (`viewport.lookdev_optics.LookdevEffects`: `shadow`). View state like the
-        studio (no Undo, saved in `view.lookdev.effects`); the panel's block „Effekte“. A switch whose programs are not
-        compiled yet takes the I-10 path (AD-038 §17.2): the frame before stays one frame with the status line, then
-        the compile. True = changed."""
-        import dataclasses
-
-        from viewport.lookdev_optics import LookdevEffects
-
-        if name not in LookdevEffects.names():
-            self._set_status(f"LookDev: no effect {name!r} ({', '.join(LookdevEffects.names())})")
-            return False
-        room = self._lookdev
-        state = room.studio
-        wanted = dataclasses.replace(state, effects=dataclasses.replace(state.effects, **{name: bool(on)}))
-        if wanted == state:
-            return False
-        room.studio = wanted
-        viewport = self.viewport
-        if room.open and not room.preparing and viewport is not None:
-            self._push_lookdev_effects(wanted)
-            if viewport.lookdev_prepare_needed():
-                room.preparing = self.LOOKDEV_PREPARE_FRAMES
-                self._set_status("LookDev: Shader werden vorbereitet …")
-                return True
-        self._apply_lookdev()
-        self._lookdev_feature_status()
-        return True
-
-    # -- the quality manager (AD-040, LD-3a): a machine setting, the activity state, Auto --------------------------
-
-    def set_lookdev_quality_path(self, path: str | Path | None) -> None:
-        """AD-040 §8.2: where the quality settings live (`main.py`: `~/.mirai_bastel/lookdev_quality.json`); read once
-        here, written on every change. None = in memory only (tests, the probes)."""
-        from . import lookdev_quality_settings
-
-        self._lookdev.quality_path = Path(path) if path is not None else None
-        self._lookdev.quality = lookdev_quality_settings.load(self._lookdev.quality_path)
-
-    @property
-    def lookdev_quality(self):
-        """The quality settings (`lookdev_quality_settings.QualitySettings`): tier, refine, idle_tier, wait,
-        drag_updates."""
-        return self._lookdev.quality
-
-    def set_lookdev_quality(self, **changes) -> bool:
-        """AD-040 §8.1: the block „Qualität“ - `tier` (auto / hoch / mittel / entwurf), `refine` („In Ruhe
-        verfeinern“), `idle_tier` (hoch / maximal), `wait` (0.1-2 s), `drag_updates` (every / every_2nd / frozen, the
-        key map while a caster is dragged, Q-LD3-1). A machine setting: written to the settings file, never to the
-        scene, `view.lookdev` or Undo. Refused while an interaction owns the input. A setting whose programs are not
-        compiled yet takes the I-10 path (the frame before stays with the status line). True = changed."""
-        from . import lookdev_quality_settings
-
-        refusal = self._lookdev_material_refusal()
-        if refusal is not None:
-            self._set_status(refusal.replace("LookDev material", "LookDev Qualität"))
-            return False
-        if "wait" in changes:
-            from viewport.lookdev_quality import clamp_wait
-
-            changes["wait"] = clamp_wait(changes["wait"])
-        try:
-            wanted = dataclasses.replace(self._lookdev.quality, **changes)
-        except (TypeError, ValueError) as exc:
-            self._set_status(f"LookDev Qualität: {exc}")
-            return False
-        if wanted == self._lookdev.quality:
-            return False
-        before, self._lookdev.quality = self._lookdev.quality, wanted
-        lookdev_quality_settings.save(self._lookdev.quality_path, wanted)
-        if (before.refine, before.idle_tier) != (wanted.refine, wanted.idle_tier):
-            self._lookdev.ceiling.reset()  # AD-040 §4.2: the drops belong to the idle configuration they measured
-        if wanted.tier == "auto" and before.tier != "auto":
-            self._lookdev.auto.reset()  # Auto starts at Hoch (§2.2)
-        if self._lookdev.activity is not None:
-            self._lookdev.activity.wait = wanted.wait
-        room, viewport = self._lookdev, self.viewport
-        if room.open and not room.preparing and viewport is not None and viewport.shading == "lookdev":
-            self._push_lookdev_effects(room.studio)
-            if viewport.lookdev_prepare_needed():
-                room.preparing = self.LOOKDEV_PREPARE_FRAMES
-                self._set_status("LookDev: Shader werden vorbereitet …")
-        return True
-
-    def _quality_tier(self) -> str:
-        """The interactive tier in force: the chosen one, or Auto's."""
-        return self._lookdev.auto.tier if self._lookdev.quality.tier == "auto" else self._lookdev.quality.tier
-
-    def _quality_key(self) -> tuple:
-        """What of the quality settings the frame signature holds (AD-040 §3.1) - never the activity state or the
-        ceiling's drops, which are derived from the signature and the measurements."""
-        q = self._lookdev.quality
-        return (self._quality_tier(), q.refine, q.idle_tier, q.drag_updates)
-
-    def _start_quality(self) -> None:
-        """A room entry: a new activity tracker, Auto at Hoch, no drops (AD-040 §2.2 / §3.2 / §4.2)."""
-        from viewport.lookdev_quality import ActivityTracker
-
-        self._lookdev.activity = ActivityTracker(self._lookdev.quality.wait)
-        self._lookdev.auto.reset()
-        self._lookdev.ceiling.reset()
-        self._lookdev.scheduler.reset()
-        self._lookdev.refine_clock, self._lookdev.refine_took = 0.0, None
-        self._lookdev.quality_frame = None
-
-    def _stop_quality(self) -> None:
-        """The room closes: no tracker, no configuration, no timing - the Worklight has none of them (Q4)."""
-        self._lookdev.activity = None
-        self._lookdev.quality_frame = None
-        if self.viewport is not None:
-            self.viewport.set_lookdev_config(None, reachable=())
-            self.viewport.lookdev_timing = False
-
-    def _push_lookdev_effects(self, state) -> None:
-        """The room's effects and studio for the next compile (AD-039) and every configuration the quality manager can
-        reach with them (AD-040 §5: `prepare_lookdev` compiles the union)."""
-        from viewport.lookdev_quality import reachable
-
-        viewport = self.viewport
-        viewport.set_lookdev_effects(state.effects, state.studio)
-        q = self._lookdev.quality
-        viewport.set_lookdev_reachable(reachable(q.tier, state.effects, viewport.lookdev_features(), q.refine,
-                                                 q.idle_tier, q.drag_updates))
+        return self._lookdev.leave(status)
 
     def _quality_held(self) -> bool:
         """AD-040 §3.2: something holds the room Interactive although a tick left the frame unchanged - an interaction
         session, a gesture, a paint stroke, a held viewport button (a slow orbit), a held material control."""
         return (self.interaction.session is not None or self._gesture is not None or self._paint_room.stroking
                 or self._weight_room.stroking or self.pointer.active or bool(self._lookdev.preview))
-
-    def _quality_step(self, dt: float) -> None:
-        """AD-040 §3.2 / §4: once per tick while the room shows LookDev, after the refreshes and `Viewport.sync` (the
-        signature sees this tick's mesh state): the GPU times that arrived feed Auto (Interactive frames only, Q8) or the
-        idle ceiling; the tracker advances on the frame signature; the configuration for the next frame is resolved.
-        AD-040 §15.3 (LD-3b Stage 2): with refinement the tracker counts the samples the viewport accumulated, the
-        scheduler says when the next one is due (the Refine times feed it), and the crossfade runs from the tick that
-        entered Refine."""
-        from viewport.lookdev_quality import CONVERGED, INTERACTIVE, REFINE, crossfade, resolve
-
-        viewport, room, q = self.viewport, self._lookdev, self._lookdev.quality
-        if room.activity is None:
-            self._start_quality()
-        room.quality_clock += max(0.0, float(dt))
-        viewport.lookdev_timing = True
-        for tag, ms in viewport.take_lookdev_gpu_times():
-            if not isinstance(tag, tuple):
-                continue  # a frame drawn without the room's configuration
-            state, tier, refine = tag
-            if state == INTERACTIVE and q.tier == "auto":
-                room.auto.feed(ms, tier, room.quality_clock)
-            elif state in (REFINE, CONVERGED) and refine and q.refine:
-                room.ceiling.feed(ms)
-                room.scheduler.feed(ms)
-        if q.tier == "auto" and room.auto.available and viewport.lookdev_timer_available() is False:
-            room.auto.unavailable()  # AD-040 §4.1: Auto holds Mittel
-        tier = self._quality_tier()
-        features = viewport.lookdev_features()
-        signature = viewport.lookdev_signature((self.viewport_width, self.viewport_height), self._quality_key())
-        idle = resolve(tier, room.studio.effects, features, q.refine, REFINE, q.idle_tier, room.ceiling.drops,
-                       q.drag_updates)
-        done = viewport.lookdev_samples() if idle.samples > 1 else None
-        room.activity.samples = idle.samples if done is not None else 1
-        was_idle = room.activity.idle
-        state = room.activity.step(signature, self._quality_held(), dt, done)
-        config = resolve(tier, room.studio.effects, features, q.refine, state, q.idle_tier, room.ceiling.drops,
-                         q.drag_updates)
-        if not room.activity.idle:
-            room.refine_clock, room.refine_took = 0.0, None
-            room.scheduler.restart()
-        elif was_idle:
-            room.refine_clock += max(0.0, float(dt))
-        if state == CONVERGED and room.refine_took is None:
-            room.refine_took = room.refine_clock
-        elif state == REFINE:
-            room.refine_took = None
-        sample = state == REFINE and config.samples > 1 and room.scheduler.due(room.quality_clock)
-        room.quality_frame = (state, tier)
-        # AD-040 §15.2: the signature as the key turns the stored frame on (a still room composites it); §15.3: with
-        # samples, the due flag and the crossfade
-        viewport.set_lookdev_config(config, tag=(state, tier, q.refine), key=signature, sample=sample,
-                                    fade=crossfade(room.refine_clock) if room.activity.idle else 1.0)
-
-    @property
-    def lookdev_activity(self) -> str | None:
-        """AD-040 §3.2: the room's activity state (interactive / settling / refine / converged), None while closed."""
-        return self._lookdev.activity.state if self._lookdev.activity is not None else None
-
-    def lookdev_quality_status(self) -> str:
-        """AD-040 §8.1: the block's status line („Interaktiv – Mittel (Auto: 14 ms > 12 ms)“, „Ruhe – Maximal“)."""
-        from viewport.lookdev_quality import INTERACTIVE, accumulation_available, status_line
-
-        q, room = self._lookdev.quality, self._lookdev
-        state = room.activity.state if room.activity is not None else INTERACTIVE
-        config = self.viewport.lookdev_config if self.viewport is not None else None
-        progress = None
-        samples = self.viewport.lookdev_samples() if self.viewport is not None else None
-        if room.activity is not None and config is not None and config.samples > 1 and samples is not None:
-            took = room.refine_took if room.refine_took is not None else room.refine_clock
-            progress = (samples, config.samples, took)  # the samples in the mean the room shows
-        features = self.viewport.lookdev_features() if self.viewport is not None else None
-        return status_line(state, self._quality_tier(), room.auto if q.tier == "auto" else None, q.refine,
-                           q.idle_tier, room.ceiling, progress, accumulation_available(features))
-
-    def lookdev_effect_tiers(self) -> dict:
-        """AD-040 §8.1: per effect held back by the configuration in force, where it is drawn („aktiv in: Hoch, Maximal“
-        / „in Ruhe“) - an effect not held back has no entry."""
-        from viewport.lookdev_quality import held_back
-
-        viewport = self.viewport
-        config = viewport.lookdev_config if viewport is not None and self._lookdev.open else None
-        if config is None:
-            return {}
-        q = self._lookdev.quality
-        features = viewport.lookdev_features()
-        return held_back(config, self._lookdev.studio.effects, features, q.tier, q.refine, q.idle_tier)
-
-    def lookdev_effect_reasons(self) -> dict:
-        """Why each P3 effect is greyed in the panel (None = available): a feature this context lacks, or the effect
-        it needs being off (`lookdev_optics.effect_reasons`)."""
-        from viewport.lookdev_optics import effect_reasons
-
-        features = self.viewport.lookdev_features() if self.viewport is not None else None
-        return effect_reasons(self._lookdev.studio.effects, features)
-
-    def lookdev_material_targets(self) -> list:
-        """The objects a material change applies to: the selected objects in mode `4` (eyes and References left out -
-        an eye keeps its own panel), else the edit object."""
-        from core import ObjectState
-
-        scene = self.scene
-        chosen = [scene.objects[oid] for oid in sorted(self._objects.highlighted(), key=int) if oid in scene.objects]
-        if not chosen:
-            chosen = [scene.edit_object]
-        return [obj for obj in chosen
-                if obj.eye is None and obj.state is not ObjectState.REFERENCE and obj.state is not ObjectState.GROUP]
-
-    def set_lookdev_wire(self, on: bool) -> bool:
-        """The wire overlay inside the room (the panel's "Wire"); closing the room restores the value from before."""
-        if bool(on) == self.display.wireframe_overlay:
-            return False
-        self.display.set_wireframe_overlay(bool(on))
-        self._apply_display()
-        return True
-
-    def lookdev_eye_selected(self) -> bool:
-        """An eye is among the selected objects (the panel says its values stay in the panel "Auge")."""
-        objects = self.scene.objects
-        return any(objects[oid].eye is not None for oid in self._objects.highlighted() if oid in objects)
 
     def frame_lookdev(self, yaw_degrees: float, pitch_degrees: float) -> None:
         """The room's framing (Front / ¾ / Profil): the edit object framed, seen from `yaw` / `pitch`. View only."""
@@ -2682,332 +2247,84 @@ class Application:
         self.camera.set_view(math.radians(yaw_degrees), math.radians(pitch_degrees))
         self.camera.camera_revision += 1
 
-    def _lookdev_material_refusal(self) -> str | None:
-        owner = self.interaction_owner
-        if owner is not None:
-            return f"LookDev material: not while the {owner} interaction runs"
-        return None
+    def set_lookdev_studio_preset(self, name: str) -> bool:
+        return self._lookdev.set_studio_preset(name)
 
-    def _lookdev_material_targets_or_status(self) -> list | None:
-        refusal = self._lookdev_material_refusal()
-        if refusal is not None:
-            self._set_status(refusal)
-            return None
-        targets = self.lookdev_material_targets()
-        if not targets:
-            self._set_status("LookDev material: no object (eyes keep the panel Auge)")
-            return None
-        return targets
+    def set_lookdev_studio(self, **changes) -> bool:
+        return self._lookdev.set_studio(**changes)
 
-    # AD-039 §9 (S6): the panel's „Bereich“ - „Ganzes Objekt“ (None: `SceneObject.look`) or a face region of the targets
-    # (its entry in `SceneObject.look_regions`). The material controls edit the area; the maps stay the object's.
+    def set_lookdev_light(self, which: str, **changes) -> bool:
+        return self._lookdev.set_light(which, **changes)
+
+    def set_lookdev_effect(self, name: str, on: bool) -> bool:
+        return self._lookdev.set_effect(name, on)
+
+    def set_lookdev_quality_path(self, path: str | Path | None) -> None:
+        self._lookdev.set_quality_path(path)
+
+    @property
+    def lookdev_quality(self):
+        """The quality settings (`lookdev_quality_settings.QualitySettings`)."""
+        return self._lookdev.quality
+
+    def set_lookdev_quality(self, **changes) -> bool:
+        return self._lookdev.set_quality(**changes)
+
+    @property
+    def lookdev_activity(self) -> str | None:
+        return self._lookdev.activity_state()
+
+    def lookdev_quality_status(self) -> str:
+        return self._lookdev.quality_status()
+
+    def lookdev_effect_tiers(self) -> dict:
+        return self._lookdev.effect_tiers()
+
+    def lookdev_effect_reasons(self) -> dict:
+        return self._lookdev.effect_reasons()
+
+    def lookdev_material_targets(self) -> list:
+        return self._lookdev.material_targets()
+
+    def set_lookdev_wire(self, on: bool) -> bool:
+        return self._lookdev.set_wire(on)
+
+    def lookdev_eye_selected(self) -> bool:
+        return self._lookdev.eye_selected()
 
     @property
     def lookdev_area(self) -> str | None:
         return self._lookdev.area
 
     def lookdev_area_choices(self) -> list[tuple[str, bool, bool]]:
-        """The regions the „Bereich“ offers for the material targets: `(name, has an entry, missing)` - the targets'
-        mesh regions in their order, then entries whose region no target's mesh has any more (missing: kept, not
-        drawn)."""
-        room = self._lookdev
-        targets = self.lookdev_material_targets()
-        names: list[str] = []
-        for obj in targets:
-            regions = obj.mesh.face_regions
-            names += [r.name for r in (regions.regions if regions is not None else ()) if r.name not in names]
-        for obj in targets:
-            names += [entry.region for entry in obj.look_regions if entry.region not in names]
-        return [(name, any(room.region_entry(obj, name) is not None for obj in targets),
-                 not any(room.has_region(obj, name) for obj in targets)) for name in names]
+        return self._lookdev.area_choices()
 
     def set_lookdev_area(self, name: str | None) -> bool:
-        """The „Bereich“ the material controls edit: None = „Ganzes Objekt“, else a region the targets have (or had:
-        an entry of a missing region). View state, no Undo; a held preview ends. True = changed."""
-        room = self._lookdev
-        if name is not None and name not in [choice[0] for choice in self.lookdev_area_choices()]:
-            self._set_status(f"LookDev Bereich: keine Region {name!r} an der Auswahl")
-            return False
-        if name == room.area:
-            return False
-        self.end_lookdev_material_preview()
-        room.area = name
-        self._objects.sync_views()
-        self._set_status("LookDev Bereich: Ganzes Objekt" if name is None else f"LookDev Bereich: Region {name!r}")
-        return True
-
-    def _lookdev_area_targets_or_status(self) -> list | None:
-        """The material targets of the current area: every target for „Ganzes Objekt“, else those whose mesh has the
-        region or that have its entry (None + status line when none)."""
-        targets = self._lookdev_material_targets_or_status()
-        area = self._lookdev.area
-        if targets is None or area is None:
-            return targets
-        room = self._lookdev
-        targets = [obj for obj in targets if room.has_region(obj, area) or room.region_entry(obj, area) is not None]
-        if not targets:
-            self._set_status(f"LookDev Bereich {area!r}: keine Auswahl hat diese Region")
-            return None
-        return targets
-
-    def _commit_lookdev(self, targets: list, make, label: str) -> bool:
-        """One Undo step for the current area: `make(obj)` is the area's new material (None = none: the object's look
-        removed, or the region's entry). A fifth region refuses the whole step with the reason."""
-        from . import lookdev_material
-
-        area = self._lookdev.area
-        if area is None:
-            return self._objects.commit_looks([(obj, obj.look, make(obj)) for obj in targets], label)
-        changes = []
-        for obj in targets:
-            try:
-                changes.append((obj, obj.look_regions, lookdev_material.with_region(obj.look_regions, area, make(obj))))
-            except ValueError as exc:
-                self._set_status(f"{exc} ({obj.name!r})")
-                self._objects.sync_views()
-                return False
-        return self._objects.commit_looks(changes, f"{label} · {area}", field="look_regions")
+        return self._lookdev.set_area(name)
 
     def move_lookdev_region(self, step: int) -> bool:
-        """AD-039 §9: the current area's entry one place up (`step` -1: drawn under the later ones) or down (+1: over
-        them) on every target that has it; one Undo step. True = changed."""
-        from . import lookdev_material
-
-        area = self._lookdev.area
-        if area is None:
-            self._set_status("LookDev: erst einen Bereich wählen")
-            return False
-        targets = self._lookdev_area_targets_or_status()
-        if targets is None:
-            return False
-        self._lookdev.preview.clear()
-        changes = [(obj, obj.look_regions, lookdev_material.moved_region(obj.look_regions, area, step))
-                   for obj in targets]
-        changed = self._objects.commit_looks(changes, f"LookDev Reihenfolge · {area}", field="look_regions")
-        if changed:
-            self._set_status(f"LookDev Bereich {area!r} {'nach oben' if step < 0 else 'nach unten'}"
-                             " (bei Überlappung gewinnt der untere)")
-        return changed
+        return self._lookdev.move_region(step)
 
     def set_lookdev_material(self, name: str) -> bool:
-        """Give the material targets the preset `name` (`mirai.lookdev_material`): `SceneObject.look`, one Undo step,
-        saved with the scene (AD-038 §18, LD-2). AD-039 §9: in a region's „Bereich“ the region's entry (added last
-        when it has none; at most four). True = changed."""
-        from . import lookdev_material
-
-        try:
-            material = lookdev_material.preset(name)
-        except ValueError as exc:
-            self._set_status(str(exc))
-            return False
-        targets = self._lookdev_area_targets_or_status()
-        if targets is None:
-            return False
-        self._lookdev.preview.clear()
-        # AD-039 §10: a preset has no maps; the object's maps stay (like an eye preset keeps its images)
-        area = self._lookdev.area
-        changed = self._commit_lookdev(
-            targets, (lambda obj: lookdev_material.keep_maps(material, obj.look)) if area is None else
-            (lambda obj: material), f"LookDev {name}")
-        if changed:
-            where = "" if area is None else f" (Region {area!r})"
-            self._set_status(f"LookDev material {name!r}{where}: {', '.join(repr(o.name) for o in targets)}")
-        return changed
+        return self._lookdev.set_material(name)
 
     def set_lookdev_map(self, kind: str, path: str | Path | None) -> bool:
-        """AD-039 §10 (S7): the material targets' `kind` map ("roughness" / "normal" / "translucency") is the image at
-        `path` (stored absolute, copied beside the scene on save), None removes it; one Undo step for all targets. A
-        target without a look gets the Neutral fallback with the map. Refused with the reason (status line) for a
-        missing file, an unknown format or an image above `look_maps.MAX_SIZE`. The maps use the object's UVs; an
-        object without UVs keeps the map but draws without it. True = changed."""
-        from . import look_maps, lookdev_material
-
-        if kind not in look_maps.KINDS:
-            self._set_status(f"LookDev map: one of {', '.join(look_maps.KINDS)}, not {kind!r}")
-            return False
-        label = look_maps.LABELS[kind]
-        note = ""
-        if path is not None:
-            path = Path(os.path.abspath(path))
-            if not path.is_file():
-                self._set_status(f"LookDev {label}: {path} nicht gefunden")
-                return False
-            result = look_maps.check(path)
-            if not result.usable:
-                self._set_status(f"LookDev {label}: {path.name}: {result.problem}")
-                return False
-            note = f" ({result.note})" if result.note else ""
-        targets = self._lookdev_material_targets_or_status()
-        if targets is None:
-            return False
-        room = self._lookdev
-        room.preview.clear()
-        value = None if path is None else str(path)
-        changes = [(obj, obj.look, lookdev_material.with_map(room.committed(obj), kind, value)) for obj in targets]
-        changes = [(obj, before, after) for obj, before, after in changes if (before.maps if before else None)
-                   != after.maps]
-        changed = self._objects.commit_looks(changes, f"LookDev {label}")
-        if changed:
-            names = ", ".join(repr(obj.name) for obj, _, _ in changes)
-            what = "entfernt" if path is None else path.name + note
-            no_uvs = [obj.name for obj, _, _ in changes if not obj.mesh.has_face_uvs()]
-            self._set_status(f"LookDev {label} {what}: {names}"
-                             + (f" - ohne UVs nicht sichtbar: {', '.join(no_uvs)}" if no_uvs else ""))
-        return changed
-
-    def _lookdev_values(self, targets: list, changes: dict) -> dict | None:
-        """`{oid: material}` of the targets' committed materials with `changes` (None + status line = refused)."""
-        from .lookdev_material import with_values
-
-        room = self._lookdev
-        try:
-            return {obj.id: with_values(room.committed_area(obj, room.area), **changes) for obj in targets}
-        except (TypeError, ValueError) as exc:
-            self._set_status(f"LookDev material: {exc}")
-            return None
+        return self._lookdev.set_map(kind, path)
 
     def set_lookdev_material_values(self, **changes) -> bool:
-        """Change values of the targets' material (`base_color`, `albedo_source`, `roughness`, `specular`, `wrap`,
-        `backscatter`, `backscatter_color`; AD-039 §10 the normal map's `normal_strength` and `normal_green_down`, on
-        targets that have maps); the preset name stays, marked "angepasst" (not for the map values). One Undo step (a
-        slider's release); a held preview ends. AD-039 §9: in a region's „Bereich“ its entry (created from what the region
-        shows). True = changed."""
-        targets = self._lookdev_area_targets_or_status()
-        if targets is None:
-            self.end_lookdev_material_preview()
-            return False
-        updated = self._lookdev_values(targets, changes)
-        self._lookdev.preview.clear()
-        if updated is None:
-            self._objects.sync_views()
-            return False
-        changed = self._commit_lookdev(targets, lambda obj: updated[obj.id], "LookDev material")
-        if not changed:
-            self._objects.sync_views()  # the preview (if any) is gone: the committed values again
-        return changed
+        return self._lookdev.set_material_values(**changes)
 
     def preview_lookdev_material_values(self, **changes) -> bool:
-        """A held slider or colour picker (AD-038 §7 / §18): the targets drawn with `changes`, nothing in the document
-        changes, no Undo step - until `set_lookdev_material_values` (the release) or `end_lookdev_material_preview`.
-        True = the drawing changed."""
-        if self._lookdev_material_refusal() is not None:
-            return False
-        targets = self.lookdev_material_targets()
-        area, room = self._lookdev.area, self._lookdev
-        if area is not None:
-            targets = [obj for obj in targets if room.has_region(obj, area) or room.region_entry(obj, area) is not None]
-        if not targets:
-            return False
-        updated = self._lookdev_values(targets, changes)
-        if updated is None:
-            return False
-        preview = self._lookdev.preview
-        if all(preview.get(oid) == m for oid, m in updated.items()) and len(preview) == len(updated):
-            return False
-        preview.clear()
-        preview.update(updated)
-        self._objects.sync_views()
-        return True
+        return self._lookdev.preview_material_values(**changes)
 
     def end_lookdev_material_preview(self) -> bool:
-        """The preview ends without a step: the committed materials again. True = a preview was shown."""
-        if not self._lookdev.preview:
-            return False
-        self._lookdev.preview.clear()
-        self._objects.sync_views()
-        return True
+        return self._lookdev.end_material_preview()
 
     def reset_lookdev_material(self) -> bool:
-        """"Zurücksetzen": the targets lose their look (`SceneObject.look = None`) and draw the Neutral fallback again;
-        one Undo step. AD-039 §9: in a region's „Bereich“ the region loses its entry (it draws the object's material
-        again); the other regions' entries stay either way. True = changed."""
-        targets = self._lookdev_area_targets_or_status()
-        if targets is None:
-            return False
-        self._lookdev.preview.clear()
-        area = self._lookdev.area
-        changed = self._commit_lookdev(targets, lambda obj: None, "LookDev reset")
-        if changed:
-            names = ", ".join(repr(o.name) for o in targets)
-            self._set_status(f"LookDev material: {names} Neutral (kein Material)" if area is None
-                             else f"LookDev Region {area!r}: {names} wieder mit dem Material des Objekts")
-        return changed
-
-    def lookdev_image_path(self) -> Path:
-        """Where "Bild speichern" writes: `<scene stem>_lookdev/<stem>_<date-time>.png` beside the scene file, else
-        `lookdev_images/` in the repository (gitignored); a number is added when the name exists."""
-        stem = "lookdev" if self.scene_path is None else texture_files.scene_stem(self.scene_path)
-        folder = LOOKDEV_IMAGE_DIR if self.scene_path is None else self.scene_path.parent / f"{stem}_lookdev"
-        name = f"{stem}_{time.strftime('%Y%m%d-%H%M%S')}"
-        path, n = folder / f"{name}.png", 2
-        while path.exists():
-            path, n = folder / f"{name}_{n}.png", n + 1
-        return path
+        return self._lookdev.reset_material()
 
     def save_lookdev_image(self, path: str | Path | None = None) -> bool:
-        """"Bild speichern" (AD-038 §18, LD-2): a PNG of the current LookDev view **without overlays** (no wire,
-        gizmo, HUD or panels), at window resolution - written in the next frame (one extra render of the meshes into
-        the back buffer, `glReadPixels`, then the normal frame). A screenshot of what the room shows, not a render
-        export (P5). Nothing in the document changes. True = requested."""
-        if not self._lookdev.open:
-            self._set_status("LookDev image: only inside the LookDev room")
-            return False
-        if self._lookdev.preparing:
-            self._set_status("LookDev image: the room is still preparing its shaders")
-            return False
-        viewport = self.viewport
-        if viewport is None:
-            self._set_status("LookDev image: no viewport")
-            return False
-        target = Path(os.path.abspath(path)) if path is not None else self.lookdev_image_path()
-        viewport.request_capture(lambda rgba: self._write_lookdev_image(target, rgba))
-        self._set_status("LookDev image: wird gespeichert …")
-        return True
-
-    def _write_lookdev_image(self, path: Path, rgba) -> None:
-        from .iris_import import encode_png
-
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_bytes(encode_png(rgba))
-            os.replace(tmp, path)
-        except OSError as exc:
-            self._set_status(f"LookDev image: not written ({exc})")
-            return
-        self._lookdev.last_image = path
-        self._set_status(f"LookDev image saved: {path} ({rgba.shape[1]}×{rgba.shape[0]}) – "
-                         f"{self._capture_state_text()}")
-
-    def _capture_state_text(self) -> str:
-        """AD-040 §7: what the saved image shows - the configuration in force when it was rendered („interaktiv
-        (Hoch)“, „Ruhe (Maximal)“); LD-3b (§15.5) adds the refinement's progress: „Ruhe (Maximal, verfeinert 8/8)“,
-        „Ruhe (Hoch, Verfeinerung 3/8)“, or „Ruhe (Maximal, ohne Verfeinerung)“ when a backdrop photo behind made the
-        capture render."""
-        from viewport.lookdev_quality import REFINE, CONVERGED, TIER_LABELS
-
-        frame = self._lookdev.quality_frame
-        if frame is None:
-            return "interaktiv"
-        state, tier = frame
-        q = self._lookdev.quality
-        if state in (REFINE, CONVERGED):
-            name = TIER_LABELS[q.idle_tier if q.refine else tier]
-            viewport = self.viewport
-            config = viewport.lookdev_config if viewport is not None else None
-            if not q.refine or config is None or config.samples <= 1:
-                return f"Ruhe ({name})"
-            refined = viewport.capture_refined
-            if refined is None:
-                return f"Ruhe ({name}, ohne Verfeinerung)"
-            n, total = refined
-            return f"Ruhe ({name}, verfeinert {n}/{total})" if n >= total else \
-                f"Ruhe ({name}, Verfeinerung {n}/{total})"
-        return f"interaktiv ({TIER_LABELS[tier]})"
-
-    def lookdev_status(self) -> str:
-        studio = self._lookdev.studio
-        return f"LookDev: Studio {studio.preset!r} - Material und Studio werden mit der Szene gespeichert"
+        return self._lookdev.save_image(path)
 
     def set_paint_brush(self, **changes) -> bool:
         """Change the brush (any `BrushSettings` field; clamped). True = changed."""
@@ -8649,7 +7966,7 @@ class Application:
                 else:
                     self._weight_room.show_heat()  # AD-041 §5: the current bone, its layer, the hidden faces
             if self._lookdev.preparing:
-                self._prepare_lookdev_step()
+                self._lookdev.prepare_step()
             self._objects.sync_highlight()
             self.paint_display.update()  # AD-037: the changed tiles of every painted object to its live texture
             self._animation.tick(delta_t)  # AD-046 §12.2: playback (one bool check when idle), before the gaze
@@ -8660,7 +7977,7 @@ class Application:
             self.morph.refresh()
             self.viewport.sync()
             if self._lookdev.open and self.viewport.shading == "lookdev":
-                self._quality_step(delta_t)  # AD-040 §3.2: after the refreshes, so the signature sees this tick
+                self._lookdev.quality_step(delta_t, self._quality_held())  # AD-040 §3.2: after the refreshes, so the signature sees this tick
 
     def shutdown(self) -> None:
         """Sauberes Herunterfahren: aktives Tool deaktivieren (kein stale State);

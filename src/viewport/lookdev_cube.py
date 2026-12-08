@@ -18,7 +18,7 @@ environment, and the eye stays on the analytic studio (§8).
   skin samples; the target and its FBO are deleted. The texels are the scratch cube's (the same fragment, the same
   RGBA16F rounding). Applied on every card (features are checked by function, never by GPU name, AD-039 §2.2).
   Reference PC (scratch-cube variant): 12 ms prefilter + 17-24 ms copy, once per studio content change - one frame's
-  hitch, behind the room's status line (`Application._set_lookdev_studio_state`).
+  hitch, behind the room's status line (`LookdevRoom.set_studio_state`).
 - **The sampled cube's own name is never recycled** (addendum, 2026-12-07, a second reference-PC crash on a studio
   switch recurring after §28): a rebuild re-uploads into the existing `GL_TEXTURE_CUBE_MAP` name instead of generating
   a fresh one and deleting the old - `update()`'s own size never changes, so every rebuild's texture is the same shape.

@@ -166,6 +166,28 @@ Navigation und Ansichten, Display und Worklight, Soft-Einstellungen und -Vorscha
 Topologie-Commands (`C`, Delete / Dissolve, Collapse, Loops, Auswahlschritte). Die Kommandotabelle
 (`Application._command_table`) ist statisch: ein Handler pro Command, zur Laufzeit registriert sich nichts.
 
+**Application split (Manu 2026-12-08, „Ja, Schritt 1 jetzt“).** Nach AD-027 (4 073 Zeilen) ist `application.py` bis
+2026-12-07 wieder auf 8 680 Zeilen gewachsen, weil neue Räume (LookDev, Paint Room, Likeness-Kamera, Augen) ihren
+Zustand in eigene Module legten, ihre Steuerung aber in `Application`. Deshalb werden diese Bereiche schrittweise in
+Controller verschoben, verhaltensgleich, je ein Schritt mit seinen Tests; `Application` behält dünne öffentliche
+Einstiege (Panel, `main.py`, Tests bleiben unberührt). Mixins bleiben verworfen (AD-027 Alternative E).
+Reihenfolge: (1) LookDev, (2) Paint Room / Pinsel / Weight Room, (3) Augen, (4) Likeness-Kamera, (5) Attach /
+Detach / Weld / Bridge / GoZ.
+**Regel für neue Räume und Bereiche:** ihre Steuerung (öffnen, schließen, Setter, Tick) liegt von Anfang an in ihrem
+Controller; in `Application` kommt nur, was mehrere Räume betrifft (ein Raum zur Zeit, Ablehnungen) und je ein
+dünner Einstieg.
+
+- *Schritt 1 (2026-12-08, Branch `claude/split-app-lookdev`):* `controllers/lookdev_room.LookdevRoom` führt den Raum
+  selbst: `enter` / `leave`, `prepare_step`, Studio-, Effekt- und Qualitäts-Setter, `quality_step(dt, held)`,
+  Material- und „Bereich“-Änderungen, „Bild speichern“. Er bekommt den Objekt-Controller übergeben (wie der Weight
+  Room das Skelett) und zwei neue `AppServices`-Mitglieder (`scene_path`, `apply_display`). In `Application` bleiben
+  `lookdev_refusal`, `open_lookdev` (Raumwechsel), `_quality_held`, `frame_lookdev` (Navigation) und die öffentlichen
+  `*_lookdev*`-Einstiege. Umbenennungen für Leser von AD-039/AD-040: `_apply_lookdev` → `apply_shading`,
+  `_set_lookdev_studio_state` → `set_studio_state`, `_prepare_lookdev_step` → `prepare_step`, `_quality_step` →
+  `quality_step`, `_push_lookdev_effects` → `push_effects`, `_start_quality` / `_stop_quality` /
+  `_quality_tier` / `_quality_key` → ohne Unterstrich, `LOOKDEV_PREPARE_FRAMES` / `LOOKDEV_*_RANGES` →
+  `LookdevRoom.PREPARE_FRAMES` / `STUDIO_RANGES` / `LIGHT_RANGES`. `application.py`: 8 680 → 7 997 Zeilen.
+
 Die Application-Schicht soll nicht zum Ersatz für Core, Viewport oder Tools
 werden.
 

@@ -101,7 +101,7 @@ def set_camera(app, view: str, saved: dict) -> None:
 
 def set_studio(app, name: str, saved_state) -> None:
     if name == "Manu":
-        app._set_lookdev_studio_state(saved_state)
+        app.lookdev.set_studio_state(saved_state)
     else:
         app.set_lookdev_studio_preset(name)
 

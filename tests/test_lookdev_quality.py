@@ -422,7 +422,7 @@ def test_hover_the_status_line_and_the_wire_do_not_change_the_signature(app):
     assert app.open_lookdev()
     app.update_viewport(0.0)
     viewport = app.viewport
-    size, key = (app.viewport_width, app.viewport_height), app._quality_key()
+    size, key = (app.viewport_width, app.viewport_height), app.lookdev.quality_key()
     before = viewport.lookdev_signature(size, key)
     app.set_status("irgendwas")
     app._set_hovered(None)

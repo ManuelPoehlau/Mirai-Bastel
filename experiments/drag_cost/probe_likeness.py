@@ -174,7 +174,7 @@ def main(argv=None) -> int:
         from drag_cost.probe_lookdev import timed_frame
 
         app.open_lookdev()
-        for _ in range(app.LOOKDEV_PREPARE_FRAMES + 2):
+        for _ in range(app.lookdev.PREPARE_FRAMES + 2):
             app.update_viewport(0.0)
             timed_frame(window, size, query, app.viewport.render)
         assert app.viewport.shading == "lookdev" and app.camera_view_open

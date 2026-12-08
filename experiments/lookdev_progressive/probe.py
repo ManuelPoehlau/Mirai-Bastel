@@ -284,7 +284,7 @@ def stored_draw(room: Room, stored, counts: dict):
     app, viewport = room.app, room.app.viewport
 
     def draw():
-        key = (viewport.lookdev_signature(room.size, app._quality_key()), viewport.lookdev_config)
+        key = (viewport.lookdev_signature(room.size, app.lookdev.quality_key()), viewport.lookdev_config)
         if stored.valid and stored.key == key:
             stored.composite()
             counts["composited"] += 1

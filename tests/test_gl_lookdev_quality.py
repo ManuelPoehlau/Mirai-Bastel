@@ -417,7 +417,7 @@ def test_the_capture_saves_what_the_room_shows_in_each_state(gl_window, head_app
         else:
             app.update_viewport(0.0)
         assert app.lookdev_activity == state
-        signature = app.viewport.lookdev_signature((app.viewport_width, app.viewport_height), app._quality_key())
+        signature = app.viewport.lookdev_signature((app.viewport_width, app.viewport_height), app.lookdev.quality_key())
         shown = _draw(gl_window, app)  # the frame the room shows in this state
         got = []
         app.viewport.request_capture(got.append)
@@ -427,12 +427,12 @@ def test_the_capture_saves_what_the_room_shows_in_each_state(gl_window, head_app
         assert np.array_equal(image, shown), state
         assert app.lookdev_activity == state
         assert app.viewport.lookdev_signature((app.viewport_width, app.viewport_height),
-                                              app._quality_key()) == signature
+                                              app.lookdev.quality_key()) == signature
         app.update_viewport(0.0)  # the capture is no change: Interactive settles, Converged stays
         assert app.lookdev_activity == (lq.SETTLING if state == lq.INTERACTIVE else lq.CONVERGED)
         images[state] = image
-        app.lookdev.quality_frame = (state, app._quality_tier())
-        assert app._capture_state_text() == ("interaktiv (Mittel)" if state == lq.INTERACTIVE
+        app.lookdev.quality_frame = (state, app.lookdev.quality_tier())
+        assert app.lookdev._capture_state_text() == ("interaktiv (Mittel)" if state == lq.INTERACTIVE
                                              else "Ruhe (Maximal, verfeinert 8/8)")  # §15.5: the mean, read back
     assert not np.array_equal(images[lq.INTERACTIVE], images[lq.CONVERGED])
 

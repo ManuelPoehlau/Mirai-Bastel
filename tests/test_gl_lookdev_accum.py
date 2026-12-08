@@ -104,7 +104,7 @@ def _images(count: int, seed: int = 7) -> list[np.ndarray]:
 
 
 def _refine(viewport, config=IDLE, sample=True, fade=1.0) -> None:
-    """What the room's `_quality_step` hands each Refine tick: the idle configuration, the key, a sample due."""
+    """What the room's `quality_step` hands each Refine tick: the idle configuration, the key, a sample due."""
     viewport.sync()
     viewport.set_lookdev_config(config, key=viewport.lookdev_signature((SIZE, SIZE), QUALITY), sample=sample,
                                 fade=fade)
@@ -389,17 +389,17 @@ def test_the_capture_saves_the_mean_the_room_shows(gl_window, head_app):
         app.update_viewport(0.0)
         shown = _draw(gl_window, app)  # takes a sample if one is due
         n, draws = passes.accum.n, passes.draws
-        app.lookdev.quality_frame = (app.lookdev_activity, app._quality_tier())
+        app.lookdev.quality_frame = (app.lookdev_activity, app.lookdev.quality_tier())
         got = []
         viewport.request_capture(got.append)
         _draw(gl_window, app)
         assert len(got) == 1 and passes.draws == draws  # neither the capture nor the frame after it rendered
         assert np.array_equal(got[0][::-1, :, :3].astype(int), shown)
         if converged:
-            assert app._capture_state_text() == "Ruhe (Hoch, verfeinert 8/8)"
+            assert app.lookdev._capture_state_text() == "Ruhe (Hoch, verfeinert 8/8)"
         else:
             assert viewport.capture_refined == (n, lq.REFINE_SAMPLES) and 1 <= n < lq.REFINE_SAMPLES
-            assert app._capture_state_text() == f"Ruhe (Hoch, Verfeinerung {n}/8)"
+            assert app.lookdev._capture_state_text() == f"Ruhe (Hoch, Verfeinerung {n}/8)"
         assert passes.accum.n >= n
 
 
@@ -415,13 +415,13 @@ def test_with_a_photo_behind_the_capture_renders_without_refinement(gl_window, h
         _tick(gl_window, app)
         _settle(gl_window, app)
         draws = viewport.lookdev_pass.draws
-        app.lookdev.quality_frame = (app.lookdev_activity, app._quality_tier())
+        app.lookdev.quality_frame = (app.lookdev_activity, app.lookdev.quality_tier())
         got = []
         viewport.request_capture(got.append)
         _draw(gl_window, app)
         assert len(got) == 1 and viewport.capture_refined is None
         assert viewport.lookdev_pass.draws > draws  # rendered
-        assert app._capture_state_text() == "Ruhe (Hoch, ohne Verfeinerung)"
+        assert app.lookdev._capture_state_text() == "Ruhe (Hoch, ohne Verfeinerung)"
     finally:
         viewport.set_backdrop(None)
 

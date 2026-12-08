@@ -122,7 +122,7 @@ def _scene(gl_window):
 
 
 def _keyed(viewport, config=lq.RenderConfig(ALL, 1024, "every", 64), size=(SIZE, SIZE)) -> None:
-    """What the room's `_quality_step` does each tick: the configuration with this tick's signature as the key."""
+    """What the room's `quality_step` does each tick: the configuration with this tick's signature as the key."""
     viewport.sync()
     viewport.set_lookdev_config(config, key=viewport.lookdev_signature(size, QUALITY))
 
