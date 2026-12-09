@@ -1707,3 +1707,13 @@ Vorher einmal `python experiments/drag_cost/probe_likeness.py` auf dem Referenz-
 
 Dein Urteil bitte als Satz in AD-042 §21 oder im Chat; danach L5 (Messungen) oder L2 (Spiegelblick), nach eigenem
 Nachtrag.
+
+### 21.13 Full suite
+
+Container, 2026-12-09, four parallel shards under `xvfb-run -a` (the GL and window tests in their own shard): 9 465
+passed, 12 skipped, 1 failed - `test_layer_gate.py::test_every_mutating_method_and_menu_method_is_classified`
+(`set_morph_driver` unclassified), the known failure since `main` @ `b1af27f`, untouched by M5b.
+
+**Next step:** Manu's probe run (the new M5b rows) and practical test (§21.12): does the 2 % shift show with arrows and
+not without, which exaggeration he uses, and whether point and arrow follow a stroke smoothly. Then L5 (measurements) or
+L2 (mirror view, E4), each after its own short addendum.
