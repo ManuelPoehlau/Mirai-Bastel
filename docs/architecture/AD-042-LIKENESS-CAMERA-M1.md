@@ -1328,7 +1328,10 @@ keys), no key, no `config/keymap.json` change.
   gate the passepartout darkens anyway, ≈ 24 % fewer pixels at overscan 1.15); (3) in LookDev the pass reads the stored
   frame's depth texture (`Viewport._frame_depth`, set on every LookDev path that leaves the stored frame holding this
   frame's depth) and copies nothing. Tests: the gate clip in pixels, the scissor box restored, no copy in LookDev frames.
-  The reference PC's second run decides.
+- **Reference PC, second run (Manu 2026-12-09, `fc7c52f`):** `camera view` 3.04 ms; `+ outline` +0.25 ms, `+ outline
+  inner` +0.24 ms, `+ outline mask` +0.22 ms over it; `lookdev photo + outline` +0.10 ms over the LookDev row
+  (0.23 ms); `free after` = `free`. **All rows within the 0.5 ms target.** The LookDev drop from +2.01 to +0.10 ms
+  confirms the [H] above: the copy after the composite was the cost.
 
 ### 19.13 Full suite
 
