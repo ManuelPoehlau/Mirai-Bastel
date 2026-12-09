@@ -2,9 +2,10 @@
 
 **Status:** **ACCEPTED (Manu 2026-11-27, chat: „AD-042 build M1“ = accepted as proposed, §2's engineering values
 and §16's start values unchanged) — M1 BUILT (2026-11-27)**, implementation note §17. **M2 BUILT (2026-11-27, Manu:
-„AD-042 M2 bauen“)**, implementation note §18. Architecture Gate (Type C).
+„AD-042 M2 bauen“)**, implementation note §18. **M4a „Umriss über dem Foto“ BUILT (2026-12-09, Manu: „AD-042
+Nachtrag schreiben, bauen …“)**, addendum and implementation note §19. Architecture Gate (Type C).
 Was PROPOSED (2026-11-27, docs only, number checked free at `450ebd5`). Q-LC-1 … Q-LC-3 answered (§17.6). Still open:
-Manu's probe run and practical test of M1 + M2 (§15, §18.9), every key (§11.4, §18.5).
+Manu's probe run and practical test of M1 + M2 (§15, §18.9) and of M4a (§19.11), every key (§11.4, §18.5).
 **Basis:** [LIKENESS_CAMERA_ARCHITECTURE_UX_PROPOSAL_2026-11-27](../design/LIKENESS_CAMERA_ARCHITECTURE_UX_PROPOSAL_2026-11-27.md)
 §2–§7, §9 (M1 tests), §10 (M1), and Manu's decisions **LC-D1, LC-D3, LC-D4, LC-D5** (2026-11-27, chat; entered in its
 §0). LC-D2, LC-D6 … LC-D10 and every key stay open; M1 needs none of them.
@@ -1152,3 +1153,176 @@ Vorher einmal `python experiments/drag_cost/probe_likeness.py --photo <dein Hand
 
 **Next step:** Manu's probe run and the practical test of M1 + M2 (§18.9); his key verdicts („Taste passt“); then M3
 (LC-D2 A: camera objects in the Core, Undo per gesture, Outliner) after his go for the Core field.
+
+---
+
+## 19. Addendum M4a — „Umriss über dem Foto“ (2026-12-09)
+
+**Status:** Addendum written and built in one go at Manu's word (2026-12-09, „AD-042 Nachtrag schreiben, bauen und dann
+alles commiten und pushen“: the handoff's stop after the addendum is waived). Discovery build; every engineering value
+`PROVISIONAL`. Implementation note §19.12.
+**Basis:** audit `AUDIT_LIKENESS_SCULPTING_AD042_M4_M5_2026-12-09` §B.1, §C, §D L1 (project files, not in the
+repository); Manu 2026-12-09, audit E1: „Erst Umriss dann Merkpunkte“ (answers LC-D6 for this order). Baseline `main` @
+`b1af27f`.
+
+### 19.1 Kurzfassung für Manu (Deutsch)
+
+- Neuer Abschnitt **„Prüfen“** im Panel „Kamera“: **„Umriss“** ein/aus. In der Kameraansicht liegt dann eine dünne,
+  kräftig gefärbte Linie auf dem Umriss des Modells, **über** dem Foto. Mit „Vor“ und Deckkraft 1 (oder „Nur Foto
+  (halten)“) siehst du das echte Profil scharf und die Modell-Linie darauf: Stirn, Nase, Lippen, Kinn, Kiefer,
+  Hinterkopf.
+- Drei Arten zum Ausprobieren: **Außen** (nur der äußere Umriss), **+ Innen** (dazu Kanten, wo eine Form vor einer
+  anderen liegt, z. B. Nase vor Wange in ¾; die Empfindlichkeit „Schwelle“ steht unter „Mehr“), **Maske** (das Modell
+  als halbdurchsichtige Farbfläche). Farbe: Cyan, Magenta oder Gelb; Linie 1 oder 2 Pixel.
+- Die Linie folgt jedem Strich sofort (sie entsteht aus dem Bild, nicht aus dem Netz), zeigt genau die gezeichnete Fläche
+  (SubD, Pose, Morph) und nur, was sichtbar ist. Sie erscheint nie in „Bild speichern“. Keine Taste.
+- Die Einstellungen werden mit der Szene gespeichert (wie „Vergleich“).
+
+### 19.2 What exists, what was proposed, what changes (M1 of the Dev System)
+
+- **Exists:** the backdrop seam with its fixed overlay slot (§7.3, §18.2: front photo → passepartout / gate → wire …);
+  the depth copy of the viewport rectangle into a `DEPTH_COMPONENT24` texture (`viewport.lookdev_stored`, measured
+  0.13–0.18 ms per copy on the reference PC, AD-040 §14.2); full-screen draws with an empty VAO and `gl_VertexID`
+  (`backdrop_pass`, `lookdev_stored`).
+- **Proposed** (proposal §5.1, §10 M4): a flat silhouette program over the vertex lists and **CPU contour edges** into the
+  tool-line layers, recomputed per camera or geometry change.
+- **Changed here (technique, not goal):** an image-space outline from a copy of the depth buffer. Reasons (audit §B.1):
+  fixed cost per pixel instead of per edge (≈ 175k edges at 87.5k faces, ≈ 30–80 ms per recompute on the Q9550 [E]);
+  visible contours only; it follows a drag live; it lies on the drawn surface (SubD, pose, morph), not on the cage.
+
+### 19.3 The seam (`src/viewport/outline.py`)
+
+```python
+OUTER, INNER, MASK = "outer", "inner", "mask"
+
+@dataclass(frozen=True)
+class Outline:
+    style: str = OUTER                     # OUTER: silhouette; INNER: silhouette + depth jumps; MASK: flat fill
+    colour: tuple[float, float, float] = (0.0, 1.0, 1.0)
+    width: int = 1                          # 1 or 2 px
+    threshold: float = 0.02                 # INNER: relative jump of the view depth, (far - near) / near
+    mask_alpha: float = 0.5                 # MASK: the fill's alpha
+```
+
+`Viewport.set_outline(outline: Outline | None)`, `Viewport.outline` (read, also headless). `src/viewport` gets a style,
+a colour, a width and a threshold - no camera record, no `src/mirai` import (VIEWPORT_V02 §2). The view depth's
+linearization reads the bound camera's projection matrix (`overlay_camera_uniforms`, the overlays' one matrix source),
+so it holds for perspective and ortho alike.
+
+### 19.4 The pass (`src/viewport/outline_pass.py`)
+
+- **Copy:** at its slot, the viewport rectangle of the read framebuffer's depth → one `DEPTH_COMPONENT24` texture
+  (`glCopyTexSubImage2D`, `NEAREST`, compare mode off), reallocated on a size change. At the overlay slot the depth
+  buffer holds exactly what the overlays are depth-tested against: the meshes in the Worklight, and in LookDev the
+  rendered, stored or refined frame's depth (AD-040 §15.2, §15.3: the composites write `gl_FragDepth`). The photo, the
+  LookDev background and the under-highlight extras do not write depth.
+- **Draw:** one full-screen triangle; per pixel `texelFetch` of the depth and its neighbours in a square of radius
+  `width`. Background = depth 1.0 (the clear value). With `z(p)` the view depth from the projection terms:
+  - `OUTER`: a model pixel with a background neighbour gets the line (the line lies on the model's outermost pixels);
+  - `INNER`: as `OUTER`, plus a model pixel whose model neighbour lies farther by more than `threshold · z(p)` (the
+    occluding side of a depth jump: nose before cheek). Relative, so independent of the scene's scale;
+  - `MASK`: every model pixel, `colour` at `mask_alpha`.
+  Other pixels `discard`. Blending `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` (destination alpha kept, as the backdrop), depth
+  test and depth write off, cull off, polygon mode `FILL`.
+- **Texture unit 15** (the LookDev and eye passes bind 1–12, the stored frame 13 / 14; GL 3.3 guarantees 16 fragment
+  units).
+- **GL state:** saved and restored like `backdrop_pass` / `lookdev_stored` (program, VAO, depth test / mask, blend and its
+  four factors, cull, polygon mode, active unit and the unit-15 texture and sampler); checked as G3.
+- **Feature fallback:** the window's default framebuffer is single-sample (pyglet's default `Config` asks for no sample
+  buffers, `src/main.py:427` passes none - checked in pyglet 2.1 source); a driver that forces multisampling would make the
+  depth copy an error. The first copy in a context clears earlier errors and checks `glGetError()`; an error turns the
+  pass off for the context (nothing drawn) and leaves one notice, shown once as the status line „Umriss: diese
+  Grafikkarte kann die Tiefe nicht kopieren (Kantenglättung im Treiber aus?)“.
+
+### 19.5 Its slot
+
+`_render_overlays`: under-highlight extras → front photo → **outline** → passepartout and gate line → wire → face and
+edge highlights → tool lines → other extras → points. So the passepartout darkens it outside the gate like the model,
+and the wire, selection and points stay readable on top. The early return of `_render_overlays` also checks
+`outline is None`. Never in a capture: a capture draws no overlay slot (§7.4).
+
+### 19.6 Session values, App and persistence
+
+- `LikenessSession`: `outline` (bool, False), `outline_style` (`outer`), `outline_colour` (`cyan` · `magenta` ·
+  `yellow`, default `cyan` - the complement of skin tones), `outline_width` (1), `outline_threshold` (0.02, clamped to
+  0.002 … 0.2).
+- `LikenessRoom.set_outline(**changes)` (clamped; a change pushes the backdrop when looking through), thin
+  `Application.set_likeness_outline(**changes)`.
+- `Application._push_backdrop` also pushes `Outline(...)` while a camera is looked through and `outline` is on, else
+  None; `leave_camera_view` clears it with the backdrop. Camera view only; a free-view toggle is a later question.
+- Saved in `view.likeness` like `compare` (keys `outline`, `outline_style`, `outline_colour`, `outline_width`,
+  `outline_threshold`); an older file reads the defaults; an unknown style or colour reads the default.
+
+### 19.7 Panel „Kamera“, section „Prüfen“ (`PROVISIONAL`)
+
+After „Foto“: „Umriss“ (checkbox). While on: „Art: Außen · + Innen · Maske“, „Farbe: Cyan · Magenta · Gelb“, „Linie:
+1 px · 2 px“; under „Mehr“ and only with „+ Innen“: „Schwelle Innenkontur“ (logarithmic slider). Hint: „nur in der
+Kameraansicht“. With it off, one visible control is added.
+
+### 19.8 Tests
+
+GL, own process (`tests/test_gl_likeness_outline.py`): the outline pixels lie on a known cube edge ± 1 px; with the
+outline off the frame is byte-identical to a frame without the feature; the GL state before and after the pass and the
+app frame is equal (G3 pattern, texture unit 15 included); a capture contains no outline; Worklight and LookDev; inner
+contours appear only with `INNER` on a depth jump; the mask fills the model pixels only. Headless: the seam's
+validation, the session values, clamping, the round trip through the scene file and an older file, the panel model.
+Existing likeness, backdrop and GPU-picking tests unchanged.
+
+### 19.9 Probe
+
+`probe_likeness.py` gains `camera view + outline`, `... + outline inner`, `... + outline mask` and `lookdev + outline`.
+Target (`PROVISIONAL`): each ≤ `camera view` (or the LookDev row) + 0.5 ms GPU on the reference PC.
+
+### 19.10 Not in M4a
+
+Photo edge extraction, a difference image (audit §B.1: not recommended), the mirror view (L2), landmarks (L3+), an
+outline in the free view, any key, any Core or scene-format change, picking or the camera contract.
+
+### 19.11 Praxistest für Manu (Deutsch, ca. 15 Minuten)
+
+Vorher einmal `python experiments/drag_cost/probe_likeness.py` auf dem Referenz-PC (die neuen Zeilen „+ outline“).
+
+1. **Umriss (5 min):** ein Profilfoto laden, Kamera einpassen, „Vor“ mit Deckkraft 1 (oder „Nur Foto (halten)“),
+   „Prüfen“ → „Umriss“ an. Liegt die Linie sichtbar auf dem Profil? Erkennst du eine Abweichung an Nase oder Kinn in
+   unter 5 Minuten?
+2. **Art (4 min):** Außen · + Innen (Schwelle unter „Mehr“) · Maske. Welche benutzt du? Welche Farbe, 1 oder 2 px?
+3. **Live (3 min):** während eines Strichs (Pinsel oder Verschieben): folgt die Linie flüssig? LookDev an/aus: gleich?
+4. **Speichern (1 min):** Szene speichern, neu laden: ist „Umriss“ noch so eingestellt?
+
+### 19.12 Implementation note — M4a built (2026-12-09)
+
+Built on `claude/ad042-m4a-outline` from `main` @ `b1af27f`. No Core field, no format version (`view.likeness` gains
+keys), no key, no `config/keymap.json` change.
+
+- **What is where:** `src/viewport/outline.py` (the seam value, §19.3); `src/viewport/outline_pass.py` (copy + draw,
+  §19.4); `Viewport.set_outline` / `outline` / `outline_pass` / `take_outline_notices` and the one call in
+  `_render_overlays` (§19.5); `backdrop_pass._SavedState` takes a texture `unit` (0 stays the backdrop's) so the
+  outline reuses it on unit 15; session values in `controllers.likeness` (`OUTLINE_*`), `LikenessRoom.set_outline` /
+  `outline_status`, `Application.set_likeness_outline`, `_push_backdrop` / `leave_camera_view` push or clear the
+  `Outline`, `update_viewport` shows the fallback notice once; `likeness_files` saves and reads the five keys;
+  `gui.likeness_model` / `likeness_panel` section „Prüfen“.
+- **Deviation found while building:** pyglet's `debug_gl` (on by default, also in `main.py`) raises `GLException` on a
+  GL error instead of leaving it for `glGetError()`; the pass catches it around every copy, so the fallback of §19.4
+  works with and without it.
+- **Tests (container, llvmpipe + xvfb):** new `tests/test_gl_likeness_outline.py` (7: outer / 2 px / inner / mask on a
+  scissored depth picture pixel-exact, inner threshold 0.2 vs 0.5 on a 39 % jump, the failed copy → off + one notice +
+  state restored, the pass's GL state in fill and line mode with unit 15 bound, the cube's front face: every line pixel
+  within 1 px of the edge and the whole edge drawn, over a front photo at full strength, off = byte-identical, the
+  capture without it, the app frame's GL state and the same outline pixels in the Worklight and LookDev),
+  `tests/test_likeness_outline.py` (5, headless: seam validation, camera view only, clamping / refusals, the round trip
+  and an older file, the panel model), `tests/test_gui_likeness_panel_window.py` (+1: „Umriss“, its style and colour in
+  the real window). Existing likeness, backdrop, compare, GPU-picking and stored-frame tests unchanged and green; full
+  suite: see §19.13.
+- **Probe, container** (`probe_likeness.py --draws 3`, llvmpipe, a function check only): every row runs, `free after` ≈
+  `free`. llvmpipe charges ≈ 5 ms for the depth copy alone (`+ outline mask`, one fetch per pixel: +5.1 ms; outer +6.6,
+  inner +6.7); the reference PC copies depth in 0.13–0.18 ms (AD-040 §14.2) and decides against §19.9's target.
+
+### 19.13 Full suite
+
+Container, 2026-12-09, four parallel shards under `xvfb-run -a` (the GL and window tests in their own shard): 9 368
+passed, 15 skipped, 1 failed - `test_layer_gate.py::test_every_mutating_method_and_menu_method_is_classified`
+(`set_morph_driver` unclassified), the known failure on `main` @ `b1af27f`, untouched by M4a.
+
+**Next step:** Manu's probe run (the new `+ outline` rows) and the practical tests of M1 + M2 (§18.9) and M4a
+(§19.11): which style, colour and width he uses, and whether the line follows a stroke smoothly. Then L2 (mirror view,
+hold-only) or L3 (photo marks), each after its own short addendum.

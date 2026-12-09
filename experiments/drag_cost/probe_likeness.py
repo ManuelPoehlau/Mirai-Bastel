@@ -1,5 +1,5 @@
-"""Likeness camera probe (AD-042 M1 §10.4, M2 §18.8, 2026-11-27): what the camera view, the gate and a photo cost in the
-app frame - behind the model, in front of it, wiped, rotated.
+"""Likeness camera probe (AD-042 M1 §10.4, M2 §18.8, 2026-11-27; M4a §19.9, 2026-12-09): what the camera view, the
+gate and a photo cost in the app frame - behind the model, in front of it, wiped, rotated - and the outline over it.
 
 Usage (from the repo root; opens a hidden pyglet window):
     python experiments/drag_cost/probe_likeness.py                     # 1024x768, 30 rounds
@@ -12,11 +12,14 @@ Set the NVIDIA driver to "prefer maximum performance" first (as for `probe_lookd
 Rows, `Viewport.render()` exactly as `main.py` calls it (overlays included), GL_TIME_ELAPSED after 5 unmeasured rounds:
 - `free`                      the Worklight frame, no camera view (today's floor);
 - `camera view`               looking through a camera „Neu aus Ansicht“: gate and passepartout, no photo;
+- `camera view + outline`     the same with the outline (M4a): outer, `+ outline inner`, `+ outline mask`; each also
+                              against `camera view` (target <= +0.5 ms);
 - `photo 4096 behind`         a generated 4096 x 3072 photo behind the model, Worklight;
 - `photo 4096 front`          the same photo over the model at opacity 0.5 (M2, „Vor“);
 - `photo 4096 wipe`           the wipe at the middle (M2, „Wischen“);
 - `photo 4096 front, turned`  „Vor“ with the photo turned 5° and shifted (M2 fit: other corners, the same draw);
 - `lookdev photo 4096 behind` the same in LookDev (Portrait);
+- `lookdev photo + outline`   the LookDev photo row with the outline, against it;
 - `free after`                left again, LookDev closed: must equal `free`;
 - `photo load`                wall ms of read + cap + upload for a generated 6000 x 4000 PNG (`encode_png`), and for
                               `--photo PATH` (a JPEG: the pyglet decode).
@@ -104,6 +107,12 @@ def row(name: str, gpu, wall, floor: float | None = None) -> str:
     return text
 
 
+def vs_view(gpu, floor: float, name: str = "view") -> str:
+    """AD-042 §19.9: an outline row against the row without it (target <= +0.5 ms GPU)."""
+    delta = statistics.median(gpu) - floor
+    return f"   vs {name} {delta:+6.2f} ms {'ok' if delta <= TARGET_MS else 'OVER'}"
+
+
 def load_photo(window, size, query, app, path: Path) -> tuple[float, float, str]:
     """Wall ms of the photo's read + cap (the tick) and of the upload (the first frame that draws it)."""
     from drag_cost.probe_lookdev import timed_frame
@@ -131,7 +140,7 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     window, app = build_app(tuple(args.size))
     size = window.get_framebuffer_size()
-    print(f"Likeness camera probe (AD-042 M1 + M2), {size[0]}x{size[1]}, {args.draws} rounds after {WARMUP_ROUNDS}")
+    print(f"Likeness camera probe (AD-042 M1 + M2 + M4a), {size[0]}x{size[1]}, {args.draws} rounds after {WARMUP_ROUNDS}")
     for line in machine_info(gl.gl_info.get_version_string(), gl.gl_info.get_renderer()):
         print(line)
     print(f"Source: {source_state()}")
@@ -150,6 +159,15 @@ def main(argv=None) -> int:
     print(f"  ({cam.name}: {cam.lens.focal_mm:.1f} mm KB from the view, overscan {app.likeness.overscan})")
     gpu, wall = rounds(window, size, query, app, args.draws)
     print(row("camera view", gpu, wall, floor))
+    view_floor = statistics.median(gpu)
+    # AD-042 §19.9 (M4a): the outline over the camera view - the depth copy and one full-screen triangle
+    for style, name in (("outer", "camera view + outline"), ("inner", "  + outline inner"),
+                        ("mask", "  + outline mask")):
+        assert app.set_likeness_outline(on=True, style=style)
+        gpu, wall = rounds(window, size, query, app, args.draws)
+        print(row(name, gpu, wall, floor) + vs_view(gpu, view_floor))
+    assert app.set_likeness_outline(on=False, style="outer")
+    assert app.viewport._outline_pass is None or not app.viewport.outline_pass.failed, "the depth copy failed"
 
     with tempfile.TemporaryDirectory(prefix="mirai_likeness_probe_") as folder:
         folder = Path(folder)
@@ -185,6 +203,10 @@ def main(argv=None) -> int:
         print(row("lookdev (gate, no photo)", gpu_ld0, wall_ld0))
         print(row("lookdev photo 4096 behind", gpu_ld, wall_ld)
               + f"   vs lookdev {statistics.median(gpu_ld) - statistics.median(gpu_ld0):+6.2f} ms")
+        assert app.set_likeness_outline(on=True)
+        gpu, wall = rounds(window, size, query, app, args.draws)
+        assert app.set_likeness_outline(on=False)
+        print(row("lookdev photo + outline", gpu, wall) + vs_view(gpu, statistics.median(gpu_ld), "lookdev"))
         app.close_lookdev()
         app.leave_camera_view()
         gpu, wall = rounds(window, size, query, app, args.draws)

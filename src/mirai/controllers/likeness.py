@@ -8,7 +8,8 @@ LikenessRoom` runs the cameras and their setters on this session; `Application` 
 - `cameras`, `active` (the camera the SPACE row looks through: the last one created or looked through);
 - `view`: while looking through, the camera's index and the saved free view;
 - the session view values `overscan`, `photo_opacity`, `photo_shown`, `passepartout`, and (M2, AD-042 §18.2)
-  `compare` (the photo behind the model, in front of it, or the wipe) with the wipe line's place `wipe`;
+  `compare` (the photo behind the model, in front of it, or the wipe) with the wipe line's place `wipe`, and (M4a,
+  §19.6) the outline over the photo: `outline`, `outline_style`, `outline_colour`, `outline_width`, `outline_threshold`;
 - `flip_held`: „Umschalten“ - while held the photo is shown alone at full strength (never saved);
 - `pending_photo`: the two-step load (the status line is drawn before a long decode, AD-042 §8.1);
 - a serial counter for photos.
@@ -34,6 +35,12 @@ PASSEPARTOUT_DEFAULT = 0.5
 BEHIND, FRONT, WIPE = "behind", "front", "wipe"
 COMPARE_MODES = (BEHIND, FRONT, WIPE)
 WIPE_DEFAULT = 0.5  # the wipe line across the gate, 0 = its left edge, 1 = its right edge
+#: AD-042 §19.6 (M4a): the outline over the photo - its styles (`viewport.outline.STYLES`), colours, widths, threshold
+OUTLINE_STYLES = ("outer", "inner", "mask")
+OUTLINE_COLOURS = {"cyan": (0.0, 1.0, 1.0), "magenta": (1.0, 0.0, 1.0), "yellow": (1.0, 1.0, 0.0)}
+OUTLINE_WIDTHS = (1, 2)
+OUTLINE_THRESHOLD_DEFAULT = 0.02
+OUTLINE_THRESHOLD_RANGE = (0.002, 0.2)
 
 _SENSOR_SHORT = {"equiv35": "KB", "full_frame": "Vollformat", "aps_c": "APS-C", "custom": "eigener Sensor"}
 
@@ -75,6 +82,11 @@ class LikenessSession:
         self.compare = BEHIND
         self.wipe = WIPE_DEFAULT
         self.flip_held = False
+        self.outline = False
+        self.outline_style = OUTLINE_STYLES[0]
+        self.outline_colour = "cyan"
+        self.outline_width = OUTLINE_WIDTHS[0]
+        self.outline_threshold = OUTLINE_THRESHOLD_DEFAULT
         self.pending_photo: tuple[int, Path] | None = None
         self.pending_frames = 0  # ticks left before the pending photo decodes
         self._serial = 0

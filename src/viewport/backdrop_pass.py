@@ -222,10 +222,12 @@ class BackdropPass:
 
 
 class _SavedState:
-    """Saves the GL state the backdrop sets and restores it on exit."""
+    """Saves the GL state the backdrop sets and restores it on exit. `texture`: also the texture and sampler bound on
+    `unit` (the backdrop's 0; the outline pass, AD-042 §19.4, uses it with its own unit)."""
 
-    def __init__(self, texture: bool) -> None:
+    def __init__(self, texture: bool, unit: int = 0) -> None:
         self.texture = texture
+        self.unit = unit
 
     def __enter__(self):
         from pyglet import gl
@@ -246,7 +248,7 @@ class _SavedState:
         self.vao = geti(gl.GL_VERTEX_ARRAY_BINDING)
         if self.texture:
             self.active = geti(gl.GL_ACTIVE_TEXTURE)
-            gl.glActiveTexture(gl.GL_TEXTURE0)
+            gl.glActiveTexture(gl.GL_TEXTURE0 + self.unit)
             self.tex0 = geti(gl.GL_TEXTURE_BINDING_2D)
             self.sampler0 = geti(gl.GL_SAMPLER_BINDING)
             gl.glActiveTexture(self.active)
@@ -264,7 +266,7 @@ class _SavedState:
         gl.glUseProgram(self.program)
         gl.glBindVertexArray(self.vao)
         if self.texture:
-            gl.glActiveTexture(gl.GL_TEXTURE0)
+            gl.glActiveTexture(gl.GL_TEXTURE0 + self.unit)
             gl.glBindTexture(gl.GL_TEXTURE_2D, self.tex0)
-            gl.glBindSampler(0, self.sampler0)
+            gl.glBindSampler(self.unit, self.sampler0)
             gl.glActiveTexture(self.active)

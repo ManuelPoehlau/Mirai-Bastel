@@ -1,4 +1,4 @@
-"""Pure logic of the panel „Kamera“ (AD-042 §8.2, M2 §18.6): labels, rows, ranges, enabled states - tested headless.
+"""Pure logic of the panel „Kamera“ (AD-042 §8.2, M2 §18.6, M4a §19.7): labels, rows, ranges, enabled states - tested headless.
 
 The panel (`likeness_panel`) only draws this and calls `Application`; it holds no state of its own. Lens and photo rows
 edit the **active** camera; without a camera only „Neu aus Ansicht“ is enabled. The cameras are saved with the scene
@@ -41,6 +41,20 @@ SCALE = "Skalieren"
 MIRROR = "Spiegeln"
 FIT_RESET = "Einpassen zurücksetzen"
 ADOPT = "Übernehmen"
+# AD-042 §19.7 (M4a): the section „Prüfen“
+CHECK_TITLE = "Prüfen"
+OUTLINE = "Umriss"
+OUTLINE_HINT = "Der Umriss des Modells als Linie über dem Foto - nur in der Kameraansicht, nie in „Bild speichern“"
+OUTLINE_STYLE_TITLE = "Art"
+OUTLINE_STYLE_LABELS = {"outer": "Außen", "inner": "+ Innen", "mask": "Maske"}
+OUTLINE_COLOUR_TITLE = "Farbe"
+OUTLINE_COLOUR_LABELS = {"cyan": "Cyan", "magenta": "Magenta", "yellow": "Gelb"}
+OUTLINE_WIDTH_TITLE = "Linie"
+OUTLINE_WIDTH_LABELS = {1: "1 px", 2: "2 px"}
+OUTLINE_THRESHOLD = "Schwelle Innenkontur"
+OUTLINE_THRESHOLD_HINT = "Kleiner = mehr Innenkanten (Tiefensprung relativ zum Abstand)"
+OUTLINE_THRESHOLD_RANGE = likeness_ctl.OUTLINE_THRESHOLD_RANGE
+OUTLINE_VIEW_HINT = "nur in der Kameraansicht"
 ROTATION_RANGE = fit_math.ROTATION_RANGE
 OFFSET_RANGE = fit_math.OFFSET_RANGE
 SCALE_RANGE = fit_math.SCALE_RANGE
@@ -116,6 +130,11 @@ class PanelState:
     compare: str = likeness_ctl.BEHIND
     wipe: float = likeness_ctl.WIPE_DEFAULT
     flip_held: bool = False
+    outline: bool = False
+    outline_style: str = "outer"
+    outline_colour: str = "cyan"
+    outline_width: int = 1
+    outline_threshold: float = likeness_ctl.OUTLINE_THRESHOLD_DEFAULT
 
 
 def _decimal(value: float, digits: int = 1) -> str:
@@ -169,7 +188,9 @@ def state(app) -> PanelState:
         dist = distance_line(cam.distance)
         angles = angles_line(ln, None if cam.photo is None else cam.photo.size)
     return PanelState(rows, cam is not None, view is not None, lens, photo, fixed, dist, angles, session.overscan,
-                      session.photo_opacity, session.photo_shown, session.compare, session.wipe, session.flip_held)
+                      session.photo_opacity, session.photo_shown, session.compare, session.wipe, session.flip_held,
+                      session.outline, session.outline_style, session.outline_colour, session.outline_width,
+                      session.outline_threshold)
 
 
 def framing_locked(app) -> bool:

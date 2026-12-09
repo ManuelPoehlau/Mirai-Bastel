@@ -15,7 +15,8 @@ load keeps its path (`LikenessCamera.photo_missing`) and is written again on the
 
 M2 (AD-042 §18) adds keys, no format bump (an M1 reader ignores them, an M1 file reads with the defaults): per camera
 `photo_fit` (rotation, offset, crop scale, mirror), per photo `oriented` (the EXIF orientation is applied before the
-turns; absent = an M1 file, read unoriented so its turns stay right), and the session's `compare` and `wipe`.
+turns; absent = an M1 file, read unoriented so its turns stay right), and the session's `compare` and `wipe`. M4a
+(§19.6) adds the outline's view values (absent or unknown = the defaults).
 
 pyglet-free except through `paint.library.read_image_rgba` (pyglet only for a non-PNG file).
 """
@@ -31,6 +32,7 @@ import numpy as np
 
 from . import exif, texture_files
 from .likeness import LikenessCamera, LikenessPhoto
+from .controllers import likeness as likeness_ctl
 from .controllers.likeness import BEHIND, COMPARE_MODES, WIPE_DEFAULT
 from .viewport import lens as lens_math
 from .viewport import photo_fit
@@ -120,7 +122,11 @@ def prepare_save(session, scene_path: Path) -> tuple[dict, dict[int, Path]]:
         })
     section = {"format": FORMAT, "cameras": cameras, "active": session.active, "overscan": session.overscan,
                "photo_opacity": session.photo_opacity, "photo_shown": bool(session.photo_shown),
-               "compare": session.compare, "wipe": session.wipe}
+               "compare": session.compare, "wipe": session.wipe,
+               # AD-042 §19.6 (M4a)
+               "outline": bool(session.outline), "outline_style": session.outline_style,
+               "outline_colour": session.outline_colour, "outline_width": session.outline_width,
+               "outline_threshold": session.outline_threshold}
     return section, copies
 
 
@@ -193,11 +199,28 @@ def parse(raw: Any, scene_dir: Path) -> tuple[list[tuple[LikenessCamera, tuple[s
         "photo_shown": bool(raw.get("photo_shown", True)),
         "compare": raw.get("compare", BEHIND) if raw.get("compare", BEHIND) in COMPARE_MODES else BEHIND,
         "wipe": max(0.0, min(1.0, _number(raw.get("wipe", WIPE_DEFAULT)))),
+        **_outline_values(raw),
     }
     active = values["active"]
     if isinstance(active, bool) or not isinstance(active, int) or not 0 <= active < len(out):
         values["active"] = (len(out) - 1) if out else None
     return out, values
+
+
+def _outline_values(raw: dict) -> dict:
+    """AD-042 §19.6: the outline's view values; absent (a file before M4a) or unknown = the defaults."""
+    ctl = likeness_ctl
+    style = raw.get("outline_style")
+    colour = raw.get("outline_colour")
+    width = raw.get("outline_width")
+    lo, hi = ctl.OUTLINE_THRESHOLD_RANGE
+    return {
+        "outline": bool(raw.get("outline", False)),
+        "outline_style": style if style in ctl.OUTLINE_STYLES else ctl.OUTLINE_STYLES[0],
+        "outline_colour": colour if colour in ctl.OUTLINE_COLOURS else "cyan",
+        "outline_width": width if not isinstance(width, bool) and width in ctl.OUTLINE_WIDTHS else ctl.OUTLINE_WIDTHS[0],
+        "outline_threshold": max(lo, min(hi, _number(raw.get("outline_threshold", ctl.OUTLINE_THRESHOLD_DEFAULT)))),
+    }
 
 
 def pointed_at(photo: LikenessPhoto, copy: Path) -> LikenessPhoto:

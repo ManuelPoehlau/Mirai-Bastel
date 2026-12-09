@@ -100,3 +100,23 @@ def test_the_m2_rows_compare_and_hold_the_photo(env, tmp_path):
     assert app.dolly_zoom_likeness(0, 100.0)  # the drag row's call, as the panel makes it
     _frame(window, 2)
     assert ("likeness_dolly", 0) in layer.item_rects
+
+
+def test_the_check_section_turns_the_outline_on(env):
+    """AD-042 §19.7: „Prüfen“ → „Umriss“, its style and colour reach `Application`; the real frame draws it."""
+    window, app, layer = env
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_new", 0)]))
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_look", 0)]))
+    assert app.camera_view_open
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_outline", 0)]))
+    assert app.likeness.outline and app.viewport.outline is not None
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_outline_style", "inner")]))
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_outline_colour", "yellow")]))
+    _frame(window, 2)
+    assert app.viewport.outline.style == "inner" and app.viewport.outline.colour == (1.0, 1.0, 0.0)
+    assert app.viewport.outline_pass.draws > 0 and not app.viewport.outline_pass.failed

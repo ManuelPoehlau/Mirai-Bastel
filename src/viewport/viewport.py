@@ -257,6 +257,9 @@ class Viewport:
         # today's). The pass exists once a backdrop was drawn.
         self._backdrop = None
         self._backdrop_pass = None
+        # AD-042 §19 (M4a): the model's outline over the photo, from the depth buffer (None = not drawn)
+        self._outline = None
+        self._outline_pass = None
         self.lookdev_state = None
         self._lookdev_pass = None
         self._edit_look: LookDraw | None = None
@@ -986,6 +989,34 @@ class Viewport:
         from .gl_render_store import GLRenderStore
 
         return issubclass(self._store_type, GLRenderStore)
+
+    @property
+    def outline(self):
+        """The `Outline` drawn now (None = none), also headless (AD-042 §19.3)."""
+        return self._outline
+
+    def set_outline(self, outline) -> None:
+        """The model's outline over the photo (`viewport.outline.Outline`), or None; None frees the depth copy's texture
+        now (GL context required when there is one)."""
+        self._outline = outline
+        if outline is None and self._outline_pass is not None:
+            self._outline_pass._drop_texture()
+
+    @property
+    def outline_pass(self):
+        """The outline's GL pass (created on first use; GL objects only on its first draw)."""
+        if self._outline_pass is None:
+            from .outline_pass import OutlinePass
+
+            self._outline_pass = OutlinePass()
+        return self._outline_pass
+
+    def take_outline_notices(self) -> list[str]:
+        """AD-042 §19.4: the status line of a failed depth copy, handed out once."""
+        if self._outline_pass is None or not self._outline_pass.notices:
+            return []
+        notices, self._outline_pass.notices = self._outline_pass.notices, []
+        return notices
 
     def _draw_backdrop_image(self, placement: str = BACKDROP_BEHIND) -> None:
         """The photo in its slot (AD-042 §7.2 behind the meshes, §18.2 in front of them): drawn only in the slot of
@@ -1746,6 +1777,7 @@ class Viewport:
             and self.point_overlay is None
             and not self.extra_overlays
             and self._backdrop is None
+            and self._outline is None
         ):
             return None
         # Dieselbe Matrix-Quelle wie die `camera_uniforms` des Mesh
@@ -1760,6 +1792,10 @@ class Viewport:
         # AD-042 §7.3, §18.2: the front photo, then the passepartout and the gate line - after the under-highlight
         # extras (they are covered and darkened too), before the wire, the highlights and the points (readable on top)
         self._draw_backdrop_image(BACKDROP_FRONT)
+        # AD-042 §19.5: the outline over the front photo, under the passepartout (darkened outside the gate like the
+        # model) and under the wire, the highlights and the points
+        if self._outline is not None and self._backdrop_gl():
+            self.outline_pass.draw(self._outline, camera_uniforms[16:32])
         if self._backdrop is not None and self._backdrop_gl():
             self.backdrop_pass.draw_gate(self._backdrop)
         if self.line_overlay is not None and self.wire_drawn():

@@ -1,5 +1,5 @@
-"""Das Panel „Kamera“ (AD-042 §8.2, M2 §18.6; Layout `PROVISIONAL`): Likeness-Kameras, Objektiv, Foto, Vergleich,
-Ansicht.
+"""Das Panel „Kamera“ (AD-042 §8.2, M2 §18.6, M4a §19.7; Layout `PROVISIONAL`): Likeness-Kameras, Objektiv, Foto,
+Vergleich, Prüfen (Umriss), Ansicht.
 
 Rechte Spalte (wie „Bone“ und „Auge“), Knopf „Kamera [+]“ in der Leiste. Die Logik (Zeilen, Bereiche, Freigaben) steht
 in `likeness_model`; das Panel zeichnet nur und ruft `Application` - es hält keinen Zustand außer dem Auf/Zu von „Mehr“.
@@ -31,6 +31,7 @@ class LikenessPanel:
             return
         self._lens(st)
         self._photo(st)
+        self._check(st)
         self._view(st)
         changed, self.more = imgui.checkbox(lm.MORE, self.more)
         self.layer._remember("likeness_more", 0)
@@ -171,6 +172,40 @@ class LikenessPanel:
             imgui.set_tooltip(lm.FLIP_HINT)
         if held != st.flip_held:
             app.set_likeness_flip(held)
+
+    def _check(self, st: lm.PanelState) -> None:
+        """AD-042 §19.7: „Prüfen“ - der Umriss des Modells über dem Foto (Art, Farbe, Linie; die Schwelle unter „Mehr“)."""
+        imgui, app, layer = self.imgui, self.app, self.layer
+        imgui.separator_text(lm.CHECK_TITLE)
+        changed, on = imgui.checkbox(lm.OUTLINE, st.outline)
+        if changed:
+            app.set_likeness_outline(on=on)
+        layer._remember("likeness_outline", 0)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(lm.OUTLINE_HINT)
+        if not st.viewing:
+            imgui.same_line()
+            imgui.text_disabled(lm.OUTLINE_VIEW_HINT)
+        if not st.outline:
+            return
+        for title, labels, current, field, key in (
+                (lm.OUTLINE_STYLE_TITLE, lm.OUTLINE_STYLE_LABELS, st.outline_style, "style", "likeness_outline_style"),
+                (lm.OUTLINE_COLOUR_TITLE, lm.OUTLINE_COLOUR_LABELS, st.outline_colour, "colour",
+                 "likeness_outline_colour"),
+                (lm.OUTLINE_WIDTH_TITLE, lm.OUTLINE_WIDTH_LABELS, st.outline_width, "width", "likeness_outline_width")):
+            imgui.text(title)
+            for value, label in labels.items():
+                imgui.same_line()
+                if imgui.radio_button(f"{label}##{field}", current == value):
+                    app.set_likeness_outline(**{field: value})
+                layer._remember(key, value)
+        if self.more and st.outline_style == "inner":
+            changed, value = imgui.slider_float(lm.OUTLINE_THRESHOLD, st.outline_threshold,
+                                                *lm.OUTLINE_THRESHOLD_RANGE, "%.3f", imgui.SliderFlags_.logarithmic)
+            if changed:
+                app.set_likeness_outline(threshold=value)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(lm.OUTLINE_THRESHOLD_HINT)
 
     def _fit(self, fit, index: int) -> None:
         """AD-042 §18.3 (unter „Mehr“): das Foto im Rahmen drehen (LC-D4), verschieben, beschnitten skalieren, spiegeln."""

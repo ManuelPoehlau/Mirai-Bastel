@@ -1280,6 +1280,7 @@ class Application:
         session.flip_held = False
         if self.viewport is not None:
             self.viewport.set_backdrop(None)
+            self.viewport.set_outline(None)
         self._camera_changed()
         self._refresh_hover()
         if status is not None:
@@ -1330,6 +1331,7 @@ class Application:
         cam = session.viewing
         if cam is None:
             self.viewport.set_backdrop(None)
+            self.viewport.set_outline(None)
             return
         a, a_w = self._likeness_aspects(cam)
         gate = lens_math.gate_rect_ndc(a, a_w, session.overscan)
@@ -1350,6 +1352,14 @@ class Application:
             image=None if photo is None else photo.rgba, image_serial=0 if photo is None else photo.serial,
             corners=() if photo is None else fit_math.photo_corners(gate, a_w, cam.photo_fit), opacity=opacity,
             placement=placement, wipe=None if photo is None else wipe))
+        # AD-042 §19.6: the outline over the photo, camera view only
+        outline = None
+        if session.outline:
+            from viewport.outline import Outline
+
+            outline = Outline(style=session.outline_style, colour=likeness_ctl.OUTLINE_COLOURS[session.outline_colour],
+                              width=session.outline_width, threshold=session.outline_threshold)
+        self.viewport.set_outline(outline)
 
     def set_active_likeness_camera(self, index: int) -> bool:
         """The camera the panel's lens and photo rows edit and the SPACE row looks through. See
@@ -1397,6 +1407,12 @@ class Application:
         `compare` (`behind` / `front` / `wipe`) and `wipe` (the line across the gate, 0 … 1); clamped. See
         `LikenessRoom.set_view`."""
         return self._likeness_room.set_view(**changes)
+
+    def set_likeness_outline(self, **changes) -> bool:
+        """AD-042 §19.6 (M4a): the model's outline over the photo in the camera view - `on`, `style` (`outer` / `inner` /
+        `mask`), `colour` (`cyan` / `magenta` / `yellow`), `width` (1 / 2 px), `threshold` (inner contours). Saved with
+        the scene, no Undo. True = changed. See `LikenessRoom.set_outline`."""
+        return self._likeness_room.set_outline(**changes)
 
     def set_likeness_flip(self, held: bool) -> bool:
         """„Umschalten“ (AD-042 §18.2): while held the photo is shown alone, in front at full strength; released, the
@@ -7345,6 +7361,8 @@ class Application:
         self._brush.frame()  # Brush Mode: a coalesced stroke's step for this frame (time-budgeted dabs)
         if self._likeness_room.session.pending_photo is not None:
             self._likeness_room.photo_step()  # AD-042 §8.1: the decode after the frame that showed the status line
+        if self._likeness_room.session.outline:
+            self._likeness_room.outline_status()  # AD-042 §19.4: a failed depth copy, once
         if self.viewport is not None:
             self.flush_hover()
             if self._paint_room.session is not None and self._paint_room.obj is not self.scene.edit_object:

@@ -1,6 +1,6 @@
 """LikenessRoom (AD-042): the session's likeness cameras - new/rename/delete, the lens, clip, fixed flag, the photo
 (load, decode tick, turn, remove, fit) and the EXIF suggestion, the session view values (overscan, photo opacity,
-compare mode, wipe) and the dolly zoom. Pure state and behaviour on `LikenessSession` (`controllers.likeness`), no
+compare mode, wipe, the outline of AD-042 §19) and the dolly zoom. Pure state and behaviour on `LikenessSession` (`controllers.likeness`), no
 GL and no interaction session (LC-D1, like LookDev) - the same split as `LookdevRoom` and `EyeRoom`.
 
 Entering, leaving and switching the camera view (`look_through`, `leave_camera_view`, `toggle_camera_view`), the
@@ -32,7 +32,10 @@ from pathlib import Path
 from ..likeness_files import CLIP_RANGE, SENSOR_SIDE_MM
 from ..viewport import lens as lens_math
 from ..viewport import photo_fit as fit_math
-from .likeness import COMPARE_MODES, NAME_LIMIT, LikenessSession, finite, mm_text, sensor_short
+from .likeness import (
+    COMPARE_MODES, NAME_LIMIT, OUTLINE_COLOURS, OUTLINE_STYLES, OUTLINE_THRESHOLD_RANGE, OUTLINE_WIDTHS, LikenessSession,
+    finite, mm_text, sensor_short,
+)
 from .services import AppServices
 
 #: the photo decodes after the frames that show "Foto wird geladen …" (AD-042 §8.1)
@@ -373,6 +376,55 @@ class LikenessRoom:
                 self.services.push_likeness_backdrop()
         return True
 
+    def set_outline(self, **changes) -> bool:
+        """AD-042 §19.6: the outline over the photo - `on`, `style` (`outer` / `inner` / `mask`), `colour` (`cyan` /
+        `magenta` / `yellow`), `width` (1 / 2 px), `threshold` (the inner contours' relative depth jump, clamped). A
+        change pushes the backdrop while looking through. True = changed."""
+        unknown = set(changes) - {"on", "style", "colour", "width", "threshold"}
+        if unknown:
+            raise TypeError(f"unknown outline fields {sorted(unknown)}")
+        session = self.session
+        try:
+            if "style" in changes and changes["style"] not in OUTLINE_STYLES:
+                raise ValueError(f"unbekannte Art {changes['style']!r}")
+            if "colour" in changes and changes["colour"] not in OUTLINE_COLOURS:
+                raise ValueError(f"unbekannte Farbe {changes['colour']!r}")
+            if "width" in changes and (isinstance(changes["width"], bool) or changes["width"] not in OUTLINE_WIDTHS):
+                raise ValueError(f"Linie {changes['width']!r} px gibt es nicht")
+            if "threshold" in changes:
+                lo, hi = OUTLINE_THRESHOLD_RANGE
+                threshold = max(lo, min(hi, finite(changes["threshold"])))
+        except ValueError as exc:
+            self.services.status(f"Umriss: {exc}")
+            return False
+        before = self._outline_values()
+        if "on" in changes:
+            session.outline = bool(changes["on"])
+        if "style" in changes:
+            session.outline_style = changes["style"]
+        if "colour" in changes:
+            session.outline_colour = changes["colour"]
+        if "width" in changes:
+            session.outline_width = int(changes["width"])
+        if "threshold" in changes:
+            session.outline_threshold = threshold
+        if self._outline_values() == before:
+            return False
+        if session.view is not None:
+            self.services.push_likeness_backdrop()
+        return True
+
+    def _outline_values(self) -> tuple:
+        s = self.session
+        return (s.outline, s.outline_style, s.outline_colour, s.outline_width, s.outline_threshold)
+
+    def outline_status(self) -> None:
+        """AD-042 §19.4: a failed depth copy's status line, shown once."""
+        viewport = self.services.viewport
+        notices = viewport.take_outline_notices() if viewport is not None else []
+        if notices:
+            self.services.status(" · ".join(notices))
+
     def set_flip(self, held: bool) -> bool:
         """„Umschalten“ (AD-042 §18.2): while held the photo is shown alone, in front at full strength; released, the
         comparison is back. The panel sends the button's held state every frame; only a change does anything. Not
@@ -442,5 +494,7 @@ class LikenessRoom:
         session.photo_shown = values["photo_shown"]
         session.compare = values["compare"]
         session.wipe = values["wipe"]
+        for key in ("outline", "outline_style", "outline_colour", "outline_width", "outline_threshold"):
+            setattr(session, key, values[key])
         if missing:
             self.services.status(f"Kamera-Fotos nicht gefunden (Pfad bleibt): {', '.join(missing)}")
