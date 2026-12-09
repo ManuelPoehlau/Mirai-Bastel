@@ -174,7 +174,8 @@ def test_the_marks_section_places_a_mark_and_the_frame_draws_it(env, tmp_path):
 
 
 def test_the_mark_drawing_rebuilds_only_what_changed(env):
-    """AD-042 §20.5: a dragged mark rebuilds its own shapes, the others are kept; an empty list clears the batch."""
+    """AD-042 §20.5: a mark that only moved keeps its shapes (shifted), one whose look changed is rebuilt, the others
+    are kept; an empty list clears the batch."""
     from mirai.likeness_marks import HELD, MarkDraw
 
     window, app, layer = env
@@ -185,7 +186,19 @@ def test_the_mark_drawing_rebuilds_only_what_changed(env):
     moved[2] = MarkDraw(150.0, 230.0, "P2", HELD)
     production.draw_likeness_marks(moved)
     after = [parts for _m, parts in production._MARKS_DRAW["marks"]]
-    assert all(after[i] is before[i] for i in (0, 1, 3, 4)) and after[2] is not before[2]
+    assert all(after[i] is before[i] for i in (0, 1, 3, 4)) and after[2] is not before[2]  # the look changed
+    held = after[2]
+    dragged = list(moved)
+    dragged[2] = MarkDraw(175.0, 210.0, "P2", HELD)
+    production.draw_likeness_marks(dragged)
+    after = [parts for _m, parts in production._MARKS_DRAW["marks"]]
+    assert after[2] is held  # only moved: the same shapes, shifted
+    ring, label = held[1], held[-1]
+    assert (ring.x, ring.y) == (175.0, 210.0)
+    fresh = production._mark_shapes(dragged[2], production._MARKS_DRAW["batch"], None, None)
+    assert (label.x, label.y) == (fresh[-1].x, fresh[-1].y)  # where a rebuild would put it
+    for part in fresh:
+        part.delete()
     production.draw_likeness_marks(moved[:3])
     assert len(production._MARKS_DRAW["marks"]) == 3
     production.draw_likeness_marks([])

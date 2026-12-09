@@ -854,11 +854,15 @@ def _mark_shapes(m, batch, back, front) -> list:
     return made
 
 
+def _same_look(a, b) -> bool:
+    return (a.label, a.state, a.anchor) == (b.label, b.state, b.anchor)
+
+
 def draw_likeness_marks(items) -> None:
     """The photo marks (`likeness_marks.MarkDraw`, window pixels): a ring with a cross and its name; drawn like the
-    lasso (depth off, blending on). One batch; only a mark that changed (moved, its look or its name) is rebuilt, so a
-    dragged mark costs its own few shapes per frame, not the whole list."""
-    from pyglet import gl, graphics
+    lasso (depth off, blending on). One batch; a mark that only moved has its shapes shifted, one whose look or name
+    changed is rebuilt, the rest are kept - so a drag creates nothing per frame."""
+    from pyglet import gl, graphics, text
 
     cache = _MARKS_DRAW
     if cache["batch"] is None:
@@ -870,6 +874,17 @@ def draw_likeness_marks(items) -> None:
     for i, m in enumerate(items):
         if i < len(old) and old[i][0] == m:
             marks.append(old[i])
+            continue
+        if i < len(old) and _same_look(old[i][0], m):
+            # moved only (a drag): shift its shapes - a new label costs a text layout (ms on the reference PC, §20.9)
+            prev, parts = old[i]
+            dx, dy = m.x - prev.x, m.y - prev.y
+            for part in parts:
+                if isinstance(part, text.Label):
+                    part.position = (part.x + dx, part.y + dy, part.z)
+                else:
+                    part.position = (part.x + dx, part.y + dy)
+            marks.append((m, parts))
             continue
         if i < len(old):
             for part in old[i][1]:

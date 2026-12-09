@@ -8,7 +8,7 @@ Nachtrag schreiben, bauen …“)**, addendum and implementation note §19. **M5
 Architecture Gate (Type C).
 Was PROPOSED (2026-11-27, docs only, number checked free at `450ebd5`). Q-LC-1 … Q-LC-3 answered (§17.6). Still open:
 Manu's probe run and practical test of M1 + M2 (§15, §18.9), every key (§11.4, §18.5). M4a tested and measured
-(§19.12). M5a: Manu's probe run and practical test (§20.10) open.
+(§19.12). M5a tested (§20.9); its drag row re-measured after the fix: open.
 **Basis:** [LIKENESS_CAMERA_ARCHITECTURE_UX_PROPOSAL_2026-11-27](../design/LIKENESS_CAMERA_ARCHITECTURE_UX_PROPOSAL_2026-11-27.md)
 §2–§7, §9 (M1 tests), §10 (M1), and Manu's decisions **LC-D1, LC-D3, LC-D4, LC-D5** (2026-11-27, chat; entered in its
 §0). LC-D2, LC-D6 … LC-D10 and every key stay open; M1 needs none of them.
@@ -1469,6 +1469,18 @@ key, no `config/keymap.json` change, nothing in `src/viewport`.
 
 - **Probe, container** (`--draws 10`, llvmpipe, a function check only): both rows run; llvmpipe's GPU and CPU columns
   swing by several ms between rows and say nothing about the reference PC.
+- **Reference PC, first run (Manu 2026-12-09, `22ac724`, 1024 × 768, 30 rounds):** `photo 4096 behind` 3.27 ms GPU /
+  9.42 ms CPU; `photo + 22 marks` +0.05 ms GPU, **+0.82 ms CPU** (ok); `+ one mark dragged` +0.10 ms GPU, **+6.13 ms
+  CPU - over** the 1 ms target. Every other row as in §19.12 (outline +0.24 … +0.27 ms, LookDev + outline +0.10 ms).
+  The GPU cost of the marks is nil; the drag's CPU was the per-frame rebuild of the moved mark: two new `text.Label`s
+  (a text layout each) plus four shapes.
+- **Changed after it (same day):** a mark that only moved keeps its shapes and labels and shifts them (`position`), a
+  mark whose look or name changed is rebuilt; so a drag creates nothing per frame. Container micro-benchmark of
+  `draw_likeness_marks` (22 marks, one moving, the batch draw included): 1.88 → 0.80 ms per frame; the remainder is the
+  batch draw the static row also pays. Test: the moved mark's shapes are the same objects, shifted to where a rebuild
+  puts them. The reference PC's second run decides.
+- **Manu's practical test (2026-12-09, chat):** „praxistest bestanden“. No change asked for the order, the automatic
+  next name, the look or the suggestion list: they stay as built (`PROVISIONAL`).
 - **Full suite** (container, 2026-12-09, four parallel shards under `xvfb-run -a`, the GL and window tests in their own
   shard): 9 556 passed, 11 skipped, 1 failed - `test_layer_gate.py::test_every_mutating_method_and_menu_method_is_classified`
   (`set_morph_driver` unclassified), the known failure since `main` @ `b1af27f`, untouched by M5a.
