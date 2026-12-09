@@ -1479,6 +1479,9 @@ key, no `config/keymap.json` change, nothing in `src/viewport`.
   `draw_likeness_marks` (22 marks, one moving, the batch draw included): 1.88 → 0.80 ms per frame; the remainder is the
   batch draw the static row also pays. Test: the moved mark's shapes are the same objects, shifted to where a rebuild
   puts them. The reference PC's second run decides.
+- **Reference PC, second run (Manu 2026-12-09, `de1597c`, 1024 × 768, 30 rounds):** `photo 4096 behind` 3.26 ms GPU /
+  10.08 ms CPU; `photo + 22 marks` +0.04 ms GPU, −0.73 ms CPU; `+ one mark dragged` +0.12 ms GPU, **+0.31 ms CPU (ok,
+  was +6.13)**. Every other row within its target as before. Both M5a rows are within budget.
 - **Manu's practical test (2026-12-09, chat):** „praxistest bestanden“. No change asked for the order, the automatic
   next name, the look or the suggestion list: they stay as built (`PROVISIONAL`).
 - **Full suite** (container, 2026-12-09, four parallel shards under `xvfb-run -a`, the GL and window tests in their own
@@ -1501,4 +1504,206 @@ Vorher einmal `python experiments/drag_cost/probe_likeness.py` auf dem Referenz-
 5. **Speichern (2 min):** Szene speichern, neu laden: Punkte und Namensliste noch da?
 
 Dein Urteil bitte als Satz in AD-042 §20 oder im Chat; dann L4 (Modell-Anker und Abweichungs-Pfeile), nach eigenem
+Nachtrag.
+
+## 21. Addendum M5b — „Modellpunkte und Abweichungs-Pfeile“ (2026-12-09)
+
+**Status:** Addendum written and built in one go (the flow of §19 / §20; Manu 2026-12-09 after the M5a re-measure: „Wir
+können L4 angehen“). Discovery build; every engineering value, label and look `PROVISIONAL`. Implementation note §21.11.
+**Basis:** audit `AUDIT_LIKENESS_SCULPTING_AD042_M4_M5_2026-12-09` §B.2 B, §C, §D L4 (project files, not in the
+repository). **Artist decisions it rests on:** E1 = A (outline first, then landmarks; Manu 2026-12-09), E2 = A „Wie die
+Kameras (ohne Strg+Z)“ (Manu 2026-12-09): the model points live in `view.likeness` like the photo marks - no Core field,
+no scene-format number, no Undo. **Open and out of scope:** E3 (automatic camera solve, LC-D7) and E4 (mirror view).
+This addendum changes no Artist intent and touches no `src/core/` (frozen) - so no stop before building.
+Baseline `main` @ `de1597c` (PR #81).
+
+### 21.1 Kurzfassung für Manu (Deutsch)
+
+- Zu jedem Merkpunkt-Namen gibt es jetzt einen **Modellpunkt**: dieselbe Stelle am 3D-Modell. Im Werkzeug „Setzen“
+  wählst du im Panel **„Klick auf: Foto · Modell“**. Mit „Modell“ setzt ein Klick aufs Modell den gewählten Namen
+  auf die Oberfläche, danach ist wieder automatisch der nächste Name ohne Modellpunkt dran. Ziehen schiebt den Punkt
+  über die Oberfläche, Esc beim Ziehen legt ihn zurück. Modellpunkte sind **cyan** (wie der Umriss: cyan = Modell),
+  die Foto-Punkte bleiben bernsteinfarben.
+- Gibt es zu einem Namen beides, zeigt ein **gelber Pfeil** vom Modellpunkt zum Foto-Punkt: „hierhin müsste das Modell“.
+  Er ist durch **dieselbe Kamera** gerechnet wie das Foto, also fair (Perspektive steckt auf beiden Seiten). Mit
+  **„Übertreibung ×1 … ×5“** werden kleine Abweichungen lesbar (Karikaturisten-Trick).
+- Im Panel steht je Name die Abweichung in **% des Pupillenabstands im Foto** (ohne Pupillen: äußere Augenwinkel,
+  sonst die Bildhöhe), oben Mittelwert und größte Abweichung.
+- Der Modellpunkt **klebt an der Oberfläche**: Sculpten, Verschieben, Morph-Regler und Pose nehmen ihn sofort mit, auch
+  während des Strichs. Löschst du Geometrie unter ihm (Delete, Collapse, Weld), springt er auf die nächste Oberfläche
+  und wird **magenta mit „?“** („nachgeführt“): bitte prüfen; neu setzen oder ziehen bestätigt ihn, „Nachgeführte
+  bestätigen“ unter „Mehr“ alle.
+- Gespeichert mit der Szene wie die Foto-Punkte, **ohne Strg+Z**. Nie in „Bild speichern“. Keine Taste.
+
+### 21.2 What exists, what was proposed, what changes (M1 of the Dev System)
+
+- **Exists:** `face_hit` → `(position, ((a, wa), (b, wb), (c, wc)))` on the drawn surface (`mirai/viewport/picking.py`,
+  the Knife's interior point); `services.pick_face` (GPU ID buffer, else CPU) and `services.query_mesh` (the shown
+  stage: morph mix, posed surface, same IDs as the base) as the Brush uses them; `ObjectSpaceCamera.project_to_screen`
+  (window pixels, the convention of the marks); AD-025: IDs are never reused, Delete / Collapse / Weld remove vertices,
+  Split / Knife / Loop / Extrude keep the old ones; the photo marks, their name list, tool and window drawing (§20).
+- **Proposed** (audit §B.2 B, §D L4): a surface anchor `(object, three vertex IDs + weights, object-local rest)`,
+  evaluated as Σ w·p on the shown stage; re-snap to the nearest surface after a topology change, flagged until
+  confirmed; arrows in the viewport's tool-line layer; a number in % of the photo's eye distance, else the gate height.
+- **Changed here:**
+  1. **Name.** Code `ModelPoint` (`mirai/likeness_points.py`), panel „Modellpunkt“ - because „Anker“ already is the
+     stable-point flag of a name in the panel (§20.3). The audit's „3D-Anker“ is this model point.
+  2. **Arrows in the window's 2D layer** with the marks (§20.2 (1)), not the viewport's tool lines: a photo mark is a
+     window point, the arrow joins it to a projected point, and `src/viewport` stays free of likeness data.
+  3. **Topology detection without a new mesh journal:** a `MeshWatch` adds a dictionary write per touched vertex to
+     every sculpt dab (`Mesh._touch_v` iterates every log). Instead each tick checks the ≤ 40 points' three vertex IDs
+     (`is_valid_vertex`) and refreshes their rest position (Σ w·p on the base mesh) - so the rest is the position from
+     the tick before any edit, the audit's „Rückfall-Position wird aufgefrischt“ at tick rate (0.011 ms for 22 points in
+     the container, §21.11). Re-snap only when a vertex is gone (the coordinator's and audit's rule); a point whose triangle was split but
+     whose vertices remain stays defined (audit: may lift slightly when the new vertices move later).
+
+### 21.3 Data (pure, `mirai/likeness_points.py`)
+
+```python
+@dataclass
+class ModelPoint:
+    object_id: ObjectId
+    corners: tuple[tuple[VertexId, float], ...]   # ((a, wa), (b, wb), (c, wc)) as face_hit gives it; 1 to 3 corners
+    rest: tuple[float, float, float]              # object-local on the base mesh, refreshed every tick
+    tracked: bool = False                         # „nachgeführt“: re-snapped after a vertex went, until confirmed
+```
+
+- `evaluate(point, mesh)` Σ w·p (None when a corner is not in `mesh`); `alive(point, mesh)`;
+- `surface_triangles(mesh)` (the fan triangles of `triangulate_mesh_face`, the picking / render triangulation, as
+  arrays) and `closest_point(q, tris)` (NumPy, exact: a bounding-sphere prune, then the closest point on each candidate
+  triangle, Ericson's region test); `resnap(point, mesh)` → a new point at the closest surface point, `tracked=True`;
+- `reference(photo_px, gate_h_px)` → (pixels, label): the pupils' distance in the photo, else the outer eye corners',
+  else the gate height; `residual_percent`.
+- `LikenessSession.model_points: dict[name, ModelPoint]` (scene-wide: one point per name serves every camera, audit
+  §B.2 „ein 3D-Punkt dient allen Kameras“), `mark_target` (`photo` · `model`, the tool's click target, not saved),
+  `arrows_shown` (True), `arrow_scale` (1 … 5, default 1).
+
+### 21.4 Evaluation and projection
+
+For the point's object: the shown surface is `services.query_mesh` for the edit object, the posed surface for another
+bound object, else its mesh (exactly what `ObjectController.pick` reads); the position is projected through that
+object's camera (`camera_for`, object space) into window pixels. One new `AppServices` member `object_surface(oid)` →
+`(surface, camera)` or None (missing or hidden object), reason: model points evaluate on what is drawn and project
+through the object's own camera; picking and the camera stay `Application`'s (AD-027 §3.4). During the morph target's
+editing view no model point is placed or drawn (the view object is a temporary copy beside the base, §5.6).
+
+### 21.5 Topology (AD-025)
+
+`LikenessRoom.model_points_step()` in `update_viewport` while points exist: per point whose object exists, all corners
+alive → `rest` = Σ w·p on the base mesh; a corner gone → `resnap` against the base mesh from `rest`, `tracked=True`, one
+status line „Modellpunkt ›…‹ nachgeführt (Geometrie gelöscht) - bitte prüfen“. Several points of one edit share one
+triangle build. Undo of the delete brings the vertices back but not the old corners (no Undo for points, E2 = A): the
+re-snapped point stays where it was snapped, on the restored surface. A point whose object is deleted is kept (an Undo
+can bring the object back), not drawn, listed as „Objekt fehlt“, and not written on save.
+
+### 21.6 The tool
+
+`PhotoMarksSession` (§20.4) gains the target: with `mark_target == "model"` a press within `PICK_PX` of a model point
+takes it, else on the edit object's surface it places the current name (an existing point of that name moves, also from
+another object); off the surface: refused with a status line. While held, the point follows the surface under the
+pointer (off the surface it stays). The release of a new placement moves the current name to the next name **without a
+model point**. Esc while held: back (a new one removed). Placing or dragging a point clears `tracked`. Photo marks and
+model points are never taken in the other target. `Application.set_likeness_mark_target`.
+
+### 21.7 Drawing (`src/main.py`, the batch of §20.5)
+
+- Model point: a small square, cyan (`tracked`: magenta, with „?“ after the name); its name only while hovered or held,
+  or when the photo has no mark of that name (with „Namen“ on).
+- Arrow: from the projected model point P to the photo mark M, drawn P → P + k·(M − P) with k = „Übertreibung“; a
+  yellow line with a two-stroke head and a dark shadow; only when both exist and P lies in front of the camera.
+  A moving point (a stroke) moves its square and re-points its arrow's lines (no new shapes per frame, the §20.9 rule).
+- Camera view only, „Zeigen“ off = nothing, „Pfeile“ off = no arrows.
+
+### 21.8 Persistence
+
+In the section: `model_points: [{name, object, corners: [[v, w], …], rest: [x, y, z], tracked}]` with `object` = the
+object's position in the file's `objects` list (the morph sliders' rule, `view_state._capture_morph`: a load gives new
+ObjectIds in that order; VertexIds survive with the mesh), `arrows_shown`, `arrow_scale`. A file before M5b reads with no
+model points; a broken entry is skipped; an entry on an object index the file lacks is dropped; corners the mesh lacks
+are re-snapped from `rest` on the first tick (and flagged). A name a model point uses but the list lacks is appended.
+
+### 21.9 Panel „Kamera“, section „Merkpunkte“ (`PROVISIONAL`)
+
+Added: „Klick auf: Foto · Modell“ (radio, under „Setzen“), „Pfeile“ (checkbox beside „Zeigen“ / „Namen“),
+„Übertreibung ×“ (1 … 5); the summary „Abweichung Ø 2,1 % · max 4,0 % (Nasenspitze) · in % Pupillenabstand“; per row a
+second marker for the model point (`*` set, `-` none, `?` tracked) and the residual in %. Under „Mehr“: „Modellpunkt des
+gewählten Namens löschen“, „Alle Modellpunkte löschen“, „Nachgeführte bestätigen“. Deleting a name is refused while it
+has a model point; renaming carries it.
+
+### 21.10 Tests and probe
+
+- Headless (`tests/test_likeness_points.py`): Σ w·p follows Move, a morph target and a pose exactly; projection equals
+  `project_to_screen` (< 1e-9); the arrow is 0 for a model that projects exactly onto synthetic marks through a known
+  camera and equals the known offset otherwise; after a Collapse / Delete of a corner vertex the point lies ≤ 1e-6 on the
+  surface and is `tracked`; a split keeps the corners; the closest point against brute force on random triangles; the
+  reference distance chain; the tool (place on the model, next name, drag along the surface, Esc back, target switch,
+  morph view refusal); name rename / delete; the scene-file round trip, a file before M5b, broken entries, a missing
+  object index; the panel model.
+- Window (`tests/test_gui_likeness_panel_window.py`): the target radio and a click on the model in the real window
+  places a model point; the arrow's pixels appear between point and mark; a moving arrow keeps its shapes.
+- `probe_likeness.py`: `photo + marks + 22 points` (with arrows) against `photo + 22 marks`; `  + points follow a
+  stroke` (the corner vertices of every point move each frame, with and without points: the difference is the points'
+  share of a stroke); `re-snap after delete` (wall ms of one re-snap on the Gollum head). Targets (`PROVISIONAL`):
+  ≤ +0.5 ms GPU and ≤ +1 ms CPU over the marks row; the stroke difference ≤ +1 ms CPU; one re-snap ≤ 500 ms.
+
+### 21.11 Implementation note — M5b built (2026-12-09)
+
+Built on `claude/ad042-m5b-model-points` from `main` @ `de1597c`. No Core field, no format version (`view.likeness` gains
+keys), no key, no `config/keymap.json` change, nothing in `src/viewport`.
+
+- **What is where:** `mirai/likeness_points.py` (`ModelPoint`, `evaluate`, `closest_on_triangles`, `SurfaceIndex`,
+  `resnap`, `reference`, `residual_percent`, `arrow_end`, `PointDraw`, `ArrowDraw`); `LikenessSession.model_points` /
+  `arrows_shown` / `arrow_scale` / `mark_target`; `LikenessRoom.model_refusal` / `model_hit` / `place_model_point(_at)` /
+  `delete_model_point` / `clear_model_points` / `confirm_model_points` / `set_mark_target` / `set_arrows` /
+  `model_points_step` / `model_point_px` / `gate_height_px` / `residuals` / `model_items`; the tool's
+  `_press_model` and the target in `follow` / `release` / `_revert`; `AppServices.object_surface`; thin `Application`
+  entries (`set_likeness_mark_target`, `*_likeness_model_point*`, `set_likeness_arrows`, `likeness_residuals`),
+  `likeness_mark_items` = arrows + model points + photo marks, the tick in `update_viewport`; `likeness_files`
+  (`object_order` from `save_scene_file`'s document scene); `gui.likeness_model` / `likeness_panel`; `main.py`
+  draws the three item kinds in one batch (groups: arrow shadows, arrows, shadows, shapes).
+- **Deviation found while building:** pyglet's `Line` updates its vertices once per public coordinate setter, so
+  re-pointing 22 arrows (six strokes each) every frame of a stroke cost 0.85 ms in the container; `main._set_line`
+  writes both ends with one translation and one vertex update (0.51 ms), with the public setters as the fallback.
+- **Tests (container, llvmpipe + xvfb):** new `tests/test_likeness_points.py` (19: the closest point against brute
+  force on random triangles and the degenerate case; the surface index on the cube and on a split-up cube; the
+  reference chain; Σ w·p and the projection follow a Move, a morph target at 100 % and a pose (the posed grid of
+  `test_posed_picking`), < 1e-9 against `project_to_screen`; the arrow 0 on an exact match, the known offset in % of the
+  gate height and of the pupils, scale 3; the draw items, labels, tracked look, hidden object; a vertex Delete
+  re-snaps the point onto the surface (≤ 1e-6, the nearest to where it was) and flags it, „bestätigen“; a split keeps
+  the corners; a missing object keeps the point undrawn; the tool with the target „Modell“ (order and next name, off the
+  model, drag along the surface, Esc back, a drag confirms, Esc removes a new one, the photo target takes only photo
+  marks); the morph editing view refusal; rename / delete of a name; arrow clamping; the scene-file round trip, a file
+  before M5b, broken entries, an object index the file lacks, a vertex the mesh lacks (re-snapped and flagged on the
+  first tick); the panel model), `tests/test_gui_likeness_panel_window.py` (+2: the radio „Modell“ and a click on the
+  cube in the real window, the yellow arrow's pixels; a moving arrow keeps its shapes). Existing likeness tests
+  unchanged and green (the window test's `_mark_shapes` call follows the new group argument).
+- **Probe, container** (`--draws 30`, llvmpipe, a function check only; the Gollum head's edit object has 2 492 faces):
+  every row runs; `points tick` 0.011 ms per tick for 22 points; `re-snap after delete` 4.5 ms (index 3.9 + query 0.5).
+  A dense 87.5k-face head scales the index build roughly by the face count (≈ 35×, so ≈ 0.15 s here and a few tenths of
+  a second on the Q9550 [E]) - a one-off after a delete, never per frame. llvmpipe's GPU column charges every buffer
+  update of the moving shapes (the stroke row +1.4 ms GPU / +1.6 ms CPU over the stroke without points); the reference
+  PC decides.
+- **Not in M5b:** the SubD offset (a point lies on the cage; on a light head with SubD on, the drawn surface lies beside
+  it - measure first, audit §B.2), „Merkpunkte übertragen“ to a remeshed object, model points in the free view,
+  occlusion (a point behind the head is drawn too), measurements (L5), the multi-camera table (L6), the pose solve (L7,
+  E3 open), the mirror view (L2, E4 open), any key.
+- **Full suite:** see §21.13.
+
+### 21.12 Praxistest für Manu (Deutsch, ca. 20 Minuten)
+
+Vorher einmal `python experiments/drag_cost/probe_likeness.py` auf dem Referenz-PC (neue Zeilen „+ 22 points“,
+„+ points follow a stroke“, „re-snap after delete“: jeweils „ok“?).
+
+1. **Modellpunkte setzen (8 min):** Szene mit Foto-Merkpunkten aus L3 laden, Kameraansicht, „Setzen“, „Klick auf:
+   Modell“. Zwölf Punkte die Liste herunter aufs Modell klicken. Geht das in unter 10 Minuten? Liegen die cyan Punkte
+   dort, wo du geklickt hast?
+2. **Pfeile lesen (5 min):** Zeigen die gelben Pfeile dorthin, wo das Foto die Stelle hat? „Übertreibung“ ×1 … ×5:
+   welche Stufe benutzt du? Ist die Prozentzahl im Panel verständlich?
+3. **Die 2-%-Probe (4 min):** die Augenpartie (beide Augen) ein kleines Stück nach oben schieben, etwa 2 % der
+   Gesichtshöhe. Siehst du es an den Pfeilen sofort, und ohne Pfeile (nur Foto + Modell) eher nicht?
+4. **Folgen (2 min):** während eines Pinselstrichs über einen Punkt: folgt Punkt und Pfeil flüssig?
+5. **Löschen (1 min):** ein Face unter einem Modellpunkt löschen: springt der Punkt auf die Nachbarfläche und wird
+   magenta mit „?“? Ziehen bestätigt ihn.
+
+Dein Urteil bitte als Satz in AD-042 §21 oder im Chat; danach L5 (Messungen) oder L2 (Spiegelblick), nach eigenem
 Nachtrag.

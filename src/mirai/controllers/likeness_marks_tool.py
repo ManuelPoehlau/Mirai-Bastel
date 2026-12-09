@@ -14,6 +14,11 @@ fixed camera's navigation, the SPACE row, a scene load or the Eye Lab end it cle
   photo, so a row of points is click, click, click.
 - **Esc** while a mark is held puts it back (a new one is removed); otherwise Esc ends the tool. No Undo (audit E2 = A,
   Manu 2026-12-09: „Wie die Kameras (ohne Strg+Z)“).
+- **The click target** (AD-042 §21.6, M5b; the panel's „Klick auf: Foto · Modell“, `LikenessSession.mark_target`): with
+  `model` the same press / drag / release / Esc work on the **model points** instead - a press near a drawn model point
+  takes it, else on the edit object's surface it places the current name there (`LikenessRoom.place_model_point_at`),
+  a held point slides along the surface under the pointer, and the release of a new one moves on to the next name
+  without a model point. Placing or dragging a point clears its `tracked` flag. Each target only takes its own points.
 - **`allows`**: Cancel, Undo / Redo (they do not touch marks), navigation, the display and look keys and the window
   keys; everything else is refused silently - no tool runs underneath.
 """
@@ -23,6 +28,7 @@ from __future__ import annotations
 from typing import Optional
 
 from .. import likeness_marks as marks_math
+from .. import likeness_points as points_math
 from ..interaction import commands
 from ..interaction.session import (
     PASS,
@@ -70,6 +76,7 @@ class PhotoMarksSession:
         self.held_before: Optional[tuple[float, float]] = None  # its place before the press, None = new
         self.placed = False  # the press placed the current name (the release moves on to the next name)
         self.hover: Optional[str] = None
+        self.held_target = points_math.PHOTO  # what the held name is: a photo mark or a model point (§21.6)
 
     # -- the slot protocol ---------------------------------------------------------------------------
 
@@ -137,6 +144,13 @@ class PhotoMarksSession:
             return None
         self.held = self.held_before = None
         self.placed = False
+        if self.held_target == points_math.MODEL:
+            points = self.room.session.model_points
+            if before is None:
+                points.pop(name, None)
+            else:
+                points[name] = before
+            return name
         index = self._index()
         if index is not None:
             marks = self.room.session.cameras[index].marks
@@ -146,6 +160,15 @@ class PhotoMarksSession:
                 marks[name] = before
         return name
 
+    @property
+    def target(self) -> str:
+        return self.room.session.mark_target
+
+    def target_changed(self) -> None:
+        """The panel switched the click target: nothing is hovered any more (a held name cannot exist - the panel is
+        not reachable while the button is down)."""
+        self.hover = None
+
     # -- the work ------------------------------------------------------------------------------------
 
     def _index(self) -> Optional[int]:
@@ -153,6 +176,8 @@ class PhotoMarksSession:
         return None if view is None else view.index
 
     def _under(self, x: float, y: float) -> Optional[str]:
+        if self.target == points_math.MODEL:
+            return marks_math.nearest(self.room.model_point_px(), x, y)
         index = self._index()
         if index is None:
             return None
@@ -164,6 +189,9 @@ class PhotoMarksSession:
         return changed
 
     def press(self, x: float, y: float) -> bool:
+        if self.target == points_math.MODEL:
+            return self._press_model(x, y)
+        self.held_target = points_math.PHOTO
         room, session, services = self.room, self.room.session, self.services
         index = self._index()
         if index is None:
@@ -189,7 +217,38 @@ class PhotoMarksSession:
         room.place_mark(index, name, *uv)
         return True
 
+    def _press_model(self, x: float, y: float) -> bool:
+        """AD-042 §21.6: a press with the click target „Modell“."""
+        room, session, services = self.room, self.room.session, self.services
+        self.held_target = points_math.MODEL
+        refusal = room.model_refusal()
+        if refusal is not None:
+            services.status(refusal)
+            return False
+        taken = marks_math.nearest(room.model_point_px(), x, y)
+        if taken is not None:
+            before = session.model_points[taken]
+            self.held, self.held_before, self.placed = taken, before, False
+            services.status(f"Modellpunkt ›{taken}‹: ziehen (Esc = zurück)")
+            return True
+        name = session.mark_current
+        if name is None:
+            services.status("Modellpunkte: erst im Panel einen Namen wählen")
+            return False
+        hit = room.model_hit(x, y)
+        if hit is None:
+            services.status("Modellpunkte: der Klick liegt nicht auf dem Modell")
+            return False
+        self.held, self.held_before, self.placed = name, session.model_points.get(name), True
+        room.place_model_point(name, services.scene.edit_object_id, hit[1])
+        return True
+
     def follow(self, x: float, y: float) -> None:
+        if self.held is not None and self.held_target == points_math.MODEL:
+            hit = self.room.model_hit(x, y)  # off the surface the point stays where it was
+            if hit is not None:
+                self.room.place_model_point(self.held, self.services.scene.edit_object_id, hit[1])
+            return
         index = self._index()
         if index is None or self.held is None:
             return
@@ -208,7 +267,18 @@ class PhotoMarksSession:
             return False
         session = self.room.session
         index = self._index()
-        if placed and index is not None:
+        if self.held_target == points_math.MODEL:
+            point = session.model_points.get(name)
+            if point is not None:
+                point.tracked = False  # placed or dragged by hand: looked at (§21.5)
+            if placed:
+                nxt = marks_math.next_unset(session.mark_names, session.model_points, name)
+                session.mark_current = nxt
+                following = f"nächster: ›{nxt}‹" if nxt is not None else "alle Namen haben einen Modellpunkt"
+                self.services.status(f"Modellpunkt ›{name}‹ gesetzt · {following}")
+            else:
+                self.services.status(f"Modellpunkt ›{name}‹ verschoben")
+        elif placed and index is not None:
             nxt = marks_math.next_unset(session.mark_names, session.cameras[index].marks, name)
             session.mark_current = nxt
             following = f"nächster: ›{nxt}‹" if nxt is not None else "alle Namen gesetzt"
@@ -221,4 +291,6 @@ class PhotoMarksSession:
     def hint(self) -> str:
         current = self.room.session.mark_current
         what = f"›{current}‹" if current is not None else "erst einen Namen im Panel wählen"
+        if self.target == points_math.MODEL:
+            return f"Modellpunkte: Klick aufs Modell setzt {what} · Punkt ziehen verschiebt · Esc = fertig"
         return f"Merkpunkte: Klick aufs Foto setzt {what} · Punkt ziehen verschiebt · Esc = fertig"

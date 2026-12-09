@@ -173,6 +173,69 @@ def test_the_marks_section_places_a_mark_and_the_frame_draws_it(env, tmp_path):
     assert app.likeness_marks_tool is None and list(app.likeness.cameras[0].marks) == [first]
 
 
+def test_the_model_target_places_a_model_point_and_the_frame_draws_its_arrow(env, tmp_path):
+    """AD-042 §21.6 / §21.7: „Klick auf: Modell“ in the real window, a click on the cube places a model point; with a
+    photo mark of the same name beside it the frame shows the yellow arrow between them."""
+    from pyglet import gl
+
+    from mirai import likeness_points as P
+    from mirai.iris_import import encode_png
+
+    window, app, layer = env
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_new", 0)]))
+    path = tmp_path / "p.png"
+    path.write_bytes(encode_png(np.full((60, 80, 4), 90, np.uint8)))
+    assert app.load_likeness_photo(0, path)
+    for _ in range(3):
+        app.update_viewport(1 / 60)
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_look", 0)]))
+    assert app.camera_view_open
+    _frame(window, 2)
+    hx, hy, _hw, hh = layer.item_rects[("likeness_marks", 0)]
+    _click(window, (hx + 30, hy + hh / 2))
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_marks_tool", 0)]))
+    assert app.likeness_marks_tool is not None, app.status_message
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_mark_target", "model")]))
+    assert app.likeness.mark_target == "model"
+    first = app.likeness.mark_current
+    cx, cy = app.viewport_width / 2, app.viewport_height / 2
+    _click(window, (cx, window.height - cy))
+    assert list(app.likeness.model_points) == [first], app.status_message
+    p = app._likeness_room.model_point_px()[first]
+    assert abs(p[0] - cx) < 1.0 and abs(p[1] - cy) < 1.0
+    assert app.place_likeness_mark(0, first, *app._likeness_room.uv_at(0, p[0] + 80.0, p[1]))
+    _frame(window, 3)
+    arrows = [i for i in app.likeness_mark_items() if isinstance(i, P.ArrowDraw)]
+    assert len(arrows) == 1
+    # the shaft's middle is yellow
+    x0, y0 = int(p[0] + 40.0) - 3, int(p[1]) - 3
+    buf = (gl.GLubyte * (7 * 7 * 4))()
+    gl.glReadPixels(x0, y0, 7, 7, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, buf)
+    px = np.frombuffer(buf, np.uint8).reshape(7, 7, 4)
+    yellow = (px[..., 0] > 200) & (px[..., 1] > 170) & (px[..., 2] < 120)
+    assert yellow.any()
+
+
+def test_a_moving_arrow_keeps_its_shapes(env):
+    """AD-042 §21.7: a point that moves (a stroke) moves its square and re-points its arrow - the same shapes."""
+    from mirai.likeness_points import ArrowDraw, PointDraw
+
+    items = [ArrowDraw(100.0, 100.0, 160.0, 120.0), PointDraw(100.0, 100.0, "")]
+    production.draw_likeness_marks(items)
+    before = [parts for _m, parts in production._MARKS_DRAW["marks"]]
+    production.draw_likeness_marks([ArrowDraw(110.0, 95.0, 160.0, 120.0), PointDraw(110.0, 95.0, "")])
+    after = [parts for _m, parts in production._MARKS_DRAW["marks"]]
+    assert after[0] is before[0] and after[1] is before[1]
+    shaft = after[0][3]  # the first yellow stroke (after the three shadow strokes)
+    assert (shaft.x, shaft.y, shaft.x2, shaft.y2) == (110.0, 95.0, 160.0, 120.0)
+    production.draw_likeness_marks([])
+    assert production._MARKS_DRAW["marks"] == []
+
+
 def test_the_mark_drawing_rebuilds_only_what_changed(env):
     """AD-042 §20.5: a mark that only moved keeps its shapes (shifted), one whose look changed is rebuilt, the others
     are kept; an empty list clears the batch."""
@@ -195,7 +258,7 @@ def test_the_mark_drawing_rebuilds_only_what_changed(env):
     assert after[2] is held  # only moved: the same shapes, shifted
     ring, label = held[1], held[-1]
     assert (ring.x, ring.y) == (175.0, 210.0)
-    fresh = production._mark_shapes(dragged[2], production._MARKS_DRAW["batch"], None, None)
+    fresh = production._mark_shapes(dragged[2], production._MARKS_DRAW["batch"], production._MARKS_DRAW["groups"])
     assert (label.x, label.y) == (fresh[-1].x, fresh[-1].y)  # where a rebuild would put it
     for part in fresh:
         part.delete()

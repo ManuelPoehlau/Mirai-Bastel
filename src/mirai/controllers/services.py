@@ -211,6 +211,24 @@ class AppServices:
         Knife and the drag gestures aim on what is drawn; which cage is shown stays `Application`'s."""
         return self._app._query_mesh()
 
+    def object_surface(self, object_id):
+        """`(the shown surface, the object's camera)` of `object_id`, None when it is missing or hidden: the edit
+        object's `query_mesh`, another object's posed surface, else its mesh (what `ObjectController.pick` reads), and
+        `camera_for` (object space). Reason for the member (AD-042 §21.4): a likeness model point is evaluated on what
+        is drawn and projected through its object's camera; which surface is shown and the object cameras stay
+        `Application`'s and the object controller's."""
+        app = self._app
+        scene = app.scene
+        obj = scene.objects.get(object_id)
+        if obj is None or scene.is_hidden(object_id):
+            return None
+        objects = app._objects
+        if object_id == scene.edit_object_id:
+            surface = app._query_mesh()
+        else:
+            surface = objects.posed_surfaces().get(object_id, obj.mesh)
+        return surface, objects.camera_for(obj)
+
     # -- operations --------------------------------------------------------------------------------
 
     def status(self, text: str) -> None:

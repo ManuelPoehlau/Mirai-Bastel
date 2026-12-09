@@ -827,13 +827,32 @@ MARK_RGB = (255, 190, 60)
 MARK_ACTIVE_RGB = (255, 255, 255)
 MARK_RADIUS = 5.0
 MARK_FONT_SIZE = 9
+#: AD-042 §21.7: the model points (cyan squares like the outline's cyan = the model; magenta while `tracked`) and the
+#: residual arrows (yellow, a two-stroke head, a dark shadow). `PROVISIONAL`.
+POINT_RGB = (0, 230, 255)
+POINT_TRACKED_RGB = (255, 60, 220)
+POINT_HALF = 3.5
+ARROW_RGB = (255, 225, 40)
+ARROW_HEAD_PX = 9.0
+ARROW_HEAD_DEG = 25.0
 
-_MARKS_DRAW: dict = {"batch": None, "back": None, "front": None, "marks": []}  # marks: [(MarkDraw, its shapes)]
+# marks: [(MarkDraw / PointDraw / ArrowDraw, its shapes)]
+_MARKS_DRAW: dict = {"batch": None, "groups": None, "marks": []}
 
 
-def _mark_shapes(m, batch, back, front) -> list:
-    from pyglet import shapes, text
+def _label_shapes(m, x: float, y: float, rgb, batch, groups) -> list:
+    from pyglet import text
 
+    return [text.Label(m.label, x=x + 1, y=y - 1, font_size=MARK_FONT_SIZE, color=(0, 0, 0, 200), batch=batch,
+                       group=groups["back"]),
+            text.Label(m.label, x=x, y=y, font_size=MARK_FONT_SIZE, color=(*rgb, 255), batch=batch,
+                       group=groups["front"])]
+
+
+def _mark_shapes(m, batch, groups) -> list:
+    from pyglet import shapes
+
+    back, front = groups["back"], groups["front"]
     active = m.state != "plain"
     rgb = MARK_ACTIVE_RGB if active else MARK_RGB
     r = MARK_RADIUS + (2.0 if active else 0.0)
@@ -846,50 +865,128 @@ def _mark_shapes(m, batch, back, front) -> list:
     if m.anchor:
         made.append(shapes.Circle(m.x, m.y, 1.6, color=(*rgb, 255), batch=batch, group=front))
     if m.label:
-        x, y = m.x + r + 4.0, m.y + 3.0
-        made.append(text.Label(m.label, x=x + 1, y=y - 1, font_size=MARK_FONT_SIZE, color=(0, 0, 0, 200), batch=batch,
-                               group=back))
-        made.append(text.Label(m.label, x=x, y=y, font_size=MARK_FONT_SIZE, color=(*rgb, 255), batch=batch,
-                               group=front))
+        made += _label_shapes(m, m.x + r + 4.0, m.y + 3.0, rgb, batch, groups)
     return made
 
 
-def _same_look(a, b) -> bool:
-    return (a.label, a.state, a.anchor) == (b.label, b.state, b.anchor)
+def _point_shapes(p, batch, groups) -> list:
+    """AD-042 §21.7: a model point - a small square with a dark rim."""
+    from pyglet import shapes
+
+    active = p.state != "plain"
+    rgb = MARK_ACTIVE_RGB if active else POINT_TRACKED_RGB if p.tracked else POINT_RGB
+    h = POINT_HALF + (1.0 if active else 0.0)
+    made = [
+        shapes.Rectangle(p.x - h - 1.0, p.y - h - 1.0, 2 * h + 2.0, 2 * h + 2.0, color=(0, 0, 0, 170), batch=batch,
+                         group=groups["back"]),
+        shapes.Rectangle(p.x - h, p.y - h, 2 * h, 2 * h, color=(*rgb, 255), batch=batch, group=groups["front"]),
+    ]
+    if p.label:
+        made += _label_shapes(p, p.x + h + 4.0, p.y - 10.0, rgb, batch, groups)
+    return made
+
+
+def _arrow_segments(a) -> list[tuple[float, float, float, float]]:
+    """The shaft from the model point to the arrow's end, then the head's two strokes back from the end."""
+    import math
+
+    dx, dy = a.x1 - a.x0, a.y1 - a.y0
+    length = math.hypot(dx, dy)
+    head = min(ARROW_HEAD_PX, 0.45 * length)
+    ux, uy = (dx / length, dy / length) if length > 0.0 else (1.0, 0.0)
+    out = [(a.x0, a.y0, a.x1, a.y1)]
+    for sign in (1.0, -1.0):
+        t = math.radians(ARROW_HEAD_DEG) * sign
+        bx = -(ux * math.cos(t) - uy * math.sin(t))
+        by = -(ux * math.sin(t) + uy * math.cos(t))
+        out.append((a.x1, a.y1, a.x1 + head * bx, a.y1 + head * by))
+    return out
+
+
+def _arrow_shapes(a, batch, groups) -> list:
+    """AD-042 §21.7: a residual arrow - three yellow strokes over three dark ones."""
+    from pyglet import shapes
+
+    made = []
+    for group, thickness, color in ((groups["arrow_back"], 3.5, (0, 0, 0, 150)),
+                                    (groups["arrow"], 1.5, (*ARROW_RGB, 255))):
+        for x0, y0, x1, y1 in _arrow_segments(a):
+            made.append(shapes.Line(x0, y0, x1, y1, thickness=thickness, color=color, batch=batch, group=group))
+    return made
+
+
+def _draw_look(m) -> tuple:
+    """What decides an item's shapes beyond its place: a changed look rebuilds them, a changed place moves them."""
+    from mirai.likeness_points import ArrowDraw, PointDraw
+
+    if isinstance(m, ArrowDraw):
+        return ("arrow",)
+    if isinstance(m, PointDraw):
+        return ("point", m.label, m.state, m.tracked)
+    return ("mark", m.label, m.state, m.anchor)
+
+
+def _set_line(line, x0: float, y0: float, x1: float, y1: float) -> None:
+    """Both ends of a `pyglet.shapes.Line` with one translation and one vertex update (its public setters update once
+    per coordinate: four times as much work for a stroke that moves 22 arrows every frame, AD-042 §21.11). Falls back
+    to the public setters where pyglet lacks the private fields."""
+    if hasattr(line, "_x2") and hasattr(line, "_update_translation") and hasattr(line, "_update_vertices"):
+        line._x, line._y, line._x2, line._y2 = x0, y0, x1, y1
+        line._update_translation()
+        line._update_vertices()
+    else:
+        line.position = (x0, y0)
+        line.x2, line.y2 = x1, y1
+
+
+def _move_shapes(prev, m, parts) -> None:
+    """`m` moved from `prev` with the same look: its shapes follow (no new text layout, §20.9)."""
+    from pyglet import text
+
+    if _draw_look(m)[0] == "arrow":
+        segments = _arrow_segments(m)
+        for i, part in enumerate(parts):
+            _set_line(part, *segments[i % len(segments)])
+        return
+    dx, dy = m.x - prev.x, m.y - prev.y
+    for part in parts:
+        if isinstance(part, text.Label):
+            part.position = (part.x + dx, part.y + dy, part.z)
+        else:
+            part.position = (part.x + dx, part.y + dy)
 
 
 def draw_likeness_marks(items) -> None:
-    """The photo marks (`likeness_marks.MarkDraw`, window pixels): a ring with a cross and its name; drawn like the
-    lasso (depth off, blending on). One batch; a mark that only moved has its shapes shifted, one whose look or name
-    changed is rebuilt, the rest are kept - so a drag creates nothing per frame."""
-    from pyglet import gl, graphics, text
+    """The photo marks (`likeness_marks.MarkDraw`: a ring with a cross and its name), the model points and the
+    residual arrows (`likeness_points.PointDraw` / `ArrowDraw`, AD-042 §21.7), window pixels; drawn like the lasso
+    (depth off, blending on). One batch, arrows under the points and marks; an item that only moved has its shapes
+    moved, one whose look or name changed is rebuilt, the rest are kept - so a drag or a stroke creates nothing per
+    frame."""
+    from pyglet import gl, graphics
 
     cache = _MARKS_DRAW
     if cache["batch"] is None:
         cache["batch"] = graphics.Batch()
-        cache["back"], cache["front"] = graphics.Group(order=0), graphics.Group(order=1)
-    batch, back, front = cache["batch"], cache["back"], cache["front"]
+        cache["groups"] = {name: graphics.Group(order=i) for i, name in enumerate(("arrow_back", "arrow", "back", "front"))}
+    batch, groups = cache["batch"], cache["groups"]
     old = cache["marks"]
     marks = []
     for i, m in enumerate(items):
         if i < len(old) and old[i][0] == m:
             marks.append(old[i])
             continue
-        if i < len(old) and _same_look(old[i][0], m):
-            # moved only (a drag): shift its shapes - a new label costs a text layout (ms on the reference PC, §20.9)
+        if i < len(old) and _draw_look(old[i][0]) == _draw_look(m):
+            # moved only (a drag, a stroke): its shapes follow - a new label costs a text layout (ms on the reference PC)
             prev, parts = old[i]
-            dx, dy = m.x - prev.x, m.y - prev.y
-            for part in parts:
-                if isinstance(part, text.Label):
-                    part.position = (part.x + dx, part.y + dy, part.z)
-                else:
-                    part.position = (part.x + dx, part.y + dy)
+            _move_shapes(prev, m, parts)
             marks.append((m, parts))
             continue
         if i < len(old):
             for part in old[i][1]:
                 part.delete()
-        marks.append((m, _mark_shapes(m, batch, back, front)))
+        kind = _draw_look(m)[0]
+        build = _arrow_shapes if kind == "arrow" else _point_shapes if kind == "point" else _mark_shapes
+        marks.append((m, build(m, batch, groups)))
     for _m, parts in old[len(marks):]:
         for part in parts:
             part.delete()

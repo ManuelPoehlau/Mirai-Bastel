@@ -15,6 +15,8 @@ from .file_browser_model import ALL_FILTER, IMAGE_FILTER
 
 _CURRENT = (1.0, 0.8, 0.43, 1.0)  # wie das Edit-Objekt im Outliner
 _PLAIN = (0.88, 0.9, 0.94, 1.0)
+_MODEL = (0.0, 0.9, 1.0, 1.0)  # AD-042 §21.7: cyan = the model
+_TRACKED = (1.0, 0.24, 0.86, 1.0)  # magenta = nachgeführt
 
 
 class LikenessPanel:
@@ -229,6 +231,14 @@ class LikenessPanel:
         if not ms.can_start:
             imgui.same_line()
             imgui.text_disabled(lm.MARKS_VIEW_HINT)
+        imgui.text(lm.MARKS_TARGET_TITLE)  # AD-042 §21.6: the click target
+        for value, label in lm.MARKS_TARGET_LABELS.items():
+            imgui.same_line()
+            if imgui.radio_button(f"{label}##marks_target", ms.target == value):
+                app.set_likeness_mark_target(value)
+            layer._remember("likeness_mark_target", value)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(lm.MARKS_TARGET_HINT)
         changed, on = imgui.checkbox(lm.MARKS_SHOW, ms.shown)
         if changed:
             app.set_likeness_marks_view(shown=on)
@@ -238,14 +248,43 @@ class LikenessPanel:
         if changed:
             app.set_likeness_marks_view(labels=on)
         layer._remember("likeness_marks_labels", 0)
+        imgui.same_line()
+        changed, on = imgui.checkbox(lm.MARKS_ARROWS, ms.arrows)  # AD-042 §21.7
+        if changed:
+            app.set_likeness_arrows(shown=on)
+        layer._remember("likeness_arrows", 0)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(lm.MARKS_ARROWS_HINT)
+        if ms.arrows and ms.model_line:
+            imgui.set_next_item_width(120.0)
+            changed, value = imgui.slider_int(lm.MARKS_ARROW_SCALE, ms.arrow_scale, 1, 5)
+            if changed:
+                app.set_likeness_arrows(scale=value)
+            layer._remember("likeness_arrow_scale", 0)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(lm.MARKS_ARROW_SCALE_HINT)
         if ms.count_line:
             imgui.text_disabled(ms.count_line)
+        if ms.model_line:
+            imgui.text_disabled(ms.model_line)
+        if ms.residual_line:
+            imgui.text(ms.residual_line)
+        elif ms.model_line and ms.index is not None and not app.camera_view_open:
+            imgui.text_disabled(lm.MARKS_RESIDUAL_VIEW)
         for i, row in enumerate(ms.rows):
             imgui.push_id(f"mark{i}")
             if row.placed:  # ASCII: imgui's built-in font has no geometric shapes
                 imgui.text("*")
             else:
                 imgui.text_disabled("-")
+            imgui.same_line()
+            marker = lm.MARKS_MODEL_MARKERS[row.model]  # AD-042 §21.9: the model point
+            if row.model == "none":
+                imgui.text_disabled(marker)
+            else:
+                imgui.text_colored(imgui.ImVec4(*(_TRACKED if row.model == "tracked" else _MODEL)), marker)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(lm.MARKS_MODEL_HINT)
             imgui.same_line()
             changed, on = imgui.checkbox(f"##{lm.MARKS_ANCHOR}", row.anchor)
             if changed:
@@ -268,6 +307,9 @@ class LikenessPanel:
                 app.set_likeness_mark_current(row.name)
             elif isinstance(outcome, tuple):
                 app.rename_likeness_mark_name(row.name, outcome[1])
+            if row.residual is not None:
+                imgui.same_line()
+                imgui.text_disabled(lm.percent(row.residual))
             imgui.pop_id()
         if not self.more:
             return
@@ -284,6 +326,19 @@ class LikenessPanel:
         imgui.begin_disabled(ms.index is None or ms.placed == 0)
         if imgui.small_button(lm.MARKS_CLEAR):
             app.clear_likeness_marks(ms.index)
+        imgui.end_disabled()
+        current = next((r for r in ms.rows if r.name == ms.current), None)
+        imgui.begin_disabled(current is None or current.model == "none")
+        if imgui.small_button(lm.MARKS_DELETE_MODEL):
+            app.delete_likeness_model_point(ms.current)
+        imgui.end_disabled()
+        imgui.begin_disabled(not ms.model_line)
+        if imgui.small_button(lm.MARKS_CLEAR_MODEL):
+            app.clear_likeness_model_points()
+        imgui.end_disabled()
+        imgui.begin_disabled(ms.tracked == 0)
+        if imgui.small_button(lm.MARKS_CONFIRM):
+            app.confirm_likeness_model_points()
         imgui.end_disabled()
 
     def _fit(self, fit, index: int) -> None:

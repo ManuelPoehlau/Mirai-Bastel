@@ -1,7 +1,9 @@
 """LikenessRoom (AD-042): the session's likeness cameras - new/rename/delete, the lens, clip, fixed flag, the photo
 (load, decode tick, turn, remove, fit) and the EXIF suggestion, the session view values (overscan, photo opacity,
-compare mode, wipe, the outline of AD-042 §19), the dolly zoom, and the photo marks of AD-042 §20 (their data and
-setters; the tool that places them is `likeness_marks_tool`, a tool session the camera view may run). Pure state and behaviour on `LikenessSession` (`controllers.likeness`), no
+compare mode, wipe, the outline of AD-042 §19), the dolly zoom, the photo marks of AD-042 §20 (their data and
+setters; the tool that places them is `likeness_marks_tool`, a tool session the camera view may run) and the model points
+with their residual arrows of AD-042 §21 (placed by the same tool with the click target „Modell“; re-snapped by the tick
+when geometry under them is deleted). Pure state and behaviour on `LikenessSession` (`controllers.likeness`), no
 GL and no interaction session (LC-D1, like LookDev) - the same split as `LookdevRoom` and `EyeRoom`.
 
 Entering, leaving and switching the camera view (`look_through`, `leave_camera_view`, `toggle_camera_view`), the
@@ -30,10 +32,14 @@ import dataclasses
 import time
 from pathlib import Path
 
+from core import VertexId
+
 from .. import likeness_marks as marks_math
+from .. import likeness_points as points_math
 from ..likeness_files import CLIP_RANGE, SENSOR_SIDE_MM
 from ..viewport import lens as lens_math
 from ..viewport import photo_fit as fit_math
+from ..viewport.picking import face_hit
 from .likeness import (
     COMPARE_MODES, NAME_LIMIT, OUTLINE_COLOURS, OUTLINE_STYLES, OUTLINE_THRESHOLD_RANGE, OUTLINE_WIDTHS, LikenessSession,
     finite, mm_text, sensor_short,
@@ -556,6 +562,8 @@ class LikenessRoom:
                 cam.marks = {(new if k == old else k): uv for k, uv in cam.marks.items()}
         if session.mark_current == old:
             session.mark_current = new
+        if old in session.model_points:  # AD-042 §21.9: the model point carries the name too
+            session.model_points = {(new if k == old else k): p for k, p in session.model_points.items()}
         self.services.status(f"›{old}‹ heißt jetzt ›{new}‹")
         return True
 
@@ -569,6 +577,9 @@ class LikenessRoom:
         if holders:
             self.services.status(f"Name löschen: ›{name}‹ ist noch gesetzt auf {', '.join(holders)} - "
                                  "erst den Merkpunkt löschen")
+            return False
+        if name in session.model_points:  # AD-042 §21.9
+            self.services.status(f"Name löschen: ›{name}‹ hat noch einen Modellpunkt - erst ihn löschen")
             return False
         order = [n.name for n in session.mark_names]
         i = order.index(name)
@@ -665,6 +676,221 @@ class LikenessRoom:
             items.append(marks_math.MarkDraw(x, y, label, state, name in anchors))
         return items
 
+    # -- the model points (AD-042 §21, M5b) --------------------------------------------------------------------------
+
+    def model_refusal(self) -> str | None:
+        """Why no model point can be placed or drawn now (None = it can): the morph target's editing view shows a
+        temporary copy beside the base (§5.6)."""
+        if self.services.morph_view_shift is not None:
+            return "Modellpunkte: nicht während ein Morph-Ziel bearbeitet wird"
+        return None
+
+    def model_hit(self, x: float, y: float):
+        """`(position, corners)` of the edit object's drawn surface under the window pixel (x, y), None = no surface
+        (`face_hit` on `pick_face`'s face, the Brush's way)."""
+        services = self.services
+        face = services.pick_face(x, y)
+        if face is None:
+            return None
+        width, height = services.viewport_size
+        return face_hit(services.edit_camera, services.query_mesh, face, x, y, width, height)
+
+    def place_model_point(self, name: str, object_id, corners) -> bool:
+        """Set (or move) the model point `name` on object `object_id`: `corners` = ((vertex, weight), ...) as `face_hit`
+        gives it. Its rest is Σ w·p on the object's base mesh; a placed point is never `tracked`. No Undo."""
+        session = self.session
+        refusal = self.model_refusal()
+        if refusal is not None:
+            self.services.status(refusal)
+            return False
+        name = self._mark_name(name, "Modellpunkt")
+        if name is None:
+            return False
+        obj = self.services.scene.objects.get(object_id)
+        if obj is None:
+            self.services.status(f"Modellpunkt: kein Objekt {object_id!r}")
+            return False
+        try:
+            corners = tuple((vid, finite(w)) for vid, w in corners)
+        except (TypeError, ValueError):
+            self.services.status("Modellpunkt: ungültige Ecken")
+            return False
+        point = points_math.ModelPoint(object_id, corners, (0.0, 0.0, 0.0))
+        rest = points_math.evaluate(point, obj.mesh) if corners else None
+        if rest is None:
+            self.services.status("Modellpunkt: diese Ecken gibt es im Objekt nicht")
+            return False
+        point.rest = rest
+        before = session.model_points.get(name)
+        if before is not None and (before.object_id, before.corners, before.tracked) == (object_id, corners, False):
+            return False
+        session.model_points[name] = point
+        return True
+
+    def place_model_point_at(self, name: str, x: float, y: float) -> bool:
+        """The model point `name` on the edit object's surface under the window pixel (x, y); refused off the
+        surface."""
+        refusal = self.model_refusal()
+        if refusal is not None:
+            self.services.status(refusal)
+            return False
+        hit = self.model_hit(x, y)
+        if hit is None:
+            self.services.status("Modellpunkt: der Klick liegt nicht auf dem Modell")
+            return False
+        return self.place_model_point(name, self.services.scene.edit_object_id, hit[1])
+
+    def delete_model_point(self, name: str) -> bool:
+        """Remove the model point `name` (the name and its photo marks stay). True = there was one."""
+        name = marks_math.clean_name(name)
+        if self.session.model_points.pop(name, None) is None:
+            return False
+        self.services.status(f"Modellpunkt ›{name}‹ gelöscht")
+        return True
+
+    def clear_model_points(self) -> bool:
+        """„Alle Modellpunkte löschen“. True = there were some."""
+        session = self.session
+        if not session.model_points:
+            return False
+        n = len(session.model_points)
+        session.model_points = {}
+        self.services.status(f"{n} Modellpunkte gelöscht")
+        return True
+
+    def confirm_model_points(self) -> bool:
+        """„Nachgeführte bestätigen“: every `tracked` point is plain again. True = there were some."""
+        tracked = [p for p in self.session.model_points.values() if p.tracked]
+        for point in tracked:
+            point.tracked = False
+        if tracked:
+            self.services.status(f"{len(tracked)} nachgeführte Modellpunkte bestätigt")
+        return bool(tracked)
+
+    def set_mark_target(self, target: str) -> bool:
+        """The tool's click target, `photo` or `model` (§21.6). True = changed."""
+        if target not in points_math.TARGETS:
+            raise ValueError(f"unknown target {target!r}")
+        if self.session.mark_target == target:
+            return False
+        self.session.mark_target = target
+        return True
+
+    def set_arrows(self, **changes) -> bool:
+        """`shown` (the residual arrows) and `scale` (the exaggeration, 1 … 5). True = changed."""
+        session = self.session
+        unknown = set(changes) - {"shown", "scale"}
+        if unknown:
+            raise TypeError(f"unknown arrow fields {sorted(unknown)}")
+        before = (session.arrows_shown, session.arrow_scale)
+        if "shown" in changes:
+            session.arrows_shown = bool(changes["shown"])
+        if "scale" in changes:
+            lo, hi = points_math.ARROW_SCALES
+            session.arrow_scale = int(max(lo, min(hi, round(finite(changes["scale"])))))
+        return (session.arrows_shown, session.arrow_scale) != before
+
+    def model_points_step(self) -> None:
+        """The tick (§21.5): every point whose corners are all alive gets its rest refreshed (Σ w·p on the base mesh, so
+        it always holds the position from just before an edit); a point that lost a corner is re-snapped from that rest
+        to the nearest surface point and `tracked`. A point whose object is gone is left as it is."""
+        session = self.session
+        scene = self.services.scene
+        indexes: dict = {}
+        moved = []
+        for name, point in list(session.model_points.items()):
+            obj = scene.objects.get(point.object_id)
+            if obj is None:
+                continue
+            rest = points_math.evaluate(point, obj.mesh)
+            if rest is not None:
+                point.rest = rest
+                continue
+            index = indexes.get(point.object_id)
+            if index is None:
+                index = indexes[point.object_id] = points_math.SurfaceIndex(obj.mesh)
+            snapped = points_math.resnap(point, index)
+            if snapped is not None:
+                session.model_points[name] = snapped
+                moved.append(name)
+        if moved:
+            names = ", ".join(f"›{n}‹" for n in moved)
+            self.services.status(f"Modellpunkt {names} nachgeführt (Geometrie gelöscht) - bitte prüfen")
+
+    def model_point_px(self) -> dict[str, tuple[float, float]]:
+        """The model points in window pixels through the camera looked through (origin bottom-left); {} in the free
+        view and during the morph editing view. A point whose object is missing or hidden, or behind the camera, is
+        left out."""
+        session = self.session
+        if session.view is None or not session.model_points or self.model_refusal() is not None:
+            return {}
+        width, height = self.services.viewport_size
+        surfaces: dict = {}
+        out = {}
+        for name, point in session.model_points.items():
+            oid = point.object_id
+            if oid not in surfaces:
+                surfaces[oid] = self.services.object_surface(oid)
+            found = surfaces[oid]
+            if found is None:
+                continue
+            surface, camera = found
+            position = points_math.evaluate(point, surface)
+            if position is None:
+                continue
+            px = camera.project_to_screen(position, width, height)
+            if px is not None:
+                out[name] = px
+        return out
+
+    def gate_height_px(self, index: int) -> float:
+        """Camera `index`'s gate height in window pixels now."""
+        cam = self.session.cameras[index]
+        width, height = self.services.viewport_size
+        a = lens_math.frame_aspect(cam.lens, None if cam.photo is None else cam.photo.size)
+        _half_w, half_h = lens_math.gate_rect_ndc(a, width / height, self.session.overscan)
+        return half_h * height
+
+    def residuals(self) -> tuple[dict[str, float], str] | None:
+        """({name: residual in %}, the reference's label) through the camera looked through, for every name with both a
+        photo mark and a drawn model point; None in the free view."""
+        view = self.session.view
+        if view is None:
+            return None
+        photo = self.mark_points(view.index)
+        model = self.model_point_px()
+        ref, label = points_math.reference(photo, self.gate_height_px(view.index))
+        return {name: points_math.residual_percent(model[name], photo[name], ref)
+                for name in photo if name in model}, label
+
+    def model_items(self, hover: str | None = None, held: str | None = None) -> list:
+        """What the window draws for the model points (`likeness_points.ArrowDraw`, then `PointDraw`): the camera looked
+        through only, when the marks are shown; an arrow where a name has both a photo mark and a drawn model point."""
+        session = self.session
+        view = session.view
+        if view is None or not session.marks_shown:
+            return []
+        model = self.model_point_px()
+        if not model:
+            return []
+        photo = self.mark_points(view.index)
+        items: list = []
+        if session.arrows_shown:
+            for name, p in model.items():
+                m = photo.get(name)
+                if m is None:
+                    continue
+                end = points_math.arrow_end(p, m, session.arrow_scale)
+                if abs(end[0] - p[0]) + abs(end[1] - p[1]) >= 1.0:
+                    items.append(points_math.ArrowDraw(p[0], p[1], end[0], end[1]))
+        for name, (x, y) in model.items():
+            point = session.model_points[name]
+            state = marks_math.HELD if name == held else marks_math.HOVER if name == hover else marks_math.PLAIN
+            shown = state != marks_math.PLAIN or point.tracked or (session.mark_labels and name not in photo)
+            label = (f"{name} ?" if point.tracked else name) if shown else ""
+            items.append(points_math.PointDraw(x, y, label, state, point.tracked))
+        return items
+
     # -- loading a scene file (Q-LC-3) ------------------------------------------------------------------------------
 
     def load_section(self, raw) -> None:
@@ -701,5 +927,13 @@ class LikenessRoom:
         session.marks_shown = values["marks_shown"]
         session.mark_labels = values["mark_labels"]
         session.mark_current = session.mark_names[0].name if session.mark_names else None
+        # AD-042 §21.8: a model point's object is its position in the file's object list (the loaded scene's order,
+        # `scene_objects.replace_scene`); corners the mesh lacks are re-snapped from the rest on the first tick
+        order = list(self.services.scene.objects)
+        session.model_points = {
+            name: points_math.ModelPoint(order[index], tuple((VertexId(v), w) for v, w in corners), rest, tracked)
+            for name, index, corners, rest, tracked in values["model_points"] if index < len(order)}
+        session.arrows_shown = values["arrows_shown"]
+        session.arrow_scale = values["arrow_scale"]
         if missing:
             self.services.status(f"Kamera-Fotos nicht gefunden (Pfad bleibt): {', '.join(missing)}")

@@ -72,6 +72,22 @@ MARKS_HINT = ("Klick aufs Foto setzt den gewählten Namen, dann geht es zum näc
               "Esc = fertig. L / R = links / rechts der Person. Doppelklick auf einen Namen benennt ihn um. "
               "Kein Rückgängig.")
 MARKS_VIEW_HINT = "nur in der Kameraansicht mit Foto"
+# AD-042 §21.9 (M5b): model points and residual arrows in the section „Merkpunkte“
+MARKS_TARGET_TITLE = "Klick auf"
+MARKS_TARGET_LABELS = {"photo": "Foto", "model": "Modell"}
+MARKS_TARGET_HINT = ("Foto: Merkpunkte aufs Foto setzen. Modell: dieselben Namen als Modellpunkte auf die Oberfläche "
+                     "des Edit-Objekts setzen (sie folgen Sculpten, Morph und Pose).")
+MARKS_ARROWS = "Pfeile"
+MARKS_ARROWS_HINT = "Gelber Pfeil vom Modellpunkt zum Merkpunkt auf dem Foto: dorthin müsste das Modell"
+MARKS_ARROW_SCALE = "Übertreibung ×"
+MARKS_ARROW_SCALE_HINT = "Zeichnet die Pfeile 1- bis 5-mal so lang: kleine Abweichungen werden lesbar"
+MARKS_MODEL_MARKERS = {"none": "-", "set": "*", "tracked": "?"}
+MARKS_MODEL_HINT = ("Modellpunkt: * gesetzt, - fehlt, ? nachgeführt (Geometrie darunter gelöscht - bitte prüfen; "
+                    "ziehen oder neu setzen bestätigt)")
+MARKS_DELETE_MODEL = "Modellpunkt des gewählten Namens löschen"
+MARKS_CLEAR_MODEL = "Alle Modellpunkte löschen"
+MARKS_CONFIRM = "Nachgeführte bestätigen"
+MARKS_RESIDUAL_VIEW = "Abweichung: nur in der Kameraansicht"
 ROTATION_RANGE = fit_math.ROTATION_RANGE
 OFFSET_RANGE = fit_math.OFFSET_RANGE
 SCALE_RANGE = fit_math.SCALE_RANGE
@@ -138,6 +154,8 @@ class MarkRow:
     placed: bool  # this camera's photo has the mark
     current: bool  # the tool's next click places it
     pair: str | None  # the L/R partner's name (naming rule, `likeness_marks.pair_of`)
+    model: str = "none"  # AD-042 §21.9: the model point - "none", "set" or "tracked"
+    residual: float | None = None  # its residual in % through the camera looked through, None = not both / free view
 
 
 @dataclass(frozen=True)
@@ -152,6 +170,12 @@ class MarksState:
     labels: bool
     current: str | None
     count_line: str  # „5 von 22 gesetzt auf ›Kamera 1‹“
+    target: str = "photo"  # AD-042 §21.6: the tool's click target
+    arrows: bool = True
+    arrow_scale: int = 1
+    model_line: str = ""  # „8 Modellpunkte · 1 nachgeführt“
+    residual_line: str = ""  # „Abweichung Ø 2,1 % · max 4,0 % (Nasenspitze) · in % Pupillenabstand“
+    tracked: int = 0
 
 
 def marks_state(app) -> MarksState:
@@ -163,14 +187,35 @@ def marks_state(app) -> MarksState:
     cam = None if index is None else session.cameras[index]
     marks = {} if cam is None else cam.marks
     names = session.mark_names
+    points = session.model_points
+    found = app.likeness_residuals()
+    residuals, ref_label = found if found is not None else ({}, "")
     rows = tuple(MarkRow(n.name, n.anchor, n.name in marks, n.name == session.mark_current,
-                         marks_math.pair_of(n.name, names)) for n in names)
+                         marks_math.pair_of(n.name, names),
+                         "none" if n.name not in points else "tracked" if points[n.name].tracked else "set",
+                         residuals.get(n.name)) for n in names)
     placed = sum(1 for r in rows if r.placed)
     running = app.likeness_marks_tool is not None
     line = "" if cam is None else f"{placed} von {len(rows)} gesetzt auf ›{cam.name}‹"
+    tracked = sum(1 for p in points.values() if p.tracked)
+    model_line = f"{len(points)} Modellpunkte" + (f" · {tracked} nachgeführt" if tracked else "") if points else ""
     return MarksState(rows, index, "" if cam is None else cam.name, placed, running,
                       running or app.likeness_marks_refusal() is None, session.marks_shown, session.mark_labels,
-                      session.mark_current, line)
+                      session.mark_current, line, session.mark_target, session.arrows_shown, session.arrow_scale,
+                      model_line, residual_line(residuals, ref_label), tracked)
+
+
+def percent(value: float) -> str:
+    return f"{_decimal(value)} %"
+
+
+def residual_line(residuals: dict[str, float], ref_label: str) -> str:
+    """AD-042 §21.9: „Abweichung Ø 2,1 % · max 4,0 % (Nasenspitze) · in % Pupillenabstand“ ("" without a pair)."""
+    if not residuals:
+        return ""
+    mean = sum(residuals.values()) / len(residuals)
+    worst = max(residuals, key=residuals.get)
+    return (f"Abweichung Ø {percent(mean)} · max {percent(residuals[worst])} ({worst}) · in % {ref_label}")
 
 
 def toggle_marks_tool(app) -> bool:

@@ -168,6 +168,7 @@ from .controllers.likeness import LikenessSession, mm_text as _mm_text, sensor_s
 from .controllers import likeness as likeness_ctl
 from .controllers.likeness_room import LikenessRoom
 from .controllers import likeness_marks_tool
+from . import likeness_points
 from .controllers.lookdev_room import LookdevRoom
 from .controllers.morph import MorphController
 from .controllers.paint_room import RESOLUTIONS as PAINT_RESOLUTIONS, PaintRoomController
@@ -1412,11 +1413,53 @@ class Application:
         self._refresh_hover()
 
     def likeness_mark_items(self) -> list:
-        """The marks the window draws over the frame (`likeness_marks.MarkDraw`, window pixels)."""
+        """What the window draws over the frame, window pixels: the residual arrows and model points (AD-042 §21.7,
+        `likeness_points.ArrowDraw` / `PointDraw`), then the photo marks (`likeness_marks.MarkDraw`)."""
+        room = self._likeness_room
         tool = self.likeness_marks_tool
         if tool is None:
-            return self._likeness_room.mark_items()
-        return self._likeness_room.mark_items(hover=tool.hover, held=tool.held)
+            return room.model_items() + room.mark_items()
+        model = tool.target == likeness_points.MODEL
+        return (room.model_items(hover=tool.hover if model else None, held=tool.held if model else None)
+                + room.mark_items(hover=None if model else tool.hover, held=None if model else tool.held))
+
+    # AD-042 §21 (M5b): the model points - data and setters are `LikenessRoom`'s; the tool places them with the click
+    # target „Modell“
+
+    def set_likeness_mark_target(self, target: str) -> bool:
+        """The marks tool's click target: `photo` (the photo marks, §20) or `model` (the model points, §21.6)."""
+        changed = self._likeness_room.set_mark_target(target)
+        tool = self.likeness_marks_tool
+        if changed and tool is not None:
+            tool.target_changed()
+            self._set_status(tool.hint())
+        return changed
+
+    def place_likeness_model_point(self, name: str, object_id, corners) -> bool:
+        """Set or move the model point `name` on object `object_id` (corners = ((vertex, weight), ...) as `face_hit`
+        gives them); no Undo. See `LikenessRoom.place_model_point`."""
+        return self._likeness_room.place_model_point(name, object_id, corners)
+
+    def place_likeness_model_point_at(self, name: str, x: float, y: float) -> bool:
+        """The model point `name` on the edit object's drawn surface under the window pixel (x, y)."""
+        return self._likeness_room.place_model_point_at(name, x, y)
+
+    def delete_likeness_model_point(self, name: str) -> bool:
+        return self._likeness_room.delete_model_point(name)
+
+    def clear_likeness_model_points(self) -> bool:
+        return self._likeness_room.clear_model_points()
+
+    def confirm_likeness_model_points(self) -> bool:
+        return self._likeness_room.confirm_model_points()
+
+    def set_likeness_arrows(self, **changes) -> bool:
+        """`shown`, `scale` (AD-042 §21.7)."""
+        return self._likeness_room.set_arrows(**changes)
+
+    def likeness_residuals(self):
+        """({name: residual in %}, the reference's label) through the camera looked through, None in the free view."""
+        return self._likeness_room.residuals()
 
     def place_likeness_mark(self, index: int, name: str, u: float, v: float) -> bool:
         """Set or move the mark `name` on camera `index`'s photo (u, v in 0..1 on the photo as shown); no Undo. See
@@ -2870,7 +2913,8 @@ class Application:
         map_copies = self._copy_look_maps(document, path, missing)  # AD-039 §10: the LookDev maps likewise
         paint = paint_files.prepare_save(document.objects.values(), self.paint, path)  # AD-037: layer PNGs first
         # Q-LC-3 / LC-D9: the likeness cameras in `view.likeness`, their photos copied to `<stem>_photos/` first
-        likeness, photo_copies = likeness_files.prepare_save(self._likeness_room.session, path)
+        likeness, photo_copies = likeness_files.prepare_save(self._likeness_room.session, path,
+                                                               object_order=list(document.objects))
         data = scene_to_dict(document)
         data[view_state.VIEW_KEY] = view_state.capture(self)
         if self._likeness_room.session.cameras:
@@ -7457,6 +7501,8 @@ class Application:
             self._likeness_room.photo_step()  # AD-042 §8.1: the decode after the frame that showed the status line
         if self._likeness_room.session.outline:
             self._likeness_room.outline_status()  # AD-042 §19.4: a failed depth copy, once
+        if self._likeness_room.session.model_points:
+            self._likeness_room.model_points_step()  # AD-042 §21.5: rests refreshed, a point that lost its vertex re-snapped
         if self.viewport is not None:
             self.flush_hover()
             if self._paint_room.session is not None and self._paint_room.obj is not self.scene.edit_object:

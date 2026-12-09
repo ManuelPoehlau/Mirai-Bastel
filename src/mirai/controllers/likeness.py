@@ -12,6 +12,8 @@ LikenessRoom` runs the cameras and their setters on this session; `Application` 
   §19.6) the outline over the photo: `outline`, `outline_style`, `outline_colour`, `outline_width`, `outline_threshold`;
 - (M5a, §20) the photo marks' names `mark_names` (the marks themselves are each camera's), `marks_shown`,
   `mark_labels`, and the tool's next name `mark_current` (not saved);
+- (M5b, §21) the model points `model_points` (name -> `likeness_points.ModelPoint`, scene-wide: one point per name
+  serves every camera), `arrows_shown`, `arrow_scale`, and the tool's click target `mark_target` (not saved);
 - `flip_held`: „Umschalten“ - while held the photo is shown alone at full strength (never saved);
 - `pending_photo`: the two-step load (the status line is drawn before a long decode, AD-042 §8.1);
 - a serial counter for photos.
@@ -30,6 +32,7 @@ from pathlib import Path
 
 from ..likeness import FreeView, LikenessCamera
 from ..likeness_marks import MarkName, default_names
+from ..likeness_points import ARROW_SCALES, PHOTO, ModelPoint
 from ..viewport.lens import OVERSCAN_DEFAULT
 
 NAME_LIMIT = 40
@@ -94,6 +97,10 @@ class LikenessSession:
         self.marks_shown = True
         self.mark_labels = True
         self.mark_current: str | None = self.mark_names[0].name
+        self.model_points: dict[str, ModelPoint] = {}  # AD-042 §21.3
+        self.arrows_shown = True
+        self.arrow_scale = ARROW_SCALES[0]
+        self.mark_target = PHOTO
         self.pending_photo: tuple[int, Path] | None = None
         self.pending_frames = 0  # ticks left before the pending photo decodes
         self._serial = 0

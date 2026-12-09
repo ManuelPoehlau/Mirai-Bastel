@@ -19,6 +19,8 @@ turns; absent = an M1 file, read unoriented so its turns stay right), and the se
 (§19.6) adds the outline's view values (absent or unknown = the defaults). M5a (§20.6) adds per camera `marks` (name,
 u, v on the photo as shown) and the session's `mark_names` (name, anchor), `marks_shown`, `mark_labels` (absent = no
 marks, the suggestion list, shown with names). Still no format bump: Manu 2026-12-09, audit E2 = A „wie die Kameras“.
+M5b (§21.8) adds the session's `model_points` (name, object = its position in the file's `objects` list, corners =
+[[vertex id, weight], ...], rest, tracked), `arrows_shown` and `arrow_scale` (absent = none, shown, ×1).
 
 pyglet-free except through `paint.library.read_image_rgba` (pyglet only for a non-PNG file).
 """
@@ -32,7 +34,7 @@ from typing import Any
 
 import numpy as np
 
-from . import exif, likeness_marks, texture_files
+from . import exif, likeness_marks, likeness_points, texture_files
 from .likeness import LikenessCamera, LikenessPhoto
 from .controllers import likeness as likeness_ctl
 from .controllers.likeness import BEHIND, COMPARE_MODES, WIPE_DEFAULT
@@ -83,10 +85,11 @@ def read_photo(path: str | Path, turns: int, serial: int, orient: bool = True) -
 
 # -- save --------------------------------------------------------------------------------------------------------
 
-def prepare_save(session, scene_path: Path) -> tuple[dict, dict[int, Path]]:
+def prepare_save(session, scene_path: Path, object_order=()) -> tuple[dict, dict[int, Path]]:
     """The file section for `session` and {camera index: the photo's copy}. The copies are written here (before the
     scene file; `OSError` = the caller writes nothing). The caller points each photo at its copy after the file is
-    written."""
+    written. `object_order`: the ObjectIds in the order the file lists the objects (a model point stores its object's
+    position there, AD-042 §21.8); a point on an object not in it is not written."""
     directory = photo_dir(scene_path)
     scene_dir = Path(scene_path).parent
     copies: dict[int, Path] = {}
@@ -133,8 +136,23 @@ def prepare_save(session, scene_path: Path) -> tuple[dict, dict[int, Path]]:
                "outline_threshold": session.outline_threshold,
                # AD-042 §20.6 (M5a)
                "mark_names": [{"name": n.name, "anchor": bool(n.anchor)} for n in session.mark_names],
-               "marks_shown": bool(session.marks_shown), "mark_labels": bool(session.mark_labels)}
+               "marks_shown": bool(session.marks_shown), "mark_labels": bool(session.mark_labels),
+               # AD-042 §21.8 (M5b)
+               "model_points": _model_points_out(session.model_points, object_order),
+               "arrows_shown": bool(session.arrows_shown), "arrow_scale": int(session.arrow_scale)}
     return section, copies
+
+
+def _model_points_out(points: dict, object_order) -> list[dict]:
+    position = {oid: i for i, oid in enumerate(object_order)}
+    out = []
+    for name, point in points.items():
+        if point.object_id not in position:
+            continue
+        out.append({"name": name, "object": position[point.object_id],
+                    "corners": [[int(vid), float(w)] for vid, w in point.corners],
+                    "rest": [float(c) for c in point.rest], "tracked": bool(point.tracked)})
+    return out
 
 
 # -- load --------------------------------------------------------------------------------------------------------
@@ -272,8 +290,50 @@ def _mark_values(raw: dict, cameras: list[LikenessCamera]) -> dict:
             if name not in known:
                 names.append(likeness_marks.MarkName(name))
                 known.add(name)
+    points = _model_points_in(raw.get("model_points"))
+    for name, *_rest in points:
+        if name not in known:
+            names.append(likeness_marks.MarkName(name))
+            known.add(name)
+    lo, hi = likeness_points.ARROW_SCALES
+    try:
+        scale = int(max(lo, min(hi, round(_number(raw.get("arrow_scale", lo))))))
+    except ValueError:
+        scale = lo
     return {"mark_names": names, "marks_shown": bool(raw.get("marks_shown", True)),
-            "mark_labels": bool(raw.get("mark_labels", True))}
+            "mark_labels": bool(raw.get("mark_labels", True)),
+            "model_points": points, "arrows_shown": bool(raw.get("arrows_shown", True)), "arrow_scale": scale}
+
+
+def _model_points_in(raw: Any) -> list[tuple[str, int, tuple, tuple, bool]]:
+    """AD-042 §21.8: [(name, object index, ((vertex id, weight), ...), rest, tracked)]; absent (before M5b) = none.
+    A broken entry is skipped; the caller maps the object index to the loaded object."""
+    if not isinstance(raw, list):
+        return []
+    out, seen = [], set()
+    for item in raw:
+        try:
+            name = likeness_marks.clean_name(item["name"])
+            if not name or len(name) > likeness_marks.NAME_LIMIT or name in seen:
+                continue
+            index = item["object"]
+            if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+                continue
+            corners = []
+            for vid, w in item["corners"]:
+                if isinstance(vid, bool) or not isinstance(vid, int) or vid < 0:
+                    raise ValueError("vertex id")
+                corners.append((vid, _number(w)))
+            if not 1 <= len(corners) <= 3:
+                continue
+            rest = tuple(_number(c) for c in item["rest"])
+            if len(rest) != 3:
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+        seen.add(name)
+        out.append((name, index, tuple(corners), rest, bool(item.get("tracked", False))))
+    return out
 
 
 def pointed_at(photo: LikenessPhoto, copy: Path) -> LikenessPhoto:

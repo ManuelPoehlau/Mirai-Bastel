@@ -1,6 +1,6 @@
-"""Likeness camera probe (AD-042 M1 §10.4, M2 §18.8, 2026-11-27; M4a §19.9, M5a §20.8, 2026-12-09): what the camera
-view, the gate and a photo cost in the app frame - behind the model, in front of it, wiped, rotated - the outline over
-it, and the photo marks.
+"""Likeness camera probe (AD-042 M1 §10.4, M2 §18.8, 2026-11-27; M4a §19.9, M5a §20.8, M5b §21.10, 2026-12-09): what
+the camera view, the gate and a photo cost in the app frame - behind the model, in front of it, wiped, rotated - the
+outline over it, the photo marks, and the model points with their residual arrows.
 
 Usage (from the repo root; opens a hidden pyglet window):
     python experiments/drag_cost/probe_likeness.py                     # 1024x768, 30 rounds
@@ -23,6 +23,14 @@ Rows, `Viewport.render()` exactly as `main.py` calls it (overlays included), GL_
                               `main.draw_likeness_marks`, against `photo 4096 behind` (target <= +0.5 ms GPU and
                               <= +1 ms CPU);
 - `  + one mark dragged`      the same while one mark moves every frame (its shapes rebuilt each frame; CPU counts);
+- `photo + marks + 22 points` (M5b) every name also as a model point on the head (picked on a grid over the window,
+                              as a click places it), arrows on: against `photo + 22 marks` (target <= +0.5 ms GPU and
+                              <= +1 ms CPU);
+- `  stroke, no points` /     the corner vertices of those points move every frame (a stand-in for a sculpt stroke:
+  `  + points follow a stroke` the frame re-uploads them), first without, then with the points: the second against the
+                              first is what the points add to a stroke (target <= +1 ms CPU);
+- `points tick` / `re-snap`   wall ms of the per-tick check of 22 points (`model_points_step`) and of one re-snap on the
+                              head (the surface index build + one nearest-point query; target <= 500 ms);
 - `lookdev photo 4096 behind` the same in LookDev (Portrait);
 - `lookdev photo + outline`   the LookDev photo row with the outline, against it;
 - `free after`                left again, LookDev closed: must equal `free`;
@@ -59,6 +67,7 @@ DEFAULT_DRAWS = 30
 FRAME_BUDGET_MS = 1000.0 / 30.0
 TARGET_MS = 0.5
 MARKS_CPU_MS = 1.0  # AD-042 §20.8: the marks are Python-side shapes and labels, so their CPU counts too
+RESNAP_MS = 500.0  # AD-042 §21.10: one re-snap after a delete (a one-off, not per frame)
 PHOTO_SIZE = (4096, 3072)
 LOAD_SIZE = (6000, 4000)
 
@@ -137,6 +146,71 @@ def load_photo(window, size, query, app, path: Path) -> tuple[float, float, str]
     return read, upload, status
 
 
+def model_rows(window, size, query, app, draws: int, names, with_marks, floor: float) -> None:
+    """AD-042 §21.10 (M5b): the model points and their arrows, a stroke moving their corners, the tick and a re-snap."""
+    from mirai import likeness_points as points_math
+
+    room = app._likeness_room
+    gpu, wall = rounds(window, size, query, app, draws, with_marks)
+    marks_gpu, marks_cpu = statistics.median(gpu), statistics.median(wall)
+
+    def vs_marks(gpu, wall, base_gpu=marks_gpu, base_cpu=marks_cpu, name="marks") -> str:
+        dg, dc = statistics.median(gpu) - base_gpu, statistics.median(wall) - base_cpu
+        return (f"   vs {name} {dg:+6.2f} ms {'ok' if dg <= TARGET_MS else 'OVER'}"
+                f"   CPU vs {name} {dc:+6.2f} ms {'ok' if dc <= MARKS_CPU_MS else 'OVER'}")
+
+    w, h = app.viewport_width, app.viewport_height
+    grid = [(w * (0.3 + 0.4 * i / 7), h * (0.25 + 0.5 * j / 7)) for j in range(8) for i in range(8)]
+    placed = 0
+    for x, y in grid:
+        if placed == len(names):
+            break
+        hit = room.model_hit(x, y)
+        if hit is not None and app.place_likeness_model_point(names[placed], app.scene.edit_object_id, hit[1]):
+            placed += 1
+    assert placed == len(names), f"only {placed} model points on the head"
+    assert app.set_likeness_arrows(shown=True, scale=3)
+    gpu, wall = rounds(window, size, query, app, draws, with_marks)
+    print(row(f"photo + marks + {placed} points", gpu, wall, floor) + vs_marks(gpu, wall))
+
+    mesh = app.scene.mesh
+    corners = sorted({v for p in app.likeness.model_points.values() for v, _w in p.corners})
+    rest = {v: mesh.vertex_position(v) for v in corners}
+
+    def stroke(i: int) -> None:  # every corner vertex moves a little each frame, as under a brush
+        d = 0.002 * ((i % 20) - 10)
+        for v in corners:
+            x, y, z = rest[v]
+            mesh.set_vertex_position(v, (x + d, y, z + d))
+
+    points = app.likeness.model_points
+    app.likeness.model_points = {}
+    gpu0, wall0 = rounds(window, size, query, app, draws, with_marks, stroke)
+    print(row("  stroke, no points", gpu0, wall0, floor))
+    app.likeness.model_points = points
+    gpu, wall = rounds(window, size, query, app, draws, with_marks, stroke)
+    print(row("  + points follow a stroke", gpu, wall, floor)
+          + vs_marks(gpu, wall, statistics.median(gpu0), statistics.median(wall0), "stroke"))
+    for v, p in rest.items():
+        mesh.set_vertex_position(v, p)
+
+    start = time.perf_counter()
+    for _ in range(100):
+        room.model_points_step()
+    tick = (time.perf_counter() - start) * 10.0
+    point = next(iter(points.values()))
+    start = time.perf_counter()
+    index = points_math.SurfaceIndex(mesh)
+    built = time.perf_counter()
+    assert index.closest(point.rest) is not None
+    done = time.perf_counter()
+    total = (done - start) * 1e3
+    print(f"  points tick ({placed} points)     wall {tick:7.3f} ms per tick")
+    print(f"  re-snap after delete        wall {total:7.1f} ms (index {1e3 * (built - start):.1f} + query "
+          f"{1e3 * (done - built):.1f})   {'ok' if total <= RESNAP_MS else 'OVER'} (target <= {RESNAP_MS:.0f} ms)")
+    assert app.clear_likeness_model_points()
+
+
 def main(argv=None) -> int:
     from pyglet import gl
 
@@ -148,7 +222,7 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     window, app = build_app(tuple(args.size))
     size = window.get_framebuffer_size()
-    print(f"Likeness camera probe (AD-042 M1 + M2 + M4a + M5a), {size[0]}x{size[1]}, {args.draws} rounds after {WARMUP_ROUNDS}")
+    print(f"Likeness camera probe (AD-042 M1 + M2 + M4a + M5a + M5b), {size[0]}x{size[1]}, {args.draws} rounds after {WARMUP_ROUNDS}")
     for line in machine_info(gl.gl_info.get_version_string(), gl.gl_info.get_renderer()):
         print(line)
     print(f"Source: {source_state()}")
@@ -218,6 +292,8 @@ def main(argv=None) -> int:
         gpu, wall = rounds(window, size, query, app, args.draws, with_marks,
                            lambda i: app.place_likeness_mark(0, names[0], 0.2 + 0.001 * (i % 100), 0.15))
         print(row("  + one mark dragged", gpu, wall, floor) + vs_view(gpu, behind, "behind") + cpu_vs(wall))
+        assert app.place_likeness_mark(0, names[0], 0.2, 0.15)
+        model_rows(window, size, query, app, args.draws, names, with_marks, floor)
         window_main.draw_likeness_marks([])
         assert app.clear_likeness_marks(0)
 
