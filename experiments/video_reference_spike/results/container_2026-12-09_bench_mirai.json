@@ -1,0 +1,449 @@
+{
+ "header": [
+  "Video reference spike - bench_mirai (video as the AD-042 backdrop behind the real viewport)",
+  "Machine: Intel(R) Xeon(R) Processor @ 2.30GHz, 4 logical CPUs, Linux-6.18.44-fc-v1422-x86_64-with-glibc2.39",
+  "GL: 4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5 / llvmpipe (LLVM 20.1.2, 256 bits) / Mesa",
+  "Python 3.13.18, pyglet 2.1.16, NumPy 2.2.6",
+  "libmpv: mpv 0.37.0 (client API 2.2, FFmpeg 6.1.1-3ubuntu5) from libmpv.so.2; GPL build (mpv default; no -Dgpl=false in its configuration)",
+  "Source: commit bae02ae349, spike folder clean",
+  "NOTE: software GL (llvmpipe): GPU and upload timings are NOT representative; this run is a function check only - the reference PC decides.",
+  "VRAM free at start: 32 MB (NVX)",
+  "Scene: Gollum_Head_05.mirai.json, 1024x768, 180 frames per row at 60 Hz, hwdec=no, renderer=gpu, vd-threads=default"
+ ],
+ "A": {
+  "frame": {
+   "n": 180,
+   "p50": 6.24,
+   "p95": 8.28,
+   "max": 11.27,
+   "min": 5.41,
+   "mean": 6.47
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 0.01,
+   "p95": 1.26,
+   "max": 2.73,
+   "min": 0.0,
+   "mean": 0.26
+  },
+  "cpu": {
+   "wall_s": 3.0,
+   "process_cores": 0.88,
+   "main_thread_cores": 0.19,
+   "other_threads_cores": 0.69
+  }
+ },
+ "A2": {
+  "frame": {
+   "n": 180,
+   "p50": 9.11,
+   "p95": 12.3,
+   "max": 36.29,
+   "min": 7.41,
+   "mean": 9.48
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 0.05,
+   "p95": 3.86,
+   "max": 31.66,
+   "min": 0.02,
+   "mean": 0.71
+  },
+  "cpu": {
+   "wall_s": 3.02,
+   "process_cores": 1.44,
+   "main_thread_cores": 0.21,
+   "other_threads_cores": 1.23
+  }
+ },
+ "open_720_ms": 253.0,
+ "B": {
+  "frame": {
+   "n": 180,
+   "p50": 7.66,
+   "p95": 9.8,
+   "max": 39.41,
+   "min": 6.68,
+   "mean": 8.21
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 0.04,
+   "p95": 2.56,
+   "max": 32.72,
+   "min": 0.02,
+   "mean": 0.62
+  },
+  "cpu": {
+   "wall_s": 3.02,
+   "process_cores": 1.22,
+   "main_thread_cores": 0.21,
+   "other_threads_cores": 1.0
+  },
+  "mpv_render": {
+   "n": 1,
+   "p50": 0.39,
+   "p95": 0.39,
+   "max": 0.39,
+   "min": 0.39,
+   "mean": 0.39
+  },
+  "video_frames": 1,
+  "drops": [
+   1,
+   0
+  ]
+ },
+ "orientation": {
+  "fbo_code": 0,
+  "window_code": 0
+ },
+ "C": {
+  "frame": {
+   "n": 180,
+   "p50": 11.34,
+   "p95": 15.67,
+   "max": 19.9,
+   "min": 6.67,
+   "mean": 11.18
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 3.55,
+   "p95": 8.9,
+   "max": 10.62,
+   "min": 0.02,
+   "mean": 3.99
+  },
+  "cpu": {
+   "wall_s": 3.01,
+   "process_cores": 1.85,
+   "main_thread_cores": 0.23,
+   "other_threads_cores": 1.62
+  },
+  "mpv_render": {
+   "n": 89,
+   "p50": 0.96,
+   "p95": 1.18,
+   "max": 4.5,
+   "min": 0.7,
+   "mean": 1.01
+  },
+  "video_frames": 89,
+  "drops": [
+   1,
+   0
+  ]
+ },
+ "E": {
+  "frame": {
+   "n": 180,
+   "p50": 11.47,
+   "p95": 15.97,
+   "max": 17.58,
+   "min": 6.61,
+   "mean": 11.21
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 6.29,
+   "p95": 8.91,
+   "max": 11.18,
+   "min": 0.02,
+   "mean": 4.04
+  },
+  "cpu": {
+   "wall_s": 3.0,
+   "process_cores": 1.78,
+   "main_thread_cores": 0.23,
+   "other_threads_cores": 1.55
+  },
+  "mpv_render": {
+   "n": 90,
+   "p50": 0.74,
+   "p95": 1.25,
+   "max": 1.96,
+   "min": 0.11,
+   "mean": 0.62
+  },
+  "video_frames": 90,
+  "drops": [
+   0,
+   0
+  ]
+ },
+ "F": {
+  "frame": {
+   "n": 180,
+   "p50": 12.9,
+   "p95": 17.16,
+   "max": 19.65,
+   "min": 7.22,
+   "mean": 12.58
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 3.16,
+   "p95": 8.74,
+   "max": 10.51,
+   "min": 0.03,
+   "mean": 3.66
+  },
+  "cpu": {
+   "wall_s": 3.02,
+   "process_cores": 2.53,
+   "main_thread_cores": 0.24,
+   "other_threads_cores": 2.29
+  },
+  "mpv_render": {
+   "n": 45,
+   "p50": 1.18,
+   "p95": 1.84,
+   "max": 2.99,
+   "min": 0.88,
+   "mean": 1.26
+  },
+  "video_frames": 45,
+  "drops": [
+   0,
+   0
+  ]
+ },
+ "G": {
+  "frame": {
+   "n": 180,
+   "p50": 18.83,
+   "p95": 25.88,
+   "max": 28.61,
+   "min": 7.93,
+   "mean": 17.46
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 10.46,
+   "p95": 15.28,
+   "max": 17.76,
+   "min": 0.04,
+   "mean": 8.19
+  },
+  "cpu": {
+   "wall_s": 3.52,
+   "process_cores": 2.84,
+   "main_thread_cores": 0.24,
+   "other_threads_cores": 2.6
+  },
+  "mpv_render": {
+   "n": 109,
+   "p50": 1.13,
+   "p95": 1.58,
+   "max": 2.36,
+   "min": 0.83,
+   "mean": 1.18
+  },
+  "video_frames": 109,
+  "drops": [
+   0,
+   0
+  ]
+ },
+ "H": {
+  "frame": {
+   "n": 180,
+   "p50": 10.17,
+   "p95": 15.74,
+   "max": 18.52,
+   "min": 6.33,
+   "mean": 10.78
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 3.88,
+   "p95": 8.55,
+   "max": 10.2,
+   "min": 0.03,
+   "mean": 3.74
+  },
+  "cpu": {
+   "wall_s": 3.0,
+   "process_cores": 1.76,
+   "main_thread_cores": 0.23,
+   "other_threads_cores": 1.52
+  },
+  "mpv_render": {
+   "n": 89,
+   "p50": 1.05,
+   "p95": 1.27,
+   "max": 2.58,
+   "min": 0.75,
+   "mean": 1.07
+  },
+  "video_frames": 89,
+  "drops": [
+   0,
+   0
+  ]
+ },
+ "H0": {
+  "frame": {
+   "n": 180,
+   "p50": 5.88,
+   "p95": 7.53,
+   "max": 16.24,
+   "min": 4.88,
+   "mean": 6.07
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 0.01,
+   "p95": 0.69,
+   "max": 2.32,
+   "min": 0.0,
+   "mean": 0.08
+  },
+  "cpu": {
+   "wall_s": 3.0,
+   "process_cores": 0.85,
+   "main_thread_cores": 0.2,
+   "other_threads_cores": 0.65
+  }
+ },
+ "I0": {
+  "frame": {
+   "n": 180,
+   "p50": 6.83,
+   "p95": 8.3,
+   "max": 10.68,
+   "min": 6.04,
+   "mean": 7.04
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 0.01,
+   "p95": 1.66,
+   "max": 2.23,
+   "min": 0.0,
+   "mean": 0.37
+  },
+  "cpu": {
+   "wall_s": 3.0,
+   "process_cores": 1.03,
+   "main_thread_cores": 0.22,
+   "other_threads_cores": 0.82
+  }
+ },
+ "I": {
+  "frame": {
+   "n": 180,
+   "p50": 12.94,
+   "p95": 16.99,
+   "max": 19.55,
+   "min": 7.08,
+   "mean": 11.98
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 6.64,
+   "p95": 8.93,
+   "max": 11.2,
+   "min": 0.03,
+   "mean": 4.38
+  },
+  "cpu": {
+   "wall_s": 3.02,
+   "process_cores": 1.93,
+   "main_thread_cores": 0.25,
+   "other_threads_cores": 1.68
+  },
+  "mpv_render": {
+   "n": 92,
+   "p50": 1.11,
+   "p95": 1.27,
+   "max": 4.16,
+   "min": 0.83,
+   "mean": 1.13
+  },
+  "video_frames": 92,
+  "drops": [
+   170,
+   0
+  ]
+ },
+ "release_720_ms": 3.9,
+ "D": {
+  "frame": {
+   "n": 180,
+   "p50": 18.75,
+   "p95": 23.28,
+   "max": 24.73,
+   "min": 7.66,
+   "mean": 15.54
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 7.29,
+   "p95": 9.0,
+   "max": 10.9,
+   "min": 0.03,
+   "mean": 4.66
+  },
+  "cpu": {
+   "wall_s": 3.41,
+   "process_cores": 2.43,
+   "main_thread_cores": 0.22,
+   "other_threads_cores": 2.21
+  },
+  "mpv_render": {
+   "n": 101,
+   "p50": 2.05,
+   "p95": 4.84,
+   "max": 5.86,
+   "min": 1.67,
+   "mean": 2.28
+  },
+  "video_frames": 101,
+  "drops": [
+   1,
+   0
+  ]
+ },
+ "release_1080_ms": 199.0,
+ "J": {
+  "frame": {
+   "n": 180,
+   "p50": 6.55,
+   "p95": 8.09,
+   "max": 8.96,
+   "min": 6.05,
+   "mean": 6.81
+  },
+  "view_gpu": {
+   "n": 180,
+   "p50": 0.01,
+   "p95": 1.26,
+   "max": 2.4,
+   "min": 0.0,
+   "mean": 0.24
+  },
+  "cpu": {
+   "wall_s": 3.0,
+   "process_cores": 0.91,
+   "main_thread_cores": 0.21,
+   "other_threads_cores": 0.7
+  }
+ },
+ "memory": {
+  "rss_A_mb": 322.98046875,
+  "rss_with_720_paused_mb": 388.0703125,
+  "rss_after_close_mb": 441.66015625,
+  "rss_after_3_more_cycles_mb": [
+   457.73046875,
+   457.73046875,
+   461.5
+  ],
+  "vram_free_A_mb": 31.9326171875,
+  "vram_free_with_video_mb": 31.9326171875,
+  "vram_free_after_mb": 31.9326171875
+ }
+}

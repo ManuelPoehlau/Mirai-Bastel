@@ -7,7 +7,7 @@ Mirai's viewport on the reference PC (Q9550 / 9800 GTX, GL 3.3) without hurting 
 - Report, findings, container numbers, integration proposal: [`docs/research/VIDEO_REFERENCE_SPIKE_2026-12-09.md`](../../docs/research/VIDEO_REFERENCE_SPIKE_2026-12-09.md)
 - Backdrop architecture it plugs into: [`docs/architecture/AD-042-LIKENESS-CAMERA-M1.md`](../../docs/architecture/AD-042-LIKENESS-CAMERA-M1.md), `src/viewport/backdrop.py`, `src/viewport/backdrop_pass.py`
 - Reference PC: [`docs/architecture/REFERENCE_HARDWARE.md`](../../docs/architecture/REFERENCE_HARDWARE.md)
-- Status: built and function-checked in the container (llvmpipe, Linux, mpv 0.37). **Reference-PC run open.**
+- Status: built and function-checked in the container (llvmpipe, Linux, mpv 0.37; raw output in `results/`). **Reference-PC run open.**
 
 ## Files
 
@@ -24,7 +24,7 @@ Mirai's viewport on the reference PC (Q9550 / 9800 GTX, GL 3.3) without hurting 
 | `tests/test_framecode.py` | the frame code round-trips and never misreads a flipped, mirrored or blended code (`pytest experiments/video_reference_spike/tests`) |
 | `spike_common.py` | statistics, RSS / VRAM / CPU meters, FBO frame-code read-back, the machine header |
 
-`clips/`, `libmpv/` and `results_*.json` are git-ignored.
+`clips/`, `libmpv/` and `results_*.json` (fresh runs) are git-ignored; `results/` holds the committed container run.
 
 ## Reading the numbers
 

@@ -1,0 +1,3295 @@
+{
+ "header": [
+  "Video reference spike - bench_video (libmpv render API -> own FBO)",
+  "Machine: Intel(R) Xeon(R) Processor @ 2.30GHz, 4 logical CPUs, Linux-6.18.44-fc-v1422-x86_64-with-glibc2.39",
+  "GL: 4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5 / llvmpipe (LLVM 20.1.2, 256 bits) / Mesa",
+  "Python 3.13.18, pyglet 2.1.16, NumPy 2.2.6",
+  "libmpv: mpv 0.37.0 (client API 2.2, FFmpeg 6.1.1-3ubuntu5) from libmpv.so.2; GPL build (mpv default; no -Dgpl=false in its configuration)",
+  "Source: commit 256b5182b3, spike folder clean",
+  "NOTE: software GL (llvmpipe): GPU and upload timings are NOT representative; this run is a function check only - the reference PC decides.",
+  "VRAM free at start: 32 MB (NVX)",
+  "Options: hwdec=no renderer=gpu vd-threads=default max_size=None steps=30 seeks=20 play=8.0s"
+ ],
+ "clips": [
+  {
+   "file": "1080p24_h264_gop250.mp4",
+   "init_ms": 7.2,
+   "load_first_frame_ms": 256.2,
+   "texture": [
+    1920,
+    1080
+   ],
+   "hwdec_current": "no",
+   "codec": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 224.02,
+     "p95": 271.08,
+     "max": 280.66,
+     "min": 179.74,
+     "mean": 220.39
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 371.62,
+     "p95": 425.87,
+     "max": 432.41,
+     "min": 326.08,
+     "mean": 371.42
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 54.79,
+     "p95": 57.62,
+     "max": 58.17,
+     "min": 52.51,
+     "mean": 54.94
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 363.23,
+     "p95": 409.66,
+     "max": 443.48,
+     "min": 335.6,
+     "mean": 371.61
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 193.42,
+     "p95": 358.1,
+     "max": 365.86,
+     "min": 33.01,
+     "mean": 172.85
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 75.99,
+     "p95": 82.23,
+     "max": 84.83,
+     "min": 73.84,
+     "mean": 76.56
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 91,
+     "p95": 247,
+     "max": 249,
+     "min": 7,
+     "mean": 109.35
+    }
+   },
+   "resume": {
+    "paused_at": 84,
+    "mpv_estimated_frame": "84",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 46.0,
+     "lag_frames": {
+      "n": 46,
+      "p50": 195,
+      "p95": 236,
+      "max": 240,
+      "min": 151,
+      "mean": 195.5
+     },
+     "release_ms": 452.0,
+     "release_ok": true,
+     "release_wall_ms": 552.3,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 6.0,
+     "lag_frames": {
+      "n": 6,
+      "p50": 26,
+      "p95": 63,
+      "max": 63,
+      "min": 9,
+      "mean": 31.67
+     },
+     "release_ms": 576.2,
+     "release_ok": true,
+     "release_wall_ms": 676.7,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 5,
+     "frames_shown_per_s": 6.0,
+     "lag_frames": {
+      "n": 6,
+      "p50": 32,
+      "p95": 81,
+      "max": 81,
+      "min": 9,
+      "mean": 40.17
+     },
+     "release_ms": 538.0,
+     "release_ok": true,
+     "release_wall_ms": 638.8,
+     "unused_pending": true
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 479,
+     "p50": 2.25,
+     "p95": 14.74,
+     "max": 25.99,
+     "min": 1.56,
+     "mean": 6.57
+    },
+    "video_frames_drawn": 194,
+    "video_fps": 24.2,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 194,
+     "p50": 1.42,
+     "p95": 2.18,
+     "max": 4.77,
+     "min": 0.17,
+     "mean": 1.51
+    },
+    "cpu": {
+     "wall_s": 8.0,
+     "process_cores": 1.36,
+     "main_thread_cores": 0.07,
+     "other_threads_cores": 1.3
+    },
+    "rss_mb": 280.1,
+    "rss_delta_mb": 6.8,
+    "mpv_render_gpu": {
+     "n": 194,
+     "p50": 9.32,
+     "p95": 11.58,
+     "max": 13.56,
+     "min": 7.55,
+     "mean": 9.61
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 30,
+     "last": 221,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 105.9,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 2.6,
+   "rss_after_release_mb": 105.2,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "1080p24_h264_intra.mp4",
+   "init_ms": 7.2,
+   "load_first_frame_ms": 234.1,
+   "texture": [
+    1920,
+    1080
+   ],
+   "hwdec_current": "no",
+   "codec": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 23.76,
+     "p95": 27.38,
+     "max": 28.62,
+     "min": 20.34,
+     "mean": 23.93
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 23.64,
+     "p95": 27.31,
+     "max": 28.1,
+     "min": 20.49,
+     "mean": 24.17
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 54.82,
+     "p95": 57.6,
+     "max": 57.61,
+     "min": 52.24,
+     "mean": 55.01
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 43.59,
+     "p95": 48.43,
+     "max": 49.18,
+     "min": 38.77,
+     "mean": 44.24
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 25.56,
+     "p95": 27.28,
+     "max": 27.51,
+     "min": 21.42,
+     "mean": 25.34
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 76.59,
+     "p95": 81.05,
+     "max": 81.52,
+     "min": 71.82,
+     "mean": 76.82
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 0,
+     "p95": 0,
+     "max": 0,
+     "min": 0,
+     "mean": 0.0
+    }
+   },
+   "resume": {
+    "paused_at": 84,
+    "mpv_estimated_frame": "84",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 45.0,
+     "lag_frames": {
+      "n": 45,
+      "p50": 2,
+      "p95": 4,
+      "max": 5,
+      "min": 1,
+      "mean": 2.73
+     },
+     "release_ms": 55.3,
+     "release_ok": true,
+     "release_wall_ms": 155.7,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 58,
+     "frames_shown_per_s": 45.0,
+     "lag_frames": {
+      "n": 45,
+      "p50": 2,
+      "p95": 3,
+      "max": 3,
+      "min": 1,
+      "mean": 2.02
+     },
+     "release_ms": 34.4,
+     "release_ok": true,
+     "release_wall_ms": 233.5,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 45,
+     "frames_shown_per_s": 43.0,
+     "lag_frames": {
+      "n": 43,
+      "p50": 2,
+      "p95": 2,
+      "max": 3,
+      "min": 0,
+      "mean": 1.47
+     },
+     "release_ms": 43.7,
+     "release_ok": true,
+     "release_wall_ms": 144.1,
+     "unused_pending": false
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 479,
+     "p50": 2.54,
+     "p95": 16.25,
+     "max": 19.41,
+     "min": 1.79,
+     "mean": 7.28
+    },
+    "video_frames_drawn": 194,
+    "video_fps": 24.2,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 194,
+     "p50": 2.12,
+     "p95": 3.18,
+     "max": 4.51,
+     "min": 0.31,
+     "mean": 2.22
+    },
+    "cpu": {
+     "wall_s": 8.01,
+     "process_cores": 1.51,
+     "main_thread_cores": 0.08,
+     "other_threads_cores": 1.43
+    },
+    "rss_mb": 314.0,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 194,
+     "p50": 10.39,
+     "p95": 13.06,
+     "max": 15.02,
+     "min": 7.94,
+     "mean": 10.63
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 30,
+     "last": 221,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 34.6,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 4.0,
+   "rss_after_release_mb": 33.9,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "1080p30_ffv1.mkv",
+   "init_ms": 7.6,
+   "load_first_frame_ms": 242.8,
+   "texture": [
+    1920,
+    1080
+   ],
+   "hwdec_current": "no",
+   "codec": "FFmpeg video codec #1",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 40.29,
+     "p95": 48.12,
+     "max": 48.63,
+     "min": 34.13,
+     "mean": 40.08
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 38.03,
+     "p95": 44.49,
+     "max": 45.61,
+     "min": 32.28,
+     "mean": 38.82
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 47.43,
+     "p95": 50.15,
+     "max": 50.47,
+     "min": 44.48,
+     "mean": 47.2
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 114.05,
+     "p95": 134.07,
+     "max": 140.3,
+     "min": 102.43,
+     "mean": 115.59
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 39.67,
+     "p95": 42.7,
+     "max": 45.42,
+     "min": 34.47,
+     "mean": 39.19
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 87.46,
+     "p95": 89.42,
+     "max": 90.23,
+     "min": 84.82,
+     "mean": 87.26
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 0,
+     "p95": 0,
+     "max": 0,
+     "min": 0,
+     "mean": 0.0
+    }
+   },
+   "resume": {
+    "paused_at": 90,
+    "mpv_estimated_frame": "90",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 27.0,
+     "lag_frames": {
+      "n": 27,
+      "p50": 4,
+      "p95": 5,
+      "max": 5,
+      "min": 2,
+      "mean": 3.93
+     },
+     "release_ms": 69.9,
+     "release_ok": true,
+     "release_wall_ms": 170.2,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 25.0,
+     "lag_frames": {
+      "n": 25,
+      "p50": 4,
+      "p95": 5,
+      "max": 5,
+      "min": 3,
+      "mean": 4.2
+     },
+     "release_ms": 65.1,
+     "release_ok": true,
+     "release_wall_ms": 165.4,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 35,
+     "frames_shown_per_s": 27.0,
+     "lag_frames": {
+      "n": 27,
+      "p50": 4,
+      "p95": 5,
+      "max": 5,
+      "min": 2,
+      "mean": 4.04
+     },
+     "release_ms": 72.3,
+     "release_ok": true,
+     "release_wall_ms": 172.5,
+     "unused_pending": false
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 469,
+     "p50": 12.98,
+     "p95": 19.3,
+     "max": 22.55,
+     "min": 1.64,
+     "mean": 9.49
+    },
+    "video_frames_drawn": 241,
+    "video_fps": 30.1,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 241,
+     "p50": 2.02,
+     "p95": 5.82,
+     "max": 9.07,
+     "min": 0.19,
+     "mean": 2.57
+    },
+    "cpu": {
+     "wall_s": 8.02,
+     "process_cores": 2.06,
+     "main_thread_cores": 0.09,
+     "other_threads_cores": 1.98
+    },
+    "rss_mb": 324.8,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 241,
+     "p50": 11.85,
+     "p95": 15.61,
+     "max": 19.09,
+     "min": 8.96,
+     "mean": 12.17
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 31,
+     "last": 269,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 11.5,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 2.8,
+   "rss_after_release_mb": 11.0,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "1080p30_h264_gop12.mp4",
+   "init_ms": 7.3,
+   "load_first_frame_ms": 232.3,
+   "texture": [
+    1920,
+    1080
+   ],
+   "hwdec_current": "no",
+   "codec": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 34.4,
+     "p95": 44.1,
+     "max": 44.8,
+     "min": 26.11,
+     "mean": 34.92
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 36.31,
+     "p95": 46.01,
+     "max": 52.14,
+     "min": 24.87,
+     "mean": 36.64
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 46.91,
+     "p95": 51.91,
+     "max": 147.82,
+     "min": 43.85,
+     "mean": 50.27
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 53.71,
+     "p95": 64.54,
+     "max": 65.8,
+     "min": 44.17,
+     "mean": 54.63
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 36.12,
+     "p95": 43.29,
+     "max": 53.09,
+     "min": 26.94,
+     "mean": 35.92
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 78.4,
+     "p95": 82.7,
+     "max": 84.23,
+     "min": 72.48,
+     "mean": 78.18
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 6,
+     "p95": 11,
+     "max": 11,
+     "min": 0,
+     "mean": 5.7
+    }
+   },
+   "resume": {
+    "paused_at": 90,
+    "mpv_estimated_frame": "90",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 45.0,
+     "lag_frames": {
+      "n": 45,
+      "p50": 8,
+      "p95": 14,
+      "max": 14,
+      "min": 2,
+      "mean": 8.31
+     },
+     "release_ms": 46.4,
+     "release_ok": true,
+     "release_wall_ms": 147.1,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 31.0,
+     "lag_frames": {
+      "n": 31,
+      "p50": 3,
+      "p95": 4,
+      "max": 5,
+      "min": 2,
+      "mean": 3.32
+     },
+     "release_ms": 66.5,
+     "release_ok": true,
+     "release_wall_ms": 166.8,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 34,
+     "frames_shown_per_s": 30.0,
+     "lag_frames": {
+      "n": 30,
+      "p50": 3,
+      "p95": 6,
+      "max": 6,
+      "min": 1,
+      "mean": 3.37
+     },
+     "release_ms": 62.7,
+     "release_ok": true,
+     "release_wall_ms": 163.0,
+     "unused_pending": false
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 477,
+     "p50": 12.65,
+     "p95": 17.3,
+     "max": 23.01,
+     "min": 1.71,
+     "mean": 8.72
+    },
+    "video_frames_drawn": 241,
+    "video_fps": 30.1,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 241,
+     "p50": 2.08,
+     "p95": 3.58,
+     "max": 6.9,
+     "min": 0.3,
+     "mean": 2.16
+    },
+    "cpu": {
+     "wall_s": 8.0,
+     "process_cores": 1.77,
+     "main_thread_cores": 0.09,
+     "other_threads_cores": 1.68
+    },
+    "rss_mb": 336.6,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 241,
+     "p50": 10.55,
+     "p95": 13.13,
+     "max": 16.56,
+     "min": 8.58,
+     "mean": 10.85
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 31,
+     "last": 269,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 12.2,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 3.8,
+   "rss_after_release_mb": 11.5,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "1080p30_h264_gop250.mp4",
+   "init_ms": 8.0,
+   "load_first_frame_ms": 239.5,
+   "texture": [
+    1920,
+    1080
+   ],
+   "hwdec_current": "no",
+   "codec": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 222.54,
+     "p95": 263.74,
+     "max": 276.71,
+     "min": 175.98,
+     "mean": 222.37
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 395.85,
+     "p95": 506.74,
+     "max": 507.23,
+     "min": 331.53,
+     "mean": 403.3
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 48.82,
+     "p95": 52.34,
+     "max": 55.42,
+     "min": 45.74,
+     "mean": 49.32
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 377.29,
+     "p95": 442.88,
+     "max": 443.78,
+     "min": 336.43,
+     "mean": 383.37
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 213.86,
+     "p95": 426.3,
+     "max": 437.43,
+     "min": 42.12,
+     "mean": 225.67
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 76.94,
+     "p95": 79.22,
+     "max": 81.01,
+     "min": 74.86,
+     "mean": 77.02
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 64,
+     "p95": 242,
+     "max": 248,
+     "min": 5,
+     "mean": 77.8
+    }
+   },
+   "resume": {
+    "paused_at": 90,
+    "mpv_estimated_frame": "90",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 38.0,
+     "lag_frames": {
+      "n": 38,
+      "p50": 196,
+      "p95": 236,
+      "max": 239,
+      "min": 151,
+      "mean": 196.58
+     },
+     "release_ms": 442.5,
+     "release_ok": true,
+     "release_wall_ms": 543.7,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 6.0,
+     "lag_frames": {
+      "n": 6,
+      "p50": 27,
+      "p95": 65,
+      "max": 65,
+      "min": 9,
+      "mean": 31.83
+     },
+     "release_ms": 562.8,
+     "release_ok": true,
+     "release_wall_ms": 663.8,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 5,
+     "frames_shown_per_s": 5.0,
+     "lag_frames": {
+      "n": 5,
+      "p50": 34,
+      "p95": 89,
+      "max": 89,
+      "min": 9,
+      "mean": 43.4
+     },
+     "release_ms": 615.5,
+     "release_ok": true,
+     "release_wall_ms": 716.9,
+     "unused_pending": true
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 469,
+     "p50": 14.06,
+     "p95": 19.41,
+     "max": 29.14,
+     "min": 1.96,
+     "mean": 9.66
+    },
+    "video_frames_drawn": 241,
+    "video_fps": 30.1,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 241,
+     "p50": 2.34,
+     "p95": 2.96,
+     "max": 6.22,
+     "min": 0.37,
+     "mean": 2.42
+    },
+    "cpu": {
+     "wall_s": 8.01,
+     "process_cores": 1.93,
+     "main_thread_cores": 0.11,
+     "other_threads_cores": 1.82
+    },
+    "rss_mb": 344.8,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 241,
+     "p50": 11.23,
+     "p95": 15.16,
+     "max": 20.07,
+     "min": 9.14,
+     "mean": 11.78
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 31,
+     "last": 269,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 8.9,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 4.2,
+   "rss_after_release_mb": 8.2,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "1080p30_h264_intra.mp4",
+   "init_ms": 8.8,
+   "load_first_frame_ms": 239.9,
+   "texture": [
+    1920,
+    1080
+   ],
+   "hwdec_current": "no",
+   "codec": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 27.17,
+     "p95": 32.43,
+     "max": 32.71,
+     "min": 20.71,
+     "mean": 26.96
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 26.37,
+     "p95": 32.54,
+     "max": 35.49,
+     "min": 23.31,
+     "mean": 26.92
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 47.84,
+     "p95": 50.93,
+     "max": 51.35,
+     "min": 46.0,
+     "mean": 48.32
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 54.02,
+     "p95": 59.01,
+     "max": 60.29,
+     "min": 46.9,
+     "mean": 53.32
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 24.11,
+     "p95": 27.9,
+     "max": 28.27,
+     "min": 21.31,
+     "mean": 24.44
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 74.94,
+     "p95": 79.68,
+     "max": 89.57,
+     "min": 72.43,
+     "mean": 76.03
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 0,
+     "p95": 0,
+     "max": 0,
+     "min": 0,
+     "mean": 0.0
+    }
+   },
+   "resume": {
+    "paused_at": 90,
+    "mpv_estimated_frame": "90",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 46.0,
+     "lag_frames": {
+      "n": 46,
+      "p50": 2,
+      "p95": 4,
+      "max": 4,
+      "min": 1,
+      "mean": 2.17
+     },
+     "release_ms": 25.4,
+     "release_ok": true,
+     "release_wall_ms": 143.8,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 59,
+     "frames_shown_per_s": 42.0,
+     "lag_frames": {
+      "n": 42,
+      "p50": 3,
+      "p95": 4,
+      "max": 5,
+      "min": 1,
+      "mean": 2.64
+     },
+     "release_ms": 36.8,
+     "release_ok": true,
+     "release_wall_ms": 137.1,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 43,
+     "frames_shown_per_s": 42.0,
+     "lag_frames": {
+      "n": 42,
+      "p50": 1,
+      "p95": 3,
+      "max": 3,
+      "min": 0,
+      "mean": 1.57
+     },
+     "release_ms": 27.2,
+     "release_ok": true,
+     "release_wall_ms": 219.8,
+     "unused_pending": true
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 478,
+     "p50": 5.51,
+     "p95": 17.14,
+     "max": 19.8,
+     "min": 1.71,
+     "mean": 8.43
+    },
+    "video_frames_drawn": 241,
+    "video_fps": 30.1,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 241,
+     "p50": 1.82,
+     "p95": 2.42,
+     "max": 6.06,
+     "min": 0.26,
+     "mean": 1.91
+    },
+    "cpu": {
+     "wall_s": 8.0,
+     "process_cores": 1.74,
+     "main_thread_cores": 0.1,
+     "other_threads_cores": 1.64
+    },
+    "rss_mb": 344.8,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 241,
+     "p50": 9.95,
+     "p95": 12.75,
+     "max": 15.78,
+     "min": 7.9,
+     "mean": 10.32
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 31,
+     "last": 269,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 0.7,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 3.7,
+   "rss_after_release_mb": 0.0,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "1080p30_mjpeg.mkv",
+   "init_ms": 7.9,
+   "load_first_frame_ms": 224.4,
+   "texture": [
+    1920,
+    1080
+   ],
+   "hwdec_current": "no",
+   "codec": "MJPEG (Motion JPEG)",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 26.53,
+     "p95": 31.8,
+     "max": 32.82,
+     "min": 15.15,
+     "mean": 25.58
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 26.38,
+     "p95": 31.43,
+     "max": 32.75,
+     "min": 17.21,
+     "mean": 25.69
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 47.12,
+     "p95": 54.11,
+     "max": 54.96,
+     "min": 44.91,
+     "mean": 48.03
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 1,
+     "p50": 75.64,
+     "p95": 75.64,
+     "max": 75.64,
+     "min": 75.64,
+     "mean": 75.64
+    },
+    "wrong": 29,
+    "timeouts": 29,
+    "detail": [
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ]
+    ]
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 25.64,
+     "p95": 32.25,
+     "max": 32.53,
+     "min": 15.04,
+     "mean": 24.8
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 80.06,
+     "p95": 84.88,
+     "max": 84.89,
+     "min": 75.77,
+     "mean": 80.07
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 0,
+     "p95": 0,
+     "max": 0,
+     "min": 0,
+     "mean": 0.0
+    }
+   },
+   "resume": {
+    "paused_at": 90,
+    "mpv_estimated_frame": "60",
+    "step_fwd_ok": true,
+    "step_back_ok": false
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 78.0,
+     "lag_frames": {
+      "n": 78,
+      "p50": 3,
+      "p95": 4,
+      "max": 5,
+      "min": 0,
+      "mean": 2.95
+     },
+     "release_ms": 37.9,
+     "release_ok": true,
+     "release_wall_ms": 150.0,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 74.0,
+     "lag_frames": {
+      "n": 74,
+      "p50": 3,
+      "p95": 5,
+      "max": 5,
+      "min": 0,
+      "mean": 3.15
+     },
+     "release_ms": 45.3,
+     "release_ok": true,
+     "release_wall_ms": 159.3,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 41,
+     "frames_shown_per_s": 80.0,
+     "lag_frames": {
+      "n": 80,
+      "p50": 2,
+      "p95": 4,
+      "max": 4,
+      "min": 0,
+      "mean": 2.3
+     },
+     "release_ms": 26.6,
+     "release_ok": true,
+     "release_wall_ms": 138.1,
+     "unused_pending": true
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 478,
+     "p50": 4.78,
+     "p95": 17.27,
+     "max": 19.13,
+     "min": 1.63,
+     "mean": 8.77
+    },
+    "video_frames_drawn": 241,
+    "video_fps": 30.1,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 241,
+     "p50": 2.01,
+     "p95": 2.37,
+     "max": 4.8,
+     "min": 0.31,
+     "mean": 2.0
+    },
+    "cpu": {
+     "wall_s": 8.01,
+     "process_cores": 1.77,
+     "main_thread_cores": 0.09,
+     "other_threads_cores": 1.68
+    },
+    "rss_mb": 344.8,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 241,
+     "p50": 10.81,
+     "p95": 13.28,
+     "max": 14.67,
+     "min": 8.25,
+     "mean": 10.93
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 31,
+     "last": 269,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 0.6,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 2.4,
+   "rss_after_release_mb": 0.2,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "2160p30_h264_gop250.mp4",
+   "init_ms": 7.8,
+   "load_first_frame_ms": 313.2,
+   "texture": [
+    3840,
+    2160
+   ],
+   "hwdec_current": "no",
+   "codec": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 751.28,
+     "p95": 839.84,
+     "max": 847.77,
+     "min": 652.56,
+     "mean": 749.54
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 1381.3,
+     "p95": 1541.1,
+     "max": 1570.56,
+     "min": 1203.59,
+     "mean": 1364.99
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 82.32,
+     "p95": 92.13,
+     "max": 95.33,
+     "min": 73.12,
+     "mean": 82.99
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 1339.46,
+     "p95": 1462.7,
+     "max": 1492.91,
+     "min": 1237.85,
+     "mean": 1345.97
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 703.22,
+     "p95": 1411.31,
+     "max": 1432.48,
+     "min": 144.24,
+     "mean": 734.85
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 139.94,
+     "p95": 151.37,
+     "max": 198.17,
+     "min": 132.73,
+     "mean": 143.88
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 64,
+     "p95": 242,
+     "max": 248,
+     "min": 5,
+     "mean": 77.8
+    }
+   },
+   "resume": {
+    "paused_at": 90,
+    "mpv_estimated_frame": "90",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 57,
+     "frames_shown_per_s": 12.0,
+     "lag_frames": {
+      "n": 12,
+      "p50": 198,
+      "p95": 227,
+      "max": 234,
+      "min": 153,
+      "mean": 194.0
+     },
+     "release_ms": 1532.9,
+     "release_ok": true,
+     "release_wall_ms": 1633.4,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 3.0,
+     "lag_frames": {
+      "n": 3,
+      "p50": 39,
+      "p95": 67,
+      "max": 67,
+      "min": 9,
+      "mean": 38.33
+     },
+     "release_ms": 1724.5,
+     "release_ok": true,
+     "release_wall_ms": 1824.7,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 5,
+     "frames_shown_per_s": 3.0,
+     "lag_frames": {
+      "n": 3,
+      "p50": 38,
+      "p95": 66,
+      "max": 66,
+      "min": 10,
+      "mean": 38.0
+     },
+     "release_ms": 1653.8,
+     "release_ok": true,
+     "release_wall_ms": 1754.0,
+     "unused_pending": true
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 151,
+     "p50": 53.01,
+     "p95": 61.15,
+     "max": 68.72,
+     "min": 3.12,
+     "mean": 52.9
+    },
+    "video_frames_drawn": 151,
+    "video_fps": 18.9,
+    "vo_drops": 89,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 151,
+     "p50": 6.01,
+     "p95": 7.27,
+     "max": 9.22,
+     "min": 0.39,
+     "mean": 5.97
+    },
+    "cpu": {
+     "wall_s": 8.01,
+     "process_cores": 3.43,
+     "main_thread_cores": 0.14,
+     "other_threads_cores": 3.29
+    },
+    "rss_mb": 520.6,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 151,
+     "p50": 44.35,
+     "p95": 51.82,
+     "max": 58.63,
+     "min": 30.8,
+     "mean": 44.73
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 31,
+     "last": 267,
+     "repeats": 0,
+     "skipped_frames": 88,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 176.3,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 5.1,
+   "rss_after_release_mb": 109.5,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "720p30_ffv1.mkv",
+   "init_ms": 7.2,
+   "load_first_frame_ms": 230.7,
+   "texture": [
+    1280,
+    720
+   ],
+   "hwdec_current": "no",
+   "codec": "FFmpeg video codec #1",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 20.49,
+     "p95": 27.87,
+     "max": 28.64,
+     "min": 18.0,
+     "mean": 21.37
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 19.65,
+     "p95": 24.05,
+     "max": 37.64,
+     "min": 18.14,
+     "mean": 20.87
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 39.73,
+     "p95": 41.49,
+     "max": 43.64,
+     "min": 38.46,
+     "mean": 40.02
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 63.45,
+     "p95": 71.18,
+     "max": 79.69,
+     "min": 56.93,
+     "mean": 64.75
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 21.87,
+     "p95": 23.87,
+     "max": 25.03,
+     "min": 18.55,
+     "mean": 21.69
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 71.94,
+     "p95": 76.27,
+     "max": 78.68,
+     "min": 68.48,
+     "mean": 71.89
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 0,
+     "p95": 0,
+     "max": 0,
+     "min": 0,
+     "mean": 0.0
+    }
+   },
+   "resume": {
+    "paused_at": 90,
+    "mpv_estimated_frame": "90",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 48.0,
+     "lag_frames": {
+      "n": 48,
+      "p50": 2,
+      "p95": 3,
+      "max": 4,
+      "min": 1,
+      "mean": 2.31
+     },
+     "release_ms": 43.2,
+     "release_ok": true,
+     "release_wall_ms": 143.8,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 47.0,
+     "lag_frames": {
+      "n": 47,
+      "p50": 2,
+      "p95": 4,
+      "max": 4,
+      "min": 1,
+      "mean": 2.51
+     },
+     "release_ms": 40.0,
+     "release_ok": true,
+     "release_wall_ms": 140.8,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 52,
+     "frames_shown_per_s": 45.0,
+     "lag_frames": {
+      "n": 45,
+      "p50": 2,
+      "p95": 3,
+      "max": 4,
+      "min": 1,
+      "mean": 2.09
+     },
+     "release_ms": 35.9,
+     "release_ok": true,
+     "release_wall_ms": 136.5,
+     "unused_pending": false
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 480,
+     "p50": 6.97,
+     "p95": 11.54,
+     "max": 21.28,
+     "min": 1.4,
+     "mean": 5.71
+    },
+    "video_frames_drawn": 241,
+    "video_fps": 30.1,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 241,
+     "p50": 0.9,
+     "p95": 4.63,
+     "max": 6.55,
+     "min": 0.16,
+     "mean": 1.99
+    },
+    "cpu": {
+     "wall_s": 8.01,
+     "process_cores": 1.19,
+     "main_thread_cores": 0.05,
+     "other_threads_cores": 1.13
+    },
+    "rss_mb": 389.8,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 241,
+     "p50": 5.79,
+     "p95": 8.86,
+     "max": 14.12,
+     "min": 3.34,
+     "mean": 6.17
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 31,
+     "last": 269,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": -64.1,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 3.0,
+   "rss_after_release_mb": -64.6,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "720p30_h264_gop12.mp4",
+   "init_ms": 7.8,
+   "load_first_frame_ms": 223.5,
+   "texture": [
+    1280,
+    720
+   ],
+   "hwdec_current": "no",
+   "codec": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 18.71,
+     "p95": 22.43,
+     "max": 24.17,
+     "min": 11.75,
+     "mean": 18.53
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 17.66,
+     "p95": 21.68,
+     "max": 22.41,
+     "min": 12.53,
+     "mean": 17.78
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 40.54,
+     "p95": 42.34,
+     "max": 43.8,
+     "min": 38.76,
+     "mean": 40.8
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 29.51,
+     "p95": 37.9,
+     "max": 38.8,
+     "min": 25.06,
+     "mean": 30.57
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 17.68,
+     "p95": 21.68,
+     "max": 30.71,
+     "min": 12.75,
+     "mean": 17.75
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 64.67,
+     "p95": 67.0,
+     "max": 68.24,
+     "min": 62.21,
+     "mean": 64.92
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 6,
+     "p95": 11,
+     "max": 11,
+     "min": 0,
+     "mean": 5.7
+    }
+   },
+   "resume": {
+    "paused_at": 90,
+    "mpv_estimated_frame": "90",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 60.0,
+     "lag_frames": {
+      "n": 60,
+      "p50": 6,
+      "p95": 11,
+      "max": 11,
+      "min": 0,
+      "mean": 6.1
+     },
+     "release_ms": 13.7,
+     "release_ok": true,
+     "release_wall_ms": 212.4,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 58.0,
+     "lag_frames": {
+      "n": 58,
+      "p50": 2,
+      "p95": 3,
+      "max": 3,
+      "min": 0,
+      "mean": 1.67
+     },
+     "release_ms": 28.0,
+     "release_ok": true,
+     "release_wall_ms": 128.7,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 57,
+     "frames_shown_per_s": 56.0,
+     "lag_frames": {
+      "n": 56,
+      "p50": 1,
+      "p95": 2,
+      "max": 2,
+      "min": 0,
+      "mean": 1.21
+     },
+     "release_ms": 23.5,
+     "release_ok": true,
+     "release_wall_ms": 124.4,
+     "unused_pending": false
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 480,
+     "p50": 6.89,
+     "p95": 10.76,
+     "max": 14.58,
+     "min": 1.6,
+     "mean": 5.63
+    },
+    "video_frames_drawn": 242,
+    "video_fps": 30.2,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 242,
+     "p50": 1.24,
+     "p95": 3.12,
+     "max": 4.79,
+     "min": 0.27,
+     "mean": 1.47
+    },
+    "cpu": {
+     "wall_s": 8.0,
+     "process_cores": 1.02,
+     "main_thread_cores": 0.06,
+     "other_threads_cores": 0.96
+    },
+    "rss_mb": 394.1,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 242,
+     "p50": 5.8,
+     "p95": 7.22,
+     "max": 9.76,
+     "min": 4.11,
+     "mean": 5.81
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 30,
+     "last": 269,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 4.8,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 4.0,
+   "rss_after_release_mb": 4.2,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "720p30_h264_gop250.mp4",
+   "init_ms": 7.6,
+   "load_first_frame_ms": 222.1,
+   "texture": [
+    1280,
+    720
+   ],
+   "hwdec_current": "no",
+   "codec": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 93.96,
+     "p95": 128.4,
+     "max": 147.74,
+     "min": 82.5,
+     "mean": 101.35
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 183.26,
+     "p95": 214.87,
+     "max": 217.51,
+     "min": 161.45,
+     "mean": 188.58
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 41.12,
+     "p95": 43.71,
+     "max": 44.1,
+     "min": 39.4,
+     "mean": 41.12
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 180.79,
+     "p95": 217.99,
+     "max": 222.13,
+     "min": 157.17,
+     "mean": 182.22
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 95.09,
+     "p95": 207.18,
+     "max": 209.72,
+     "min": 23.31,
+     "mean": 102.75
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 64.66,
+     "p95": 67.3,
+     "max": 67.51,
+     "min": 62.14,
+     "mean": 64.66
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 64,
+     "p95": 242,
+     "max": 248,
+     "min": 5,
+     "mean": 77.8
+    }
+   },
+   "resume": {
+    "paused_at": 90,
+    "mpv_estimated_frame": "90",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 60.0,
+     "lag_frames": {
+      "n": 60,
+      "p50": 196,
+      "p95": 235,
+      "max": 239,
+      "min": 151,
+      "mean": 194.9
+     },
+     "release_ms": 201.9,
+     "release_ok": true,
+     "release_wall_ms": 302.1,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 12.0,
+     "lag_frames": {
+      "n": 12,
+      "p50": 19,
+      "p95": 24,
+      "max": 25,
+      "min": 9,
+      "mean": 17.83
+     },
+     "release_ms": 336.5,
+     "release_ok": true,
+     "release_wall_ms": 437.3,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 7,
+     "frames_shown_per_s": 11.0,
+     "lag_frames": {
+      "n": 11,
+      "p50": 28,
+      "p95": 37,
+      "max": 37,
+      "min": 9,
+      "mean": 26.91
+     },
+     "release_ms": 277.1,
+     "release_ok": true,
+     "release_wall_ms": 378.0,
+     "unused_pending": true
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 480,
+     "p50": 7.33,
+     "p95": 10.76,
+     "max": 13.77,
+     "min": 1.64,
+     "mean": 5.67
+    },
+    "video_frames_drawn": 242,
+    "video_fps": 30.2,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 242,
+     "p50": 1.27,
+     "p95": 3.27,
+     "max": 4.33,
+     "min": 0.28,
+     "mean": 1.57
+    },
+    "cpu": {
+     "wall_s": 8.0,
+     "process_cores": 1.03,
+     "main_thread_cores": 0.06,
+     "other_threads_cores": 0.97
+    },
+    "rss_mb": 394.7,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 242,
+     "p50": 5.7,
+     "p95": 7.4,
+     "max": 9.97,
+     "min": 4.11,
+     "mean": 5.75
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 30,
+     "last": 269,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 1.3,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 3.8,
+   "rss_after_release_mb": 0.6,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "720p30_h264_intra.mp4",
+   "init_ms": 10.8,
+   "load_first_frame_ms": 222.4,
+   "texture": [
+    1280,
+    720
+   ],
+   "hwdec_current": "no",
+   "codec": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 12.99,
+     "p95": 15.45,
+     "max": 15.98,
+     "min": 11.17,
+     "mean": 13.19
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 11.49,
+     "p95": 14.65,
+     "max": 15.43,
+     "min": 9.9,
+     "mean": 12.06
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 41.08,
+     "p95": 42.22,
+     "max": 43.14,
+     "min": 39.82,
+     "mean": 41.11
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 27.45,
+     "p95": 31.0,
+     "max": 33.52,
+     "min": 24.02,
+     "mean": 27.49
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 12.91,
+     "p95": 15.1,
+     "max": 15.11,
+     "min": 10.19,
+     "mean": 12.67
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 63.6,
+     "p95": 66.19,
+     "max": 66.34,
+     "min": 61.37,
+     "mean": 63.76
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 0,
+     "p95": 0,
+     "max": 0,
+     "min": 0,
+     "mean": 0.0
+    }
+   },
+   "resume": {
+    "paused_at": 90,
+    "mpv_estimated_frame": "90",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 60.0,
+     "lag_frames": {
+      "n": 60,
+      "p50": 0,
+      "p95": 1,
+      "max": 1,
+      "min": 0,
+      "mean": 0.15
+     },
+     "release_ms": 11.9,
+     "release_ok": true,
+     "release_wall_ms": 209.9,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 60.0,
+     "lag_frames": {
+      "n": 60,
+      "p50": 0,
+      "p95": 1,
+      "max": 1,
+      "min": 0,
+      "mean": 0.25
+     },
+     "release_ms": 13.0,
+     "release_ok": true,
+     "release_wall_ms": 113.3,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 60.0,
+     "lag_frames": {
+      "n": 60,
+      "p50": 0,
+      "p95": 1,
+      "max": 1,
+      "min": 0,
+      "mean": 0.32
+     },
+     "release_ms": 10.8,
+     "release_ok": true,
+     "release_wall_ms": 110.9,
+     "unused_pending": false
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 480,
+     "p50": 4.59,
+     "p95": 9.92,
+     "max": 15.15,
+     "min": 1.48,
+     "mean": 5.22
+    },
+    "video_frames_drawn": 241,
+    "video_fps": 30.1,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 241,
+     "p50": 1.13,
+     "p95": 3.31,
+     "max": 3.91,
+     "min": 0.26,
+     "mean": 1.37
+    },
+    "cpu": {
+     "wall_s": 8.0,
+     "process_cores": 0.94,
+     "main_thread_cores": 0.06,
+     "other_threads_cores": 0.89
+    },
+    "rss_mb": 396.2,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 241,
+     "p50": 5.13,
+     "p95": 7.11,
+     "max": 10.84,
+     "min": 3.91,
+     "mean": 5.3
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 31,
+     "last": 269,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 2.2,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 4.4,
+   "rss_after_release_mb": 1.6,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "720p30_mjpeg.mkv",
+   "init_ms": 8.8,
+   "load_first_frame_ms": 219.0,
+   "texture": [
+    1280,
+    720
+   ],
+   "hwdec_current": "no",
+   "codec": "MJPEG (Motion JPEG)",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 14.29,
+     "p95": 16.71,
+     "max": 17.65,
+     "min": 8.31,
+     "mean": 13.52
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 14.0,
+     "p95": 15.85,
+     "max": 18.46,
+     "min": 8.04,
+     "mean": 13.82
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 40.89,
+     "p95": 43.59,
+     "max": 44.02,
+     "min": 39.17,
+     "mean": 41.12
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 1,
+     "p50": 30.7,
+     "p95": 30.7,
+     "max": 30.7,
+     "min": 30.7,
+     "mean": 30.7
+    },
+    "wrong": 29,
+    "timeouts": 29,
+    "detail": [
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ]
+    ]
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 13.98,
+     "p95": 17.53,
+     "max": 17.87,
+     "min": 12.26,
+     "mean": 14.49
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 64.73,
+     "p95": 69.5,
+     "max": 76.55,
+     "min": 63.0,
+     "mean": 65.63
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 0,
+     "p95": 0,
+     "max": 0,
+     "min": 0,
+     "mean": 0.0
+    }
+   },
+   "resume": {
+    "paused_at": 90,
+    "mpv_estimated_frame": "60",
+    "step_fwd_ok": true,
+    "step_back_ok": false
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 120.0,
+     "lag_frames": {
+      "n": 120,
+      "p50": 1,
+      "p95": 2,
+      "max": 2,
+      "min": 0,
+      "mean": 0.91
+     },
+     "release_ms": 12.0,
+     "release_ok": true,
+     "release_wall_ms": 112.9,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 120.0,
+     "lag_frames": {
+      "n": 120,
+      "p50": 1,
+      "p95": 2,
+      "max": 2,
+      "min": 0,
+      "mean": 0.93
+     },
+     "release_ms": 12.8,
+     "release_ok": true,
+     "release_wall_ms": 113.6,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 120.0,
+     "lag_frames": {
+      "n": 120,
+      "p50": 1,
+      "p95": 2,
+      "max": 2,
+      "min": 0,
+      "mean": 0.98
+     },
+     "release_ms": 15.0,
+     "release_ok": true,
+     "release_wall_ms": 115.6,
+     "unused_pending": false
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 480,
+     "p50": 6.78,
+     "p95": 9.89,
+     "max": 13.44,
+     "min": 1.55,
+     "mean": 5.33
+    },
+    "video_frames_drawn": 240,
+    "video_fps": 30.0,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 240,
+     "p50": 1.14,
+     "p95": 2.31,
+     "max": 3.4,
+     "min": 0.2,
+     "mean": 1.3
+    },
+    "cpu": {
+     "wall_s": 8.0,
+     "process_cores": 0.98,
+     "main_thread_cores": 0.06,
+     "other_threads_cores": 0.91
+    },
+    "rss_mb": 396.0,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 240,
+     "p50": 5.03,
+     "p95": 6.58,
+     "max": 8.04,
+     "min": 3.81,
+     "mean": 5.15
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 31,
+     "last": 269,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 0.5,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 2.9,
+   "rss_after_release_mb": 0.0,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "720vfr_h264_gop12.mp4",
+   "init_ms": 12.1,
+   "load_first_frame_ms": 220.5,
+   "texture": [
+    1280,
+    720
+   ],
+   "hwdec_current": "no",
+   "codec": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 18.02,
+     "p95": 22.0,
+     "max": 25.45,
+     "min": 12.59,
+     "mean": 18.2
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 20.2,
+     "p95": 24.49,
+     "max": 25.62,
+     "min": 14.23,
+     "mean": 19.86
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 41.43,
+     "p95": 59.05,
+     "max": 60.73,
+     "min": 38.61,
+     "mean": 45.0
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 28.08,
+     "p95": 34.86,
+     "max": 44.57,
+     "min": 20.22,
+     "mean": 28.34
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 20.13,
+     "p95": 26.14,
+     "max": 27.13,
+     "min": 14.58,
+     "mean": 20.38
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 65.15,
+     "p95": 66.79,
+     "max": 67.55,
+     "min": 63.83,
+     "mean": 65.32
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 6,
+     "p95": 11,
+     "max": 11,
+     "min": 0,
+     "mean": 5.7
+    }
+   },
+   "resume": {
+    "paused_at": 87,
+    "mpv_estimated_frame": "87",
+    "step_fwd_ok": true,
+    "step_back_ok": true
+   },
+   "vfr": {
+    "estimated_frame_number_wrong": "0/6"
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 60.0,
+     "lag_frames": {
+      "n": 60,
+      "p50": 7,
+      "p95": 11,
+      "max": 11,
+      "min": 1,
+      "mean": 6.2
+     },
+     "release_ms": 13.0,
+     "release_ok": true,
+     "release_wall_ms": 114.0,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 58.0,
+     "lag_frames": {
+      "n": 58,
+      "p50": 2,
+      "p95": 3,
+      "max": 3,
+      "min": 0,
+      "mean": 1.81
+     },
+     "release_ms": 37.4,
+     "release_ok": true,
+     "release_wall_ms": 137.8,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 56,
+     "frames_shown_per_s": 56.0,
+     "lag_frames": {
+      "n": 56,
+      "p50": 1,
+      "p95": 2,
+      "max": 2,
+      "min": 0,
+      "mean": 1.2
+     },
+     "release_ms": 13.6,
+     "release_ok": true,
+     "release_wall_ms": 114.3,
+     "unused_pending": false
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 480,
+     "p50": 2.33,
+     "p95": 10.34,
+     "max": 13.08,
+     "min": 1.59,
+     "mean": 5.18
+    },
+    "video_frames_drawn": 215,
+    "video_fps": 26.9,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 215,
+     "p50": 1.33,
+     "p95": 3.01,
+     "max": 6.0,
+     "min": 0.28,
+     "mean": 1.63
+    },
+    "cpu": {
+     "wall_s": 8.0,
+     "process_cores": 0.95,
+     "main_thread_cores": 0.06,
+     "other_threads_cores": 0.89
+    },
+    "rss_mb": 396.3,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 215,
+     "p50": 5.5,
+     "p95": 7.03,
+     "max": 8.5,
+     "min": 4.1,
+     "mean": 5.55
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 30,
+     "last": 243,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 0.7,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 4.2,
+   "rss_after_release_mb": 0.0,
+   "vram_after_release_mb": 0.0
+  },
+  {
+   "file": "720vfr_mjpeg.mkv",
+   "init_ms": 9.8,
+   "load_first_frame_ms": 214.1,
+   "texture": [
+    1280,
+    720
+   ],
+   "hwdec_current": "no",
+   "codec": "MJPEG (Motion JPEG)",
+   "first_code": 0,
+   "step_fwd_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 15.22,
+     "p95": 16.68,
+     "max": 16.91,
+     "min": 8.59,
+     "mean": 14.44
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "step_back_by_pts": {
+    "latency": {
+     "n": 30,
+     "p50": 15.67,
+     "p95": 18.04,
+     "max": 18.1,
+     "min": 10.59,
+     "mean": 15.26
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "frame_step_seek": {
+    "unsupported": true
+   },
+   "fwd_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 30,
+     "p50": 41.05,
+     "p95": 58.62,
+     "max": 70.75,
+     "min": 38.92,
+     "mean": 45.53
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "detail": []
+   },
+   "back_step": {
+    "start_ok": true,
+    "latency": {
+     "n": 1,
+     "p50": 31.52,
+     "p95": 31.52,
+     "max": 31.52,
+     "min": 31.52,
+     "mean": 31.52
+    },
+    "wrong": 29,
+    "timeouts": 29,
+    "detail": [
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ],
+     [
+      238,
+      239
+     ]
+    ]
+   },
+   "seek_exact": {
+    "latency": {
+     "n": 20,
+     "p50": 14.87,
+     "p95": 18.08,
+     "max": 19.17,
+     "min": 10.16,
+     "mean": 14.82
+    },
+    "wrong": 0,
+    "timeouts": 0
+   },
+   "seek_keyframes": {
+    "latency": {
+     "n": 20,
+     "p50": 66.39,
+     "p95": 68.32,
+     "max": 68.6,
+     "min": 64.15,
+     "mean": 66.36
+    },
+    "wrong": 0,
+    "timeouts": 0,
+    "offset_frames": {
+     "n": 20,
+     "p50": 0,
+     "p95": 0,
+     "max": 0,
+     "min": 0,
+     "mean": 0.0
+    }
+   },
+   "resume": {
+    "paused_at": 87,
+    "mpv_estimated_frame": "67",
+    "step_fwd_ok": true,
+    "step_back_ok": false
+   },
+   "vfr": {
+    "estimated_frame_number_wrong": "5/6"
+   },
+   "drag": [
+    {
+     "mode": "keyframes",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 120.0,
+     "lag_frames": {
+      "n": 120,
+      "p50": 1,
+      "p95": 2,
+      "max": 2,
+      "min": 0,
+      "mean": 0.84
+     },
+     "release_ms": 8.5,
+     "release_ok": true,
+     "release_wall_ms": 116.0,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 120.0,
+     "lag_frames": {
+      "n": 120,
+      "p50": 1,
+      "p95": 2,
+      "max": 3,
+      "min": 0,
+      "mean": 0.96
+     },
+     "release_ms": 12.1,
+     "release_ok": true,
+     "release_wall_ms": 113.2,
+     "unused_pending": false
+    },
+    {
+     "mode": "exact-coalesced",
+     "seeks_sent": 60,
+     "frames_shown_per_s": 120.0,
+     "lag_frames": {
+      "n": 120,
+      "p50": 1,
+      "p95": 2,
+      "max": 2,
+      "min": 0,
+      "mean": 0.93
+     },
+     "release_ms": 11.7,
+     "release_ok": true,
+     "release_wall_ms": 112.1,
+     "unused_pending": false
+    }
+   ],
+   "play": {
+    "seconds": 8.0,
+    "tick": {
+     "n": 480,
+     "p50": 2.35,
+     "p95": 9.76,
+     "max": 17.64,
+     "min": 1.48,
+     "mean": 5.0
+    },
+    "video_frames_drawn": 214,
+    "video_fps": 26.8,
+    "vo_drops": 0,
+    "decoder_drops": 0,
+    "mpv_render_wall": {
+     "n": 214,
+     "p50": 1.27,
+     "p95": 2.12,
+     "max": 9.35,
+     "min": 0.34,
+     "mean": 1.37
+    },
+    "cpu": {
+     "wall_s": 8.0,
+     "process_cores": 0.95,
+     "main_thread_cores": 0.06,
+     "other_threads_cores": 0.89
+    },
+    "rss_mb": 396.2,
+    "rss_delta_mb": 0.0,
+    "mpv_render_gpu": {
+     "n": 214,
+     "p50": 5.2,
+     "p95": 6.71,
+     "max": 14.32,
+     "min": 4.05,
+     "mean": 5.39
+    },
+    "vram_used_mb": 0.0,
+    "sequence": {
+     "first": 31,
+     "last": 243,
+     "repeats": 0,
+     "skipped_frames": 0,
+     "unreadable": 0
+    }
+   },
+   "rss_with_video_mb": 0.7,
+   "vram_with_video_mb": 0.0,
+   "release_ms": 3.2,
+   "rss_after_release_mb": 0.2,
+   "vram_after_release_mb": 0.0
+  }
+ ],
+ "ffmpeg_used_for_clips": "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers"
+}

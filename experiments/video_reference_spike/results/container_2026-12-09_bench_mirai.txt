@@ -1,0 +1,28 @@
+Video reference spike - bench_mirai (video as the AD-042 backdrop behind the real viewport)
+Machine: Intel(R) Xeon(R) Processor @ 2.30GHz, 4 logical CPUs, Linux-6.18.44-fc-v1422-x86_64-with-glibc2.39
+GL: 4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5 / llvmpipe (LLVM 20.1.2, 256 bits) / Mesa
+Python 3.13.18, pyglet 2.1.16, NumPy 2.2.6
+libmpv: mpv 0.37.0 (client API 2.2, FFmpeg 6.1.1-3ubuntu5) from libmpv.so.2; GPL build (mpv default; no -Dgpl=false in its configuration)
+Source: commit bae02ae349, spike folder clean
+NOTE: software GL (llvmpipe): GPU and upload timings are NOT representative; this run is a function check only - the reference PC decides.
+VRAM free at start: 32 MB (NVX)
+Scene: Gollum_Head_05.mirai.json, 1024x768, 180 frames per row at 60 Hz, hwdec=no, renderer=gpu, vd-threads=default
+  A  no video                        frame p50   6.24 p95   8.28 max   11.27 | view GPU p50   0.01 p95   1.26 | cpu 0.88 (other thr 0.69)
+  A2 still photo 1280x720 behind     frame p50   9.11 p95  12.30 max   36.29 | view GPU p50   0.05 p95   3.86 | cpu 1.44 (other thr 1.23) | vs A frame p95  +4.02
+  (open 720p30_h264_gop12.mp4: 253.0 ms to the first frame, init 9.1 ms)
+  B  720p loaded, paused             frame p50   7.66 p95   9.80 max   39.41 | view GPU p50   0.04 p95   2.56 | mpv p50  0.39 p95  0.39 max   0.39 (1 fr) | cpu 1.22 (other thr 1.00) | vs A frame p95  +1.52
+  orientation through BackdropPass: FBO code 0, window code 0 -> upright, ok
+  C  720p playing                    frame p50  11.34 p95  15.67 max   19.90 | view GPU p50   3.55 p95   8.90 | mpv p50  0.96 p95  1.18 max   4.50 (89 fr) | cpu 1.85 (other thr 1.62) | vs A frame p95  +7.39
+  E  fwd step every 4th frame        frame p50  11.47 p95  15.97 max   17.58 | view GPU p50   6.29 p95   8.91 | mpv p50  0.74 p95  1.25 max   1.96 (90 fr) | cpu 1.78 (other thr 1.55) | vs A frame p95  +7.69
+  F  back step every 4th frame       frame p50  12.90 p95  17.16 max   19.65 | view GPU p50   3.16 p95   8.74 | mpv p50  1.18 p95  1.84 max   2.99 (45 fr) | cpu 2.53 (other thr 2.29) | vs A frame p95  +8.88
+  G  scrub (exact, coalesced)        frame p50  18.83 p95  25.88 max   28.61 | view GPU p50  10.46 p95  15.28 | mpv p50  1.13 p95  1.58 max   2.36 (109 fr) | cpu 2.84 (other thr 2.60) | vs A frame p95 +17.60
+  H  720p playing + orbit            frame p50  10.17 p95  15.74 max   18.52 | view GPU p50   3.88 p95   8.55 | mpv p50  1.05 p95  1.27 max   2.58 (89 fr) | cpu 1.76 (other thr 1.52) | vs A frame p95  +7.46
+  H0 orbit, no video                 frame p50   5.88 p95   7.53 max   16.24 | view GPU p50   0.01 p95   0.69 | cpu 0.85 (other thr 0.65) | vs A frame p95  -0.75
+  I0 stroke (400 verts), no video    frame p50   6.83 p95   8.30 max   10.68 | view GPU p50   0.01 p95   1.66 | cpu 1.03 (other thr 0.82) | vs A frame p95  +0.02
+  I  720p playing + stroke           frame p50  12.94 p95  16.99 max   19.55 | view GPU p50   6.64 p95   8.93 | mpv p50  1.11 p95  1.27 max   4.16 (92 fr) | cpu 1.93 (other thr 1.68) | vs A frame p95  +8.71
+  D  1080p playing                   frame p50  18.75 p95  23.28 max   24.73 | view GPU p50   7.29 p95   9.00 | mpv p50  2.05 p95  4.84 max   5.86 (101 fr) | cpu 2.43 (other thr 2.21) | vs A frame p95 +15.00
+  J  video closed                    frame p50   6.55 p95   8.09 max    8.96 | view GPU p50   0.01 p95   1.26 | cpu 0.91 (other thr 0.70) | vs A frame p95  -0.19
+  memory: RSS A 323 MB, 720p paused 388 MB, after close 442 MB, after 3 more open/close cycles ['458', '458', '462'] MB
+  VRAM free (NVX): A 32 MB, with 720p 32 MB, after close 32 MB
+  release: 720p 3.9 ms, 1080p 199.0 ms
+JSON: /tmp/bench_mirai.json
