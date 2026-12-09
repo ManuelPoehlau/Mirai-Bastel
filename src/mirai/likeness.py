@@ -7,7 +7,7 @@ lossless and every navigation of the free view works on it; M3 maps it to an obj
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -50,6 +50,9 @@ class LikenessCamera:
     #: a saved photo that was not found on load: (absolute path, turns), written again on the next save (Q-LC-3)
     photo_missing: tuple[str, int] | None = None
     photo_missing_oriented: bool = True  # that photo's `oriented` flag, written again with it
+    #: AD-042 §20 (M5a): the photo marks, name -> (u, v) on the photo as shown (`likeness_marks`); kept while the photo
+    #: is missing or removed, so a scene whose photos moved keeps them
+    marks: dict[str, tuple[float, float]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

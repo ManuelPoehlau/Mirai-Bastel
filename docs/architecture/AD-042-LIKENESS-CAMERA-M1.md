@@ -3,10 +3,12 @@
 **Status:** **ACCEPTED (Manu 2026-11-27, chat: „AD-042 build M1“ = accepted as proposed, §2's engineering values
 and §16's start values unchanged) — M1 BUILT (2026-11-27)**, implementation note §17. **M2 BUILT (2026-11-27, Manu:
 „AD-042 M2 bauen“)**, implementation note §18. **M4a „Umriss über dem Foto“ BUILT (2026-12-09, Manu: „AD-042
-Nachtrag schreiben, bauen …“)**, addendum and implementation note §19. Architecture Gate (Type C).
+Nachtrag schreiben, bauen …“)**, addendum and implementation note §19. **M5a „Merkpunkte auf dem Foto“ BUILT
+(2026-12-09, Manu: „Bauen wir L3 als nächstes“; audit E2 = A „Wie die Kameras (ohne Strg+Z)“)**, addendum §20.
+Architecture Gate (Type C).
 Was PROPOSED (2026-11-27, docs only, number checked free at `450ebd5`). Q-LC-1 … Q-LC-3 answered (§17.6). Still open:
 Manu's probe run and practical test of M1 + M2 (§15, §18.9), every key (§11.4, §18.5). M4a tested and measured
-(§19.12).
+(§19.12). M5a: Manu's probe run and practical test (§20.10) open.
 **Basis:** [LIKENESS_CAMERA_ARCHITECTURE_UX_PROPOSAL_2026-11-27](../design/LIKENESS_CAMERA_ARCHITECTURE_UX_PROPOSAL_2026-11-27.md)
 §2–§7, §9 (M1 tests), §10 (M1), and Manu's decisions **LC-D1, LC-D3, LC-D4, LC-D5** (2026-11-27, chat; entered in its
 §0). LC-D2, LC-D6 … LC-D10 and every key stay open; M1 needs none of them.
@@ -1347,3 +1349,144 @@ passed, 15 skipped, 1 failed - `test_layer_gate.py::test_every_mutating_method_a
 **Next step:** Manu's probe run (the new `+ outline` rows) and the practical tests of M1 + M2 (§18.9) and M4a
 (§19.11): which style, colour and width he uses, and whether the line follows a stroke smoothly. Then L2 (mirror view,
 hold-only) or L3 (photo marks), each after its own short addendum.
+
+## 20. Addendum M5a — „Merkpunkte auf dem Foto“ (2026-12-09)
+
+**Status:** Addendum written and built in one go (Manu 2026-12-09 after the M4a test: „Bauen wir L3 als nächstes“; the
+flow of §19). Discovery build; every engineering value, label and look `PROVISIONAL`. Implementation note §20.9.
+**Basis:** audit `AUDIT_LIKENESS_SCULPTING_AD042_M4_M5_2026-12-09` §B.2 A, §C, §D L3 (project files, not in the
+repository). **Artist decision:** audit E2 = **A „Wie die Kameras (ohne Strg+Z)“** (Manu 2026-12-09, decision card):
+the marks live in `view.likeness`, no Core field, no scene-format number, no Undo. Baseline
+`claude/ad042-m4a-outline` @ `c4072d3` (PR #80, not yet merged).
+
+### 20.1 Kurzfassung für Manu (Deutsch)
+
+- Neuer Abschnitt **„Merkpunkte“** im Panel „Kamera“ (startet zugeklappt). **„Setzen“** startet das Werkzeug (nur in
+  der Kameraansicht mit Foto): ein Klick aufs Foto setzt den gewählten Namen, danach ist automatisch der nächste noch
+  freie Name dran - also Klick, Klick, Klick die Liste herunter. Einen gesetzten Punkt anklicken und ziehen verschiebt
+  ihn. **Esc** beim Ziehen legt ihn zurück; sonst beendet Esc das Werkzeug (oder „Fertig“).
+- Die **Namensliste** gilt für alle Kameras (ein Name = dieselbe Stelle der Person auf jedem Foto). Vorgegeben sind 22
+  Vorschläge (Augenwinkel innen/außen, Pupillen, Brauen-Hochpunkt, Nasenwurzel, Nasenspitze, Subnasale, Nasenflügel,
+  Mundwinkel, Lippenmitte oben/unten, Kinnspitze, Kieferwinkel, Tragus) - nur Namen, keine Sollwerte. **L / R = links /
+  rechts der Person** (frontal also L im Bild rechts). Eigene Namen unter „Mehr“; Doppelklick benennt um; ein Name mit
+  gesetztem Punkt lässt sich erst löschen, wenn der Punkt weg ist. Das Häkchen vor dem Namen heißt **„Anker“** (stabile
+  Punkte für ein späteres „Pose nachjustieren“).
+- Die Punkte kleben am **Foto**: Drehen, Verschieben, Spiegeln, Skalieren, „90° drehen“ und jede Fenstergröße nehmen sie
+  mit. Ein neues Foto in derselben Kamera behält die Punkte (die Statuszeile sagt es; „Alle auf diesem Foto löschen“
+  unter „Mehr“).
+- Sie werden **mit der Szene gespeichert** (wie die Kameras), **ohne Strg+Z**. Sie erscheinen nie in „Bild speichern“.
+  „Zeigen“ und „Namen“ schalten sie bzw. ihre Beschriftung aus. Keine Taste.
+
+### 20.2 What exists, what was proposed, what changes (M1 of the Dev System)
+
+- **Exists:** the photo fit as four NDC corners (`photo_fit.photo_corners`) and its forward map `photo_point_ndc`; the
+  likeness section `view.likeness` with keys added per slice (M2, M4a) and no Undo; the interaction slot (AD-027) with a
+  non-exclusive tool session that keeps the panel usable (the bone chain); the window's own 2D drawing over the frame
+  (the box / lasso rubber band in `src/main.py`).
+- **Proposed** (proposal §5.2, §10 M5; audit §B.2): 2D marks in the camera view, one name list, pair and anchor per
+  name, storage as `(u, v)` on the photo after EXIF and quarter turns and before the fit; the point overlay / tool lines
+  for drawing.
+- **Changed here:** (1) drawing: not the viewport's tool layers (they are world-space points without text) but the
+  window's 2D layer like the rubber band - so `src/viewport` still gets no mark name (audit §C boundary) and a capture
+  cannot contain a mark; (2) the L/R **pair** is a naming rule, not a stored field (a name ending „ L“ pairs with the
+  same name ending „ R“, `likeness_marks.pair_of`) - custom pairs work the same way and nothing can go out of sync;
+  (3) a new photo in the same camera **keeps** the marks (unlike the fit, which resets): they cost minutes to place and
+  have no Undo, so deleting them is an explicit button.
+
+### 20.3 Data (pure)
+
+- `mirai/likeness_marks.py`: `MarkName(name, anchor)`, `SUGGESTIONS` (22 names, anchors: the four eye corners,
+  Nasenwurzel, Tragus L/R), `pair_of`, `turn_uv` (one clockwise quarter turn: `(u, v) -> (1 - v, u)`), `next_unset`,
+  `nearest` (pick radius `PICK_PX` 9 px), `MarkDraw` (what the window draws).
+- `photo_fit.photo_uv_at(corners, x, y)`: the 2 × 2 affine inverse of `photo_point_ndc` (the quad is a parallelogram).
+- `LikenessCamera.marks: dict[name, (u, v)]` - the marks are the photo's (kept while the photo is missing or removed);
+  `LikenessSession.mark_names`, `marks_shown`, `mark_labels` (scene), `mark_current` (the tool's next name; not saved).
+  `marks_index` = the camera looked through, else the active one (what the panel lists).
+
+### 20.4 Setters and the tool
+
+- `LikenessRoom`: `place_mark` (refused without photo, for an unknown name or off the photo), `delete_mark`,
+  `clear_marks`, `add_mark_name`, `rename_mark_name` (its marks on every camera follow), `delete_mark_name` (refused while
+  a camera has the mark), `set_mark_anchor`, `set_mark_current`, `set_marks_view(shown=, labels=)`, `photo_corners`,
+  `mark_points`, `uv_at`, `mark_items`; `turn_photo` turns the marks with the pixels. Thin `Application` entries
+  `*_likeness_mark*`.
+- `controllers/likeness_marks_tool.PhotoMarksSession` (`owner "likeness_marks"`, not exclusive; module docstring):
+  grabs the plain LMB press, its raw drags and release, hover and leave; Alt+LMB navigation and every key stay as they
+  were; `allows` = Cancel, Undo / Redo, navigation, display / look / window keys. A press within `PICK_PX` of a mark
+  takes it, else it places the current name (an existing one moves); the release of a new placement moves on to the next
+  unset name. Esc while held: back (a new one removed); Esc idle or „Fertig“: the tool ends.
+- `Application.start_likeness_marks` (refused outside the camera view, without a photo, while another session or a
+  gesture runs), `end_likeness_marks`, `likeness_marks_tool`, `likeness_marks_refusal`, `likeness_mark_items`.
+  `likeness_refusal` lets the tool through (switching cameras keeps it); `leave_camera_view` ends it first, so every
+  way out of the camera view (SPACE row, a fixed camera's navigation, U, Shift snap, Eye Lab, scene load) ends it
+  cleanly. `_cancel` routes Esc to it after the bone chain.
+- `gui.imgui_layer.PANEL_USABLE_OWNERS` gains `likeness_marks`: the panel (choosing a name, „Fertig“) works while the
+  tool runs - found by the window test (a click on „Fertig“ placed a mark instead).
+
+### 20.5 Drawing
+
+`src/main.py` `on_draw`, after the rubber band: `draw_likeness_marks(app.likeness_mark_items())` - an amber ring with a
+cross (white while hovered or held, a filled centre for an anchor name) and the name with a dark shadow; one pyglet batch
+in which only a changed mark is rebuilt (a dragged mark costs its own six shapes per frame). Camera view only, only for
+a camera with its photo loaded; „Zeigen“ off = nothing; „Namen“ off = rings only (a hovered or held mark still names
+itself). Depth off, blending on, as the lasso.
+
+### 20.6 Persistence
+
+Per camera `marks: [{name, u, v}]`; in the section `mark_names: [{name, anchor}]`, `marks_shown`, `mark_labels`. Format
+stays 1 (keys added as in M2 / M4a). A file before M5a reads with no marks and the suggestion list; a broken mark entry is
+skipped (the camera stays); a name a mark uses but the list lacks is appended. An older Mirai drops the keys on save
+(E2 = A, accepted). A scene replacement resets the names to the suggestions.
+
+### 20.7 Panel „Kamera“, section „Merkpunkte“ (`PROVISIONAL`)
+
+After „Prüfen“, a collapsing header (closed; open while the tool runs): „Setzen“ / „Fertig“ (hint while disabled: „nur
+in der Kameraansicht mit Foto“), „Zeigen“, „Namen“, „n von 22 gesetzt auf ›Kamera 1‹“; one row per name: `*` / `-`
+(set on this photo), the anchor checkbox, `×` (delete this photo's mark), the name (click = the next name, double-click
+= rename). Under „Mehr“: a text field + „Name hinzufügen“, „Gewählten Namen löschen“, „Alle auf diesem Foto löschen“.
+ASCII markers: imgui's built-in font has no geometric shapes.
+
+### 20.8 Tests and probe
+
+- `tests/test_likeness_marks.py` (headless, 19): the fit inverse exact (< 1e-9) for four fits; names, pairs, next
+  name, validation; a mark on the same pixel through rotation / shift / mirror / crop and a window change (< 1e-9);
+  four quarter turns read the same source pixel and return exactly; the tool (order and moving on, take and drag, Esc
+  back / remove / end, off the photo, no name, camera view and photo required, camera switch, a fixed camera's
+  navigation ends it, `allows`); the name list (rename follows on two cameras, delete refused while set); draw items
+  (free view none, positions, labels, hover, no photo); a new photo keeps marks; the scene-file round trip, a file before
+  M5a, broken entries; the panel model.
+- `tests/test_gui_likeness_panel_window.py` (+2, real window under xvfb): header → „Setzen“ → a click in the viewport
+  places the first name, the frame shows a white ring pixel at the mark, a name row click while the tool runs chooses
+  the name and places nothing, „Fertig“ ends it; the batch rebuilds only the changed mark.
+- `probe_likeness.py`: `photo + 22 marks` and `  + one mark dragged`, the frame plus `draw_likeness_marks`, against
+  `photo 4096 behind`. Target (`PROVISIONAL`): ≤ +0.5 ms GPU and ≤ +1 ms CPU on the reference PC (the marks are
+  Python-side shapes and text, so the CPU column counts here).
+
+### 20.9 Implementation note — M5a built (2026-12-09)
+
+Built on `claude/ad042-m5a-photo-marks` from `claude/ad042-m4a-outline` @ `c4072d3`. No Core field, no format version, no
+key, no `config/keymap.json` change, nothing in `src/viewport`.
+
+- **Probe, container** (`--draws 10`, llvmpipe, a function check only): both rows run; llvmpipe's GPU and CPU columns
+  swing by several ms between rows and say nothing about the reference PC.
+- **Full suite** (container, 2026-12-09, four parallel shards under `xvfb-run -a`, the GL and window tests in their own
+  shard): 9 556 passed, 11 skipped, 1 failed - `test_layer_gate.py::test_every_mutating_method_and_menu_method_is_classified`
+  (`set_morph_driver` unclassified), the known failure since `main` @ `b1af27f`, untouched by M5a.
+
+### 20.10 Praxistest für Manu (Deutsch, ca. 15 Minuten)
+
+Vorher einmal `python experiments/drag_cost/probe_likeness.py` auf dem Referenz-PC (die neuen Zeilen „+ 22 marks“ und
+„+ one mark dragged“: jeweils „ok“ hinter „vs behind“ und „CPU vs behind“?).
+
+1. **Setzen (5 min):** ein Frontalfoto, Kameraansicht, „Merkpunkte“ aufklappen, „Setzen“. Zwölf Punkte die Liste
+   herunter klicken (Augenwinkel, Nasenwurzel, Nasenspitze, Mundwinkel, Kinn …). Geht das in unter 10 Minuten? Stört
+   der automatische Sprung zum nächsten Namen oder hilft er?
+2. **Korrigieren (3 min):** einen Punkt anklicken und ziehen; beim Ziehen Esc drücken (springt er zurück?). Einen Namen
+   in der Liste anklicken und neu setzen.
+3. **Mitnehmen (3 min):** unter „Mehr“ das Foto drehen, verschieben, spiegeln, „90° drehen“: bleiben die Punkte auf
+   derselben Stelle im Gesicht?
+4. **Lesbarkeit (2 min):** „Namen“ aus/an. Sind Ring und Schrift auf deinem Foto gut zu sehen (Farbe, Größe)?
+5. **Speichern (2 min):** Szene speichern, neu laden: Punkte und Namensliste noch da?
+
+Dein Urteil bitte als Satz in AD-042 §20 oder im Chat; dann L4 (Modell-Anker und Abweichungs-Pfeile), nach eigenem
+Nachtrag.

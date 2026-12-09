@@ -1,4 +1,4 @@
-"""Pure logic of the panel „Kamera“ (AD-042 §8.2, M2 §18.6, M4a §19.7): labels, rows, ranges, enabled states - tested headless.
+"""Pure logic of the panel „Kamera“ (AD-042 §8.2, M2 §18.6, M4a §19.7, M5a §20.4): labels, rows, ranges, enabled states - tested headless.
 
 The panel (`likeness_panel`) only draws this and calls `Application`; it holds no state of its own. Lens and photo rows
 edit the **active** camera; without a camera only „Neu aus Ansicht“ is enabled. The cameras are saved with the scene
@@ -55,6 +55,23 @@ OUTLINE_THRESHOLD = "Schwelle Innenkontur"
 OUTLINE_THRESHOLD_HINT = "Kleiner = mehr Innenkanten (Tiefensprung relativ zum Abstand)"
 OUTLINE_THRESHOLD_RANGE = likeness_ctl.OUTLINE_THRESHOLD_RANGE
 OUTLINE_VIEW_HINT = "nur in der Kameraansicht"
+# AD-042 §20.4 (M5a): the section „Merkpunkte“
+MARKS_TITLE = "Merkpunkte"
+MARKS_START = "Setzen"
+MARKS_END = "Fertig"
+MARKS_SHOW = "Zeigen"
+MARKS_LABELS = "Namen"
+MARKS_ANCHOR = "Anker"
+MARKS_ANCHOR_HINT = "Stabiler Punkt (Augenwinkel, Nasenwurzel, Tragus) - für ein späteres „Pose nachjustieren“"
+MARKS_DELETE = "×"
+MARKS_DELETE_HINT = "Diesen Merkpunkt auf diesem Foto löschen (kein Rückgängig)"
+MARKS_CLEAR = "Alle auf diesem Foto löschen"
+MARKS_ADD = "Name hinzufügen"
+MARKS_DELETE_NAME = "Gewählten Namen löschen"
+MARKS_HINT = ("Klick aufs Foto setzt den gewählten Namen, dann geht es zum nächsten; einen Punkt ziehen verschiebt ihn; "
+              "Esc = fertig. L / R = links / rechts der Person. Doppelklick auf einen Namen benennt ihn um. "
+              "Kein Rückgängig.")
+MARKS_VIEW_HINT = "nur in der Kameraansicht mit Foto"
 ROTATION_RANGE = fit_math.ROTATION_RANGE
 OFFSET_RANGE = fit_math.OFFSET_RANGE
 SCALE_RANGE = fit_math.SCALE_RANGE
@@ -112,6 +129,55 @@ def exif_line(suggestion: tuple[float, bool] | None) -> str:
     mm, equiv = suggestion
     return f"EXIF: {_decimal(mm).removesuffix(',0')} mm KB" if equiv else (
         f"EXIF: {_decimal(mm).removesuffix(',0')} mm echt (Sensor prüfen)")
+
+
+@dataclass(frozen=True)
+class MarkRow:
+    name: str
+    anchor: bool
+    placed: bool  # this camera's photo has the mark
+    current: bool  # the tool's next click places it
+    pair: str | None  # the L/R partner's name (naming rule, `likeness_marks.pair_of`)
+
+
+@dataclass(frozen=True)
+class MarksState:
+    rows: tuple[MarkRow, ...]
+    index: int | None  # the camera whose marks are listed (looked through, else active)
+    camera_name: str
+    placed: int
+    running: bool  # the tool runs
+    can_start: bool
+    shown: bool
+    labels: bool
+    current: str | None
+    count_line: str  # „5 von 22 gesetzt auf ›Kamera 1‹“
+
+
+def marks_state(app) -> MarksState:
+    """AD-042 §20.4: the section „Merkpunkte“."""
+    from mirai import likeness_marks as marks_math
+
+    session = app.likeness
+    index = session.marks_index
+    cam = None if index is None else session.cameras[index]
+    marks = {} if cam is None else cam.marks
+    names = session.mark_names
+    rows = tuple(MarkRow(n.name, n.anchor, n.name in marks, n.name == session.mark_current,
+                         marks_math.pair_of(n.name, names)) for n in names)
+    placed = sum(1 for r in rows if r.placed)
+    running = app.likeness_marks_tool is not None
+    line = "" if cam is None else f"{placed} von {len(rows)} gesetzt auf ›{cam.name}‹"
+    return MarksState(rows, index, "" if cam is None else cam.name, placed, running,
+                      running or app.likeness_marks_refusal() is None, session.marks_shown, session.mark_labels,
+                      session.mark_current, line)
+
+
+def toggle_marks_tool(app) -> bool:
+    """„Setzen“ / „Fertig“."""
+    if app.likeness_marks_tool is not None:
+        return app.end_likeness_marks()
+    return app.start_likeness_marks()
 
 
 @dataclass(frozen=True)

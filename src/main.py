@@ -728,6 +728,9 @@ def install_handlers(
         lasso = app.selection_lasso
         if lasso is not None:
             draw_selection_lasso(lasso, through=app.selection_through)
+        marks = app.likeness_mark_items()  # AD-042 §20.5: the photo marks over the frame (camera view only)
+        if marks or _MARKS_DRAW["marks"]:
+            draw_likeness_marks(marks)
         inset_top = inset_bottom = 0
         if hud is not None:
             hud.update(app, window.width, window.height)
@@ -816,6 +819,72 @@ def draw_selection_lasso(points: list[tuple[float, float]], through: bool = Fals
     gl.glEnable(gl.GL_BLEND)
     gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA)
     cache["batch"].draw()
+
+
+#: AD-042 §20.5: the photo marks' look (`PROVISIONAL`): amber rings (a filled centre for an anchor name), white while
+#: under the pointer or held; the name beside it with a dark shadow so it reads on any photo.
+MARK_RGB = (255, 190, 60)
+MARK_ACTIVE_RGB = (255, 255, 255)
+MARK_RADIUS = 5.0
+MARK_FONT_SIZE = 9
+
+_MARKS_DRAW: dict = {"batch": None, "back": None, "front": None, "marks": []}  # marks: [(MarkDraw, its shapes)]
+
+
+def _mark_shapes(m, batch, back, front) -> list:
+    from pyglet import shapes, text
+
+    active = m.state != "plain"
+    rgb = MARK_ACTIVE_RGB if active else MARK_RGB
+    r = MARK_RADIUS + (2.0 if active else 0.0)
+    made = [
+        shapes.Arc(m.x, m.y, r + 1.0, 24, thickness=3.0, color=(0, 0, 0, 150), batch=batch, group=back),
+        shapes.Arc(m.x, m.y, r, 24, thickness=1.5, color=(*rgb, 255), batch=batch, group=front),
+        shapes.Line(m.x - 2.0, m.y, m.x + 2.0, m.y, thickness=1.0, color=(*rgb, 255), batch=batch, group=front),
+        shapes.Line(m.x, m.y - 2.0, m.x, m.y + 2.0, thickness=1.0, color=(*rgb, 255), batch=batch, group=front),
+    ]
+    if m.anchor:
+        made.append(shapes.Circle(m.x, m.y, 1.6, color=(*rgb, 255), batch=batch, group=front))
+    if m.label:
+        x, y = m.x + r + 4.0, m.y + 3.0
+        made.append(text.Label(m.label, x=x + 1, y=y - 1, font_size=MARK_FONT_SIZE, color=(0, 0, 0, 200), batch=batch,
+                               group=back))
+        made.append(text.Label(m.label, x=x, y=y, font_size=MARK_FONT_SIZE, color=(*rgb, 255), batch=batch,
+                               group=front))
+    return made
+
+
+def draw_likeness_marks(items) -> None:
+    """The photo marks (`likeness_marks.MarkDraw`, window pixels): a ring with a cross and its name; drawn like the
+    lasso (depth off, blending on). One batch; only a mark that changed (moved, its look or its name) is rebuilt, so a
+    dragged mark costs its own few shapes per frame, not the whole list."""
+    from pyglet import gl, graphics
+
+    cache = _MARKS_DRAW
+    if cache["batch"] is None:
+        cache["batch"] = graphics.Batch()
+        cache["back"], cache["front"] = graphics.Group(order=0), graphics.Group(order=1)
+    batch, back, front = cache["batch"], cache["back"], cache["front"]
+    old = cache["marks"]
+    marks = []
+    for i, m in enumerate(items):
+        if i < len(old) and old[i][0] == m:
+            marks.append(old[i])
+            continue
+        if i < len(old):
+            for part in old[i][1]:
+                part.delete()
+        marks.append((m, _mark_shapes(m, batch, back, front)))
+    for _m, parts in old[len(marks):]:
+        for part in parts:
+            part.delete()
+    cache["marks"] = marks
+    if not marks:
+        return
+    gl.glDisable(gl.GL_DEPTH_TEST)
+    gl.glEnable(gl.GL_BLEND)
+    gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA)
+    batch.draw()
 
 
 def run(window, app: Application) -> None:

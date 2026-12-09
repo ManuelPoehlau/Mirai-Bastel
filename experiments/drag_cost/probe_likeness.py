@@ -1,5 +1,6 @@
-"""Likeness camera probe (AD-042 M1 §10.4, M2 §18.8, 2026-11-27; M4a §19.9, 2026-12-09): what the camera view, the
-gate and a photo cost in the app frame - behind the model, in front of it, wiped, rotated - and the outline over it.
+"""Likeness camera probe (AD-042 M1 §10.4, M2 §18.8, 2026-11-27; M4a §19.9, M5a §20.8, 2026-12-09): what the camera
+view, the gate and a photo cost in the app frame - behind the model, in front of it, wiped, rotated - the outline over
+it, and the photo marks.
 
 Usage (from the repo root; opens a hidden pyglet window):
     python experiments/drag_cost/probe_likeness.py                     # 1024x768, 30 rounds
@@ -18,6 +19,10 @@ Rows, `Viewport.render()` exactly as `main.py` calls it (overlays included), GL_
 - `photo 4096 front`          the same photo over the model at opacity 0.5 (M2, „Vor“);
 - `photo 4096 wipe`           the wipe at the middle (M2, „Wischen“);
 - `photo 4096 front, turned`  „Vor“ with the photo turned 5° and shifted (M2 fit: other corners, the same draw);
+- `photo + 22 marks`          the photo behind with every suggested name placed, names shown (M5a): the frame plus
+                              `main.draw_likeness_marks`, against `photo 4096 behind` (target <= +0.5 ms GPU and
+                              <= +1 ms CPU);
+- `  + one mark dragged`      the same while one mark moves every frame (its shapes rebuilt each frame; CPU counts);
 - `lookdev photo 4096 behind` the same in LookDev (Portrait);
 - `lookdev photo + outline`   the LookDev photo row with the outline, against it;
 - `free after`                left again, LookDev closed: must equal `free`;
@@ -53,6 +58,7 @@ WARMUP_ROUNDS = 5
 DEFAULT_DRAWS = 30
 FRAME_BUDGET_MS = 1000.0 / 30.0
 TARGET_MS = 0.5
+MARKS_CPU_MS = 1.0  # AD-042 §20.8: the marks are Python-side shapes and labels, so their CPU counts too
 PHOTO_SIZE = (4096, 3072)
 LOAD_SIZE = (6000, 4000)
 
@@ -84,13 +90,15 @@ def test_photo(size: tuple[int, int]):
     return out
 
 
-def rounds(window, size, query, app, draws: int) -> tuple[list[float], list[float]]:
+def rounds(window, size, query, app, draws: int, draw=None, step=None) -> tuple[list[float], list[float]]:
     from drag_cost.probe_lookdev import timed_frame
 
     gpu, wall = [], []
     for i in range(WARMUP_ROUNDS + draws):
+        if step is not None:
+            step(i)
         app.update_viewport(0.0)
-        g, w = timed_frame(window, size, query, app.viewport.render)
+        g, w = timed_frame(window, size, query, draw or app.viewport.render)
         if i >= WARMUP_ROUNDS:
             gpu.append(g)
             wall.append(w)
@@ -140,7 +148,7 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     window, app = build_app(tuple(args.size))
     size = window.get_framebuffer_size()
-    print(f"Likeness camera probe (AD-042 M1 + M2 + M4a), {size[0]}x{size[1]}, {args.draws} rounds after {WARMUP_ROUNDS}")
+    print(f"Likeness camera probe (AD-042 M1 + M2 + M4a + M5a), {size[0]}x{size[1]}, {args.draws} rounds after {WARMUP_ROUNDS}")
     for line in machine_info(gl.gl_info.get_version_string(), gl.gl_info.get_renderer()):
         print(line)
     print(f"Source: {source_state()}")
@@ -188,6 +196,30 @@ def main(argv=None) -> int:
         print(row("photo 4096 front, turned", gpu, wall, floor))
         app.reset_likeness_photo_fit(0)
         app.set_likeness_view(compare="behind", photo_opacity=1.0)
+        # AD-042 §20.8 (M5a): the photo marks, drawn by the window after the frame (as `main.py`'s on_draw)
+        import main as window_main
+
+        gpu, wall = rounds(window, size, query, app, args.draws)
+        behind, behind_cpu = statistics.median(gpu), statistics.median(wall)
+
+        def cpu_vs(wall) -> str:
+            delta = statistics.median(wall) - behind_cpu
+            return f"   CPU vs behind {delta:+6.2f} ms {'ok' if delta <= MARKS_CPU_MS else 'OVER'}"
+        names = [n.name for n in app.likeness.mark_names]
+        for i, name in enumerate(names):
+            assert app.place_likeness_mark(0, name, 0.2 + 0.6 * (i % 6) / 5, 0.15 + 0.7 * (i // 6) / 3)
+
+        def with_marks():
+            app.viewport.render()
+            window_main.draw_likeness_marks(app.likeness_mark_items())
+
+        gpu, wall = rounds(window, size, query, app, args.draws, with_marks)
+        print(row("photo + 22 marks", gpu, wall, floor) + vs_view(gpu, behind, "behind") + cpu_vs(wall))
+        gpu, wall = rounds(window, size, query, app, args.draws, with_marks,
+                           lambda i: app.place_likeness_mark(0, names[0], 0.2 + 0.001 * (i % 100), 0.15))
+        print(row("  + one mark dragged", gpu, wall, floor) + vs_view(gpu, behind, "behind") + cpu_vs(wall))
+        window_main.draw_likeness_marks([])
+        assert app.clear_likeness_marks(0)
 
         from drag_cost.probe_lookdev import timed_frame
 

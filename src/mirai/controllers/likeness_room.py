@@ -1,6 +1,7 @@
 """LikenessRoom (AD-042): the session's likeness cameras - new/rename/delete, the lens, clip, fixed flag, the photo
 (load, decode tick, turn, remove, fit) and the EXIF suggestion, the session view values (overscan, photo opacity,
-compare mode, wipe, the outline of AD-042 §19) and the dolly zoom. Pure state and behaviour on `LikenessSession` (`controllers.likeness`), no
+compare mode, wipe, the outline of AD-042 §19), the dolly zoom, and the photo marks of AD-042 §20 (their data and
+setters; the tool that places them is `likeness_marks_tool`, a tool session the camera view may run). Pure state and behaviour on `LikenessSession` (`controllers.likeness`), no
 GL and no interaction session (LC-D1, like LookDev) - the same split as `LookdevRoom` and `EyeRoom`.
 
 Entering, leaving and switching the camera view (`look_through`, `leave_camera_view`, `toggle_camera_view`), the
@@ -29,6 +30,7 @@ import dataclasses
 import time
 from pathlib import Path
 
+from .. import likeness_marks as marks_math
 from ..likeness_files import CLIP_RANGE, SENSOR_SIDE_MM
 from ..viewport import lens as lens_math
 from ..viewport import photo_fit as fit_math
@@ -231,6 +233,8 @@ class LikenessRoom:
         if suggestion is not None:
             kind = "KB" if suggestion[1] else "echt"
             extra += f" · EXIF {mm_text(suggestion[0])} mm {kind} (Übernehmen im Panel)"
+        if cam.marks and before is not None and Path(before.path).resolve() != Path(path).resolve():
+            extra += f" · {len(cam.marks)} Merkpunkte vom vorigen Foto sind noch da"
         self.services.status(f"Foto ›{path.name}‹: {w} × {h}{origin}, {took} s{extra}")
 
     def turn_photo(self, index: int) -> bool:
@@ -248,6 +252,8 @@ class LikenessRoom:
         cam.photo = dataclasses.replace(photo, rgba=np.ascontiguousarray(np.rot90(photo.rgba, k=-1)),
                                         serial=session.next_serial(), turns=(photo.turns + 1) % 4,
                                         source_size=(photo.source_size[1], photo.source_size[0]))
+        # AD-042 §20.2: the marks turn with the pixels (they live on the photo as shown)
+        cam.marks = {name: marks_math.turn_uv(*uv) for name, uv in cam.marks.items()}
         self.services.likeness_changed(index)
         return True
 
@@ -464,6 +470,201 @@ class LikenessRoom:
         self.services.likeness_changed(index, distance=cam.distance)
         return True
 
+    # -- the photo marks (AD-042 §20, M5a) ---------------------------------------------------------------------------
+
+    def _mark_name(self, name, what: str) -> str | None:
+        name = marks_math.clean_name(name)
+        if not any(n.name == name for n in self.session.mark_names):
+            self.services.status(f"{what}: kein Name ›{name}‹ in der Liste")
+            return None
+        return name
+
+    def place_mark(self, index: int, name: str, u: float, v: float) -> bool:
+        """Set (or move) the mark `name` on camera `index`'s photo to (u, v) - 0..1 on the photo as shown. Refused
+        without a photo, for an unknown name or a point off the photo. No Undo (E2 = A). True = changed."""
+        if self._index(index, "Merkpunkt") is None:
+            return False
+        cam = self.session.cameras[index]
+        if cam.photo is None:
+            self.services.status("Merkpunkt: kein Foto geladen")
+            return False
+        name = self._mark_name(name, "Merkpunkt")
+        if name is None:
+            return False
+        try:
+            uv = marks_math.valid_uv(finite(u), finite(v))
+        except ValueError as exc:
+            self.services.status(f"Merkpunkt: {exc}")
+            return False
+        if cam.marks.get(name) == uv:
+            return False
+        cam.marks[name] = uv
+        return True
+
+    def delete_mark(self, index: int, name: str) -> bool:
+        """Remove the mark `name` from camera `index` (the name stays in the list). True = there was one."""
+        if self._index(index, "Merkpunkt löschen") is None:
+            return False
+        cam = self.session.cameras[index]
+        name = marks_math.clean_name(name)
+        if cam.marks.pop(name, None) is None:
+            return False
+        self.services.status(f"Merkpunkt ›{name}‹ auf ›{cam.name}‹ gelöscht (ohne Rückgängig)")
+        return True
+
+    def clear_marks(self, index: int) -> bool:
+        """„Alle auf diesem Foto löschen“: every mark of camera `index`. True = there were some."""
+        if self._index(index, "Merkpunkte löschen") is None:
+            return False
+        cam = self.session.cameras[index]
+        if not cam.marks:
+            return False
+        n = len(cam.marks)
+        cam.marks = {}
+        self.services.status(f"{n} Merkpunkte auf ›{cam.name}‹ gelöscht (ohne Rückgängig)")
+        return True
+
+    def add_mark_name(self, name: str, anchor: bool = False) -> bool:
+        """A new name at the end of the list (and the tool's next name)."""
+        session = self.session
+        name = marks_math.clean_name(name)
+        problem = marks_math.name_problem(name, session.mark_names)
+        if problem is not None:
+            self.services.status(f"Neuer Name: {problem}")
+            return False
+        session.mark_names.append(marks_math.MarkName(name, bool(anchor)))
+        session.mark_current = name
+        self.services.status(f"Name ›{name}‹ hinzugefügt")
+        return True
+
+    def rename_mark_name(self, old: str, new: str) -> bool:
+        """Rename a name; its marks on every camera follow."""
+        session = self.session
+        old = self._mark_name(old, "Umbenennen")
+        if old is None:
+            return False
+        new = marks_math.clean_name(new)
+        if new == old:
+            return False
+        problem = marks_math.name_problem(new, session.mark_names, exclude=old)
+        if problem is not None:
+            self.services.status(f"Umbenennen: {problem}")
+            return False
+        session.mark_names = [dataclasses.replace(n, name=new) if n.name == old else n for n in session.mark_names]
+        for cam in session.cameras:
+            if old in cam.marks:
+                cam.marks = {(new if k == old else k): uv for k, uv in cam.marks.items()}
+        if session.mark_current == old:
+            session.mark_current = new
+        self.services.status(f"›{old}‹ heißt jetzt ›{new}‹")
+        return True
+
+    def delete_mark_name(self, name: str) -> bool:
+        """Drop a name from the list - refused while a camera still has its mark (marks have no Undo)."""
+        session = self.session
+        name = self._mark_name(name, "Name löschen")
+        if name is None:
+            return False
+        holders = [cam.name for cam in session.cameras if name in cam.marks]
+        if holders:
+            self.services.status(f"Name löschen: ›{name}‹ ist noch gesetzt auf {', '.join(holders)} - "
+                                 "erst den Merkpunkt löschen")
+            return False
+        order = [n.name for n in session.mark_names]
+        i = order.index(name)
+        session.mark_names = [n for n in session.mark_names if n.name != name]
+        if session.mark_current == name:
+            rest = [n.name for n in session.mark_names]
+            session.mark_current = rest[min(i, len(rest) - 1)] if rest else None
+        self.services.status(f"Name ›{name}‹ gelöscht")
+        return True
+
+    def set_mark_anchor(self, name: str, on: bool) -> bool:
+        """The name's „Anker“ flag (a stable point for a later „Pose nachjustieren“). True = changed."""
+        session = self.session
+        name = self._mark_name(name, "Anker")
+        if name is None:
+            return False
+        on = bool(on)
+        changed = False
+        names = []
+        for n in session.mark_names:
+            if n.name == name and n.anchor != on:
+                n, changed = dataclasses.replace(n, anchor=on), True
+            names.append(n)
+        session.mark_names = names
+        return changed
+
+    def set_mark_current(self, name: str | None) -> bool:
+        """The name the tool's next click places (the panel's selected row). True = changed."""
+        session = self.session
+        if name is not None:
+            name = self._mark_name(name, "Merkpunkt")
+            if name is None:
+                return False
+        if session.mark_current == name:
+            return False
+        session.mark_current = name
+        return True
+
+    def set_marks_view(self, **changes) -> bool:
+        """`shown` (the marks over the photo in the camera view) and `labels` (their names beside them). True = changed."""
+        unknown = set(changes) - {"shown", "labels"}
+        if unknown:
+            raise TypeError(f"unknown mark view fields {sorted(unknown)}")
+        session = self.session
+        before = (session.marks_shown, session.mark_labels)
+        if "shown" in changes:
+            session.marks_shown = bool(changes["shown"])
+        if "labels" in changes:
+            session.mark_labels = bool(changes["labels"])
+        return (session.marks_shown, session.mark_labels) != before
+
+    def photo_corners(self, index: int):
+        """Camera `index`'s photo corners in NDC in the window now (the backdrop's, `Application._push_backdrop`);
+        None without a photo."""
+        cam = self.session.cameras[index]
+        if cam.photo is None:
+            return None
+        width, height = self.services.viewport_size
+        a_w = width / height
+        a = lens_math.frame_aspect(cam.lens, cam.photo.size)
+        gate = lens_math.gate_rect_ndc(a, a_w, self.session.overscan)
+        return fit_math.photo_corners(gate, a_w, cam.photo_fit)
+
+    def mark_points(self, index: int) -> dict[str, tuple[float, float]]:
+        """Camera `index`'s marks in window pixels (origin bottom-left), {} without a photo."""
+        corners = self.photo_corners(index)
+        if corners is None:
+            return {}
+        width, height = self.services.viewport_size
+        return {name: marks_math.ndc_to_px(*fit_math.photo_point_ndc(corners, u, v), width, height)
+                for name, (u, v) in self.session.cameras[index].marks.items()}
+
+    def uv_at(self, index: int, x: float, y: float) -> tuple[float, float] | None:
+        """The photo point (u, v) under the window pixel (x, y) of camera `index` (may lie off the photo), None
+        without a photo."""
+        corners = self.photo_corners(index)
+        if corners is None:
+            return None
+        width, height = self.services.viewport_size
+        return fit_math.photo_uv_at(corners, *marks_math.px_to_ndc(x, y, width, height))
+
+    def mark_items(self, hover: str | None = None, held: str | None = None) -> list:
+        """What the window draws (`likeness_marks.MarkDraw`): the marks of the camera looked through, when shown and
+        its photo is loaded; [] otherwise."""
+        session = self.session
+        view = session.view
+        if view is None or not session.marks_shown:
+            return []
+        anchors = {n.name for n in session.mark_names if n.anchor}
+        items = []
+        for name, (x, y) in self.mark_points(view.index).items():
+            state = marks_math.HELD if name == held else marks_math.HOVER if name == hover else marks_math.PLAIN
+            label = name if session.mark_labels or state != marks_math.PLAIN else ""
+            items.append(marks_math.MarkDraw(x, y, label, state, name in anchors))
+        return items
+
     # -- loading a scene file (Q-LC-3) ------------------------------------------------------------------------------
 
     def load_section(self, raw) -> None:
@@ -496,5 +697,9 @@ class LikenessRoom:
         session.wipe = values["wipe"]
         for key in ("outline", "outline_style", "outline_colour", "outline_width", "outline_threshold"):
             setattr(session, key, values[key])
+        session.mark_names = values["mark_names"]  # AD-042 §20.6
+        session.marks_shown = values["marks_shown"]
+        session.mark_labels = values["mark_labels"]
+        session.mark_current = session.mark_names[0].name if session.mark_names else None
         if missing:
             self.services.status(f"Kamera-Fotos nicht gefunden (Pfad bleibt): {', '.join(missing)}")

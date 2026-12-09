@@ -1,5 +1,5 @@
-"""Das Panel „Kamera“ (AD-042 §8.2, M2 §18.6, M4a §19.7; Layout `PROVISIONAL`): Likeness-Kameras, Objektiv, Foto,
-Vergleich, Prüfen (Umriss), Ansicht.
+"""Das Panel „Kamera“ (AD-042 §8.2, M2 §18.6, M4a §19.7, M5a §20.4; Layout `PROVISIONAL`): Likeness-Kameras, Objektiv,
+Foto, Vergleich, Prüfen (Umriss), Merkpunkte, Ansicht.
 
 Rechte Spalte (wie „Bone“ und „Auge“), Knopf „Kamera [+]“ in der Leiste. Die Logik (Zeilen, Bereiche, Freigaben) steht
 in `likeness_model`; das Panel zeichnet nur und ruft `Application` - es hält keinen Zustand außer dem Auf/Zu von „Mehr“.
@@ -21,6 +21,7 @@ class LikenessPanel:
     def __init__(self, imgui, app, layer) -> None:
         self.imgui, self.app, self.layer = imgui, app, layer
         self.more = False  # „Mehr“ auf/zu: reiner Panel-Zustand
+        self.new_name = ""  # das Eingabefeld „Name hinzufügen“ (reiner Panel-Zustand)
 
     def draw(self) -> None:
         imgui, app = self.imgui, self.app
@@ -32,6 +33,7 @@ class LikenessPanel:
         self._lens(st)
         self._photo(st)
         self._check(st)
+        self._marks(lm.marks_state(app))
         self._view(st)
         changed, self.more = imgui.checkbox(lm.MORE, self.more)
         self.layer._remember("likeness_more", 0)
@@ -206,6 +208,83 @@ class LikenessPanel:
                 app.set_likeness_outline(threshold=value)
             if imgui.is_item_hovered():
                 imgui.set_tooltip(lm.OUTLINE_THRESHOLD_HINT)
+
+    def _marks(self, ms: lm.MarksState) -> None:
+        """AD-042 §20.4: „Merkpunkte“ - startet zu; Setzen/Fertig, Zeigen, Namen, die Namensliste (Klick = wählen,
+        Doppelklick = umbenennen, Anker, × löscht den Punkt auf diesem Foto); unter „Mehr“ Namen hinzufügen/löschen."""
+        imgui, app, layer = self.imgui, self.app, self.layer
+        if ms.running:
+            imgui.set_next_item_open(True)
+        opened = imgui.collapsing_header(lm.MARKS_TITLE)
+        layer._remember("likeness_marks", 0)
+        if not opened:
+            return
+        imgui.begin_disabled(not ms.can_start)
+        if imgui.button(lm.MARKS_END if ms.running else lm.MARKS_START):
+            lm.toggle_marks_tool(app)
+        imgui.end_disabled()
+        layer._remember("likeness_marks_tool", 0)
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip(lm.MARKS_HINT)
+        if not ms.can_start:
+            imgui.same_line()
+            imgui.text_disabled(lm.MARKS_VIEW_HINT)
+        changed, on = imgui.checkbox(lm.MARKS_SHOW, ms.shown)
+        if changed:
+            app.set_likeness_marks_view(shown=on)
+        layer._remember("likeness_marks_shown", 0)
+        imgui.same_line()
+        changed, on = imgui.checkbox(lm.MARKS_LABELS, ms.labels)
+        if changed:
+            app.set_likeness_marks_view(labels=on)
+        layer._remember("likeness_marks_labels", 0)
+        if ms.count_line:
+            imgui.text_disabled(ms.count_line)
+        for i, row in enumerate(ms.rows):
+            imgui.push_id(f"mark{i}")
+            if row.placed:  # ASCII: imgui's built-in font has no geometric shapes
+                imgui.text("*")
+            else:
+                imgui.text_disabled("-")
+            imgui.same_line()
+            changed, on = imgui.checkbox(f"##{lm.MARKS_ANCHOR}", row.anchor)
+            if changed:
+                app.set_likeness_mark_anchor(row.name, on)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(f"{lm.MARKS_ANCHOR}: {lm.MARKS_ANCHOR_HINT}")
+            layer._remember("likeness_mark_anchor", row.name)
+            imgui.same_line()
+            if row.placed and ms.index is not None:
+                if imgui.small_button(lm.MARKS_DELETE):
+                    app.delete_likeness_mark(ms.index, row.name)
+                if imgui.is_item_hovered():
+                    imgui.set_tooltip(lm.MARKS_DELETE_HINT)
+                layer._remember("likeness_mark_delete", row.name)
+                imgui.same_line()
+            color = imgui.ImVec4(*(_CURRENT if row.current else _PLAIN))
+            outcome = layer._name_cell(("mark", row.name), row.name, row.name, row.current, color)
+            layer._remember("likeness_mark", row.name)
+            if outcome == "click":
+                app.set_likeness_mark_current(row.name)
+            elif isinstance(outcome, tuple):
+                app.rename_likeness_mark_name(row.name, outcome[1])
+            imgui.pop_id()
+        if not self.more:
+            return
+        imgui.set_next_item_width(-120.0)
+        entered, self.new_name = imgui.input_text("##newmark", self.new_name,
+                                                  imgui.InputTextFlags_.enter_returns_true)
+        imgui.same_line()
+        if (imgui.small_button(lm.MARKS_ADD) or entered) and app.add_likeness_mark_name(self.new_name):
+            self.new_name = ""
+        imgui.begin_disabled(ms.current is None)
+        if imgui.small_button(lm.MARKS_DELETE_NAME):
+            app.delete_likeness_mark_name(ms.current)
+        imgui.end_disabled()
+        imgui.begin_disabled(ms.index is None or ms.placed == 0)
+        if imgui.small_button(lm.MARKS_CLEAR):
+            app.clear_likeness_marks(ms.index)
+        imgui.end_disabled()
 
     def _fit(self, fit, index: int) -> None:
         """AD-042 §18.3 (unter „Mehr“): das Foto im Rahmen drehen (LC-D4), verschieben, beschnitten skalieren, spiegeln."""

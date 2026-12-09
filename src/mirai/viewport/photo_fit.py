@@ -96,3 +96,17 @@ def photo_point_ndc(corners, u: float, v: float) -> tuple[float, float]:
     parallelogram, so the two triangles map it affinely); the tests use it."""
     (tlx, tly), (trx, try_), _br, (blx, bly) = corners
     return (tlx + u * (trx - tlx) + v * (blx - tlx), tly + u * (try_ - tly) + v * (bly - tly))
+
+
+def photo_uv_at(corners, x: float, y: float) -> tuple[float, float]:
+    """The inverse of `photo_point_ndc` (AD-042 §20.2): the image point (u, v) under the NDC point (x, y) - one 2×2
+    affine inverse, since the quad is a parallelogram. Outside the photo u or v leaves 0..1. `ValueError` for a
+    degenerate quad (the fit's scale range keeps it from happening)."""
+    (tlx, tly), (trx, try_), _br, (blx, bly) = corners
+    ax, ay = trx - tlx, try_ - tly  # u's edge
+    bx, by = blx - tlx, bly - tly  # v's edge
+    det = ax * by - ay * bx
+    if not math.isfinite(det) or abs(det) < 1e-15:
+        raise ValueError("degenerate photo quad")
+    px, py = x - tlx, y - tly
+    return (px * by - py * bx) / det, (ax * py - ay * px) / det

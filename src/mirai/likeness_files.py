@@ -16,7 +16,9 @@ load keeps its path (`LikenessCamera.photo_missing`) and is written again on the
 M2 (AD-042 §18) adds keys, no format bump (an M1 reader ignores them, an M1 file reads with the defaults): per camera
 `photo_fit` (rotation, offset, crop scale, mirror), per photo `oriented` (the EXIF orientation is applied before the
 turns; absent = an M1 file, read unoriented so its turns stay right), and the session's `compare` and `wipe`. M4a
-(§19.6) adds the outline's view values (absent or unknown = the defaults).
+(§19.6) adds the outline's view values (absent or unknown = the defaults). M5a (§20.6) adds per camera `marks` (name,
+u, v on the photo as shown) and the session's `mark_names` (name, anchor), `marks_shown`, `mark_labels` (absent = no
+marks, the suggestion list, shown with names). Still no format bump: Manu 2026-12-09, audit E2 = A „wie die Kameras“.
 
 pyglet-free except through `paint.library.read_image_rgba` (pyglet only for a non-PNG file).
 """
@@ -30,7 +32,7 @@ from typing import Any
 
 import numpy as np
 
-from . import exif, texture_files
+from . import exif, likeness_marks, texture_files
 from .likeness import LikenessCamera, LikenessPhoto
 from .controllers import likeness as likeness_ctl
 from .controllers.likeness import BEHIND, COMPARE_MODES, WIPE_DEFAULT
@@ -119,6 +121,8 @@ def prepare_save(session, scene_path: Path) -> tuple[dict, dict[int, Path]]:
                      "sensor_h_mm": lens.sensor_h_mm, "fit": lens.fit},
             "clip_near": cam.clip_near, "clip_far": cam.clip_far, "fixed": bool(cam.fixed),
             "photo": photo, "photo_fit": dataclasses.asdict(cam.photo_fit),
+            # AD-042 §20.6 (M5a)
+            "marks": [{"name": name, "u": u, "v": v} for name, (u, v) in cam.marks.items()],
         })
     section = {"format": FORMAT, "cameras": cameras, "active": session.active, "overscan": session.overscan,
                "photo_opacity": session.photo_opacity, "photo_shown": bool(session.photo_shown),
@@ -126,7 +130,10 @@ def prepare_save(session, scene_path: Path) -> tuple[dict, dict[int, Path]]:
                # AD-042 §19.6 (M4a)
                "outline": bool(session.outline), "outline_style": session.outline_style,
                "outline_colour": session.outline_colour, "outline_width": session.outline_width,
-               "outline_threshold": session.outline_threshold}
+               "outline_threshold": session.outline_threshold,
+               # AD-042 §20.6 (M5a)
+               "mark_names": [{"name": n.name, "anchor": bool(n.anchor)} for n in session.mark_names],
+               "marks_shown": bool(session.marks_shown), "mark_labels": bool(session.mark_labels)}
     return section, copies
 
 
@@ -183,7 +190,8 @@ def parse(raw: Any, scene_dir: Path) -> tuple[list[tuple[LikenessCamera, tuple[s
         cam = LikenessCamera(name=name, target=tuple(_number(c) for c in target), distance=distance,
                              yaw=_number(item["yaw"]), pitch=_number(item["pitch"]), lens=_lens(item["lens"]),
                              clip_near=near, clip_far=far, fixed=bool(item.get("fixed", False)),
-                             photo_fit=_photo_fit(item.get("photo_fit")))
+                             photo_fit=_photo_fit(item.get("photo_fit")),
+                             marks=_marks(item.get("marks")))
         photo = item.get("photo")
         wanted = None
         if photo is not None:
@@ -200,6 +208,7 @@ def parse(raw: Any, scene_dir: Path) -> tuple[list[tuple[LikenessCamera, tuple[s
         "compare": raw.get("compare", BEHIND) if raw.get("compare", BEHIND) in COMPARE_MODES else BEHIND,
         "wipe": max(0.0, min(1.0, _number(raw.get("wipe", WIPE_DEFAULT)))),
         **_outline_values(raw),
+        **_mark_values(raw, [cam for cam, _wanted in out]),
     }
     active = values["active"]
     if isinstance(active, bool) or not isinstance(active, int) or not 0 <= active < len(out):
@@ -221,6 +230,50 @@ def _outline_values(raw: dict) -> dict:
         "outline_width": width if not isinstance(width, bool) and width in ctl.OUTLINE_WIDTHS else ctl.OUTLINE_WIDTHS[0],
         "outline_threshold": max(lo, min(hi, _number(raw.get("outline_threshold", ctl.OUTLINE_THRESHOLD_DEFAULT)))),
     }
+
+
+def _marks(raw: Any) -> dict[str, tuple[float, float]]:
+    """A camera's photo marks (AD-042 §20.6; absent before M5a = none). A broken entry is skipped, not the camera:
+    one bad mark must not cost the cameras."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, list):
+        raise ValueError("marks must be a list")
+    marks: dict[str, tuple[float, float]] = {}
+    for item in raw:
+        try:
+            name = likeness_marks.clean_name(item["name"])
+            if not name or len(name) > likeness_marks.NAME_LIMIT:
+                continue
+            marks[name] = likeness_marks.valid_uv(_number(item["u"]), _number(item["v"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return marks
+
+
+def _mark_values(raw: dict, cameras: list[LikenessCamera]) -> dict:
+    """AD-042 §20.6: the names (absent = the suggestion list), a name a mark uses but the list lacks is appended (so
+    no mark is ever nameless), and the two view flags."""
+    names: list[likeness_marks.MarkName] = []
+    listed = raw.get("mark_names")
+    if isinstance(listed, list):
+        for item in listed:
+            try:
+                name = likeness_marks.clean_name(item["name"])
+            except (KeyError, TypeError):
+                continue
+            if likeness_marks.name_problem(name, names) is None:
+                names.append(likeness_marks.MarkName(name, bool(item.get("anchor", False))))
+    else:
+        names = likeness_marks.default_names()
+    known = {n.name for n in names}
+    for cam in cameras:
+        for name in cam.marks:
+            if name not in known:
+                names.append(likeness_marks.MarkName(name))
+                known.add(name)
+    return {"mark_names": names, "marks_shown": bool(raw.get("marks_shown", True)),
+            "mark_labels": bool(raw.get("mark_labels", True))}
 
 
 def pointed_at(photo: LikenessPhoto, copy: Path) -> LikenessPhoto:

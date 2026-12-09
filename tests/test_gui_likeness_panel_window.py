@@ -120,3 +120,73 @@ def test_the_check_section_turns_the_outline_on(env):
     _frame(window, 2)
     assert app.viewport.outline.style == "inner" and app.viewport.outline.colour == (1.0, 1.0, 0.0)
     assert app.viewport.outline_pass.draws > 0 and not app.viewport.outline_pass.failed
+
+
+def test_the_marks_section_places_a_mark_and_the_frame_draws_it(env, tmp_path):
+    """AD-042 §20.4 / §20.5: „Merkpunkte“ → „Setzen“ starts the tool, a click in the viewport places the first name, the
+    window draws the mark over the frame (white while hovered), „Fertig“ ends the tool."""
+    from pyglet import gl
+
+    from mirai.iris_import import encode_png
+
+    window, app, layer = env
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_new", 0)]))
+    path = tmp_path / "p.png"
+    path.write_bytes(encode_png(np.full((60, 80, 4), 90, np.uint8)))
+    assert app.load_likeness_photo(0, path)
+    for _ in range(3):
+        app.update_viewport(1 / 60)
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_look", 0)]))
+    assert app.camera_view_open
+    _frame(window, 2)
+    hx, hy, _hw, hh = layer.item_rects[("likeness_marks", 0)]
+    _click(window, (hx + 30, hy + hh / 2))  # the header opens (it spans the panel's width: click its text)
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_marks_tool", 0)]))
+    assert app.likeness_marks_tool is not None, app.status_message
+    first = app.likeness.mark_names[0].name
+    cx, cy = app.viewport_width / 2, app.viewport_height / 2
+    _click(window, (cx, window.height - cy))
+    assert first in app.likeness.cameras[0].marks, app.status_message
+    _frame(window, 2)
+    items = app.likeness_mark_items()
+    assert len(items) == 1 and items[0].label == first
+    assert [m for m, _parts in production._MARKS_DRAW["marks"]] == items
+    # the ring is drawn: a white pixel near the mark (the photo is a flat grey 90)
+    x0, y0 = int(items[0].x) - 10, int(items[0].y) - 10
+    buf = (gl.GLubyte * (21 * 21 * 4))()
+    gl.glReadPixels(x0, y0, 21, 21, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, buf)
+    px = np.frombuffer(buf, np.uint8).reshape(21, 21, 4)
+    assert (px[..., :3].min(axis=2) > 230).any()
+    _frame(window, 2)
+    # the panel works while the tool runs: a click on a name row chooses it and places nothing
+    bottom = max(r[1] + r[3] for r in layer.panel_rects)
+    pick = next(n.name for n in app.likeness.mark_names[2:]
+                if layer.item_rects[("likeness_mark", n.name)][1] + 20 < bottom)  # a row the panel shows unscrolled
+    rx, ry, _rw, rh = layer.item_rects[("likeness_mark", pick)]
+    _click(window, (rx + 20, ry + rh / 2))
+    assert app.likeness.mark_current == pick and list(app.likeness.cameras[0].marks) == [first]
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("likeness_marks_tool", 0)]))  # „Fertig“
+    assert app.likeness_marks_tool is None and list(app.likeness.cameras[0].marks) == [first]
+
+
+def test_the_mark_drawing_rebuilds_only_what_changed(env):
+    """AD-042 §20.5: a dragged mark rebuilds its own shapes, the others are kept; an empty list clears the batch."""
+    from mirai.likeness_marks import HELD, MarkDraw
+
+    window, app, layer = env
+    items = [MarkDraw(100.0 + 20 * i, 200.0, f"P{i}", anchor=i == 0) for i in range(5)]
+    production.draw_likeness_marks(items)
+    before = [parts for _m, parts in production._MARKS_DRAW["marks"]]
+    moved = list(items)
+    moved[2] = MarkDraw(150.0, 230.0, "P2", HELD)
+    production.draw_likeness_marks(moved)
+    after = [parts for _m, parts in production._MARKS_DRAW["marks"]]
+    assert all(after[i] is before[i] for i in (0, 1, 3, 4)) and after[2] is not before[2]
+    production.draw_likeness_marks(moved[:3])
+    assert len(production._MARKS_DRAW["marks"]) == 3
+    production.draw_likeness_marks([])
+    assert production._MARKS_DRAW["marks"] == []

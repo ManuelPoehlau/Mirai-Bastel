@@ -41,7 +41,8 @@ def modifiers_from_pyglet(bits: int) -> frozenset[str]:
 #: AD-041 §7: the Weight Room likewise.
 #: Brush Mode M1 (Manu 2026-11-29): the same for the mode's session ("brush"); a press on a panel starts no stroke, a drag that
 #: began in the viewport stays with the viewport (the gate's rule).
-PANEL_USABLE_OWNERS = frozenset({"bonechain", "paint", "weight", "brush"})
+#: AD-042 §20.3: the photo marks tool likewise (its names are chosen in the panel while it runs).
+PANEL_USABLE_OWNERS = frozenset({"bonechain", "paint", "weight", "brush", "likeness_marks"})
 
 GL_STATE_NAMES = (
     "depth_test", "blend", "cull_face", "scissor_test", "blend_src", "blend_dst", "program", "vao", "array_buffer",

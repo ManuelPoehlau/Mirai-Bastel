@@ -167,6 +167,7 @@ from .controllers.knife import KnifeController
 from .controllers.likeness import LikenessSession, mm_text as _mm_text, sensor_short as _sensor_short
 from .controllers import likeness as likeness_ctl
 from .controllers.likeness_room import LikenessRoom
+from .controllers import likeness_marks_tool
 from .controllers.lookdev_room import LookdevRoom
 from .controllers.morph import MorphController
 from .controllers.paint_room import RESOLUTIONS as PAINT_RESOLUTIONS, PaintRoomController
@@ -1172,7 +1173,7 @@ class Application:
         """Why the camera view cannot be entered now (None = it can): an exclusive interaction (Knife, Bone chain, ...),
         a paint or weight stroke, a held gesture, the LookDev room preparing its shaders (the `lookdev_refusal` shape)."""
         session = self.interaction.session
-        if session is not None and session.owner not in ("paint", "weight"):
+        if session is not None and session.owner not in ("paint", "weight", likeness_marks_tool.OWNER):
             return f"Kameraansicht: nicht während {session.owner or session.label} läuft"
         if self._paint_room.stroking or self._weight_room.stroking:
             return "Kameraansicht: nicht während eines Strichs"
@@ -1268,6 +1269,9 @@ class Application:
         view = session.view
         if view is None:
             return False
+        tool = self.likeness_marks_tool
+        if tool is not None:  # AD-042 §20.3: the marks tool works in the camera view only
+            tool.end(quiet=True)
         saved = view.saved
         camera = self.camera
         saved.write(camera)
@@ -1360,6 +1364,93 @@ class Application:
             outline = Outline(style=session.outline_style, colour=likeness_ctl.OUTLINE_COLOURS[session.outline_colour],
                               width=session.outline_width, threshold=session.outline_threshold)
         self.viewport.set_outline(outline)
+
+    # -- AD-042 §20 (M5a): the photo marks - the data and its setters are `LikenessRoom`'s, the tool is
+    #    `controllers.likeness_marks_tool` (a session in the slot, the camera view only) ---------------------------
+
+    @property
+    def likeness_marks_tool(self):
+        """The running „Merkpunkte setzen“ session, None = not running."""
+        session = self.interaction.session
+        return session if isinstance(session, likeness_marks_tool.PhotoMarksSession) else None
+
+    def likeness_marks_refusal(self) -> str | None:
+        """Why the marks tool cannot start now (None = it can)."""
+        cam = self._likeness_room.session.viewing
+        if cam is None:
+            return "Merkpunkte: nur in der Kameraansicht"
+        if cam.photo is None:
+            return "Merkpunkte: erst ein Foto laden"
+        session = self.interaction.session
+        if session is not None:
+            return f"Merkpunkte: nicht während {session.label or session.owner} läuft"
+        if self._paint_room.stroking or self._weight_room.stroking or self._gesture is not None:
+            return "Merkpunkte: nicht während einer Geste"
+        return None
+
+    def start_likeness_marks(self) -> bool:
+        """„Merkpunkte setzen“ (the panel's button, no key): the tool in the camera view. True = running."""
+        if self.likeness_marks_tool is not None:
+            return True
+        refusal = self.likeness_marks_refusal()
+        if refusal is not None:
+            self._set_status(refusal)
+            return False
+        tool = likeness_marks_tool.PhotoMarksSession(self._likeness_room, self._likeness_marks_ended)
+        self.interaction.start(tool)
+        self._set_hovered(None)
+        self._set_status(tool.hint())
+        return True
+
+    def end_likeness_marks(self) -> bool:
+        """The panel's „Fertig“ (Esc does the same). True = the tool was running."""
+        tool = self.likeness_marks_tool
+        return tool is not None and tool.end()
+
+    def _likeness_marks_ended(self, tool) -> None:
+        self.interaction.end(tool)
+        self._refresh_hover()
+
+    def likeness_mark_items(self) -> list:
+        """The marks the window draws over the frame (`likeness_marks.MarkDraw`, window pixels)."""
+        tool = self.likeness_marks_tool
+        if tool is None:
+            return self._likeness_room.mark_items()
+        return self._likeness_room.mark_items(hover=tool.hover, held=tool.held)
+
+    def place_likeness_mark(self, index: int, name: str, u: float, v: float) -> bool:
+        """Set or move the mark `name` on camera `index`'s photo (u, v in 0..1 on the photo as shown); no Undo. See
+        `LikenessRoom.place_mark`."""
+        return self._likeness_room.place_mark(index, name, u, v)
+
+    def delete_likeness_mark(self, index: int, name: str) -> bool:
+        return self._likeness_room.delete_mark(index, name)
+
+    def clear_likeness_marks(self, index: int) -> bool:
+        return self._likeness_room.clear_marks(index)
+
+    def add_likeness_mark_name(self, name: str, anchor: bool = False) -> bool:
+        return self._likeness_room.add_mark_name(name, anchor)
+
+    def rename_likeness_mark_name(self, old: str, new: str) -> bool:
+        return self._likeness_room.rename_mark_name(old, new)
+
+    def delete_likeness_mark_name(self, name: str) -> bool:
+        return self._likeness_room.delete_mark_name(name)
+
+    def set_likeness_mark_anchor(self, name: str, on: bool) -> bool:
+        return self._likeness_room.set_mark_anchor(name, on)
+
+    def set_likeness_mark_current(self, name: str | None) -> bool:
+        changed = self._likeness_room.set_mark_current(name)
+        tool = self.likeness_marks_tool
+        if changed and tool is not None:
+            self._set_status(tool.hint())
+        return changed
+
+    def set_likeness_marks_view(self, **changes) -> bool:
+        """`shown`, `labels` (AD-042 §20.5)."""
+        return self._likeness_room.set_marks_view(**changes)
 
     def set_active_likeness_camera(self, index: int) -> bool:
         """The camera the panel's lens and photo rows edit and the SPACE row looks through. See
@@ -5089,6 +5180,9 @@ class Application:
         chain = self._skeleton.chain
         if chain is not None:
             return chain.cancel()  # Esc ends the bone chain (the bones it made stay)
+        marks = self.likeness_marks_tool
+        if marks is not None:
+            return marks.cancel()  # AD-042 §20.3: a held mark goes back, else the marks tool ends
         gesture = self._gesture
         if gesture is None:
             return False
