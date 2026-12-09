@@ -555,5 +555,109 @@ def libmpv_info() -> str:
     return f"{ver} (client API {major}.{minor}, FFmpeg {ff}) from {lib._mirai_path}; {lic}"
 
 
+def pe_imports(path: str) -> tuple[str, list[str]]:
+    """(machine, imported DLL names) of a PE file, read from its import directory (no Windows API needed)."""
+    import struct
+
+    data = open(path, "rb").read()
+    if data[:2] != b"MZ":
+        raise ValueError("not a PE file (no MZ header)")
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("not a PE file (no PE signature)")
+    machine, nsec = struct.unpack_from("<HH", data, pe + 4)
+    opt_size = struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    magic = struct.unpack_from("<H", data, opt)[0]
+    dirs = opt + (112 if magic == 0x20B else 96)
+    imp_rva = struct.unpack_from("<I", data, dirs + 8)[0]
+    delay_rva = struct.unpack_from("<I", data, dirs + 13 * 8)[0]
+    sections = []
+    for i in range(nsec):
+        off = opt + opt_size + 40 * i
+        vsize, va, rsize, raw = struct.unpack_from("<IIII", data, off + 8)
+        sections.append((va, max(vsize, rsize), raw))
+
+    def at(rva):
+        for va, size, raw in sections:
+            if va <= rva < va + size:
+                return rva - va + raw
+        raise ValueError(f"rva {rva:#x} outside the sections")
+
+    def cstr(rva):
+        o = at(rva)
+        return data[o:data.index(b"\0", o)].decode("ascii", "replace")
+
+    names = []
+    if imp_rva:
+        o = at(imp_rva)
+        while True:
+            name_rva = struct.unpack_from("<I", data, o + 12)[0]
+            if not name_rva:
+                break
+            names.append(cstr(name_rva))
+            o += 20
+    if delay_rva:
+        o = at(delay_rva)
+        while True:
+            name_rva = struct.unpack_from("<I", data, o + 4)[0]
+            if not name_rva:
+                break
+            names.append(cstr(name_rva) + " (delay-load)")
+            o += 32
+    kind = {0x8664: "x64", 0x14C: "x86 (32-bit!)", 0xAA64: "ARM64"}.get(machine, hex(machine))
+    return kind, names
+
+
+def diagnose() -> None:
+    """Why does the DLL not load? Prints where it was looked for, its CPU type and every imported DLL that Windows
+    cannot find."""
+    print(f"Python {sys.version.split()[0]} ({'64' if sys.maxsize > 2**32 else '32'}-bit), {sys.platform}")
+    for name in _candidates():
+        if not os.path.isabs(name):
+            continue
+        if not os.path.exists(name):
+            print(f"  missing: {name}")
+            continue
+        print(f"  found:   {name} ({os.path.getsize(name) / 1e6:.1f} MB)")
+        try:
+            kind, imports = pe_imports(name)
+        except (OSError, ValueError) as exc:
+            print(f"    cannot read it: {exc}")
+            continue
+        print(f"    machine {kind}; imports {len(imports)} DLLs")
+        if sys.platform != "win32":
+            print("    " + ", ".join(imports))
+            continue
+        folder = os.path.dirname(name)
+        for imp in imports:
+            dll = imp.split(" ")[0]
+            local = os.path.join(folder, dll)
+            try:
+                if os.path.exists(local):
+                    ctypes.WinDLL(local)
+                    state = "ok (next to the DLL)"
+                else:
+                    ctypes.WinDLL(dll)
+                    state = "ok"
+            except OSError as exc:
+                state = f"NOT FOUND <-- {exc.__class__.__name__}: {exc}"
+            if not state.startswith("ok") or "-v" in sys.argv:
+                print(f"      {imp:<40} {state}")
+        try:
+            ctypes.CDLL(name)
+            print("    the DLL itself loads now")
+        except OSError as exc:
+            print(f"    loading it still fails: {exc}")
+
+
 if __name__ == "__main__":  # step 0 on a new machine: does the DLL load and run on this CPU?
-    print(libmpv_info())
+    if "--diagnose" in sys.argv:
+        diagnose()
+    else:
+        try:
+            print(libmpv_info())
+        except OSError as exc:
+            print(exc)
+            print("\n--- diagnose ---")
+            diagnose()

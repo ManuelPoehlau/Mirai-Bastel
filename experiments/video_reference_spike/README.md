@@ -40,9 +40,14 @@ Einmalig vorbereiten (PowerShell im Repo-Ordner, Branch `claude/video-reference-
    `mpv-dev-x86_64-JJJJMMTT-git-….7z` (≈ 32 MB). **Nicht** die Datei mit `-v3` im Namen (die braucht AVX2, das der
    Q9550 nicht hat) und nicht `i686`/`aarch64`. Mit 7-Zip entpacken und **nur** `libmpv-2.dll` nach
    `experiments\video_reference_spike\libmpv\libmpv-2.dll` kopieren (Ordner anlegen; er ist git-ignoriert).
+   **Dazu `vulkan-1.dll`:** `libmpv-2.dll` braucht beim Laden den Vulkan-Loader, den der Treiber der 9800 GTX nicht
+   mitbringt (geprüft an der Import-Tabelle des Builds vom 2026-11-08). Auf <https://vulkan.lunarg.com/sdk/home> unter
+   Windows den **Runtime-Zip** (`VulkanRT-X64-…-Components.zip`) laden, daraus `x64\vulkan-1.dll` in denselben Ordner
+   `libmpv\` legen. Mirai benutzt Vulkan nicht; die Datei muss nur vorhanden sein.
 2. **Prüfen, ob die DLL auf dem Q9550 läuft:**
    `python experiments\video_reference_spike\mpv_gl.py`
-   → eine Zeile `mpv … (client API …)`. Stürzt Python ohne Meldung ab oder kommt „illegal instruction“ /
+   → eine Zeile `mpv … (client API …)`. Schlägt das Laden fehl, zeigt das Skript selbst, welche DLL fehlt
+   (`--diagnose`). Stürzt Python ohne Meldung ab oder kommt „illegal instruction“ /
    `0xc000001d`, läuft dieser Build nicht auf dem Q9550: Ausgabe/Fehler mitschicken, nicht weiter.
 3. **ffmpeg holen** (nur für die Testvideos): <https://www.gyan.dev/ffmpeg/builds/> → `ffmpeg-release-essentials.zip`,
    entpacken, z. B. nach `C:\ffmpeg`. Dann:
