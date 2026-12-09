@@ -408,6 +408,15 @@ class AppServices:
 
         self._app._weight_view = ShareCache()
 
+    def manual_gaze_edit(self) -> None:
+        """Pause an animated gaze (AD-046 D2): `manual_edit` on both its channels, like a lid or jaw slider pauses
+        its own. Reason for the member (Application split step 3, 2026-12-09): the Eye Room's gaze setter pauses
+        playback before it changes the gaze; the animation controller stays in `Application` (AD-027 §3.4)."""
+        from ..animation.channels import gaze_channels
+
+        for channel in gaze_channels():
+            self._app._animation.manual_edit(channel)
+
     def set_weight_heat(self, heat) -> None:
         """Give the shading overlay the Weight Room's heatmap (None clears it). Reason for the member (Application
         split step 2, 2026-12-09): the Weight Room sets and clears it when it opens and closes; the overlay sink

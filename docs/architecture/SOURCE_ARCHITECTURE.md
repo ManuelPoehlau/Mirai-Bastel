@@ -203,6 +203,19 @@ dünner Einstieg.
   (lesend), `close_weight_view` / `reopen_weight_view` und `set_weight_heat` (das Shading-Overlay bleibt in
   `Application`, AD-027 §3.4). Umbenennungen: `Application.paint_room_status` → `PaintRoomController.status_text`.
   `application.py`: 7 997 → 7 798 Zeilen.
+- *Schritt 3 (2026-12-09, Branch `claude/split-app-eyes`):* `controllers/eye_room.EyeRoom` (AD-033, AD-035, AD-036)
+  bekommt die eye-eigene Steuerung, die kein Kamerazugriff ist: die Ansichts-Setter (`set_display`, `set_shown`,
+  `set_isolate`, vormals `set_eye_display` / `set_eyes_shown` / `set_eye_isolate`), die Blick-Presets (`presets`,
+  `apply_preset`, `save_preset`, `reset_iris`, vormals `eye_presets` / `apply_eye_preset` / `save_eye_preset` /
+  `reset_eye_iris`), den Blick (`set_gaze`, `set_gaze_angles`, `gaze_angles`, vormals `set_eye_gaze` /
+  `set_eye_gaze_angles` / `eye_gaze_angles`) und den Iris-Import (`import_iris`, vormals `import_eye_iris`). Anders
+  als bei den bisherigen Räumen bleiben das Eye-Lab-Fenster selbst (`eye_lab_open`, `open_eye_lab`, `close_eye_lab`)
+  und `frame_eye` in `Application`, wie `frame_lookdev`: beide bewegen die Kamera
+  (`Application.restore_camera_state`), die bei der Navigation bleibt (§2 oben). `open_eye_lab` / `close_eye_lab`
+  rufen dafür `EyeRoom.set_isolate` / `set_display` für die Isolation und die Stufe, die sie sichern und
+  wiederherstellen. Ein neues `AppServices`-Mitglied: `manual_gaze_edit` (wie `set_weight_heat` bei Schritt 2) - ein
+  animierter Blick pausiert die Wiedergabe wie ein Lid- oder Kiefer-Regler; die Animation bleibt in `Application`
+  (AD-027 §3.4). `application.py`: 7 798 → 7 680 Zeilen.
 
 Die Application-Schicht soll nicht zum Ersatz für Core, Viewport oder Tools
 werden.

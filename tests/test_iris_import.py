@@ -219,9 +219,9 @@ def test_the_height_lands_in_alpha_or_the_source_alpha_is_kept():
 
 from pathlib import Path  # noqa: E402
 
-from mirai import application as application_module  # noqa: E402
 from mirai import eye_presets  # noqa: E402
 from mirai.application import Application  # noqa: E402
+from mirai.controllers import eye_room as eye_room_module  # noqa: E402
 from mirai.eye_object import DEFAULT_IRIS, look_value  # noqa: E402
 from mirai.interaction.input import Input  # noqa: E402
 
@@ -230,7 +230,7 @@ CTRL_Z = Input("key", "z", frozenset({"ctrl"}))
 
 @pytest.fixture
 def app(tmp_path, monkeypatch) -> Application:
-    monkeypatch.setattr(application_module, "EYE_IMPORT_DIR", tmp_path / "eye_import")
+    monkeypatch.setattr(eye_room_module, "EYE_IMPORT_DIR", tmp_path / "eye_import")
     app = Application()
     app.init_scene("cube")
     app.set_viewport_size(800, 600)

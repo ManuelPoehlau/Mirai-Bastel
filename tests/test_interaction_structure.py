@@ -36,6 +36,7 @@ NON_MODAL_FIELDS = {
     "interaction", "_services", "_gestures", "_objects", "_symmetry", "_morph", "_knife", "_pointer_tools", "_skeleton",
     "_paint_room", "_lookdev",  # AD-038: the LookDev room (view configuration, no interaction session)
     "_weight_room",  # AD-041: the Weight Room controller (its session runs in the slot)
+    "_eyes",  # AD-033/035/036: the Eye Room (view configuration, presets, gaze, iris import; no interaction session)
     "_animation",  # AD-046: the animation controller (current frame, playback; key edits are History)
     "_brush",  # Brush Mode M1: the mode's controller (its session runs in the slot; the stroke is the session's)
     "_likeness",  # AD-042: the session's likeness cameras and the camera view (view state, no interaction session)

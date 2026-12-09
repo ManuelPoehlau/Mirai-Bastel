@@ -163,6 +163,7 @@ from .controllers.gestures import (
     hovered_of_mode,
 )
 from .controllers.brush_mode import BrushModeController
+from .controllers.eye_room import EyeRoom
 from .controllers.knife import KnifeController
 from .controllers.likeness import NAME_LIMIT as LIKENESS_NAME_LIMIT, LikenessSession
 from .controllers import likeness as likeness_ctl
@@ -416,11 +417,6 @@ class CommandGate:
     def context_refusal(self, context: CContext) -> str | None:
         """Status text if the resolved `C` context is refused, else None."""
         return self.refused_contexts.get(context)
-
-
-#: Eye LookDev phase 5: imported iris images of a scene that has no file yet (gitignored; `save_scene_file` copies them
-#: beside the scene). Like `config/eye_presets/`, relative to the repository root.
-EYE_IMPORT_DIR = Path(__file__).resolve().parents[2] / "eye_import"
 
 
 def _look_maps_resolved(look, scene_dir: Path):
@@ -754,6 +750,9 @@ class Application:
         self._brush = BrushModeController(self._services, self._gestures)
         # The LookDev room (AD-038 §2): view configuration + session studio and materials; no interaction session.
         self._lookdev = LookdevRoom(self._services, self._objects)
+        # The Eye Room (AD-033/035/036; Application split step 3, 2026-12-09): eye view state, presets, gaze and the
+        # iris import; no interaction session. The Eye Lab window itself stays in `Application` (it moves the camera).
+        self._eyes = EyeRoom(self._services, self._objects)
         self._likeness = LikenessSession()  # AD-042: session likeness cameras and the camera view (view state only)
         # WP-KNIFE-01 UX2b: any Shift key held, as the window reports it
         # (`set_shift_held`). Only the Knife's hover reads it (the midpoint before
@@ -1072,50 +1071,19 @@ class Application:
     def set_eye_display(self, **changes) -> bool:
         """The eye view state (AD-033 §6, Q-E3): any of `preview` (bool), `reflection` ("studio" / "key"),
         `refraction` ("V2" / "V3"), `tier` ("fast" / "full", Eye LookDev phase 2). Not saved, no Undo step. An invalid
-        value is refused with the reason; True = it changed."""
-        from viewport.eye_pass import EyeDisplay
-
-        display = self.display
-        current = dict(preview=display.eye_preview, reflection=display.eye_reflection,
-                       refraction=display.eye_refraction, tier=display.eye_tier)
-        try:
-            wanted = EyeDisplay(**{**current, **changes})
-        except (TypeError, ValueError) as exc:
-            self._set_status(f"Eye view: {exc}")
-            return False
-        if dataclasses.asdict(wanted) == current:
-            return False
-        display.eye_preview, display.eye_reflection = bool(wanted.preview), wanted.reflection
-        display.eye_refraction, display.eye_tier = wanted.refraction, wanted.tier
-        self._apply_display()
-        self._set_status(f"Eye view: preview {'on' if wanted.preview else 'off'}, {wanted.reflection}, "
-                         f"{wanted.refraction}, {wanted.tier}")
-        return True
+        value is refused with the reason; True = it changed. See `EyeRoom.set_display`."""
+        return self._eyes.set_display(**changes)
 
     def set_eyes_shown(self, shown: bool) -> bool:
         """Every eye drawn or not (Eye LookDev phase 2, Manu 2026-11-16 I-3: view state - not saved, no Undo step,
         unlike the outliner's per-object Hide). A not-shown eye has no render entry and no pick cache. True = it
-        changed."""
-        shown = bool(shown)
-        if self.display.eyes_shown == shown:
-            return False
-        self.display.eyes_shown = shown
-        self._pick_cache.invalidate()
-        self._objects.sync_views()
-        self._set_status(f"Eyes: {'shown' if shown else 'not shown (view only)'}")
-        return True
+        changed. See `EyeRoom.set_shown`."""
+        return self._eyes.set_shown(shown)
 
     def set_eye_isolate(self, on: bool) -> bool:
         """The Eye Lab's isolation (view state): only the eyes and the edit object (the head) are drawn and pickable.
-        True = it changed."""
-        on = bool(on)
-        if self.display.eye_isolate == on:
-            return False
-        self.display.eye_isolate = on
-        self._pick_cache.invalidate()
-        self._objects.sync_views()
-        self._set_status(f"Eye Lab: {'only the eyes and the edit object' if on else 'every object'} drawn")
-        return True
+        True = it changed. See `EyeRoom.set_isolate`."""
+        return self._eyes.set_isolate(on)
 
     def preview_eye(self, **changes) -> bool:
         """Live preview of eye values while a control is held (assessment §D change 2): the selected eyes are drawn
@@ -1127,48 +1095,25 @@ class Application:
     # -- eye look presets (Eye LookDev phase 2) ------------------------------------------------------------
 
     def eye_presets(self) -> list:
-        """The look presets (`mirai.eye_presets.EyePreset`): the built-in ones, then the saved ones by name."""
-        from . import eye_presets
-
-        presets, problems = eye_presets.load_presets()
-        for problem in problems:
-            self._set_status(f"Eye preset: {problem}")
-        return presets
+        """The look presets (`mirai.eye_presets.EyePreset`): the built-in ones, then the saved ones by name. See
+        `EyeRoom.presets`."""
+        return self._eyes.presets()
 
     def apply_eye_preset(self, name: str) -> bool:
         """The preset's values on every selected eye, one Undo step (the iris image and its fit stay). True = an eye
-        changed."""
-        preset = next((p for p in self.eye_presets() if p.name == name), None)
-        if preset is None:
-            self._set_status(f"Eye preset: no preset {name!r}")
-            return False
-        from . import eye_presets
-
-        return self._objects.set_eye(f"Eye preset {name}", keep_relief_source=True,
-                                     **eye_presets.set_eye_changes(preset))
+        changed. See `EyeRoom.apply_preset`."""
+        return self._eyes.apply_preset(name)
 
     def reset_eye_iris(self) -> bool:
         """"Iris zurücksetzen": the selected eyes without iris values (neutral, as before phase 4), one Undo step; each
-        keeps its relief's height source (phase 5: it belongs to the iris image's import)."""
-        from .eye_object import IRIS_PREFIX
-
-        return self._objects.set_eye("Reset iris", keep_relief_source=True, **{IRIS_PREFIX[:-1]: None})
+        keeps its relief's height source (phase 5: it belongs to the iris image's import). See `EyeRoom.reset_iris`."""
+        return self._eyes.reset_iris()
 
     def save_eye_preset(self, name: str) -> bool:
         """The first selected eye's look as a preset file (`mirai.eye_presets`); a saved preset of the same name is
-        replaced, a built-in name is refused. No Undo step (a file, not the document). True = written."""
-        from . import eye_presets
-
-        eyes = self._objects.eye_targets("Save eye preset")
-        if eyes is None:
-            return False
-        try:
-            path = eye_presets.save_preset(name, eyes[0].eye)
-        except (OSError, ValueError) as exc:
-            self._set_status(f"Save eye preset: {exc}")
-            return False
-        self._set_status(f"Saved eye preset {name.strip()!r}: {path}")
-        return True
+        replaced, a built-in name is refused. No Undo step (a file, not the document). True = written. See
+        `EyeRoom.save_preset`."""
+        return self._eyes.save_preset(name)
 
     # -- the Eye Lab window (Eye LookDev phase 2, Manu 2026-11-16 I-1: a window in the app) ----------------------
 
@@ -2445,56 +2390,20 @@ class Application:
         """Where every eye looks (`mirai.eye_gaze`, view state: not saved, no Undo step): any of `mode` ("rest" /
         "camera" / "mouse" / "target"), `focus` (eye radii) and `target` (a world point). Switching to "target" without
         a point freezes the point the eyes look at now; a new focus in "target" keeps the direction. An invalid value
-        is refused with the reason; True = it changed. An animated gaze pauses playback (AD-046 D2)."""
-        from .eye_gaze import GazeState, pad_angles, pad_target
-
-        for channel in gaze_channels():
-            self._animation.manual_edit(channel)
-        current = self.display.eye_gaze
-        wanted = {"mode": current.mode, "focus": current.focus, "target": current.target, **changes}
-        frame = self._objects.gaze_frame()
-        if wanted["mode"] == "target" and "target" not in changes and (current.mode != "target" or current.target is None):
-            wanted["target"] = self._objects.gaze_drawn or (
-                None if frame is None else pad_target(frame, 0.0, 0.0, wanted["focus"]))
-        elif "focus" in changes and "target" not in changes and wanted["target"] is not None and frame is not None:
-            angles = pad_angles(frame, wanted["target"])
-            if angles is not None:
-                try:
-                    wanted["target"] = pad_target(frame, *angles, float(wanted["focus"]))
-                except (TypeError, ValueError):
-                    pass  # GazeState refuses the focus below
-        try:
-            gaze = GazeState(**wanted)
-        except (TypeError, ValueError) as exc:
-            self._set_status(f"Eye gaze: {exc}")
-            return False
-        if gaze == current:
-            return False
-        self.display.eye_gaze = gaze
-        if gaze.mode != current.mode or gaze.focus != current.focus:
-            self._set_status(f"Eye gaze: {gaze.mode}, focus {gaze.focus:.3g} eye radii")
-        self._objects.gaze_changed()  # AD-036: in a pose the gaze drives the eye bones
-        return True
+        is refused with the reason; True = it changed. An animated gaze pauses playback (AD-046 D2). See
+        `EyeRoom.set_gaze`."""
+        return self._eyes.set_gaze(**changes)
 
     def set_eye_gaze_angles(self, yaw: float, pitch: float) -> bool:
         """The gaze pad: every eye looks at the point `yaw` degrees right / `pitch` up (as seen facing the eyes) of
-        their mean rest direction, `focus` eye radii away; mode "target". Refused without an eye in the scene."""
-        from .eye_gaze import pad_target
-
-        frame = self._objects.gaze_frame()
-        if frame is None:
-            self._set_status("Eye gaze: no eye in the scene")
-            return False
-        return self.set_eye_gaze(mode="target", target=pad_target(frame, yaw, pitch, self.display.eye_gaze.focus))
+        their mean rest direction, `focus` eye radii away; mode "target". Refused without an eye in the scene. See
+        `EyeRoom.set_gaze_angles`."""
+        return self._eyes.set_gaze_angles(yaw, pitch)
 
     def eye_gaze_angles(self) -> tuple[float, float] | None:
         """(yaw, pitch) in degrees of the point the eyes look at now, as the gaze pad shows it; None in mode "rest" or
-        without eyes."""
-        from .eye_gaze import pad_angles
-
-        target = self._objects.gaze_drawn
-        frame = self._objects.gaze_frame()
-        return None if target is None or frame is None else pad_angles(frame, target)
+        without eyes. See `EyeRoom.gaze_angles`."""
+        return self._eyes.gaze_angles()
 
     def set_eye_iris_image(self, path: str | Path | None) -> bool:
         """The iris image of every selected eye (AD-033 §4.1: the object's texture, AD-026), one Undo step. A JSON beside
@@ -2517,37 +2426,10 @@ class Application:
         source's pixels. The copy - the height in its alpha (`eye_optics.iris_height`, or the source's own alpha with
         `keep_alpha`) - is written under its content name into the scene's `<stem>_textures/`, or into `eye_import/`
         while the scene has no file (`Application.save_scene_file` copies it beside the scene). One Undo step: the
-        texture, the fit and the relief's source "alpha". Nothing runs at draw time. True = imported."""
-        from . import iris_import
-        from .eye_object import IRIS_PREFIX
-
-        label = "Iris import"
-        eyes = self._objects.eye_targets(label)
-        if eyes is None:
-            return False
-        source = Path(source)
-        try:
-            rgba = iris_import.read_rgba(source)
-            result = iris_import.build_copy(rgba, landmarks, kind, eyes[0].eye, correct=correct,
-                                            keep_alpha=keep_alpha, hold_outer_color=hold_outer_color,
-                                            refraction=self.display.eye_refraction)
-            png = iris_import.encode_png(result.rgba)
-            directory = (EYE_IMPORT_DIR if self.scene_path is None
-                         else texture_files.scene_texture_dir(self.scene_path))
-            path = texture_files.store(png, directory, texture_files.hashed_name(f"{source.stem}_iris", png, ".png"))
-        except (OSError, ValueError) as exc:
-            self._set_status(f"{label}: {source.name}: {exc}")
-            return False
-        changes = {"fit_pupil": result.fit_pupil, "fit_limbus": result.fit_limbus,
-                   "hold_outer_color": result.hold_outer_color, IRIS_PREFIX + "relief_source": "alpha"}
-        if not self._objects.apply_iris_image(eyes, str(path), changes, label):
-            return False
-        error = iris_import.frontal_error(result, landmarks, kind, eyes[0].eye, correct, self.display.eye_refraction)
-        notes = [f"landmark error {100 * error:.1f} %"]
-        if result.note:
-            notes.append(result.note)
-        self._set_status(f"{label}: {path.name} ({'; '.join(notes)})")
-        return True
+        texture, the fit and the relief's source "alpha". Nothing runs at draw time. True = imported. See
+        `EyeRoom.import_iris`."""
+        return self._eyes.import_iris(source, landmarks, kind, correct=correct, keep_alpha=keep_alpha,
+                                      hold_outer_color=hold_outer_color)
 
     def select_objects(self, object_ids) -> bool:
         """Outliner click (AD-030): the object selection becomes exactly `object_ids` (mode `4` only; hidden and

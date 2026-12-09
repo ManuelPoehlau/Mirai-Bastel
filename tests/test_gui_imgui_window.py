@@ -527,14 +527,14 @@ def test_eye_panel_draws_an_eye_and_leaves_gl_state_as_found():
             before = snapshot_gl_state()
             run.render_frame(window)
             assert snapshot_gl_state() == before and lab.importer._texture is not None
-            import mirai.application as application_module
+            from mirai.controllers import eye_room as eye_room_module
 
-            old_dir = application_module.EYE_IMPORT_DIR
-            application_module.EYE_IMPORT_DIR = Path(tmp) / "eye_import"
+            old_dir = eye_room_module.EYE_IMPORT_DIR
+            eye_room_module.EYE_IMPORT_DIR = Path(tmp) / "eye_import"
             try:
                 assert im.run_import(app, draft) is True
             finally:
-                application_module.EYE_IMPORT_DIR = old_dir
+                eye_room_module.EYE_IMPORT_DIR = old_dir
             assert app.set_eye(**{"look.iris.relief": 0.6}) is True  # relief from the copy's alpha
             run.render_frame(window)
             run.render_frame(window)
