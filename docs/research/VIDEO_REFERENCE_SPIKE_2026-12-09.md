@@ -335,8 +335,9 @@ Integration catches found while reading the code:
 - **Which DLL:** `libmpv-2.dll` from the shinchiro builds on SourceForge (`mpv-player-windows/files/libmpv/`,
   `mpv-dev-x86_64-YYYYMMDD-git-<hash>.7z`, ≈ 32 MB packed; 2026-11-08 is the newest listed on 2026-12-09). The
   `x86_64-v3` packages need AVX2 (an mpv maintainer's answer in mpv issue #14339); the Q9550 has SSE4.1, no SSE4.2,
-  no AVX, so **only the plain `x86_64` package is a candidate, and whether it runs on the Q9550 is unverified** —
-  the README's step 2 (`python mpv_gl.py`) checks it first. NumPy needed the same care (pinned 2.2.6).
+  no AVX, so only the plain `x86_64` package is a candidate. **Reference PC 2026-12-10 (Manu): the plain build
+  2026-11-08 loads and initialises on the Q9550** (`mpv v0.42.0-5-g55d3feb45`, client API 2.6, FFmpeg N-128607, GPL
+  build) once `vulkan-1.dll` sits next to it; decoding on that CPU is checked by the benchmark runs. NumPy needed the same care (pinned 2.2.6).
 - **Additional DLLs:** FFmpeg and the rest are linked into `libmpv-2.dll` (121 MB unpacked), but its import table
   (build 2026-11-08, read with `mpv_gl.pe_imports`) needs **`vulkan-1.dll`**, the Vulkan loader, besides Windows'
   own DLLs. The 9800 GTX driver has no Vulkan, so the loader is missing there (Manu's first run 2026-12-10: "Could
