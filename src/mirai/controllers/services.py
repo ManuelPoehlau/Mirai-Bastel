@@ -424,3 +424,27 @@ class AppServices:
         overlay = self._app._soft_shading_overlay
         if overlay is not None and hasattr(overlay, "set_heat"):
             overlay.set_heat(heat)
+
+    def likeness_changed(self, index: int, *, distance: float | None = None) -> None:
+        """A Likeness Room setter changed camera `index` (lens, clip or photo; `distance` additionally for a dolly
+        zoom): re-applied to the viewport camera at once when it is the one looked through. Reason for the member
+        (Application split step 4, 2026-12-09): the room's setters change the camera when it is the one looked
+        through; the camera view stays in `Application` (AD-027 §3.4)."""
+        app = self._app
+        if distance is not None:
+            view = app._likeness_room.session.view
+            if view is not None and view.index == index:
+                app.camera.distance = distance
+        app._likeness_changed(index)
+
+    def push_likeness_backdrop(self) -> None:
+        """Re-draw the camera view's backdrop (gate, passepartout, photo) from the session as it stands. Reason for
+        the member (Application split step 4, 2026-12-09): the room's view and flip setters change what the backdrop
+        shows; the viewport sink stays in `Application` (AD-027 §3.4)."""
+        self._app._push_backdrop()
+
+    def leave_likeness_view(self) -> None:
+        """Leave the camera view without a status line (the caller posts its own, e.g. "deleted"). Reason for the
+        member (Application split step 4, 2026-12-09): deleting the camera looked through leaves it first; the
+        camera view stays in `Application` (AD-027 §3.4)."""
+        self._app.leave_camera_view(status=None)

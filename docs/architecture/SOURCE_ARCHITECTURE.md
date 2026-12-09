@@ -216,6 +216,28 @@ dünner Einstieg.
   wiederherstellen. Ein neues `AppServices`-Mitglied: `manual_gaze_edit` (wie `set_weight_heat` bei Schritt 2) - ein
   animierter Blick pausiert die Wiedergabe wie ein Lid- oder Kiefer-Regler; die Animation bleibt in `Application`
   (AD-027 §3.4). `application.py`: 7 798 → 7 680 Zeilen.
+- *Schritt 4 (2026-12-09, Branch `claude/split-app-likeness`):* `controllers/likeness_room.LikenessRoom` (AD-042)
+  bekommt die Kameras selbst: neu/aktiv/umbenennen/löschen, Objektiv, Clip, „fixieren“, das Foto (laden, Decode-Tick,
+  drehen, entfernen, einpassen), den EXIF-Vorschlag und die Session-Ansichtswerte (Overscan, Foto-Deckkraft,
+  Vergleichs-Modus, Wipe-Linie) samt Dolly-Zoom. Wie bei Schritt 3 bleibt alles, was die Viewport-Kamera selbst bewegt,
+  in `Application`: `look_through` / `leave_camera_view` / `toggle_camera_view` (Ein-/Austritt), die Navigations-Haken
+  `_camera_view_route` / `_leave_at_camera` / `_camera_view_follow`, das Neu-Anwenden des Objektivs
+  (`_apply_likeness_lens`) und das Zeichnen des Backdrops (`_push_backdrop`) - plus `likeness_refusal` (liest andere
+  Räume, wie die übrigen `*_refusal`-Methoden). Anders als bei den LookDev-/Eye-Räumen bleibt die `LikenessSession`
+  selbst nicht bei `Application`, sondern beim Room (`self._likeness_room.session`); die Kamera-Methoden, die weiter
+  in `Application` liegen, lesen sie dort direkt. Ein Setter des Rooms, der die durchgeschaute Kamera ändert, ruft
+  dafür über drei neue `AppServices`-Mitglieder zurück: `likeness_changed` (Objektiv/Clip/Foto neu anwenden, optional
+  mit `distance` für den Dolly-Zoom), `push_likeness_backdrop` (Ansicht/Flip) und `leave_likeness_view` (Löschen der
+  durchgeschauten Kamera). `mm_text`, `sensor_short` und `finite` (vormals `Application._mm_text` / `_sensor_short` /
+  `_finite`) zogen nach `controllers/likeness.py`, das einzige Modul, das sowohl `Application` als auch der neue Room
+  importieren dürfen. Umbenennungen (Raum-Präfix entfernt wie bei `EyeRoom`): `new_likeness_camera` → `new_camera`,
+  `set_active_likeness_camera` → `set_active`, `rename_likeness_camera` → `rename`, `delete_likeness_camera` →
+  `delete`, `set_likeness_lens` → `set_lens`, `set_likeness_clip` → `set_clip`, `set_likeness_fixed` → `set_fixed`,
+  `load_likeness_photo` → `load_photo`, `_likeness_photo_step` → `photo_step`, `turn_likeness_photo` → `turn_photo`,
+  `remove_likeness_photo` → `remove_photo`, `set_likeness_view` → `set_view`, `set_likeness_flip` → `set_flip`,
+  `set_likeness_photo_fit` → `set_photo_fit`, `reset_likeness_photo_fit` → `reset_photo_fit`,
+  `likeness_exif_suggestion` → `exif_suggestion`, `adopt_likeness_exif` → `adopt_exif`, `dolly_zoom_likeness` →
+  `dolly_zoom`, `_load_likeness_section` → `load_section`. `application.py`: 7 680 → 7 388 Zeilen.
 
 Die Application-Schicht soll nicht zum Ersatz für Core, Viewport oder Tools
 werden.

@@ -39,7 +39,8 @@ NON_MODAL_FIELDS = {
     "_eyes",  # AD-033/035/036: the Eye Room (view configuration, presets, gaze, iris import; no interaction session)
     "_animation",  # AD-046: the animation controller (current frame, playback; key edits are History)
     "_brush",  # Brush Mode M1: the mode's controller (its session runs in the slot; the stroke is the session's)
-    "_likeness",  # AD-042: the session's likeness cameras and the camera view (view state, no interaction session)
+    "_likeness_room",  # AD-042: the Likeness Room controller (view state, no interaction session; Application split
+    # step 4, 2026-12-09 - its `.session`, the `LikenessSession`, is read directly by the camera-view code that stays)
     "_handlers", "_mode_policies", "tool_manager", "bindings", "keymap_load",
     # view state: camera, display, the viewport and its sinks and caches, picking
     "camera", "display", "viewport", "viewport_width", "viewport_height", "_look_row_index", "_pick_cache",

@@ -1,7 +1,9 @@
 """LikenessSession (AD-042 §4.2): the session's likeness cameras and the camera view - pure state.
 
 No GL, no `Application` import (the `LookdevRoom` pattern) and **no interaction session**: the camera view changes
-no gesture (LC-D1, like LookDev). `Application` drives it (`look_through`, `leave_camera_view`, the setters).
+no gesture (LC-D1, like LookDev). Since the Application split, step 4 (2026-12-09): `controllers.likeness_room.
+LikenessRoom` runs the cameras and their setters on this session; `Application` keeps `look_through`,
+`leave_camera_view` and the other moves of the viewport camera itself (AD-027 §3.4).
 
 - `cameras`, `active` (the camera the SPACE row looks through: the last one created or looked through);
 - `view`: while looking through, the camera's index and the saved free view;
@@ -12,10 +14,14 @@ no gesture (LC-D1, like LookDev). `Application` drives it (`look_through`, `leav
 - a serial counter for photos.
 
 The cameras belong to the scene (Q-LC-3): a scene replacement empties the session (`reset`), a file brings its own.
+
+`mm_text`, `sensor_short` and `finite`: the lens status text and the finite-number check, shared by `Application`
+(the camera view's own status text) and `LikenessRoom` (every other lens, clip and EXIF status text).
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,6 +34,27 @@ PASSEPARTOUT_DEFAULT = 0.5
 BEHIND, FRONT, WIPE = "behind", "front", "wipe"
 COMPARE_MODES = (BEHIND, FRONT, WIPE)
 WIPE_DEFAULT = 0.5  # the wipe line across the gate, 0 = its left edge, 1 = its right edge
+
+_SENSOR_SHORT = {"equiv35": "KB", "full_frame": "Vollformat", "aps_c": "APS-C", "custom": "eigener Sensor"}
+
+
+def mm_text(value: float) -> str:
+    """85 -> "85", 25.734 -> "25,7" (German decimal comma). Shared by `Application` (the camera view's status text)
+    and `LikenessRoom` (every other lens status text)."""
+    return f"{value:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def sensor_short(lens) -> str:
+    return _SENSOR_SHORT.get(lens.sensor, lens.sensor)
+
+
+def finite(value) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"not a number: {value!r}")
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError(f"not finite: {value!r}")
+    return value
 
 
 @dataclass

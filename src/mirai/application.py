@@ -97,7 +97,6 @@ from .orbit_focus import FocusTracker, OrbitFocus, focus_point
 from .viewport import lens as lens_math
 from .viewport import photo_fit as fit_math
 from . import likeness_files
-from .likeness_files import CLIP_RANGE, SENSOR_SIDE_MM
 from .pivot import WorkingPivot
 from . import view_state
 from .scene_objects import (
@@ -165,8 +164,9 @@ from .controllers.gestures import (
 from .controllers.brush_mode import BrushModeController
 from .controllers.eye_room import EyeRoom
 from .controllers.knife import KnifeController
-from .controllers.likeness import NAME_LIMIT as LIKENESS_NAME_LIMIT, LikenessSession
+from .controllers.likeness import LikenessSession, mm_text as _mm_text, sensor_short as _sensor_short
 from .controllers import likeness as likeness_ctl
+from .controllers.likeness_room import LikenessRoom
 from .controllers.lookdev_room import LookdevRoom
 from .controllers.morph import MorphController
 from .controllers.paint_room import RESOLUTIONS as PAINT_RESOLUTIONS, PaintRoomController
@@ -247,26 +247,6 @@ DOLLY_OUT_FACTOR = 1.1
 # AD-042 (likeness camera M1)
 CAMERA_VIEW_FRAMING = "Kameraansicht: die Kamera ist die Rahmung"
 CAMERA_FIXED_LEFT = "Kamera fixiert – freie Ansicht ab der Kamera (Durchschauen kehrt zurück)"
-LIKENESS_PHOTO_FRAMES = 2  # the photo decodes after the frames that show "Foto wird geladen …"
-_SENSOR_SHORT = {"equiv35": "KB", "full_frame": "Vollformat", "aps_c": "APS-C", "custom": "eigener Sensor"}
-
-
-def _mm_text(value: float) -> str:
-    """85 -> "85", 25.734 -> "25,7" (German decimal comma)."""
-    return f"{value:.1f}".rstrip("0").rstrip(".").replace(".", ",")
-
-
-def _sensor_short(lens) -> str:
-    return _SENSOR_SHORT.get(lens.sensor, lens.sensor)
-
-
-def _finite(value) -> float:
-    if isinstance(value, bool):
-        raise ValueError(f"not a number: {value!r}")
-    value = float(value)
-    if not math.isfinite(value):
-        raise ValueError(f"not finite: {value!r}")
-    return value
 
 #: Two LMB clicks on the same edge within this many seconds are a double-click (loop select / range).
 EDGE_DOUBLE_CLICK_S = 0.4
@@ -753,7 +733,10 @@ class Application:
         # The Eye Room (AD-033/035/036; Application split step 3, 2026-12-09): eye view state, presets, gaze and the
         # iris import; no interaction session. The Eye Lab window itself stays in `Application` (it moves the camera).
         self._eyes = EyeRoom(self._services, self._objects)
-        self._likeness = LikenessSession()  # AD-042: session likeness cameras and the camera view (view state only)
+        # The Likeness Room (AD-042; Application split step 4, 2026-12-09): the cameras, their lens, clip, photo and
+        # EXIF; no interaction session. `Application` keeps the `LikenessSession` itself (`self._likeness_room.session`,
+        # read by the camera-view code below) and every move of the viewport camera (AD-027 §3.4).
+        self._likeness_room = LikenessRoom(self._services)
         # WP-KNIFE-01 UX2b: any Shift key held, as the window reports it
         # (`set_shift_held`). Only the Knife's hover reads it (the midpoint before
         # the click); a click keeps deciding by its press modifiers (A2, AD-019).
@@ -892,9 +875,9 @@ class Application:
         self.close_brush_mode(status=None)  # the mode ends with its object
         if self._lookdev.open:  # AD-038 §2.1: the room closes before the scene is replaced
             self.close_lookdev()
-        if self._likeness.view is not None:  # AD-042 §5.5: the new scene frames itself
+        if self._likeness_room.session.view is not None:  # AD-042 §5.5: the new scene frames itself
             self.leave_camera_view(status=None)
-        self._likeness.reset()  # Q-LC-3: the cameras belong to the scene; a file brings its own (`view.likeness`)
+        self._likeness_room.session.reset()  # Q-LC-3: the cameras belong to the scene; a file brings its own (`view.likeness`)
         self._lookdev.clear()  # its session materials belong to the objects that go
         self.paint.clear()  # AD-037: every object is new
         self.paint_display.clear()
@@ -1131,7 +1114,7 @@ class Application:
         eyes = self._objects.eye_targets("Eye Lab")
         if eyes is None:
             return False
-        if self._likeness.view is not None:  # AD-042 §5.5: the Eye Lab owns the camera; its snapshot is the free view
+        if self._likeness_room.session.view is not None:  # AD-042 §5.5: the Eye Lab owns the camera; its snapshot is the free view
             self.leave_camera_view(status=None)
         if self.display.eye_lab is None:
             cam = self.camera
@@ -1163,21 +1146,23 @@ class Application:
         self._set_status("Eye Lab closed")
         return True
 
-    # -- the likeness camera (AD-042 M1: session cameras, the camera view, the backdrop) -------------------------
+    # -- the likeness camera (AD-042 M1: the camera view and the backdrop; the cameras themselves and their setters
+    #    are `LikenessRoom`'s, Application split step 4, 2026-12-09) -------------------------------------------
 
     @property
     def likeness(self) -> LikenessSession:
-        """The session's likeness cameras and view values - read by the panel; changed through the methods below."""
-        return self._likeness
+        """The session's likeness cameras and view values - read by the panel; changed through `LikenessRoom`
+        (`self._likeness_room`), or the camera-view methods below."""
+        return self._likeness_room.session
 
     @property
     def camera_view_open(self) -> bool:
-        return self._likeness.view is not None
+        return self._likeness_room.session.view is not None
 
     @property
     def camera_view_text(self) -> str | None:
         """„Kamera ›Kamera 1‹ · 85 mm“ (+ „ · fixiert“) in the camera view, None in the free view (AD-042 §5.7)."""
-        cam = self._likeness.viewing
+        cam = self._likeness_room.session.viewing
         if cam is None:
             return None
         text = f"Kamera ›{cam.name}‹ · {_mm_text(cam.lens.focal_mm)} mm"
@@ -1216,7 +1201,9 @@ class Application:
         return a, self.viewport_width / self.viewport_height
 
     def _likeness_index(self, index, what: str) -> int | None:
-        cams = self._likeness.cameras
+        """Used by `look_through` (staying: it enters the camera view); `LikenessRoom._index` is its own copy for the
+        room's own setters."""
+        cams = self._likeness_room.session.cameras
         if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(cams):
             self._set_status(f"{what}: keine Kamera {index!r}")
             return None
@@ -1224,34 +1211,17 @@ class Application:
 
     def new_likeness_camera(self) -> bool:
         """„Neu aus Ansicht“ (AD-042 §4.4): a camera where the view is now, with the focal length that gives today's
-        FOV (looking through then changes nothing but the gate). Not entered; it becomes the active camera."""
-        from .likeness import LikenessCamera, default_clip
-
-        session = self._likeness
-        camera = self.camera
-        shift = self._likeness_shift()
-        lens = lens_math.Lens()
-        a = lens_math.frame_aspect(lens, None)  # no photo yet: the sensor's 3 : 2
-        focal = lens_math.focal_from_fov(camera.fov_degrees, lens, a, self.viewport_width / self.viewport_height,
-                                         session.overscan)
-        lo, hi = lens_math.FOCAL_RANGE_MM
-        lens = dataclasses.replace(lens, focal_mm=max(lo, min(hi, focal)))
-        near, far = default_clip(camera.distance)
-        name = session.next_name()
-        session.add(LikenessCamera(
-            name=name, target=tuple(camera.target[i] - shift[i] for i in range(3)), distance=camera.distance,
-            yaw=camera.yaw, pitch=camera.pitch, lens=lens, clip_near=near, clip_far=far))
-        suffix = " (perspektivisch)" if camera.ortho else ""
-        self._set_status(f"{name} aus der Ansicht{suffix} · {_mm_text(lens.focal_mm)} mm {_sensor_short(lens)}")
-        return True
+        FOV (looking through then changes nothing but the gate). Not entered; it becomes the active camera. See
+        `LikenessRoom.new_camera`."""
+        return self._likeness_room.new_camera()
 
     def look_through(self, index: int) -> bool:
         """Enter the camera view of camera `index` (AD-042 §5.1): the free view is saved (eight fields, the clip flag,
         a snapped view), the camera gets the likeness camera's pose, lens and clip. Pose, morph, gaze and SubD are not
         touched (R-1). Refused with a status line; True = looking through it."""
+        session = self._likeness_room.session
         if self._likeness_index(index, "Durchschauen") is None:
             return False
-        session = self._likeness
         if session.view is not None and session.view.index == index:
             return True
         self._paint_room.settle()  # a finishing stroke is finished first (bounded, as `open_lookdev`)
@@ -1294,7 +1264,7 @@ class Application:
 
     def leave_camera_view(self, status: str | None = "Kameraansicht verlassen") -> bool:
         """Back to the free view exactly as it was saved (AD-042 §5.2); the record keeps its pose. True = it was open."""
-        session = self._likeness
+        session = self._likeness_room.session
         view = session.view
         if view is None:
             return False
@@ -1318,7 +1288,7 @@ class Application:
 
     def toggle_camera_view(self) -> bool:
         """The SPACE row: leave the camera view, or look through the active camera."""
-        session = self._likeness
+        session = self._likeness_room.session
         if session.view is not None:
             return self.leave_camera_view()
         if session.active is None:
@@ -1329,7 +1299,7 @@ class Application:
     def _apply_likeness_lens(self) -> None:
         """Re-apply the camera looked through after a lens, photo, overscan or window change (AD-042 §5.3): the FOV
         (one revision bump) and the backdrop; the pose is not touched, so the model keeps its place in the gate."""
-        session = self._likeness
+        session = self._likeness_room.session
         cam = session.viewing
         if cam is None:
             return
@@ -1341,20 +1311,22 @@ class Application:
         self._push_backdrop()
 
     def _likeness_changed(self, index: int) -> None:
-        """A setter changed camera `index`: re-applied at once when it is the one looked through."""
-        view = self._likeness.view
+        """A `LikenessRoom` setter changed camera `index` (`AppServices.likeness_changed`): re-applied at once when
+        it is the one looked through."""
+        view = self._likeness_room.session.view
         if view is not None and view.index == index:
             self._apply_likeness_lens()
             self._camera_changed()
             self._refresh_hover()
 
     def _push_backdrop(self) -> None:
-        """The gate, passepartout and photo of the camera looked through, to the viewport (AD-042 §7.1)."""
+        """The gate, passepartout and photo of the camera looked through, to the viewport (AD-042 §7.1).
+        `AppServices.push_likeness_backdrop` forwards here for `LikenessRoom`'s view and flip setters."""
         if self.viewport is None:
             return
         from viewport.backdrop import BEHIND as BACKDROP_BEHIND, FRONT as BACKDROP_FRONT, Backdrop
 
-        session = self._likeness
+        session = self._likeness_room.session
         cam = session.viewing
         if cam is None:
             self.viewport.set_backdrop(None)
@@ -1380,333 +1352,92 @@ class Application:
             placement=placement, wipe=None if photo is None else wipe))
 
     def set_active_likeness_camera(self, index: int) -> bool:
-        """The camera the panel's lens and photo rows edit and the SPACE row looks through."""
-        if self._likeness_index(index, "Kamera") is None:
-            return False
-        self._likeness.active = index
-        return True
+        """The camera the panel's lens and photo rows edit and the SPACE row looks through. See
+        `LikenessRoom.set_active`."""
+        return self._likeness_room.set_active(index)
 
     def rename_likeness_camera(self, index: int, name: str) -> bool:
-        if self._likeness_index(index, "Umbenennen") is None:
-            return False
-        name = (name or "").strip()
-        if not name:
-            self._set_status("Umbenennen: der Name ist leer")
-            return False
-        if len(name) > LIKENESS_NAME_LIMIT:
-            self._set_status(f"Umbenennen: höchstens {LIKENESS_NAME_LIMIT} Zeichen")
-            return False
-        self._likeness.cameras[index].name = name
-        self._set_status(f"Kamera heißt jetzt ›{name}‹")
-        return True
+        """See `LikenessRoom.rename`."""
+        return self._likeness_room.rename(index, name)
 
     def delete_likeness_camera(self, index: int) -> bool:
-        """Delete a camera; its camera view is left first."""
-        if self._likeness_index(index, "Löschen") is None:
-            return False
-        session = self._likeness
-        if session.view is not None and session.view.index == index:
-            self.leave_camera_view(status=None)
-        cam = session.remove(index)
-        self._set_status(f"›{cam.name}‹ gelöscht")
-        return True
+        """Delete a camera; its camera view is left first. See `LikenessRoom.delete`."""
+        return self._likeness_room.delete(index)
 
     def set_likeness_lens(self, index: int, **changes) -> bool:
         """`focal_mm`, `sensor` (a preset's width, height and fit), `sensor_w_mm`, `sensor_h_mm` (custom), `fit`;
-        clamped to the ranges. True = changed."""
-        if self._likeness_index(index, "Objektiv") is None:
-            return False
-        unknown = set(changes) - {"focal_mm", "sensor", "sensor_w_mm", "sensor_h_mm", "fit"}
-        if unknown:
-            raise TypeError(f"unknown lens fields {sorted(unknown)}")
-        cam = self._likeness.cameras[index]
-        lens = cam.lens
-        try:
-            if "sensor" in changes:
-                lens = lens_math.with_sensor(lens, changes["sensor"])
-            for side in ("sensor_w_mm", "sensor_h_mm"):
-                if side in changes:
-                    value = _finite(changes[side])
-                    lens = dataclasses.replace(lens, **{side: max(SENSOR_SIDE_MM[0], min(SENSOR_SIDE_MM[1], value))},
-                                               sensor=lens_math.CUSTOM)
-            if "fit" in changes:
-                if changes["fit"] not in lens_math.FITS:
-                    raise ValueError(f"unknown fit {changes['fit']!r}")
-                lens = dataclasses.replace(lens, fit=changes["fit"])
-            if "focal_mm" in changes:
-                lo, hi = lens_math.FOCAL_RANGE_MM
-                lens = dataclasses.replace(lens, focal_mm=max(lo, min(hi, _finite(changes["focal_mm"]))))
-        except ValueError as exc:
-            self._set_status(f"Objektiv: {exc}")
-            return False
-        if lens == cam.lens:
-            return False
-        cam.lens = lens
-        self._likeness_changed(index)
-        return True
+        clamped to the ranges. True = changed. See `LikenessRoom.set_lens`."""
+        return self._likeness_room.set_lens(index, **changes)
 
     def set_likeness_clip(self, index: int, near: float | None = None, far: float | None = None) -> bool:
-        """The camera's clip (`0.001 <= near < far <= 100 000`), refused otherwise."""
-        if self._likeness_index(index, "Clip") is None:
-            return False
-        cam = self._likeness.cameras[index]
-        try:
-            n = cam.clip_near if near is None else _finite(near)
-            f = cam.clip_far if far is None else _finite(far)
-        except ValueError as exc:
-            self._set_status(f"Clip: {exc}")
-            return False
-        if not CLIP_RANGE[0] <= n < f <= CLIP_RANGE[1]:
-            self._set_status(f"Clip: es gilt {CLIP_RANGE[0]:g} ≤ nah < fern ≤ {CLIP_RANGE[1]:g}")
-            return False
-        if (n, f) == (cam.clip_near, cam.clip_far):
-            return False
-        cam.clip_near, cam.clip_far = n, f
-        self._likeness_changed(index)
-        return True
+        """The camera's clip (`0.001 <= near < far <= 100 000`), refused otherwise. See `LikenessRoom.set_clip`."""
+        return self._likeness_room.set_clip(index, near, far)
 
     def set_likeness_fixed(self, index: int, on: bool) -> bool:
-        """LC-D3 „Kamera fixieren“: navigation leaves into the free view, the camera stays."""
-        if self._likeness_index(index, "Fixieren") is None:
-            return False
-        cam = self._likeness.cameras[index]
-        on = bool(on)
-        if cam.fixed == on:
-            return False
-        cam.fixed = on
-        self._set_status(f"›{cam.name}‹ fixiert" if on else f"›{cam.name}‹ folgt der Navigation")
-        return True
+        """LC-D3 „Kamera fixieren“: navigation leaves into the free view, the camera stays. See
+        `LikenessRoom.set_fixed`."""
+        return self._likeness_room.set_fixed(index, on)
 
     def load_likeness_photo(self, index: int, path: str | Path) -> bool:
-        """„Laden …“ (AD-042 §8.1): step one - the status line; the next tick reads and caps the file."""
-        if self._likeness_index(index, "Foto") is None:
-            return False
-        session = self._likeness
-        session.pending_photo = (index, Path(path))
-        session.pending_frames = LIKENESS_PHOTO_FRAMES
-        self._set_status("Foto wird geladen …")
-        return True
-
-    def _likeness_photo_step(self) -> None:
-        """The photo's step two, once the status line was drawn: read, cap, set (nothing changes on an error)."""
-        session = self._likeness
-        session.pending_frames -= 1
-        if session.pending_frames > 0:
-            return
-        index, path = session.pending_photo
-        session.pending_photo = None
-        start = time.perf_counter()
-        try:
-            photo = likeness_files.read_photo(path, 0, session.next_serial())
-        except Exception as exc:  # OSError, ValueError and pyglet's decoder errors: a status line, nothing changes
-            self._set_status(f"Foto ›{path.name}‹: nicht lesbar ({exc})")
-            return
-        seconds = time.perf_counter() - start
-        cam = session.cameras[index]
-        before = cam.photo
-        if before is None or Path(before.path).resolve() != Path(path).resolve():
-            cam.photo_fit = fit_math.PhotoFit()  # AD-042 §18.3: a new photo fills the gate; the same file keeps its fit
-        cam.photo, cam.photo_missing = photo, None
-        source = photo.source_size
-        w, h = cam.photo.size
-        origin = "" if (w, h) == source else f" (aus {source[0]} × {source[1]})"
-        self._likeness_changed(index)
-        took = f"{seconds:.1f}".replace(".", ",")
-        extra = ""
-        if photo.exif.orientation != 1:
-            extra += " · nach EXIF ausgerichtet"
-        suggestion = self.likeness_exif_suggestion(index)
-        if suggestion is not None:
-            kind = "KB" if suggestion[1] else "echt"
-            extra += f" · EXIF {_mm_text(suggestion[0])} mm {kind} (Übernehmen im Panel)"
-        self._set_status(f"Foto ›{path.name}‹: {w} × {h}{origin}, {took} s{extra}")
+        """„Laden …“ (AD-042 §8.1): step one - the status line; the next tick reads and caps the file. See
+        `LikenessRoom.load_photo`."""
+        return self._likeness_room.load_photo(index, path)
 
     def turn_likeness_photo(self, index: int) -> bool:
-        """„90° drehen“: the photo turned clockwise (lossless, new serial); the frame aspect inverts and re-applies."""
-        if self._likeness_index(index, "Foto drehen") is None:
-            return False
-        session = self._likeness
-        cam = session.cameras[index]
-        if cam.photo is None:
-            self._set_status("Foto drehen: kein Foto geladen")
-            return False
-        import numpy as np
-
-        photo = cam.photo
-        cam.photo = dataclasses.replace(photo, rgba=np.ascontiguousarray(np.rot90(photo.rgba, k=-1)),
-                                        serial=session.next_serial(), turns=(photo.turns + 1) % 4,
-                                        source_size=(photo.source_size[1], photo.source_size[0]))
-        self._likeness_changed(index)
-        return True
+        """„90° drehen“: the photo turned clockwise (lossless, new serial); the frame aspect inverts and re-applies.
+        See `LikenessRoom.turn_photo`."""
+        return self._likeness_room.turn_photo(index)
 
     def remove_likeness_photo(self, index: int) -> bool:
-        if self._likeness_index(index, "Foto entfernen") is None:
-            return False
-        cam = self._likeness.cameras[index]
-        if cam.photo is None and cam.photo_missing is None:
-            return False
-        cam.photo = cam.photo_missing = None
-        self._likeness_changed(index)
-        self._set_status("Foto entfernt")
-        return True
+        """See `LikenessRoom.remove_photo`."""
+        return self._likeness_room.remove_photo(index)
 
     def set_likeness_view(self, **changes) -> bool:
         """Session view values: `overscan` (1.0 … 1.5), `photo_opacity` (0 … 1), `photo_shown`, and (AD-042 §18.2)
-        `compare` (`behind` / `front` / `wipe`) and `wipe` (the line across the gate, 0 … 1); clamped."""
-        unknown = set(changes) - {"overscan", "photo_opacity", "photo_shown", "compare", "wipe"}
-        if unknown:
-            raise TypeError(f"unknown view fields {sorted(unknown)}")
-        session = self._likeness
-        before = (session.overscan, session.photo_opacity, session.photo_shown, session.compare, session.wipe)
-        try:
-            if "overscan" in changes:
-                lo, hi = lens_math.OVERSCAN_RANGE
-                overscan = max(lo, min(hi, _finite(changes["overscan"])))
-            if "photo_opacity" in changes:
-                opacity = max(0.0, min(1.0, _finite(changes["photo_opacity"])))
-            if "wipe" in changes:
-                wipe = max(0.0, min(1.0, _finite(changes["wipe"])))
-            if "compare" in changes and changes["compare"] not in likeness_ctl.COMPARE_MODES:
-                raise ValueError(f"unknown compare mode {changes['compare']!r}")
-        except ValueError as exc:
-            self._set_status(f"Ansicht: {exc}")
-            return False
-        if "overscan" in changes:
-            session.overscan = overscan
-        if "photo_opacity" in changes:
-            session.photo_opacity = opacity
-        if "wipe" in changes:
-            session.wipe = wipe
-        if "compare" in changes:
-            session.compare = changes["compare"]
-        if "photo_shown" in changes:
-            session.photo_shown = bool(changes["photo_shown"])
-        if (session.overscan, session.photo_opacity, session.photo_shown, session.compare, session.wipe) == before:
-            return False
-        if session.view is not None:
-            if session.overscan != before[0]:
-                self._likeness_changed(session.view.index)
-            else:
-                self._push_backdrop()
-        return True
+        `compare` (`behind` / `front` / `wipe`) and `wipe` (the line across the gate, 0 … 1); clamped. See
+        `LikenessRoom.set_view`."""
+        return self._likeness_room.set_view(**changes)
 
     def set_likeness_flip(self, held: bool) -> bool:
         """„Umschalten“ (AD-042 §18.2): while held the photo is shown alone, in front at full strength; released, the
         comparison is back. The panel sends the button's held state every frame; only a change does anything. Not
-        saved; leaving the camera view releases it. True = changed."""
-        session = self._likeness
-        held = bool(held) and session.view is not None
-        if session.flip_held == held:
-            return False
-        session.flip_held = held
-        self._push_backdrop()
-        return True
+        saved; leaving the camera view releases it. True = changed. See `LikenessRoom.set_flip`."""
+        return self._likeness_room.set_flip(held)
 
     def set_likeness_photo_fit(self, index: int, **changes) -> bool:
         """The photo's fit in the gate (AD-042 §18.3): `rotation_deg` (LC-D4, counter-clockwise), `offset_x` /
         `offset_y` (gate heights, = lens shift), `cropped` and `scale` („beschnittenes Foto“), `mirror`; clamped. The
-        lens and the pose are not touched: the model stays where it is in the gate. True = changed."""
-        if self._likeness_index(index, "Foto einpassen") is None:
-            return False
-        names = {f.name for f in dataclasses.fields(fit_math.PhotoFit)}
-        unknown = set(changes) - names
-        if unknown:
-            raise TypeError(f"unknown photo fit fields {sorted(unknown)}")
-        cam = self._likeness.cameras[index]
-        try:
-            numbers = {k: _finite(v) for k, v in changes.items() if k not in ("cropped", "mirror")}
-            flags = {k: bool(v) for k, v in changes.items() if k in ("cropped", "mirror")}
-            fit = fit_math.clamped(dataclasses.replace(cam.photo_fit, **numbers, **flags))
-        except ValueError as exc:
-            self._set_status(f"Foto einpassen: {exc}")
-            return False
-        if fit == cam.photo_fit:
-            return False
-        cam.photo_fit = fit
-        self._likeness_fit_changed(index)
-        return True
+        lens and the pose are not touched: the model stays where it is in the gate. True = changed. See
+        `LikenessRoom.set_photo_fit`."""
+        return self._likeness_room.set_photo_fit(index, **changes)
 
     def reset_likeness_photo_fit(self, index: int) -> bool:
-        """„Zurücksetzen“: the photo fills the gate again, unturned, unshifted, unmirrored."""
-        if self._likeness_index(index, "Foto einpassen") is None:
-            return False
-        cam = self._likeness.cameras[index]
-        if cam.photo_fit == fit_math.PhotoFit():
-            return False
-        cam.photo_fit = fit_math.PhotoFit()
-        self._likeness_fit_changed(index)
-        self._set_status("Foto füllt den Rahmen wieder")
-        return True
-
-    def _likeness_fit_changed(self, index: int) -> None:
-        view = self._likeness.view
-        if view is not None and view.index == index:
-            self._push_backdrop()  # the corners only: no lens, no pose, no camera revision
+        """„Zurücksetzen“: the photo fills the gate again, unturned, unshifted, unmirrored. See
+        `LikenessRoom.reset_photo_fit`."""
+        return self._likeness_room.reset_photo_fit(index)
 
     def likeness_exif_suggestion(self, index: int) -> tuple[float, bool] | None:
-        """The photo's EXIF focal length as (mm, is 35 mm equivalent), None without one (AD-042 §18.4)."""
-        cams = self._likeness.cameras
-        if not 0 <= index < len(cams) or cams[index].photo is None:
-            return None
-        info = cams[index].photo.exif
-        if info.focal_35mm is not None:
-            return info.focal_35mm, True
-        if info.focal_mm is not None:
-            return info.focal_mm, False
-        return None
+        """The photo's EXIF focal length as (mm, is 35 mm equivalent), None without one (AD-042 §18.4). See
+        `LikenessRoom.exif_suggestion`."""
+        return self._likeness_room.exif_suggestion(index)
 
     def adopt_likeness_exif(self, index: int) -> bool:
         """„Übernehmen“: the EXIF suggestion becomes the lens. A 35 mm equivalent value sets the sensor „Kleinbild-
         Äquivalent“ with its diagonal fit (LC-D5); a real focal length only sets the focal length (the sensor is
-        Manu's choice: EXIF does not name it reliably)."""
-        if self._likeness_index(index, "EXIF") is None:
-            return False
-        suggestion = self.likeness_exif_suggestion(index)
-        if suggestion is None:
-            self._set_status("EXIF: das Foto nennt keine Brennweite")
-            return False
-        mm, equiv = suggestion
-        changes = {"sensor": "equiv35", "focal_mm": mm} if equiv else {"focal_mm": mm}
-        changed = self.set_likeness_lens(index, **changes)
-        lens = self._likeness.cameras[index].lens
-        self._set_status(f"Objektiv aus EXIF: {_mm_text(lens.focal_mm)} mm {_sensor_short(lens)}"
-                         + ("" if equiv else " (echte Brennweite: Sensor prüfen)"))
-        return changed
+        Manu's choice: EXIF does not name it reliably). See `LikenessRoom.adopt_exif`."""
+        return self._likeness_room.adopt_exif(index)
 
     def dolly_zoom_likeness(self, index: int, focal_mm: float) -> bool:
         """The dolly zoom (AD-042 §18.5, proposal §5.2 - the main likeness lever): the focal length and the distance
         change together (distance / focal stays), so the target plane keeps its size in the gate and only the
         perspective changes. The target and the view direction stay; the factor is limited so that both stay in
-        their ranges (the ratio is kept exactly). True = changed."""
-        if self._likeness_index(index, "Dolly-Zoom") is None:
-            return False
-        from .viewport.camera import MAX_DISTANCE, MIN_DISTANCE
-
-        cam = self._likeness.cameras[index]
-        try:
-            wanted = _finite(focal_mm)
-        except ValueError as exc:
-            self._set_status(f"Dolly-Zoom: {exc}")
-            return False
-        f0, d0 = cam.lens.focal_mm, cam.distance
-        lo, hi = lens_math.FOCAL_RANGE_MM
-        k_lo = max(lo / f0, MIN_DISTANCE / d0)
-        k_hi = min(hi / f0, MAX_DISTANCE / d0)
-        k = max(k_lo, min(k_hi, wanted / f0)) if wanted > 0.0 else k_lo
-        if k == 1.0:
-            return False
-        cam.lens = dataclasses.replace(cam.lens, focal_mm=f0 * k)
-        cam.distance = d0 * k
-        view = self._likeness.view
-        if view is not None and view.index == index:
-            self.camera.distance = cam.distance
-        self._likeness_changed(index)
-        return True
+        their ranges (the ratio is kept exactly). True = changed. See `LikenessRoom.dolly_zoom`."""
+        return self._likeness_room.dolly_zoom(index, focal_mm)
 
     def _camera_view_route(self, kind: str) -> None:
         """AD-042 §5.4, before a navigation step: Ortho and the Shift snap leave the camera view; orbit / pan / dolly
         leave it when the camera is fixed (the step then runs on the free view). Otherwise nothing."""
-        session = self._likeness
+        session = self._likeness_room.session
         cam = session.viewing
         if cam is None:
             return
@@ -1740,7 +1471,7 @@ class Application:
     def _camera_view_follow(self) -> None:
         """AD-042 §5.4, after a navigation step: the camera looked through takes the pose (exact copies, the morph
         shift subtracted) unless it is fixed."""
-        cam = self._likeness.viewing
+        cam = self._likeness_room.session.viewing
         if cam is None or cam.fixed:
             return
         camera = self.camera
@@ -1751,36 +1482,13 @@ class Application:
         cam.pitch = camera.pitch
 
     def _load_likeness_section(self, raw) -> None:
-        """Q-LC-3: the cameras of a loaded scene file (`view.likeness`), photos read and capped now. A broken section
-        raises (view_state skips it: no camera); a photo that cannot be read leaves its camera without one (path kept,
-        a status line)."""
-        session = self._likeness
-        scene_dir = Path(self.scene_path).parent if self.scene_path is not None else Path.cwd()
-        cameras, values = likeness_files.parse(raw, scene_dir)
-        missing = []
-        for cam, wanted in cameras:
-            if wanted is None:
-                continue
-            path, turns, oriented = wanted
-            try:
-                cam.photo = likeness_files.read_photo(path, turns, session.next_serial(), orient=oriented)
-            except Exception:  # missing or unreadable: the camera stays, its photo path with it
-                cam.photo_missing = (path, turns)
-                cam.photo_missing_oriented = oriented
-                missing.append(Path(path).name)
-        session.cameras = [cam for cam, _wanted in cameras]
-        session.active = values["active"]
-        session.overscan = values["overscan"]
-        session.photo_opacity = values["photo_opacity"]
-        session.photo_shown = values["photo_shown"]
-        session.compare = values["compare"]
-        session.wipe = values["wipe"]
-        if missing:
-            self._set_status(f"Kamera-Fotos nicht gefunden (Pfad bleibt): {', '.join(missing)}")
+        """Q-LC-3: the cameras of a loaded scene file (`view.likeness`); called by `view_state._apply_likeness`. See
+        `LikenessRoom.load_section`."""
+        self._likeness_room.load_section(raw)
 
     def _likeness_camera_shifted(self, shift) -> None:
         """The morph editing view moved the camera (AD-042 §5.6): the saved free view moves with it."""
-        view = self._likeness.view
+        view = self._likeness_room.session.view
         if view is None:
             return
         saved = view.saved
@@ -2091,7 +1799,7 @@ class Application:
 
         if self.viewport is None:
             return
-        if self._likeness.view is not None:  # AD-042 §5.5: the likeness camera is the framing
+        if self._likeness_room.session.view is not None:  # AD-042 §5.5: the likeness camera is the framing
             self._set_status(CAMERA_VIEW_FRAMING)
             return
         self.frame_scene()
@@ -2364,7 +2072,7 @@ class Application:
     def frame_eye(self, eye: SceneObject | None = None, frontal: bool = False) -> bool:
         """Frame one eye (the first selected one by default) close up; `frontal` also turns the camera to look into
         it along its drawn axis (the gaze included). View only. True = framed. AD-042 §5.5: refused in the camera view."""
-        if self._likeness.view is not None:
+        if self._likeness_room.session.view is not None:
             self._set_status("Auge rahmen: erst Kameraansicht verlassen")
             return False
         if eye is None:
@@ -3055,17 +2763,17 @@ class Application:
         map_copies = self._copy_look_maps(document, path, missing)  # AD-039 §10: the LookDev maps likewise
         paint = paint_files.prepare_save(document.objects.values(), self.paint, path)  # AD-037: layer PNGs first
         # Q-LC-3 / LC-D9: the likeness cameras in `view.likeness`, their photos copied to `<stem>_photos/` first
-        likeness, photo_copies = likeness_files.prepare_save(self._likeness, path)
+        likeness, photo_copies = likeness_files.prepare_save(self._likeness_room.session, path)
         data = scene_to_dict(document)
         data[view_state.VIEW_KEY] = view_state.capture(self)
-        if self._likeness.cameras:
+        if self._likeness_room.session.cameras:
             data[view_state.VIEW_KEY][likeness_files.SECTION] = likeness
         lookdev = self._lookdev.saved_view
         if lookdev is not None:  # AD-038 §2.1: the view the room restores (the eye tier is not part of the view)
             data[view_state.VIEW_KEY]["display"].update(mode=lookdev["mode"].name, wireframe_overlay=lookdev["wire"],
                                                          region_tint=lookdev["regions"])
-        if self._likeness.view is not None:  # AD-042 §5.5: the file keeps the free view, never the likeness camera's
-            data[view_state.VIEW_KEY]["camera"] = view_state.camera_fields(self._likeness.view.saved)
+        if self._likeness_room.session.view is not None:  # AD-042 §5.5: the file keeps the free view, never the likeness camera's
+            data[view_state.VIEW_KEY]["camera"] = view_state.camera_fields(self._likeness_room.session.view.saved)
         room = self._paint_room.saved_view
         if room is not None:  # AD-037: the file keeps the view the room restores, not the room's own
             data[view_state.VIEW_KEY]["display"].update(mode=room["mode"].name, wireframe_overlay=room["wire"],
@@ -3100,7 +2808,7 @@ class Application:
             if moved:  # the same images; an Undo restores the old paths, which still exist
                 obj.look = dataclasses.replace(obj.look, maps=dataclasses.replace(obj.look.maps, **moved))
         paint.apply(self.paint)
-        cams = self._likeness.cameras
+        cams = self._likeness_room.session.cameras
         for index, copy in photo_copies.items():  # the same pixels, read from the copy from now on
             cams[index].photo = likeness_files.pointed_at(cams[index].photo, copy)
         if copies or sclera_copies or map_copies:
@@ -6568,7 +6276,7 @@ class Application:
         neuen Aspect an den Viewport."""
         self.viewport_width = max(int(width), 1)
         self.viewport_height = max(int(height), 1)
-        if self._likeness.view is not None:  # AD-042 §5.3: the gate keeps the model in its place
+        if self._likeness_room.session.view is not None:  # AD-042 §5.3: the gate keeps the model in its place
             self._apply_likeness_lens()
         self._camera_changed()
 
@@ -7635,8 +7343,8 @@ class Application:
         self._paint_room.frame()  # AD-037 §12: the stroke's placements within the frame budget (and its finish)
         self._weight_room.frame()  # AD-041 §4: the weight stroke's placements within the frame budget
         self._brush.frame()  # Brush Mode: a coalesced stroke's step for this frame (time-budgeted dabs)
-        if self._likeness.pending_photo is not None:
-            self._likeness_photo_step()  # AD-042 §8.1: the decode after the frame that showed the status line
+        if self._likeness_room.session.pending_photo is not None:
+            self._likeness_room.photo_step()  # AD-042 §8.1: the decode after the frame that showed the status line
         if self.viewport is not None:
             self.flush_hover()
             if self._paint_room.session is not None and self._paint_room.obj is not self.scene.edit_object:
@@ -7673,7 +7381,7 @@ class Application:
         self.close_brush_mode(status=None)
         if self._lookdev.open:
             self.close_lookdev()
-        if self._likeness.view is not None:
+        if self._likeness_room.session.view is not None:
             self.leave_camera_view(status=None)
         chain = self._skeleton.chain
         if chain is not None:
