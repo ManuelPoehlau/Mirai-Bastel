@@ -84,6 +84,7 @@ from ..paint.store import PaintError, PaintStackCommand, tile_box
 from ..paint.surface import PaintSurface, mirror, pad_width, seam_pad
 from ..scene_objects import CompositeCommand
 from ..subdivision import SUBD_COMMANDS
+from ..viewport import DisplayMode
 from viewport.overlay import TOOL_MIRROR_DIM_LAYER, TOOL_PREVIEW_LAYER
 from .services import AppServices
 
@@ -211,8 +212,11 @@ class PaintRoomSession:
 
 
 class PaintRoomController:
-    def __init__(self, services: AppServices) -> None:
+    def __init__(self, services: AppServices, objects) -> None:
         self.services = services
+        #: the object controller (as the Weight Room gets the skeleton, Application split step 1): the room's display
+        #: changes need every object's drawn view refreshed (`sync_views`)
+        self.objects = objects
         self.brush = brush_api.BrushSettings()
         #: Phase 4c (AD-037 §14): the alphas and brush presets (`set_user_dir`: `~/.mirai_bastel/paint/`) and the preset
         #: the brush came from (view state; the built-in "Runder Pinsel" equals `BrushSettings()`)
@@ -298,6 +302,68 @@ class PaintRoomController:
         self.obj = None
         saved, self.saved_view = self.saved_view, None
         return saved
+
+    def enter(self) -> None:
+        """The room's own part of opening (`Application.open_paint_room` checked the refusal and closed the other
+        rooms first): the view state (display mode, wire overlay, texture display, region colours) is saved and set
+        for painting - shaded, textured, no wire, no region colours -, the session starts and the shown surface's
+        texel map is built (P-10). The composite is read and shown now, not at the first dab."""
+        services = self.services
+        display = services.display
+        saved = {
+            "mode": display.mode, "wire": display.wireframe_overlay, "texture": display.show_texture,
+            "regions": display.region_tint,
+        }
+        display.set_mode(DisplayMode.SHADED)
+        display.set_wireframe_overlay(False)
+        display.show_texture = True
+        display.region_tint = False
+        services.apply_display()
+        self.objects.sync_views()
+        services.set_hovered(None)
+        obj = services.scene.edit_object
+        self.start(obj, saved)
+        services.paint_display.prepare(obj, *self.size())
+        self.objects.sync_views()
+        services.status(self.status_text())
+
+    def leave(self, status: str = "Paint Room closed") -> bool:
+        """Close the room: a running stroke is cancelled, the view state as it was when it opened. The paint stays
+        (it is the document's). True = it was open."""
+        if self.session is None:
+            return False
+        services = self.services
+        obj = self.obj
+        state = self.stop()
+        services.paint_display.unprepare(obj)
+        services.paint_display.view_channel.pop(id(obj), None)
+        display = services.display
+        display.set_mode(state["mode"])
+        display.set_wireframe_overlay(state["wire"])
+        display.show_texture = state["texture"]
+        display.region_tint = state["regions"]
+        services.apply_display()
+        self.objects.sync_views()
+        services.status(status)
+        services.refresh_hover()
+        return True
+
+    def status_text(self) -> str:
+        """The room's status line: the object, the surface it paints on, the map's build time, faces without texels."""
+        surface = self.surface()
+        if surface is None:
+            return "Paint Room closed"
+        text = f"Paint Room: {self.obj.name!r} {self.surface_text()}"
+        if self.last_build is not None:
+            text += f" (Karte {self.last_build[1]:.2f} s"
+            prepared = self.services.paint_display.last_prepare
+            if prepared is not None:
+                text += f", Basisbild gelesen {prepared[0]:.2f} s, Bild {prepared[1]:.2f} s"
+            text += ")"
+        if surface.unpaintable:
+            faces = "Flächen" if surface.kind == "cage" else "SubD-Flächen"
+            text += f"; {surface.unpaintable} {faces} ohne malbare UV-Fläche (UV-Prüfung: SPACE)"
+        return text + " - LMB ziehen malt, Shift+Rad Radius, Alt+Rad Deckkraft"
 
     def size(self) -> tuple[int, int]:
         stack = self.obj.paint if self.obj is not None else None
@@ -406,6 +472,90 @@ class PaintRoomController:
         self._redraw_cursor()
         return True
 
+    def reset_preset(self) -> bool:
+        """„Zurücksetzen“: the preset's values again."""
+        return self.preset_id is not None and self.select_preset(self.preset_id)
+
+    def save_preset(self) -> bool:
+        """„Speichern“: the user preset takes the brush's values (a built-in refuses: „Speichern als …“)."""
+        if self.preset_id is None:
+            self.services.status("Pinsel-Bibliothek: kein Pinsel gewählt - „Speichern als …“")
+            return False
+        saved = self.library_call(lambda: self.library.save_preset(self.preset_id, self.brush),
+                                  lambda p: f"Pinsel „{p.name}“ gespeichert")
+        return saved is not None
+
+    def save_preset_as(self, name: str, category: str = "") -> bool:
+        """„Speichern als …“: a new user preset from the brush; the brush now comes from it."""
+        saved = self.library_call(lambda: self.library.save_preset_as(name, category, self.brush),
+                                  lambda p: f"Pinsel „{p.name}“ gespeichert ({p.path})")
+        if saved is not None:
+            self.preset_id = saved.id
+        return saved is not None
+
+    def duplicate_preset(self, preset_id: str) -> bool:
+        return self.library_call(lambda: self.library.duplicate_preset(preset_id),
+                                 lambda p: f"Pinsel „{p.name}“ angelegt") is not None
+
+    def rename_preset(self, preset_id: str, name: str) -> bool:
+        renamed = self.library_call(lambda: self.library.rename_preset(preset_id, name),
+                                    lambda p: f"Pinsel heißt jetzt „{p.name}“")
+        if renamed is not None and self.preset_id == preset_id:
+            self.preset_id = renamed.id
+        return renamed is not None
+
+    def set_preset_category(self, preset_id: str, category: str) -> bool:
+        return self.library_call(lambda: self.library.set_preset_category(preset_id, category),
+                                 lambda p: f"Pinsel „{p.name}“: Kategorie {p.category}") is not None
+
+    def delete_preset(self, preset_id: str) -> bool:
+        """Delete a user preset's file; a brush that came from it keeps its values (no preset any more)."""
+        preset = self.library.preset(preset_id)
+        done = self.library_call(lambda: self.library.delete_preset(preset_id) or True,
+                                 lambda _r: f"Pinsel „{preset.name if preset else preset_id}“ gelöscht")
+        if done is not None and self.preset_id == preset_id:
+            self.preset_id = None
+        return done is not None
+
+    def set_favourite(self, item_id: str, on: bool) -> bool:
+        return self.library_call(lambda: self.library.set_favourite(item_id, on) or True,
+                                 lambda _r: "Favorit gesetzt" if on else "Favorit entfernt") is not None
+
+    def set_keep_size(self, on: bool) -> bool:
+        """„Größe behalten“ (P-20): switching presets keeps the current radius."""
+        return self.library_call(lambda: self.library.set_keep_size(on) or True,
+                                 lambda _r: "Größe behalten: an" if on else "Größe behalten: aus") is not None
+
+    def import_alpha(self, draft, use: bool = True):
+        """„Importieren“ (the import card's `library.ImportDraft`): the normalised alpha into the user folder (the
+        same pixels already there: that alpha); `use` sets it as the tip. Returns the `AlphaEntry`, or None (status)."""
+        def run():
+            return self.library.import_alpha(draft.preview(), draft.name, draft.category)
+
+        result = self.library_call(run, lambda r: (f"Alpha „{r[0].name}“ importiert" if r[1]
+                                                    else f"Alpha schon vorhanden: „{r[0].name}“ (gleiche Pixel)"))
+        if result is None:
+            return None
+        if use:
+            message = self.services.status_message
+            self.set_tip(result[0].id)
+            self.services.status(message)  # the import's line, not the brush's
+        return result[0]
+
+    def rename_alpha(self, alpha_id: str, name: str) -> bool:
+        return self.library_call(lambda: self.library.rename_alpha(alpha_id, name),
+                                 lambda e: f"Alpha heißt jetzt „{e.name}“") is not None
+
+    def set_alpha_category(self, alpha_id: str, category: str) -> bool:
+        return self.library_call(lambda: self.library.set_alpha_category(alpha_id, category),
+                                 lambda e: f"Alpha „{e.name}“: Kategorie {e.category}") is not None
+
+    def delete_alpha(self, alpha_id: str) -> bool:
+        """Delete a user alpha's file (a brush using it paints round and says „Alpha fehlt“)."""
+        entry = self.library.alpha_entry(alpha_id)
+        return self.library_call(lambda: self.library.delete_alpha(alpha_id) or True,
+                                 lambda _r: f"Alpha „{entry.name if entry else alpha_id}“ gelöscht") is not None
+
     def library_call(self, action, done) -> object:
         """Run a library operation; its `LibraryError` (or a file error) becomes the status line, None returned.
         `done(result)` gives the status text of success."""
@@ -421,6 +571,8 @@ class PaintRoomController:
         self.library = library_api.PaintLibrary(path)
 
     def set_resolution(self, size: int) -> bool:
+        """The size of the stack the first stroke makes (P-5; refused once the stack exists). Inside an open room
+        the surface, the paint display and the status line follow at once."""
         if size not in RESOLUTIONS:
             raise ValueError(f"resolution one of {RESOLUTIONS}, got {size!r}")
         if self.obj is not None and self.obj.paint is not None:
@@ -429,6 +581,9 @@ class PaintRoomController:
         self.resolution = size
         if self.obj is not None:
             self.surface()
+            self.services.paint_display.prepare(self.obj, size, size)
+            self.objects.sync_views()
+            self.services.status(self.status_text())
         return True
 
     def wheel(self, input, command) -> bool:
@@ -485,6 +640,28 @@ class PaintRoomController:
             text += f" - {channels_api.HINTS[channel]}"
         self.services.status(text)
         return True
+
+    def change_channel(self, channel: str) -> bool:
+        """The channel strokes paint. Its composite is prepared (shown by LookDev and the "Kanal" view before its
+        first stroke). True = changed."""
+        if not self.set_channel(channel):
+            return False
+        if self.obj is not None:
+            self.services.paint_display.prepare(self.obj, *self.size(), channel)
+            self.apply_view()
+        return True
+
+    def apply_view(self) -> None:
+        """Whether the "Kanal" view shows the active channel's composite instead of the colour, for the room's
+        object (`Application.paint_view`: "lookdev" / "channel" / "color")."""
+        if self.obj is None:
+            return
+        views = self.services.paint_display.view_channel
+        if self.channel_view and self.channel != "color":
+            views[id(self.obj)] = self.channel
+        else:
+            views.pop(id(self.obj), None)
+        self.objects.sync_views()
 
     def set_value(self, value: float) -> bool:
         """The brush value of the active grey channel (clamped to its range)."""
@@ -564,6 +741,41 @@ class PaintRoomController:
         self.end_preview()
         obj = self.obj
         return self.layer_step(lambda: layers_api.set_values(obj, name, before, **values))
+
+    def add_layer(self) -> bool:
+        """A transparent layer above the active one in the active channel (the channel's first when it has none; the
+        object needs paint already - its first stroke makes it); it becomes the active one."""
+        return self.layer_step(lambda: layers_api.add(self.services.paint, self.obj, self.active_layer(), self.channel))
+
+    def delete_layer(self, name: str) -> bool:
+        stack = self.obj.paint if self.obj is not None else None
+        below = None
+        if stack is not None:
+            names = [layer.name for layer in stack.channel_layers(self.channel)]
+            if name in names and len(names) > 1:
+                i = names.index(name)
+                below = names[i - 1] if i > 0 else names[1]
+        return self.layer_step(lambda: layers_api.delete(self.services.paint, self.obj, name), below)
+
+    def rename_layer(self, name: str, new: str) -> bool:
+        return self.layer_step(lambda: layers_api.rename(self.services.paint, self.obj, name, new), new.strip())
+
+    def move_layer(self, name: str, step: int) -> bool:
+        """One place up (`step` > 0) or down."""
+        return self.layer_step(lambda: layers_api.move(self.obj, name, step))
+
+    def merge_layer_down(self, name: str) -> bool:
+        """The layer into the one beneath it (both shown, the same blend); the composite stays the same."""
+        stack = self.obj.paint if self.obj is not None else None
+        below = None
+        if stack is not None:
+            names = [layer.name for layer in stack.channel_layers(self.channel)]
+            if name in names and names.index(name) > 0:
+                below = names[names.index(name) - 1]
+        return self.layer_step(lambda: layers_api.merge_down(self.services.paint, self.obj, name), below)
+
+    def clear_layer(self, name: str) -> bool:
+        return self.layer_step(lambda: layers_api.clear(self.services.paint, self.obj, name))
 
     # -- the cursor -------------------------------------------------------------------------------------------------
 

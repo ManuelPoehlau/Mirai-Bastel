@@ -691,6 +691,30 @@ class BrushModeController:
         self.services.interaction.end(session)
         self._bounding = None
 
+    def enter(self) -> None:
+        """The mode's own part of opening (`Application.open_brush_mode` checked the refusal first): the selection
+        hover is hidden (the ring replaces it), the session starts and the Soft bands go (the ring is the display)."""
+        services = self.services
+        services.set_hovered(None)
+        self.start()
+        services.soft_preview_refresh()
+        services.status(
+            "Brush Mode: P Pinch / I Inflate / S Smooth / R Relax choose the brush, drag with the left mouse button ="
+            " stroke (one Undo step); Shift = Smooth, Ctrl turns Inflate / Pinch around; Shift+wheel radius, Alt+wheel"
+            " strength; Esc / Alt+B leaves"
+        )
+
+    def leave(self, status: str | None = "Brush Mode closed") -> bool:
+        """The mode ends (a running stroke keeps what it wrote). True = it was open."""
+        if not self.open:
+            return False
+        self.stop()
+        self.services.soft_preview_refresh()
+        if status is not None:
+            self.services.status(status)
+        self.services.refresh_hover()
+        return True
+
     def camera_changed(self) -> None:
         """The view moved: the last dab's screen point means nothing on the new view."""
         session = self.session

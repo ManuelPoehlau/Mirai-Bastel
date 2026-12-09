@@ -210,7 +210,6 @@ from .skinning import SkinDisplay, skin_layer
 from .surface_chain import SurfaceChain
 from .surface_positions import SurfacePositions
 from .paint import files as paint_files
-from .paint import layers as paint_layers_api
 from .paint import uv_transfer as paint_uv_transfer
 from .paint import uv_health as uv_health_api
 from .paint.display import PaintDisplay
@@ -748,7 +747,7 @@ class Application:
         # The Knife session (AD-017, `controllers.knife` since AD-027 M3): its settings live in the controller.
         self._knife = KnifeController(self._services)
         # The Paint Room (AD-037 §8 Phase 2): its session, the shown paint surface, the brush and the strokes.
-        self._paint_room = PaintRoomController(self._services)
+        self._paint_room = PaintRoomController(self._services, self._objects)
         # The Weight Room (AD-041 §4): its session, the weight brush, the strokes and the heatmap model.
         self._weight_room = WeightRoomController(self._services, self._skeleton)
         # The Brush Mode (Manu 2026-11-29, M1): its session in the slot, the per-brush settings and the button-free stroke.
@@ -1866,11 +1865,10 @@ class Application:
         return None
 
     def open_paint_room(self) -> bool:
-        """Open the Paint Room on the edit object (SPACE menu row; no key until Manu's "Taste passt"): the view state
-        (display mode, wire overlay, texture display, region colours) is saved and set for painting - shaded, textured,
-        no wire, no region colours -, the brush session starts and the shown surface's texel map is built (P-10: the
-        SubD surface when SubD shows). View state only: no Undo step, nothing saved; the first stroke makes the paint
-        (one Undo step). Refused with a status line (`paint_room_refusal`). True = open."""
+        """Open the Paint Room on the edit object (SPACE menu row; no key until Manu's "Taste passt"): an open Weight
+        Room, LookDev room or Eye Lab closes first, then the room enters (`PaintRoomController.enter`). View state
+        only: no Undo step, nothing saved; the first stroke makes the paint (one Undo step). Refused with a status
+        line (`paint_room_refusal`). True = open."""
         if self._paint_room.session is not None:
             return True
         if self._weight_room.session is not None and not self._weight_room.stroking:
@@ -1883,65 +1881,15 @@ class Application:
             self.close_lookdev(status=None)  # its display values come back first; the Paint Room saves those
         if self.eye_lab_open:
             self.close_eye_lab()
-        display = self.display
-        saved = {
-            "mode": display.mode, "wire": display.wireframe_overlay, "texture": display.show_texture,
-            "regions": display.region_tint,
-        }
-        display.set_mode(DisplayMode.SHADED)
-        display.set_wireframe_overlay(False)
-        display.show_texture = True
-        display.region_tint = False
-        self._apply_display()
-        self._objects.sync_views()
-        self._set_hovered(None)
-        obj = self.scene.edit_object
-        self._paint_room.start(obj, saved)
-        # the composite is read and shown now, not at the first dab (Manu 2026-11-18: "Erster Tupfer ... 7 Sekunden")
-        self.paint_display.prepare(obj, *self._paint_room.size())
-        self._objects.sync_views()
-        self._set_status(self.paint_room_status())
+        self._paint_room.enter()
         return True
 
     def close_paint_room(self, status: str = "Paint Room closed") -> bool:
-        """Close the Paint Room: a running stroke is cancelled, the view state as it was when the room opened. The paint
-        stays (it is the document's). True = it was open."""
         if self._paint_room.session is None:
             return False
         if self._lookdev.open:  # AD-037 §15: LookDev opened inside the room closes first (its saved values are ours)
             self.close_lookdev(status=None)
-        obj = self._paint_room.obj
-        state = self._paint_room.stop()
-        self.paint_display.unprepare(obj)
-        self.paint_display.view_channel.pop(id(obj), None)
-        display = self.display
-        display.set_mode(state["mode"])
-        display.set_wireframe_overlay(state["wire"])
-        display.show_texture = state["texture"]
-        display.region_tint = state["regions"]
-        self._apply_display()
-        self._objects.sync_views()
-        self._set_status(status)
-        self._refresh_hover()
-        return True
-
-    def paint_room_status(self) -> str:
-        """The room's status line: the object, the surface it paints on, the map's build time, faces without texels."""
-        room = self._paint_room
-        surface = room.surface()
-        if surface is None:
-            return "Paint Room closed"
-        text = f"Paint Room: {room.obj.name!r} {room.surface_text()}"
-        if room.last_build is not None:
-            text += f" (Karte {room.last_build[1]:.2f} s"
-            prepared = self.paint_display.last_prepare
-            if prepared is not None:
-                text += f", Basisbild gelesen {prepared[0]:.2f} s, Bild {prepared[1]:.2f} s"
-            text += ")"
-        if surface.unpaintable:
-            faces = "Flächen" if surface.kind == "cage" else "SubD-Flächen"
-            text += f"; {surface.unpaintable} {faces} ohne malbare UV-Fläche (UV-Prüfung: SPACE)"
-        return text + " - LMB ziehen malt, Shift+Rad Radius, Alt+Rad Deckkraft"
+        return self._paint_room.leave(status)
 
     @property
     def paint_brush(self):
@@ -2010,34 +1958,20 @@ class Application:
         return None
 
     def open_brush_mode(self) -> bool:
-        """Alt+B / the SPACE row / the panel chip: the mode starts (a session in the slot, the ring follows the cursor, the
-        Soft bands and the selection hover are hidden). View state only: no Undo step, nothing saved. True = open."""
+        """Alt+B / the SPACE row / the panel chip: the mode starts (`BrushModeController.enter`; a session in the
+        slot, the ring follows the cursor, the Soft bands and the selection hover are hidden). View state only: no
+        Undo step, nothing saved. True = open."""
         if self._brush.open:
             return True
         refusal = self.brush_mode_refusal()
         if refusal is not None:
             self._set_status(refusal)
             return False
-        self._set_hovered(None)
-        self._brush.start()
-        self._soft_preview_refresh()
-        self._set_status(
-            "Brush Mode: P Pinch / I Inflate / S Smooth / R Relax choose the brush, drag with the left mouse button = stroke"
-            " (one Undo step); Shift = Smooth, Ctrl turns Inflate / Pinch around; Shift+wheel radius, Alt+wheel strength;"
-            " Esc / Alt+B leaves"
-        )
+        self._brush.enter()
         return True
 
     def close_brush_mode(self, status: str | None = "Brush Mode closed") -> bool:
-        """The mode ends (a running stroke keeps what it wrote). True = it was open."""
-        if not self._brush.open:
-            return False
-        self._brush.stop()
-        self._soft_preview_refresh()
-        if status is not None:
-            self._set_status(status)
-        self._refresh_hover()
-        return True
+        return self._brush.leave(status)
 
     def toggle_brush_mode(self) -> bool:
         return self.close_brush_mode() if self._brush.open else self.open_brush_mode()
@@ -2095,9 +2029,8 @@ class Application:
 
     def open_weight_room(self) -> bool:
         """Open the Weight Room on the edit object (SPACE row "Gewichte malen", the Bone panel; no key, W-1): an open
-        Paint Room, LookDev or Eye Lab closes first; the weight view (`9`) and the Soft preview are hidden and saved for
-        the exit; the heatmap of the current bone shows (AD-041 §5) and the brush session starts. Pose, morph, gaze and
-        SubD stay as they are (AD-038 R-1). View state only: no Undo step; every stroke is one. True = open."""
+        Paint Room, LookDev or Eye Lab closes first, then the room enters (`WeightRoomController.enter`). Pose, morph,
+        gaze and SubD stay as they are (AD-038 R-1). View state only: no Undo step; every stroke is one. True = open."""
         if self._weight_room.session is not None:
             return True
         refusal = self.weight_room_refusal()
@@ -2110,37 +2043,11 @@ class Application:
             self.close_lookdev(status=None)
         if self.eye_lab_open:
             self.close_eye_lab()
-        saved = {"weight_view": self._weight_view is not None}
-        if self._weight_view is not None:
-            self._weight_view.close()
-            self._weight_view = None
-        self._set_hovered(None)
-        self._weight_room.start(self.scene.edit_object, saved)
-        overlay = self._soft_shading_overlay
-        if overlay is not None and hasattr(overlay, "set_heat"):
-            overlay.set_heat(self._weight_room.heat)
-        self._soft_preview_refresh()  # the room owns the display: the Soft preview shows nothing
-        blocker = self._weight_room.paint_blocker()
-        text = f"Weight Room: {self.scene.edit_object.name!r} - LMB ziehen malt, Shift+Rad Radius, Alt+Rad Stärke"
-        self._set_status(text if blocker is None else f"{text}; gesperrt: {blocker}")
+        self._weight_room.enter()
         return True
 
     def close_weight_room(self, status: str | None = "Weight Room geschlossen") -> bool:
-        """Close the Weight Room: a running stroke is rolled back, the heatmap goes, the weight view and the Soft
-        preview come back as they were. The weights stay (they are the document's). True = it was open."""
-        if self._weight_room.session is None:
-            return False
-        state = self._weight_room.stop()
-        overlay = self._soft_shading_overlay
-        if overlay is not None and hasattr(overlay, "set_heat"):
-            overlay.set_heat(None)
-        if state.get("weight_view") and self._weight_view is None:
-            self._weight_view = ShareCache()
-        self._soft_preview_refresh()
-        if status is not None:
-            self._set_status(status)
-        self._refresh_hover()
-        return True
+        return self._weight_room.leave(status)
 
     @property
     def weight_brush(self):
@@ -2367,102 +2274,43 @@ class Application:
         return self._paint_room.select_preset(preset_id)
 
     def reset_paint_preset(self) -> bool:
-        """„Zurücksetzen“: the preset's values again."""
-        room = self._paint_room
-        return room.preset_id is not None and room.select_preset(room.preset_id)
+        return self._paint_room.reset_preset()
 
     def save_paint_preset(self) -> bool:
-        """„Speichern“: the user preset takes the brush's values (a built-in refuses: „Speichern als …“)."""
-        room = self._paint_room
-        if room.preset_id is None:
-            self._set_status("Pinsel-Bibliothek: kein Pinsel gewählt - „Speichern als …“")
-            return False
-        saved = room.library_call(lambda: room.library.save_preset(room.preset_id, room.brush),
-                                  lambda p: f"Pinsel „{p.name}“ gespeichert")
-        return saved is not None
+        return self._paint_room.save_preset()
 
     def save_paint_preset_as(self, name: str, category: str = "") -> bool:
-        """„Speichern als …“: a new user preset from the brush; the brush now comes from it."""
-        room = self._paint_room
-        saved = room.library_call(lambda: room.library.save_preset_as(name, category, room.brush),
-                                  lambda p: f"Pinsel „{p.name}“ gespeichert ({p.path})")
-        if saved is not None:
-            room.preset_id = saved.id
-        return saved is not None
+        return self._paint_room.save_preset_as(name, category)
 
     def duplicate_paint_preset(self, preset_id: str) -> bool:
-        room = self._paint_room
-        return room.library_call(lambda: room.library.duplicate_preset(preset_id),
-                                 lambda p: f"Pinsel „{p.name}“ angelegt") is not None
+        return self._paint_room.duplicate_preset(preset_id)
 
     def rename_paint_preset(self, preset_id: str, name: str) -> bool:
-        room = self._paint_room
-        renamed = room.library_call(lambda: room.library.rename_preset(preset_id, name),
-                                    lambda p: f"Pinsel heißt jetzt „{p.name}“")
-        if renamed is not None and room.preset_id == preset_id:
-            room.preset_id = renamed.id
-        return renamed is not None
+        return self._paint_room.rename_preset(preset_id, name)
 
     def set_paint_preset_category(self, preset_id: str, category: str) -> bool:
-        room = self._paint_room
-        return room.library_call(lambda: room.library.set_preset_category(preset_id, category),
-                                 lambda p: f"Pinsel „{p.name}“: Kategorie {p.category}") is not None
+        return self._paint_room.set_preset_category(preset_id, category)
 
     def delete_paint_preset(self, preset_id: str) -> bool:
-        """Delete a user preset's file; a brush that came from it keeps its values (no preset any more)."""
-        room = self._paint_room
-        preset = room.library.preset(preset_id)
-        done = room.library_call(lambda: room.library.delete_preset(preset_id) or True,
-                                 lambda _r: f"Pinsel „{preset.name if preset else preset_id}“ gelöscht")
-        if done is not None and room.preset_id == preset_id:
-            room.preset_id = None
-        return done is not None
+        return self._paint_room.delete_preset(preset_id)
 
     def set_paint_favourite(self, item_id: str, on: bool) -> bool:
-        room = self._paint_room
-        return room.library_call(lambda: room.library.set_favourite(item_id, on) or True,
-                                 lambda _r: "Favorit gesetzt" if on else "Favorit entfernt") is not None
+        return self._paint_room.set_favourite(item_id, on)
 
     def set_paint_keep_size(self, on: bool) -> bool:
-        """„Größe behalten“ (P-20): switching presets keeps the current radius."""
-        room = self._paint_room
-        return room.library_call(lambda: room.library.set_keep_size(on) or True,
-                                 lambda _r: "Größe behalten: an" if on else "Größe behalten: aus") is not None
+        return self._paint_room.set_keep_size(on)
 
     def import_paint_alpha(self, draft, use: bool = True):
-        """„Importieren“ (the import card's `library.ImportDraft`): the normalised alpha into the user folder (the same
-        pixels already there: that alpha); `use` sets it as the tip. Returns the `AlphaEntry`, or None (status)."""
-        room = self._paint_room
-
-        def run():
-            return room.library.import_alpha(draft.preview(), draft.name, draft.category)
-
-        result = room.library_call(run, lambda r: (f"Alpha „{r[0].name}“ importiert" if r[1]
-                                                    else f"Alpha schon vorhanden: „{r[0].name}“ (gleiche Pixel)"))
-        if result is None:
-            return None
-        if use:
-            message = self.status_message
-            room.set_tip(result[0].id)
-            self._set_status(message)  # the import's line, not the brush's
-        return result[0]
+        return self._paint_room.import_alpha(draft, use)
 
     def rename_paint_alpha(self, alpha_id: str, name: str) -> bool:
-        room = self._paint_room
-        return room.library_call(lambda: room.library.rename_alpha(alpha_id, name),
-                                 lambda e: f"Alpha heißt jetzt „{e.name}“") is not None
+        return self._paint_room.rename_alpha(alpha_id, name)
 
     def set_paint_alpha_category(self, alpha_id: str, category: str) -> bool:
-        room = self._paint_room
-        return room.library_call(lambda: room.library.set_alpha_category(alpha_id, category),
-                                 lambda e: f"Alpha „{e.name}“: Kategorie {e.category}") is not None
+        return self._paint_room.set_alpha_category(alpha_id, category)
 
     def delete_paint_alpha(self, alpha_id: str) -> bool:
-        """Delete a user alpha's file (a brush using it paints round and says „Alpha fehlt“)."""
-        room = self._paint_room
-        entry = room.library.alpha_entry(alpha_id)
-        return room.library_call(lambda: room.library.delete_alpha(alpha_id) or True,
-                                 lambda _r: f"Alpha „{entry.name if entry else alpha_id}“ gelöscht") is not None
+        return self._paint_room.delete_alpha(alpha_id)
 
     @property
     def paint_resolution(self) -> int:
@@ -2474,13 +2322,7 @@ class Application:
         return PAINT_RESOLUTIONS
 
     def set_paint_resolution(self, size: int) -> bool:
-        """The size of the stack the first stroke makes (2048² default, 1024² fast; refused once the stack exists)."""
-        changed = self._paint_room.set_resolution(size)
-        if changed and self.paint_room_open:
-            self.paint_display.prepare(self._paint_room.obj, size, size)
-            self._objects.sync_views()
-            self._set_status(self.paint_room_status())
-        return changed
+        return self._paint_room.set_resolution(size)
 
     @property
     def paint_stroking(self) -> bool:
@@ -2502,10 +2344,7 @@ class Application:
         return self._paint_room.set_active_layer(name)
 
     def add_paint_layer(self) -> bool:
-        """A transparent layer above the active one in the active channel (the channel's first when it has none; the
-        object needs paint already - its first stroke makes it); it becomes the active one."""
-        room = self._paint_room
-        return room.layer_step(lambda: paint_layers_api.add(self.paint, room.obj, room.active_layer(), room.channel))
+        return self._paint_room.add_layer()
 
     # -- paint channels (AD-037 §15, Phase 5): view state, no Undo ---------------------------------------------------
 
@@ -2515,15 +2354,7 @@ class Application:
         return self._paint_room.channel
 
     def set_paint_channel(self, channel: str) -> bool:
-        """The channel strokes paint. Its composite is prepared (shown by LookDev and the "Kanal" view before its first
-        stroke). True = changed."""
-        room = self._paint_room
-        if not room.set_channel(channel):
-            return False
-        if room.obj is not None:
-            self.paint_display.prepare(room.obj, *room.size(), channel)
-            self._apply_paint_view()
-        return True
+        return self._paint_room.change_channel(channel)
 
     @property
     def paint_value(self) -> float | None:
@@ -2554,40 +2385,19 @@ class Application:
         if self._lookdev.open:
             self.close_lookdev(status=None)
         self._paint_room.channel_view = view == "channel"
-        self._apply_paint_view()
+        self._paint_room.apply_view()
         self._set_status("Paint Room: Ansicht " + ("Kanal" if view == "channel" else "Farbe"))
         return True
 
-    def _apply_paint_view(self) -> None:
-        room = self._paint_room
-        if room.obj is None:
-            return
-        views = self.paint_display.view_channel
-        if room.channel_view and room.channel != "color":
-            views[id(room.obj)] = room.channel
-        else:
-            views.pop(id(room.obj), None)
-        self._objects.sync_views()
-
     def delete_paint_layer(self, name: str) -> bool:
-        room = self._paint_room
-        stack = room.obj.paint if room.obj is not None else None
-        below = None
-        if stack is not None:
-            names = [layer.name for layer in stack.channel_layers(room.channel)]
-            if name in names and len(names) > 1:
-                i = names.index(name)
-                below = names[i - 1] if i > 0 else names[1]
-        return room.layer_step(lambda: paint_layers_api.delete(self.paint, room.obj, name), below)
+        return self._paint_room.delete_layer(name)
 
     def rename_paint_layer(self, name: str, new: str) -> bool:
-        room = self._paint_room
-        return room.layer_step(lambda: paint_layers_api.rename(self.paint, room.obj, name, new), new.strip())
+        return self._paint_room.rename_layer(name, new)
 
     def move_paint_layer(self, name: str, step: int) -> bool:
         """One place up (`step` > 0) or down."""
-        room = self._paint_room
-        return room.layer_step(lambda: paint_layers_api.move(room.obj, name, step))
+        return self._paint_room.move_layer(name, step)
 
     def set_paint_layer(self, name: str, **values) -> bool:
         """A layer's `opacity`, `visible` or `blend` (one Undo step; ends a running `preview_paint_layer`)."""
@@ -2601,19 +2411,10 @@ class Application:
         return self._paint_room.end_preview()
 
     def merge_paint_layer_down(self, name: str) -> bool:
-        """The layer into the one beneath it (both shown, the same blend); the composite stays the same."""
-        room = self._paint_room
-        stack = room.obj.paint if room.obj is not None else None
-        below = None
-        if stack is not None:
-            names = [layer.name for layer in stack.channel_layers(room.channel)]
-            if name in names and names.index(name) > 0:
-                below = names[names.index(name) - 1]
-        return room.layer_step(lambda: paint_layers_api.merge_down(self.paint, room.obj, name), below)
+        return self._paint_room.merge_layer_down(name)
 
     def clear_paint_layer(self, name: str) -> bool:
-        room = self._paint_room
-        return room.layer_step(lambda: paint_layers_api.clear(self.paint, room.obj, name))
+        return self._paint_room.clear_layer(name)
 
     def frame_eye(self, eye: SceneObject | None = None, frontal: bool = False) -> bool:
         """Frame one eye (the first selected one by default) close up; `frontal` also turns the camera to look into
