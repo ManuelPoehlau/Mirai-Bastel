@@ -1333,6 +1333,10 @@ keys), no key, no `config/keymap.json` change.
   (0.23 ms); `free after` = `free`. **All rows within the 0.5 ms target.** The LookDev drop from +2.01 to +0.10 ms
   confirms the [H] above: the copy after the composite was the cost.
 
+- **Manu's practical test (2026-12-09, chat):** „Funktioniert sehr gut und dürfte sehr helfen. Bauen wir L3 als
+  nächstes“. No style, colour or width was named as the favourite: all three stay switchable, the defaults (Außen,
+  Cyan, 1 px) stay `PROVISIONAL`.
+
 ### 19.13 Full suite
 
 Container, 2026-12-09, four parallel shards under `xvfb-run -a` (the GL and window tests in their own shard): 9 368
