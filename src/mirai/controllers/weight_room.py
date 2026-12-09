@@ -364,6 +364,38 @@ class WeightRoomController:
         saved, self.saved_view = self.saved_view, None
         return saved
 
+    def enter(self) -> None:
+        """The room's own part of opening (`Application.open_weight_room` checked the refusal and closed the other
+        rooms first): the weight view (`9`) is hidden and saved for the exit, the heatmap gets the shading overlay
+        and the session starts. Pose, morph, gaze and SubD stay as they are (AD-038 R-1)."""
+        services = self.services
+        saved = {"weight_view": services.weight_view}
+        if services.weight_view:
+            services.close_weight_view()
+        services.set_hovered(None)
+        self.start(services.scene.edit_object, saved)
+        services.set_weight_heat(self.heat)
+        services.soft_preview_refresh()  # the room owns the display: the Soft preview shows nothing
+        blocker = self.paint_blocker()
+        text = f"Weight Room: {self.obj.name!r} - LMB ziehen malt, Shift+Rad Radius, Alt+Rad Stärke"
+        services.status(text if blocker is None else f"{text}; gesperrt: {blocker}")
+
+    def leave(self, status: str | None = "Weight Room geschlossen") -> bool:
+        """Close the room: a running stroke is rolled back, the heatmap goes, the weight view and the Soft preview
+        come back as they were. The weights stay (they are the document's). True = it was open."""
+        if self.session is None:
+            return False
+        services = self.services
+        state = self.stop()
+        services.set_weight_heat(None)
+        if state.get("weight_view") and not services.weight_view:
+            services.reopen_weight_view()
+        services.soft_preview_refresh()
+        if status is not None:
+            services.status(status)
+        services.refresh_hover()
+        return True
+
     def show_heat(self) -> None:
         """The heatmap's target now: the edit mesh, its skin layer, the current bone, the hidden faces (cheap when
         unchanged; once per frame from `Application.update_viewport`)."""

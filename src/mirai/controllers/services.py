@@ -387,3 +387,31 @@ class AppServices:
 
     def follow_edit_object(self) -> None:
         self._app._follow_edit_object()
+
+    @property
+    def weight_view(self) -> bool:
+        """The weight view (`9`) is on (`Application.weight_view`). Reason for the member (Application split step 2,
+        2026-12-09): the Weight Room hides it while open and restores it on close; the view stays in `Application`
+        (AD-027 §3.4), shared with Soft Selection's display."""
+        return self._app.weight_view
+
+    def close_weight_view(self) -> None:
+        """Turn the weight view off, without its own status line. Reason for the member: see `weight_view`."""
+        view = self._app._weight_view
+        if view is not None:
+            view.close()
+            self._app._weight_view = None
+
+    def reopen_weight_view(self) -> None:
+        """Turn the weight view back on, without its own status line. Reason for the member: see `weight_view`."""
+        from .skeleton import ShareCache
+
+        self._app._weight_view = ShareCache()
+
+    def set_weight_heat(self, heat) -> None:
+        """Give the shading overlay the Weight Room's heatmap (None clears it). Reason for the member (Application
+        split step 2, 2026-12-09): the Weight Room sets and clears it when it opens and closes; the overlay sink
+        stays in `Application` (AD-027 §3.4)."""
+        overlay = self._app._soft_shading_overlay
+        if overlay is not None and hasattr(overlay, "set_heat"):
+            overlay.set_heat(heat)

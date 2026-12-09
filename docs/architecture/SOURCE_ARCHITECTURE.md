@@ -187,6 +187,22 @@ dünner Einstieg.
   `quality_step`, `_push_lookdev_effects` → `push_effects`, `_start_quality` / `_stop_quality` /
   `_quality_tier` / `_quality_key` → ohne Unterstrich, `LOOKDEV_PREPARE_FRAMES` / `LOOKDEV_*_RANGES` →
   `LookdevRoom.PREPARE_FRAMES` / `STUDIO_RANGES` / `LIGHT_RANGES`. `application.py`: 8 680 → 7 997 Zeilen.
+- *Schritt 2 (2026-12-09, Branch `claude/split-app-paint-weight-brush`):* `controllers/paint_room.PaintRoomController`,
+  `controllers/weight_room.WeightRoomController` und `controllers/brush_mode.BrushModeController` bekommen je
+  `enter` / `leave` (die Zustands-Sicherung/-Wiederherstellung und den Session-Start, wie `LookdevRoom`); die
+  Paint Room bekommt zusätzlich ihre bisher in `Application` liegenden Setter: Presets (`reset_preset`,
+  `save_preset[_as]`, `duplicate_preset`, `rename_preset`, `set_preset_category`, `delete_preset`, `set_favourite`,
+  `set_keep_size`), Alphas (`import_alpha`, `rename_alpha`, `set_alpha_category`, `delete_alpha`), Ebenen
+  (`add_layer`, `delete_layer`, `rename_layer`, `move_layer`, `merge_layer_down`, `clear_layer`), Kanal
+  (`change_channel`, `apply_view`) und die Auflösung (`set_resolution`, jetzt mit der Status-/Sync-Folge). Die Paint
+  Room bekommt dafür den Objekt-Controller übergeben (wie `LookdevRoom`). In `Application` bleiben die
+  `*_refusal`-Methoden (sie lesen andere Controller, die Controller lesen sich nicht gegenseitig, AD-027 §3.4), das
+  Schließen der je anderen Räume beim Öffnen (ein Raum zur Zeit) und `set_paint_view` (koordiniert Paint Room und
+  LookDev) sowie die dünnen öffentlichen `*_paint*` / `*_brush*` / `*_weight*`-Einstiege. Drei neue
+  `AppServices`-Mitglieder für die Weight Room (wie `scene_path` / `apply_display` bei Schritt 1): `weight_view`
+  (lesend), `close_weight_view` / `reopen_weight_view` und `set_weight_heat` (das Shading-Overlay bleibt in
+  `Application`, AD-027 §3.4). Umbenennungen: `Application.paint_room_status` → `PaintRoomController.status_text`.
+  `application.py`: 7 997 → 7 798 Zeilen.
 
 Die Application-Schicht soll nicht zum Ersatz für Core, Viewport oder Tools
 werden.
