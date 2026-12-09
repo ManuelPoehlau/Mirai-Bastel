@@ -5,7 +5,8 @@ and §16's start values unchanged) — M1 BUILT (2026-11-27)**, implementation n
 „AD-042 M2 bauen“)**, implementation note §18. **M4a „Umriss über dem Foto“ BUILT (2026-12-09, Manu: „AD-042
 Nachtrag schreiben, bauen …“)**, addendum and implementation note §19. Architecture Gate (Type C).
 Was PROPOSED (2026-11-27, docs only, number checked free at `450ebd5`). Q-LC-1 … Q-LC-3 answered (§17.6). Still open:
-Manu's probe run and practical test of M1 + M2 (§15, §18.9) and of M4a (§19.11), every key (§11.4, §18.5).
+Manu's probe run and practical test of M1 + M2 (§15, §18.9), every key (§11.4, §18.5). M4a tested and measured
+(§19.12).
 **Basis:** [LIKENESS_CAMERA_ARCHITECTURE_UX_PROPOSAL_2026-11-27](../design/LIKENESS_CAMERA_ARCHITECTURE_UX_PROPOSAL_2026-11-27.md)
 §2–§7, §9 (M1 tests), §10 (M1), and Manu's decisions **LC-D1, LC-D3, LC-D4, LC-D5** (2026-11-27, chat; entered in its
 §0). LC-D2, LC-D6 … LC-D10 and every key stay open; M1 needs none of them.
