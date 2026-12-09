@@ -260,6 +260,7 @@ class Viewport:
         # AD-042 §19 (M4a): the model's outline over the photo, from the depth buffer (None = not drawn)
         self._outline = None
         self._outline_pass = None
+        self._frame_depth = None  # LookDev's stored frame when it holds this frame's depth (AD-042 §19.4)
         self.lookdev_state = None
         self._lookdev_pass = None
         self._edit_look: LookDraw | None = None
@@ -1011,6 +1012,15 @@ class Viewport:
             self._outline_pass = OutlinePass()
         return self._outline_pass
 
+    def _outline_depth(self) -> int:
+        """AD-042 §19.4: LookDev's stored depth texture when it holds this frame's viewport, else 0 (the pass copies)."""
+        stored = self._frame_depth
+        if stored is None or not stored.valid or not stored.depth:
+            return 0
+        from .lookdev_stored import viewport_rect
+
+        return stored.depth if stored.rect == viewport_rect() else 0
+
     def take_outline_notices(self) -> list[str]:
         """AD-042 §19.4: the status line of a failed depth copy, handed out once."""
         if self._outline_pass is None or not self._outline_pass.notices:
@@ -1703,6 +1713,7 @@ class Viewport:
         """The meshes of `render()` (the background first in LookDev); None = nothing is drawn (no camera)."""
         if self.render_mesh.camera is None:
             return None
+        self._frame_depth = None
         light = self.light_uniforms()
         surface = self.surface_render_mesh
         drawn = self.render_mesh if surface is None else surface
@@ -1717,6 +1728,9 @@ class Viewport:
                 return True
             # AD-040 §15.2: unchanged signature and configuration - the stored colour and depth instead of the meshes
             stored = self._lookdev_stored()
+            # AD-042 §19.4: on every path below the stored frame ends holding this frame's depth (composited, refined
+            # or just stored) - the outline reads it instead of copying
+            self._frame_depth = stored
             if stored is not None:
                 from .lookdev_stored import viewport_rect
 
@@ -1795,7 +1809,9 @@ class Viewport:
         # AD-042 §19.5: the outline over the front photo, under the passepartout (darkened outside the gate like the
         # model) and under the wire, the highlights and the points
         if self._outline is not None and self._backdrop_gl():
-            self.outline_pass.draw(self._outline, camera_uniforms[16:32])
+            self.outline_pass.draw(self._outline, camera_uniforms[16:32],
+                                   gate=None if self._backdrop is None else self._backdrop.gate,
+                                   depth=self._outline_depth())
         if self._backdrop is not None and self._backdrop_gl():
             self.backdrop_pass.draw_gate(self._backdrop)
         if self.line_overlay is not None and self.wire_drawn():

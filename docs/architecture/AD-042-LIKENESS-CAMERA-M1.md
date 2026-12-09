@@ -1317,6 +1317,19 @@ keys), no key, no `config/keymap.json` change.
   `free`. llvmpipe charges ≈ 5 ms for the depth copy alone (`+ outline mask`, one fetch per pixel: +5.1 ms; outer +6.6,
   inner +6.7); the reference PC copies depth in 0.13–0.18 ms (AD-040 §14.2) and decides against §19.9's target.
 
+- **Reference PC, first run (Manu 2026-12-09, `76610f4`, 1024 × 768, 30 rounds):** `camera view` 3.04 ms; `+ outline`
+  +0.51 ms, `+ outline inner` +0.60 ms (both just over the 0.5 ms target), `+ outline mask` +0.21 ms (ok);
+  `lookdev photo + outline` +2.01 ms over the LookDev row (0.25 ms) - over. The mask row (copy + one fetch per pixel)
+  bounds the copy at ≤ 0.2 ms, so the outer / inner cost was the neighbourhood loop, and in LookDev the copy right after
+  the stored frame's `gl_FragDepth` composite [H].
+- **Changed after it (same day):** (1) the neighbourhood is the farthest neighbour's depth over unrolled
+  `texelFetchOffset`s (one comparison for silhouette and inner jump, no data-dependent loop or bounds checks);
+  (2) the draw is scissored to the gate (the viewport shrunk by the width keeps every fetch inside the copy; outside the
+  gate the passepartout darkens anyway, ≈ 24 % fewer pixels at overscan 1.15); (3) in LookDev the pass reads the stored
+  frame's depth texture (`Viewport._frame_depth`, set on every LookDev path that leaves the stored frame holding this
+  frame's depth) and copies nothing. Tests: the gate clip in pixels, the scissor box restored, no copy in LookDev frames.
+  The reference PC's second run decides.
+
 ### 19.13 Full suite
 
 Container, 2026-12-09, four parallel shards under `xvfb-run -a` (the GL and window tests in their own shard): 9 368

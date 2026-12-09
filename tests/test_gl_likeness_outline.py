@@ -46,7 +46,9 @@ def _unit15_state() -> tuple:
     gl.glActiveTexture(gl.GL_TEXTURE15)
     state = (geti(gl.GL_TEXTURE_BINDING_2D), geti(gl.GL_SAMPLER_BINDING))
     gl.glActiveTexture(active)
-    return state + (active,)
+    box = (gl.GLint * 4)()
+    gl.glGetIntegerv(gl.GL_SCISSOR_BOX, box)
+    return state + (active, tuple(box))
 
 
 def _near_set(mask: np.ndarray, radius: int = 1) -> np.ndarray:
@@ -125,7 +127,20 @@ def test_outer_inner_and_mask_on_a_known_depth_picture(gl_window):
     assert np.array_equal(_drawn(passes, Outline(style="inner", threshold=0.5)), outer)  # 39 % < 50 %: no jump
     mask = _drawn(passes, Outline(style="mask"))
     assert np.array_equal(mask, model)
+    # the gate clips it: (0.5, 0.5) of a 128 px viewport = pixels 32 … 95
+    clipped = _drawn_in_gate(passes, Outline(style="mask"), (0.5, 0.5))
+    assert np.array_equal(clipped, model & _rect_mask(32, 32, 64, 64))
     passes.release()
+
+
+def _drawn_in_gate(passes, outline, gate) -> np.ndarray:
+    from pyglet import gl
+
+    gl.glClear(gl.GL_COLOR_BUFFER_BIT)
+    assert passes.draw(outline, _perspective(), gate=gate)
+    rgb = (gl.GLubyte * (SIDE * SIDE * 4))()
+    gl.glReadPixels(0, 0, SIDE, SIDE, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, rgb)
+    return np.any(np.frombuffer(rgb, np.uint8).reshape(SIDE, SIDE, 4)[..., :3] > 0, axis=-1)
 
 
 def test_a_failed_depth_copy_turns_the_pass_off_with_one_notice(gl_window, monkeypatch):
@@ -170,6 +185,7 @@ def test_the_pass_restores_the_gl_state_it_sets(gl_window):
         gl.glEnable(gl.GL_BLEND)
         gl.glBlendFuncSeparate(gl.GL_ONE, gl.GL_ZERO, gl.GL_ONE, gl.GL_ONE_MINUS_SRC_ALPHA)
         gl.glPolygonMode(gl.GL_FRONT_AND_BACK, mode)
+        gl.glScissor(3, 4, 50, 60)
         before = snapshot_gl_state(), _texture_state(), _unit15_state()
         for style in ("outer", "inner", "mask"):
             assert passes.draw(Outline(style=style), _perspective())
@@ -268,8 +284,11 @@ def test_the_app_frame_state_and_lookdev(gl_window):
         state = snapshot_gl_state(), _texture_state(), _unit15_state()
         assert app.set_likeness_outline(on=True)
         for _ in range(3):  # LookDev: rendered, then stored / refined frames
+            copies = app.viewport.outline_pass.copies
             lined = _frame(gl_window, app)
             assert (snapshot_gl_state(), _texture_state(), _unit15_state()) == state
+        # the Worklight copies the depth every frame; LookDev reads its stored frame's depth (AD-042 §19.4)
+        assert app.viewport.outline_pass.copies == copies + (0 if lookdev else 1)
         rect = _inner_gate(app)
         lines.append(np.all(_crop(lined, rect)[..., :3] == CYAN, axis=-1) & np.any(
             _crop(lined, rect) != _crop(plain, rect), axis=-1))
