@@ -106,12 +106,18 @@ def test_host_gate_answers_key_and_api_alike():
 def test_hidden_stage_is_skipped_without_operands():
     """Stage 5 reads selection and hover; the HUD's per-frame question skips it."""
     driver = trace.Driver("hidden")  # two vertices hidden
-    driver.click(3.0, 3.0)  # empty space: nothing selected, so C would start the Knife
     app = driver.app
-    assert not app.selection.vertices
-    refusal = app.can_run(commands.CONNECT, RunContext("key"))
-    assert refusal is not None and refusal.text.startswith("Knife: hidden geometry")
-    assert app.can_run(commands.CONNECT, RunContext("ui", operands=False)) is None
+    mesh = app.scene.mesh
+    hidden = app._hidden.resolve(mesh).vertices
+    # a visible point next to a hidden one: Bevel would cut the hidden faces around it (refused up front)
+    near = next(
+        v for h in hidden for e in mesh.vertex_edges(h) for v in mesh.edge_vertices(e) if v not in hidden
+    )
+    app.selection.clear()
+    app.selection.add({near})
+    refusal = app.can_run(commands.BEVEL, RunContext("key"))
+    assert refusal is not None and refusal.text.startswith("Topology edit: hidden geometry")
+    assert app.can_run(commands.BEVEL, RunContext("ui", operands=False)) is None
 
 
 def test_hud_state_lists_the_refused_hinted_commands():

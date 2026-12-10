@@ -16,6 +16,7 @@ outside the mesh is a point in space (Manu 2026-10-02, Blender).
 from __future__ import annotations
 
 import dataclasses
+import functools
 import math
 import time
 from typing import Callable, Optional
@@ -476,7 +477,7 @@ class KnifeController:
         knife = KnifeTool()
         knife.activate()
         knife.begin(mesh=services.scene.mesh, scene=services.scene, selection=services.selection,
-                    derive=services.inherit_hidden,
+                    derive=functools.partial(services.inherit_hidden, guard=services.hidden_guard(), label="Knife"),
                     **({} if view is None else {"symmetric_commit": coordinator, "symmetric_view": view}))
         services.interaction.start(KnifeSession(self, knife, view, before))
         # R-SEL-2 (as in the Playground): the Knife draws its own preview, the selection hover must not stay drawn
@@ -515,7 +516,10 @@ class KnifeController:
                 status += f" - {res.runs - res.applied} of {res.runs} cuts dropped"
             services.status("; ".join([status] + notes))
         elif commit and knife.last_problem is not None:
-            services.status(f"Knife: result taken back ({knife.last_problem}), nothing committed")
+            problem = knife.last_problem
+            # a refusal of the host (`HiddenInTheWay`) is a whole sentence already
+            services.status(problem if problem.startswith("Knife: ")
+                            else f"Knife: result taken back ({problem}), nothing committed")
         elif commit:
             services.status("Knife: no cuts made, nothing committed" + (f" ({'; '.join(notes)})" if notes else ""))
         else:

@@ -64,7 +64,7 @@ from viewport.resource_store import ResourceStore, TraceStore
 from . import attach as attach_api
 from . import detach as detach_api
 from . import regions as face_regions_api
-from .hidden import HiddenSet, half_faces, mirrored_faces, touches_hidden
+from .hidden import IN_THE_WAY, HiddenInTheWay, HiddenSet, half_faces, mirrored_faces, touches_hidden
 from .mask import (
     VertexMask,
     effective_mask,
@@ -294,7 +294,7 @@ _REGION_COMMANDS = commands.POLYGROUP_COMMANDS
 
 #: Commands that rewrite topology next to their selection: with hidden geometry in the way around the selection they
 #: are refused instead of silently changing faces the artist cannot see (`Application._hidden_refusal`). Loop Insert is not in
-#: the list: its ring ends at hidden faces (`edge_ring(..., blocked)`) and `_edge_connect` guards the rest.
+#: the list: its ring ends at hidden faces (`edge_ring(..., blocked)`) and its transaction guards the rest.
 _TOPOLOGY_COMMANDS = frozenset(
     {
         commands.CONNECT,
@@ -309,6 +309,21 @@ _TOPOLOGY_COMMANDS = frozenset(
         commands.DISSOLVE,
         commands.DISSOLVE_NO_CLEANUP,
         commands.DETACH,
+    }
+)
+
+#: Topology commands whose edit runs through `_mesh_transaction` or the Knife commit: there the change journal says
+#: exactly whether a hidden face in the way was rewritten (`HiddenSet.rewrites`), so they are not refused up front
+#: for merely touching one - at the border of an isolated group a Delete of the border faces leaves the hidden
+#: neighbours whole (Manu 2026-12-10). Extrude and Inset of faces never rewrite a neighbour (`_hidden_refusal`).
+_HIDDEN_CHECKED_IN_JOURNAL = frozenset(
+    {
+        commands.CONNECT,
+        commands.COLLAPSE,
+        commands.CAP,
+        commands.DELETE,
+        commands.DISSOLVE,
+        commands.DISSOLVE_NO_CLEANUP,
     }
 )
 
@@ -3457,15 +3472,10 @@ class Application:
             selection.add(created)
 
         def mutate(mesh):
-            result = self._connect_op(ctx, apply_connect_edges)(mesh, set(effective_edges))
-            if guarded and not all(mesh.is_valid_face(f) for f in guarded):
-                # e.g. a ring that closes around the hidden part (or a mirrored ring) would cut a hidden quad
-                raise TopologyToolError(f"{description}: hidden geometry in the way (Alt+H shows all)")
-            return result
+            # A ring that closes around the hidden part (or a mirrored ring) would cut a hidden quad: the transaction
+            # refuses it (`HiddenInTheWay`, a SymmetryRefusal).
+            return self._connect_op(ctx, apply_connect_edges)(mesh, set(effective_edges))
 
-        hidden = self._hidden
-        # Hidden faces in the way must survive (a hidden mirror half is rewritten as the mirror and stays hidden).
-        guarded = list(hidden.blocking(mesh).faces) if hidden else []
         try:
             self._mesh_transaction(description, mutate, on_applied=residue)
         except (TopologyToolError, SymmetryRefusal) as exc:
@@ -4558,17 +4568,28 @@ class Application:
         self._mask_push()
         self._soft_preview_refresh()
 
-    def _hidden_inherit(self, mesh: Mesh, change, parents=None, push: bool = True) -> bool:
+    def _hidden_inherit(self, mesh: Mesh, change, parents=None, push: bool = True, guard=None,
+                        label: str = "Topology edit") -> bool:
         """After a topology edit, inside its still active recording `change`: the faces it created out of hidden
         geometry join the hidden set (`HiddenSet.inherit`; `parents`: child -> source faces when the tool knows them,
         else read from the journal). `push`: the viewport, the pickers and the selection learn it at once (a tool that
-        commits on its own); `_mesh_transaction` pushes after its residue. True = the hidden set grew."""
+        commits on its own); `_mesh_transaction` pushes after its residue. True = the hidden set grew.
+        `guard`: the hidden faces in the way before the edit (`_hidden_guard`); the edit is refused with
+        `HiddenInTheWay` (the caller rolls the recording back) when it rewrote one of them."""
         hidden = self._hiddens.get(self._hidden_owner)
+        if guard and hidden and hidden.rewrites(mesh, change, guard):
+            raise HiddenInTheWay(f"{label}: {IN_THE_WAY}")
         if not hidden or not hidden.inherit(mesh, change, parents):
             return False
         if push:
             self._hidden_push()
         return True
+
+    def _hidden_guard(self) -> frozenset[FaceId]:
+        """The edit object's hidden faces that are in the way right now (`HiddenSet.blocking`), taken before an edit
+        for `_hidden_inherit`'s check; empty when nothing is hidden."""
+        hidden = self._hiddens.get(self._hidden_owner)
+        return hidden.blocking(self.scene.mesh).faces if hidden else frozenset()
 
     def _prune_hidden_selection(self) -> None:
         hidden = self._hidden
@@ -4590,11 +4611,12 @@ class Application:
 
     def _hidden_refusal(self, command: str) -> str | None:
         """The refusal text (`can_run` stage 5) if `command` would rewrite geometry the artist has hidden: the
-        selection (else the hovered element) touches hidden geometry that is in the way (`touches_hidden`), or - the
-        Knife, `C` with nothing selected - anything in the way is hidden at all. Under symmetry a hidden element whose
-        mirror partner is visible is not in the way: the edit is mirrored onto it and its new faces stay hidden
-        (`HiddenSet.inherit`). Cheap exit when nothing is hidden. Pure (reads, never creates, the edit object's
-        `HiddenSet`)."""
+        selection (else the hovered element) touches hidden geometry that is in the way (`touches_hidden`). Not asked
+        for the commands whose change journal is checked instead (`_HIDDEN_CHECKED_IN_JOURNAL`, the Knife among them)
+        nor for Extrude / Inset of faces, which leave their neighbours as they are (Manu 2026-12-10). Under symmetry a
+        hidden element whose mirror partner is visible is not in the way: the edit is mirrored onto it and its new
+        faces stay hidden (`HiddenSet.inherit`). Cheap exit when nothing is hidden. Pure (reads, never creates, the
+        edit object's `HiddenSet`)."""
         hidden = self._hiddens.get(self._hidden_owner)
         if not hidden or self.selection.mode is SelectionMode.OBJECT:
             return None
@@ -4603,16 +4625,15 @@ class Application:
         vertices = set(resolve_selection_vertices(mesh, selection, selection.mode))
         if not vertices and selection.hovered is not None and command != commands.CONNECT:
             vertices = set(element_vertices(mesh, selection.hovered))
-        if not vertices:
-            if command != commands.CONNECT or not hidden.blocking(mesh):
-                # the command's own "nothing selected" refusal speaks; a hidden mirror half is not in the Knife's way
-                return None
-            text = "Knife"
-        elif touches_hidden(mesh, hidden, vertices):
-            text = "Topology edit"
-        else:
+        if not vertices or command in _HIDDEN_CHECKED_IN_JOURNAL:
+            # nothing selected: the command's own refusal speaks; the Knife and the transaction commands are checked
+            # on their change journal (`_hidden_inherit` with a guard)
             return None
-        return f"{text}: hidden geometry in the way (Alt+H shows all)"
+        if command in (commands.EXTRUDE, commands.INSET) and selection.mode is SelectionMode.FACE:
+            return None  # new walls and caps only, the neighbours stay as they are
+        if touches_hidden(mesh, hidden, vertices):
+            return f"Topology edit: {IN_THE_WAY}"
+        return None
 
     def _hide_command(self, command: str) -> bool:
         """Ctrl+H / Ctrl+Shift+H / Alt+H: hide the selection, isolate it (hide everything else), show all.
@@ -6168,13 +6189,15 @@ class Application:
         # `mutate` is rolled back exactly, an unchanged mesh records nothing.
         # Saved regions: a face this edit creates inherits its parents' regions inside the same recording (Undo restores
         # the mesh and the regions together; a raising `mutate` or hook is rolled back exactly).
+        guard = self._hidden_guard()
         change = mesh.begin_change()
         try:
             result = mutate(mesh)
             face_regions_api.inherit_into(mesh, change)
             # Hidden faces (view state, no Undo needed: dead IDs stay in the set): a face this edit made out of
-            # hidden geometry stays hidden - the mirror half of a symmetric edit with one half hidden (Manu 2026-12-10).
-            hidden_grew = self._hidden_inherit(mesh, change, push=False)
+            # hidden geometry stays hidden - the mirror half of a symmetric edit with one half hidden (Manu 2026-12-10);
+            # an edit that rewrote a hidden face in the way is refused and rolled back.
+            hidden_grew = self._hidden_inherit(mesh, change, push=False, guard=guard, label=description)
         except BaseException:
             mesh.rollback_change(change)
             raise

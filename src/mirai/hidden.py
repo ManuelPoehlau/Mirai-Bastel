@@ -20,8 +20,11 @@ Where it acts (one choke point each, all fed by `Application._hidden_push`):
 - transforms: hidden vertices (also those whose faces are all hidden) count as fully masked
   (`Application._mask_values`); a corner a visible face still uses moves, as in Blender;
 - loops, rings and topology commands stop at the corners of hidden faces: a loop does not take a hidden edge, a
-  ring does not enter a hidden face, a topology command next to a hidden face or edge that is *in the way*
-  (`blocking`) - or, under symmetry, whose mirror side is next to one - is refused (`touches_hidden`);
+  ring does not enter a hidden face; a topology edit that rewrites (cuts, merges, deletes) a hidden face that is *in
+  the way* (`blocking`) is refused - checked on the edit's change journal where the edit runs through one transaction
+  or the Knife (`rewrites`, `HiddenInTheWay`), else up front by adjacency (`touches_hidden`; under symmetry the mirror
+  side counts too). Extrude and Inset of faces leave their neighbours as they are, so they are not refused at the
+  border of an isolated group (Manu 2026-12-10);
 - topology edits: a face an edit creates stays hidden when the faces it came from were hidden (`inherit`, read from
   the edit's change journal like the region inheritance), so a symmetric edit that rewrites a hidden mirror half
   leaves its new faces hidden there (Manu 2026-12-10);
@@ -47,6 +50,19 @@ from typing import Iterable, Mapping
 
 from core import EdgeId, FaceId, Mesh, VertexId
 from viewport.hidden_rule import NOTHING, Resolved, edge_is_hidden, face_is_hidden, resolve, vertex_is_hidden
+
+from .symmetric_ops import SymmetryRefusal
+
+#: The refusal text of a topology edit that would rewrite hidden geometry in the way.
+IN_THE_WAY = "hidden geometry in the way (Alt+H shows all)"
+
+
+class HiddenInTheWay(SymmetryRefusal):
+    """A topology edit rewrote a hidden face that is in the way (`HiddenSet.rewrites`); raised inside the edit's
+    recording, which is then rolled back. A `SymmetryRefusal` because every caller of `Application._mesh_transaction`
+    already turns one into its status line; `commit_refusal` lets the Knife take its commit back the same way."""
+
+    commit_refusal = True
 
 
 class HiddenSet:
@@ -224,6 +240,27 @@ class HiddenSet:
         added.update(c for c, hidden in decided.items() if hidden)
         return self._add_faces(added)
 
+    def rewrites(self, mesh: Mesh, change, guard: Iterable[FaceId]) -> bool:
+        """True when the edit recorded in `change` deleted or reshaped a face of `guard` (the faces in the way,
+        `blocking`, taken before the edit) that was hidden before it. The exact form of the "in the way" rule:
+        an edit at the border of an isolated group that leaves the hidden neighbours as they were (Extrude, Inset,
+        Delete of the border faces) is allowed; one that cuts, merges or deletes them (a Dissolve or Collapse across
+        the border) is refused (Manu 2026-12-10). A hidden face that only gains points on its edges and keeps every
+        corner in order (a Loop Insert or Split ending at the border) keeps its shape and is not rewritten."""
+        if not self:
+            return False
+        records = change.faces
+        hidden_vertices, hidden_faces = self._vertices, self._faces
+        for f in guard:
+            rec = records.get(f)
+            if rec is None:
+                continue  # untouched (or created by this edit: IDs are never reused, so not in a guard)
+            if mesh.is_valid_face(f) and _keeps_corners(tuple(rec), tuple(mesh.face_vertices(f))):
+                continue
+            if f in hidden_faces or any(v in hidden_vertices for v in rec):
+                return True
+        return False
+
     def _add_faces(self, faces: set[FaceId]) -> bool:
         faces = faces - self._faces
         if not faces:
@@ -329,6 +366,21 @@ def touches_hidden(mesh: Mesh, hidden: HiddenSet, vertices: Iterable[VertexId]) 
             if e in resolved.edges or any(f in resolved.faces for f in mesh.edge_faces(e)):
                 return True
     return False
+
+
+def _keeps_corners(before: tuple, after: tuple) -> bool:
+    """True when `after` holds every corner of `before` in the same cyclic order (points added between them only)."""
+    if after == before:
+        return True
+    if len(after) < len(before) or not before:
+        return False
+    try:
+        start = after.index(before[0])
+    except ValueError:
+        return False
+    rotated = after[start:] + after[:start]
+    it = iter(rotated)
+    return all(v in it for v in before)
 
 
 def mirror_partners(mesh: Mesh) -> dict[VertexId, VertexId]:

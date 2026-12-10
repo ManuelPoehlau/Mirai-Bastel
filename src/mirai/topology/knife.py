@@ -739,6 +739,7 @@ class KnifeTool(Tool):
         on_finish = inherit_into if derive is None else (lambda mesh, change: (inherit_into(mesh, change),
                                                                               derive(mesh, change)))
         start = self._session_before = SessionStart(self._mesh, on_finish=on_finish)
+        res = None
         try:
             if self._symmetric_commit is None:
                 # Points in space are no mesh points: the resolver gets the path without them, the "space"
@@ -751,6 +752,15 @@ class KnifeTool(Tool):
                 if res is None:
                     return None
                 check = check_commit(self._mesh, start, res)
+        except Exception as exc:
+            # `derive` refuses the result (the host's hidden geometry in the way): taken back as a whole
+            if not getattr(exc, "commit_refusal", False):
+                raise
+            start.abandon()
+            self.last_resolution = None
+            self.last_problem = str(exc)
+            print(f"[KNIFE] commit refused ({exc}) -> mesh restored, no history")
+            return None
         finally:
             start.abandon()  # no-op once check_commit has ended the recording
         self.last_resolution = res

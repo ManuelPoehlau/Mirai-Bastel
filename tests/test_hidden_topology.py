@@ -371,16 +371,121 @@ def test_isolated_group_loop_insert_ends_at_the_border_and_hides_the_mirror():
     assert symmetry_state(mesh) is SymmetryState.VALID
 
 
-def test_isolated_group_edit_at_its_border_is_still_refused():
-    """The rest of the mesh is in the way (its mirror is hidden too): a topology edit at the block's border reaches it."""
+def _isolate_both_blocks(app) -> set:
+    """Isolate a symmetric group: the block x in [-4, -1] and its mirror x in [1, 4], y in [0, 3]; the column
+    x in [-1, 1] and the top row stay hidden on both sides (in the way)."""
+    block = {_f(app, c, r) for c in (-4, -3, -2, 1, 2, 3) for r in (0, 1, 2)}
+    assert app._hide_faces(cmd.ISOLATE_SELECTION, set(block)), app.status_message
+    return block
+
+
+def _hidden_shapes(app) -> dict:
+    """The hidden faces in the way (a hidden mirror group receives the mirrored edit instead)."""
+    mesh = app.scene.mesh
+    return {f: tuple(mesh.face_vertices(f)) for f in app._hidden.blocking(mesh).faces}
+
+
+def _content(mesh) -> dict:
+    """The mesh state without the ID counters (a rolled back edit has used IDs; AD-001 never reuses them)."""
+    return {k: v for k, v in mesh.export_state().items() if not k.endswith("_counter")}
+
+
+@pytest.mark.parametrize("isolate", [_isolate_left_block, _isolate_both_blocks])
+def test_isolated_group_extrude_and_inset_at_its_border(isolate):
+    """Manu 2026-12-10: at the border of an isolated group (also a symmetric one) Extrude and Inset of faces work -
+    they leave the hidden neighbours as they are."""
+    for tool in ("extrude", "inset"):
+        app = _app()
+        isolate(app)
+        mesh = app.scene.mesh
+        shapes = _hidden_shapes(app)
+        face = _f(app, -2, 1)  # touches the hidden column x in [-1, 0]
+        if tool == "extrude":
+            _extrude(app, {face})
+            assert "Extrude committed" in app.status_message, app.status_message
+        else:
+            _select(app, SelectionMode.FACE, {face})
+            app.pointer_motion(400.0, 300.0)
+            assert app.key_press(I_KEY), app.status_message
+            for _ in range(4):
+                app.pointer_motion(400.0, 300.0, 10.0, 0.0)
+            assert app.key_release(I_KEY)
+            assert app.status_message == "Inset committed", app.status_message
+        assert all(mesh.is_valid_face(f) and tuple(mesh.face_vertices(f)) == vs for f, vs in shapes.items())
+        assert symmetry_state(mesh) is SymmetryState.VALID
+        assert_mesh_invariants(mesh)
+
+
+@pytest.mark.parametrize("isolate", [_isolate_left_block, _isolate_both_blocks])
+def test_isolated_group_delete_at_its_border(isolate):
     app = _app()
-    _isolate_left_block(app)
-    _select(app, SelectionMode.FACE, {_f(app, -2, 1)})  # touches the hidden column x in [-1, 0]
+    isolate(app)
+    mesh = app.scene.mesh
+    shapes = _hidden_shapes(app)
+    _select(app, SelectionMode.FACE, {_f(app, -2, 1)})
+    app.pointer_motion(400.0, 300.0)
+    assert app.key_press(DELETE), app.status_message
+    assert all(mesh.is_valid_face(f) and tuple(mesh.face_vertices(f)) == vs for f, vs in shapes.items())
+    assert symmetry_state(mesh) is SymmetryState.VALID
+
+
+@pytest.mark.parametrize("isolate", [_isolate_left_block, _isolate_both_blocks])
+def test_isolated_group_dissolve_across_its_border_is_refused(isolate):
+    """An edge on the border between the group and the hidden rest: dissolving it would merge a hidden face."""
+    app = _app()
+    isolate(app)
+    _select(app, SelectionMode.EDGE, {_e(app, (-1, 1), (-1, 2))})
     app.pointer_motion(400.0, 300.0)
     n = len(app.scene.history)
-    assert not app.key_press(T)
-    assert "hidden geometry in the way" in app.status_message
+    before = _content(app.scene.mesh)
+    assert not app.key_press(BACKSPACE)
+    assert "hidden geometry in the way" in app.status_message, app.status_message
     assert len(app.scene.history) == n
+    assert _content(app.scene.mesh) == before
+
+
+def test_isolated_group_bevel_at_its_border_is_still_refused():
+    """Bevel cuts the faces next to the edge: up front, at the border the hidden rest is in the way."""
+    app = _app()
+    _isolate_both_blocks(app)
+    _select(app, SelectionMode.EDGE, {_e(app, (-1, 1), (-1, 2))})
+    assert app._hidden_refusal(cmd.BEVEL) is not None
+
+
+def test_symmetric_isolated_group_knife_inside_and_to_the_border():
+    """The Knife is no longer refused just because something is in the way (Manu 2026-12-10): inside the group it cuts
+    as always; a cut that ends on the border only adds a point on the hidden neighbour's edge, its corners stay."""
+    app = _app()
+    _isolate_both_blocks(app)
+    _knife(app, (-3, 1), (-3, 2), (-2, 1), (-2, 2))
+    assert symmetry_state(app.scene.mesh) is SymmetryState.VALID
+    shapes = _hidden_shapes(app)
+    _knife(app, (-2, 1), (-1, 1), (-1, 1), (-1, 2))
+    mesh = app.scene.mesh
+    for f, corners in shapes.items():
+        now = mesh.face_vertices(f)
+        assert mesh.is_valid_face(f) and set(corners) <= set(now)
+    assert symmetry_state(mesh) is SymmetryState.VALID
+    assert_mesh_invariants(mesh)
+
+
+def test_rewrites_refuses_a_hidden_face_that_loses_a_corner():
+    from mirai.hidden import HiddenSet
+
+    mesh = _grid()
+    hidden = HiddenSet()
+    face = next(iter(mesh.all_face_ids()))
+    hidden.hide_faces({face})
+    a, b, c, d = mesh.face_vertices(face)
+    change = mesh.begin_change()
+    mesh.remove_face(face)
+    mesh.add_face([a, b, c])
+    assert hidden.rewrites(mesh, change, {face})
+    mesh.rollback_change(change)
+    change = mesh.begin_change()
+    mesh.split_edge(next(e for e in mesh.vertex_edges(a) if b in mesh.edge_vertices(e)))
+    assert not hidden.rewrites(mesh, change, {face})  # a point on its edge, the corners stay in order
+    mesh.rollback_change(change)
 
 
 # -- replacement surfaces ---------------------------------------------------------------------------------

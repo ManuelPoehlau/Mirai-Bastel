@@ -57,9 +57,15 @@ Beide sollen die aktuelle Auswahl oder einen gezielten Bereich berücksichtigen,
 > (`Application._mesh_transaction`, Extrude- und Bevel/Inset-Geste schon während des Ziehens, Knife-Commit). Damit sind
 > Topologie-Befehle nur noch abgelehnt, wenn Verstecktes *im Weg* ist (`touches_hidden` auf `HiddenSet.blocking`):
 > eine versteckte Hälfte (Alt+Shift+H) oder eine versteckte Spiegelgruppe einer isolierten Gruppe (Shift+Ctrl+Klick) wird
-> gespiegelt mitbearbeitet und bleibt versteckt; am Rand einer isolierten Gruppe (dort ist auch die Spiegelseite
-> versteckt) bleibt es bei „hidden geometry in the way“, der Rand bleibt bestehen. Knife ohne Auswahl ist nur noch
-> abgelehnt, wenn etwas im Weg versteckt ist. Undo/Redo brauchen keine Buchhaltung: tote IDs bleiben in der Menge
+> gespiegelt mitbearbeitet und bleibt versteckt. Am Rand einer isolierten Gruppe (auch einer symmetrischen, dort ist
+> auch die Spiegelseite versteckt) entscheidet seit dem Nachtrag 2026-12-10 (Manu: „bei symmetrischen isolierten Gruppen
+> wird trotzdem weiterhin verweigert“) die tatsächliche Änderung statt der bloßen Berührung: Befehle über eine
+> Transaktion (Delete, Dissolve, Collapse, Cap, Connect/Split, Loop Insert) und der Knife prüfen ihr Änderungs-Journal
+> (`HiddenSet.rewrites`) und werden nur zurückgenommen („hidden geometry in the way“), wenn sie eine versteckte Face im
+> Weg löschen oder ihr eine Ecke nehmen; ein neuer Punkt auf ihrer Kante (Loop Insert/Knife bis zum Rand) lässt ihre
+> Form und ist erlaubt. Extrude und Inset von Faces lassen die Nachbarn unberührt und werden am Rand nicht mehr
+> abgelehnt. Bevel, Loop Slide, Re-Symmetrize, Detach und Extrude/Inset im Punkt-/Kantenmodus bleiben bei der
+> Vorab-Prüfung per Nachbarschaft (`touches_hidden`). Undo/Redo brauchen keine Buchhaltung: tote IDs bleiben in der Menge
 > (`prune` verwirft sie nicht mehr), ein Undo bringt die Eltern versteckt zurück, ein Redo die Kinder. Grenze: wer
 > zwischen Undo und Redo die versteckte Hälfte wechselt, bekommt die wiederkehrenden Faces mit ihrem alten Zustand.
 

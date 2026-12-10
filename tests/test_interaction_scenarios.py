@@ -457,8 +457,8 @@ def test_resymmetrize_preview_refuses_keys_lets_display_through_closes_and_execu
 
 
 def test_hidden_and_masked_geometry_refuse_and_the_undo_redo_chain_runs_out() -> None:
-    """The Undo/Redo chain's steps on a mesh with hidden and masked parts: the hidden vertex is not picked, the
-    Extrude next to hidden geometry is refused, and Undo / Redo run out visibly."""
+    """The Undo/Redo chain's steps on a mesh with hidden and masked parts: the hidden vertex is not picked
+    and Undo / Redo run out visibly."""
     d = make_driver("hidden")
     app = d.app
     select_vertex(d, 1)  # hidden: the click selects nothing
@@ -470,12 +470,8 @@ def test_hidden_and_masked_geometry_refuse_and_the_undo_redo_chain_runs_out() ->
     d.tap(key("3"))
     d.click(*centre_face(d))
     assert _counts(app) == (0, 0, 1, 0)
-    assert d.key_down(T) is False
-    assert app.status_message == "Topology edit: hidden geometry in the way (Alt+H shows all)"
-    assert app.interaction_owner is None
-    for _ in range(3):
-        d.nudge(4, -6)
-    d.key_up("t")
+    # (An Extrude of this face is no longer refused next to hidden geometry - its neighbours stay as they are,
+    # Manu 2026-12-10, tests/test_hidden_topology.py - so the chain takes no topology step here.)
     d.tap(key("1"))
     select_vertex(d, 0)
     select_vertex(d, 5)
