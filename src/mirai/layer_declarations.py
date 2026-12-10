@@ -364,6 +364,8 @@ METHOD_CLASSES: Mapping[str, str] = MappingProxyType(
         "split_morph_selection": MORPH,
         # Manu 2026-12-03: an OBJ becomes a new target (a layer-only step, like New; refuses in the editing view)
         "import_morph_target": MORPH,
+        # AD-045 §6 "Folgt:": links a target to a lid / the jaw - one layer-only Undo step on the base, like Rename
+        "set_morph_driver": MORPH,
     }
 )
 
