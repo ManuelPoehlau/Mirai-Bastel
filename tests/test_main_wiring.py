@@ -112,7 +112,23 @@ def test_install_handlers_registers_every_main_handler(wired):
         "on_mouse_leave",
         "on_mouse_scroll",
         "on_draw",
+        "on_close",  # AD-047 §8: frees the video while the window's GL context exists
     }
+
+
+def test_closing_the_window_releases_the_video(wired):
+    from tests._video_fake import FakeBackend
+
+    window, app = wired
+    room = app._likeness_room
+    room.video_backend = FakeBackend
+    room.video_availability = lambda: (True, "fake")
+    assert app.new_likeness_camera() and app.load_likeness_video(0, "clip.mp4")
+    for _ in range(4):
+        app.update_viewport(0.0)
+    backend = app.likeness.video.backend
+    window.handlers["on_close"]()
+    assert backend.released and app.likeness.video is None
 
 
 def test_main_composes_the_three_parts():

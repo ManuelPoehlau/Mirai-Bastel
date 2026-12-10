@@ -1,5 +1,5 @@
-"""Das Panel „Kamera“ (AD-042 §8.2, M2 §18.6, M4a §19.7, M5a §20.4; Layout `PROVISIONAL`): Likeness-Kameras, Objektiv,
-Foto, Vergleich, Prüfen (Umriss), Merkpunkte, Ansicht.
+"""Das Panel „Kamera“ (AD-042 §8.2, M2 §18.6, M4a §19.7, M5a §20.4; AD-047; Layout `PROVISIONAL`): Likeness-Kameras,
+Objektiv, Foto, Vergleich, Video, Prüfen (Umriss), Merkpunkte, Ansicht.
 
 Rechte Spalte (wie „Bone“ und „Auge“), Knopf „Kamera [+]“ in der Leiste. Die Logik (Zeilen, Bereiche, Freigaben) steht
 in `likeness_model`; das Panel zeichnet nur und ruft `Application` - es hält keinen Zustand außer dem Auf/Zu von „Mehr“.
@@ -11,7 +11,7 @@ from __future__ import annotations
 from mirai.viewport import lens as lens_math
 
 from . import likeness_model as lm
-from .file_browser_model import ALL_FILTER, IMAGE_FILTER
+from .file_browser_model import ALL_FILTER, IMAGE_FILTER, VIDEO_FILTER
 
 _CURRENT = (1.0, 0.8, 0.43, 1.0)  # wie das Edit-Objekt im Outliner
 _PLAIN = (0.88, 0.9, 0.94, 1.0)
@@ -34,6 +34,7 @@ class LikenessPanel:
             return
         self._lens(st)
         self._photo(st)
+        self._video(lm.video_state(app))
         self._check(st)
         self._marks(lm.marks_state(app))
         self._view(st)
@@ -167,7 +168,7 @@ class LikenessPanel:
             changed, value = imgui.slider_float(lm.WIPE, st.wipe, 0.0, 1.0, "%.2f")
             if changed:
                 app.set_likeness_view(wipe=value)
-        imgui.begin_disabled(not (st.viewing and st.photo.loaded))
+        imgui.begin_disabled(not (st.viewing and (st.photo.loaded or st.video)))
         imgui.button(lm.FLIP)
         held = imgui.is_item_active()
         imgui.end_disabled()
@@ -176,6 +177,63 @@ class LikenessPanel:
             imgui.set_tooltip(lm.FLIP_HINT)
         if held != st.flip_held:
             app.set_likeness_flip(held)
+
+    def _video(self, vs: lm.VideoRow) -> None:
+        """AD-047: „Video laden …“, Entfernen, die Zeile, < Play >, die Zeitleiste (ziehen, loslassen = genaues Bild)."""
+        imgui, app, layer = self.imgui, self.app, self.layer
+        imgui.separator_text(lm.VIDEO_TITLE)
+        imgui.begin_disabled(not vs.available or vs.pending)
+        if imgui.button(lm.VIDEO_LOAD):
+            self.browse_video(app.likeness.active)
+        imgui.end_disabled()
+        layer._remember("likeness_video_load", 0)
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip(vs.refusal or lm.VIDEO_LOAD_HINT)
+        if vs.here:
+            imgui.same_line()
+            if imgui.small_button(lm.VIDEO_REMOVE):
+                app.remove_likeness_video()
+            layer._remember("likeness_video_remove", 0)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(lm.VIDEO_REMOVE_HINT)
+        if vs.line:
+            imgui.text_disabled(vs.line)
+        if not vs.loaded:
+            return
+        imgui.push_item_flag(imgui.ItemFlags_.button_repeat, True)  # halten = wiederholen
+        if imgui.button(lm.VIDEO_PREV):
+            app.step_likeness_video(-1)
+        layer._remember("likeness_video_prev", 0)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(lm.VIDEO_PREV_HINT)
+        imgui.pop_item_flag()
+        imgui.same_line()
+        if imgui.button(f"{'Pause' if vs.playing else 'Play'}##video", imgui.ImVec2(48.0, 0.0)):
+            app.toggle_likeness_video_play()
+        layer._remember("likeness_video_play", 0)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(lm.VIDEO_PLAY_HINT)
+        imgui.same_line()
+        imgui.push_item_flag(imgui.ItemFlags_.button_repeat, True)
+        if imgui.button(lm.VIDEO_NEXT):
+            app.step_likeness_video(1)
+        layer._remember("likeness_video_next", 0)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(lm.VIDEO_NEXT_HINT)
+        imgui.pop_item_flag()
+        imgui.same_line()
+        imgui.text(vs.frame_line)
+        if not vs.stepped:
+            return
+        changed, value = imgui.slider_int("##video_scrub", vs.frame, 0, max(vs.last, 1), "%d",
+                                          imgui.SliderFlags_.always_clamp)
+        layer._remember("likeness_video_scrub", 0)
+        if changed:
+            app.scrub_likeness_video(value)
+        if imgui.is_item_deactivated():
+            app.end_likeness_video_scrub(value)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(lm.VIDEO_SCRUB_HINT)
 
     def _check(self, st: lm.PanelState) -> None:
         """AD-042 §19.7: „Prüfen“ - der Umriss des Modells über dem Foto (Art, Farbe, Linie; die Schwelle unter „Mehr“)."""
@@ -388,3 +446,12 @@ class LikenessPanel:
             return
         menus.browser.request("image", "Foto wählen", (IMAGE_FILTER, ALL_FILTER),
                               lambda path: self.app.load_likeness_photo(index, path))
+
+    def browse_video(self, index: int) -> None:
+        """„Video laden …“ (AD-047): the file browser; the pick loads it in two steps (status line first)."""
+        menus = getattr(self.layer, "menus", None)
+        if menus is None:
+            self.app.set_status("Datei-Browser: nicht verfügbar")
+            return
+        menus.browser.request("video", "Video wählen", (VIDEO_FILTER, ALL_FILTER),
+                              lambda path: self.app.load_likeness_video(index, path))

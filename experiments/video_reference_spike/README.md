@@ -7,7 +7,7 @@ Mirai's viewport on the reference PC (Q9550 / 9800 GTX, GL 3.3) without hurting 
 - Report, findings, container numbers, integration proposal: [`docs/research/VIDEO_REFERENCE_SPIKE_2026-12-09.md`](../../docs/research/VIDEO_REFERENCE_SPIKE_2026-12-09.md)
 - Backdrop architecture it plugs into: [`docs/architecture/AD-042-LIKENESS-CAMERA-M1.md`](../../docs/architecture/AD-042-LIKENESS-CAMERA-M1.md), `src/viewport/backdrop.py`, `src/viewport/backdrop_pass.py`
 - Reference PC: [`docs/architecture/REFERENCE_HARDWARE.md`](../../docs/architecture/REFERENCE_HARDWARE.md)
-- Status: built and function-checked in the container (llvmpipe, Linux, mpv 0.37; raw output in `results/`). **Reference-PC run open.**
+- Status: done; reference-PC run 2026-12-10 (below). **Promoted 2026-12-10** into `src/mirai/media/` by [AD-047](../../docs/architecture/AD-047-VIDEO-REFERENCE-BACKDROP.md); this folder stays the research tool (viewer, benchmarks, `prepare_reference.py`).
 
 ## Files
 

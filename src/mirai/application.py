@@ -879,6 +879,7 @@ class Application:
             self.close_lookdev()
         if self._likeness_room.session.view is not None:  # AD-042 §5.5: the new scene frames itself
             self.leave_camera_view(status=None)
+        self._likeness_room.release_video(status=False)  # AD-047 §6: the video is the session's, not the file's
         self._likeness_room.session.reset()  # Q-LC-3: the cameras belong to the scene; a file brings its own (`view.likeness`)
         self._lookdev.clear()  # its session materials belong to the objects that go
         self.paint.clear()  # AD-037: every object is new
@@ -1198,8 +1199,14 @@ class Application:
         return (0.0, 0.0, 0.0) if shift is None else tuple(shift[1])
 
     def _likeness_aspects(self, cam) -> tuple[float, float]:
-        """(frame aspect, window aspect) of a likeness camera now."""
-        a = lens_math.frame_aspect(cam.lens, None if cam.photo is None else cam.photo.size)
+        """(frame aspect, window aspect) of a likeness camera now; the frame follows its picture - the video's size while
+        it has the session's video (AD-047 §6), else its photo's."""
+        session = self._likeness_room.session
+        size = None if cam.photo is None else cam.photo.size
+        video = session.video
+        if video is not None and session.cameras[session.video_camera] is cam and all(video.size):
+            size = tuple(video.size)
+        a = lens_math.frame_aspect(cam.lens, size)
         return a, self.viewport_width / self.viewport_height
 
     def _likeness_index(self, index, what: str) -> int | None:
@@ -1283,6 +1290,7 @@ class Application:
             self._orbit_virtual = (camera.yaw, camera.pitch)
         session.view = None
         session.flip_held = False
+        self._likeness_room.pause_video()  # AD-047 §6: nothing shows it now
         if self.viewport is not None:
             self.viewport.set_backdrop(None)
             self.viewport.set_outline(None)
@@ -1342,6 +1350,12 @@ class Application:
         gate = lens_math.gate_rect_ndc(a, a_w, session.overscan)
         flip = session.flip_held
         photo = cam.photo if session.photo_shown or flip else None
+        # AD-047 §6: the session's video replaces this camera's photo while it is loaded (nothing until its first frame)
+        video = None
+        if session.video_on(session.view.index):
+            photo = None
+            if (session.photo_shown or flip) and session.video is not None and session.video.ready:
+                video = session.video
         # AD-042 §18.2: „Umschalten“ shows the photo alone (in front, full strength) while held; the wipe shows it in
         # front at full strength left of the line; „vor dem Modell“ blends it over the model at the opacity
         placement, opacity, wipe = BACKDROP_BEHIND, session.photo_opacity, None
@@ -1352,11 +1366,17 @@ class Application:
         elif session.compare == likeness_ctl.WIPE:
             placement, opacity = BACKDROP_FRONT, 1.0
             wipe = -gate[0] + 2.0 * gate[0] * session.wipe
-        self.viewport.set_backdrop(Backdrop(
-            gate=gate, passepartout=session.passepartout,
-            image=None if photo is None else photo.rgba, image_serial=0 if photo is None else photo.serial,
-            corners=() if photo is None else fit_math.photo_corners(gate, a_w, cam.photo_fit), opacity=opacity,
-            placement=placement, wipe=None if photo is None else wipe))
+        if video is not None:
+            self.viewport.set_backdrop(Backdrop(
+                gate=gate, passepartout=session.passepartout, image_serial=session.video_serial,
+                corners=fit_math.photo_corners(gate, a_w, cam.photo_fit), opacity=opacity, placement=placement,
+                wipe=wipe, texture=video.texture, texture_size=video.texture_size))
+        else:
+            self.viewport.set_backdrop(Backdrop(
+                gate=gate, passepartout=session.passepartout,
+                image=None if photo is None else photo.rgba, image_serial=0 if photo is None else photo.serial,
+                corners=() if photo is None else fit_math.photo_corners(gate, a_w, cam.photo_fit), opacity=opacity,
+                placement=placement, wipe=None if photo is None else wipe))
         # AD-042 §19.6: the outline over the photo, camera view only
         outline = None
         if session.outline:
@@ -1382,6 +1402,8 @@ class Application:
             return "Merkpunkte: nur in der Kameraansicht"
         if cam.photo is None:
             return "Merkpunkte: erst ein Foto laden"
+        if self._likeness_room.session.video_on(self._likeness_room.session.view.index):
+            return "Merkpunkte: gelten dem Foto - erst das Video entfernen"
         session = self.interaction.session
         if session is not None:
             return f"Merkpunkte: nicht während {session.label or session.owner} läuft"
@@ -1526,6 +1548,43 @@ class Application:
         """„Laden …“ (AD-042 §8.1): step one - the status line; the next tick reads and caps the file. See
         `LikenessRoom.load_photo`."""
         return self._likeness_room.load_photo(index, path)
+
+    # AD-047: the video reference (session only, no Undo) - state and setters are `LikenessRoom`'s; the tick below
+    # creates, ticks and releases its backend with the GL context current
+
+    def likeness_video_refusal(self) -> str | None:
+        """Why „Video laden …“ is disabled now (libmpv missing, the marks tool running), None = it can load."""
+        return self._likeness_room.video_refusal()
+
+    def load_likeness_video(self, index: int, path: str | Path) -> bool:
+        """„Video laden …“ (AD-047 §8): the status line now, the backend in the tick after it. See
+        `LikenessRoom.load_video`."""
+        return self._likeness_room.load_video(index, path)
+
+    def toggle_likeness_video_play(self) -> bool:
+        return self._likeness_room.toggle_video_play()
+
+    def step_likeness_video(self, direction: int) -> bool:
+        """±1 frame (an exact seek to the neighbour's time, AD-047 §7)."""
+        return self._likeness_room.step_video(direction)
+
+    def seek_likeness_video_frame(self, frame: int) -> bool:
+        return self._likeness_room.seek_video_frame(frame)
+
+    def scrub_likeness_video(self, frame: int) -> None:
+        """The timeline is dragged (coalesced exact seeks); `end_likeness_video_scrub` on release."""
+        self._likeness_room.scrub_video(frame)
+
+    def end_likeness_video_scrub(self, frame: int) -> bool:
+        return self._likeness_room.end_video_scrub(frame)
+
+    def remove_likeness_video(self) -> bool:
+        """„Entfernen“: the video is released; its camera shows its photo again."""
+        return self._likeness_room.remove_video()
+
+    def release_likeness_video(self) -> None:
+        """Free the video's GL objects and mpv core (the window's close calls this while its context exists)."""
+        self._likeness_room.release_video(status=False)
 
     def turn_likeness_photo(self, index: int) -> bool:
         """„90° drehen“: the photo turned clockwise (lossless, new serial); the frame aspect inverts and re-applies.
@@ -7499,6 +7558,10 @@ class Application:
         self._brush.frame()  # Brush Mode: a coalesced stroke's step for this frame (time-budgeted dabs)
         if self._likeness_room.session.pending_photo is not None:
             self._likeness_room.photo_step()  # AD-042 §8.1: the decode after the frame that showed the status line
+        if self._likeness_room.session.pending_video is not None:
+            self._likeness_room.video_step()  # AD-047 §8: the backend (GL current) after the frame with the status line
+        if self._likeness_room.session.video is not None and self._likeness_room.video_tick():
+            self._push_backdrop()  # AD-047 §8: a new video frame in the camera view - a new backdrop serial
         if self._likeness_room.session.outline:
             self._likeness_room.outline_status()  # AD-042 §19.4: a failed depth copy, once
         if self._likeness_room.session.model_points:
@@ -7541,6 +7604,7 @@ class Application:
             self.close_lookdev()
         if self._likeness_room.session.view is not None:
             self.leave_camera_view(status=None)
+        self._likeness_room.release_video(status=False)
         chain = self._skeleton.chain
         if chain is not None:
             chain.end(quiet=True)

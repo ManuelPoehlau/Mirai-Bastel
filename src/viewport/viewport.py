@@ -728,9 +728,9 @@ class Viewport:
     def _backdrop_signature(self):
         """AD-040 §15.2: the backdrop photo `_render_lookdev` draws behind the meshes (AD-042 §7.2) - its serial (never
         the pixels), corners, opacity, placement and wipe; None when no photo is drawn there (none, or in front: an
-        overlay)."""
+        overlay). AD-047 §2: a video's texture keys on its frame serial (a playing video changes it every frame)."""
         backdrop = self._backdrop
-        if backdrop is None or backdrop.image is None or backdrop.placement != BACKDROP_BEHIND:
+        if backdrop is None or not backdrop.has_image or backdrop.placement != BACKDROP_BEHIND:
             return None
         return (backdrop.image_serial, backdrop.corners, backdrop.opacity, backdrop.placement, backdrop.wipe)
 
@@ -970,7 +970,8 @@ class Viewport:
 
     def set_backdrop(self, backdrop) -> None:
         """A photo behind the meshes, a gate and a passepartout over them (`viewport.backdrop.Backdrop`), or None.
-        A new `image_serial` uploads once on the next draw; None (or no image) frees the texture now."""
+        A new `image_serial` uploads once on the next draw; None (or no image - also an external texture, AD-047 §2)
+        frees the uploaded photo's texture now."""
         self._backdrop = backdrop
         bp = self._backdrop_pass
         if bp is not None and (backdrop is None or backdrop.image is None):
@@ -1033,7 +1034,7 @@ class Viewport:
         its placement; skipped in a capture unless it asked for it (§7.4; a capture draws no overlay slot, so a front
         photo is never in one)."""
         backdrop = self._backdrop
-        if backdrop is None or backdrop.image is None or backdrop.placement != placement:
+        if backdrop is None or not backdrop.has_image or backdrop.placement != placement:
             return
         if self._capturing and not self._capture_backdrop:
             return

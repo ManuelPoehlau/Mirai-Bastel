@@ -289,3 +289,54 @@ def test_outside_the_gate_the_model_darkens_and_the_wire_does_not(gl_window):
     darkened = np.abs(with_gate[face][:, :3].astype(int) - wired[face][:, :3].astype(int) // 2).max(axis=-1)
     assert (darkened <= 1).all(), darkened.max()
     assert np.array_equal(with_gate[wire], wired[wire])
+
+
+# -- AD-047 §2: an external texture (the video's) through the same pass ---------------------------------------------
+
+def test_an_external_texture_is_drawn_upright_and_never_deleted_by_the_pass(gl_window):
+    """A GL-oriented texture someone else owns (row 0 = the picture's bottom, as libmpv's FLIP_Y gives it): drawn
+    through `BackdropPass` the top row lands at the top of the gate; the pass never uploads it, never deletes it and
+    keeps no photo texture of its own; the GL state is restored."""
+    import ctypes
+
+    from pyglet import gl
+
+    from viewport.backdrop_pass import BackdropPass
+
+    gl_window.switch_to()
+    w, h = 32, 16
+    top_down = np.zeros((h, w, 4), np.uint8)
+    top_down[: h // 2] = (255, 0, 0, 255)  # the picture's upper half red
+    top_down[h // 2:] = (0, 0, 255, 255)  # lower half blue
+    gl_rows = np.ascontiguousarray(top_down[::-1])  # GL order: the bottom row first
+    tex = gl.GLuint()
+    gl.glGenTextures(1, ctypes.byref(tex))
+    gl.glBindTexture(gl.GL_TEXTURE_2D, tex.value)
+    gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, 1)
+    gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA8, w, h, 0, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE,
+                    gl_rows.ctypes.data_as(ctypes.POINTER(ctypes.c_ubyte)))
+    gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, 4)
+    for pname, val in ((gl.GL_TEXTURE_MIN_FILTER, gl.GL_NEAREST), (gl.GL_TEXTURE_MAG_FILTER, gl.GL_NEAREST)):
+        gl.glTexParameteri(gl.GL_TEXTURE_2D, pname, val)
+    gl.glBindTexture(gl.GL_TEXTURE_2D, 0)
+    gate = (0.8, 0.6)
+    backdrop = Backdrop(gate=gate, image_serial=7, corners=gate_corners(gate), texture=tex.value, texture_size=(w, h))
+    passes = BackdropPass()
+    gl.glViewport(0, 0, SIZE, SIZE)
+    gl.glClearColor(0.0, 0.0, 0.0, 1.0)
+    gl.glClear(gl.GL_COLOR_BUFFER_BIT)
+    before, textures = snapshot_gl_state(), _texture_state()
+    assert passes.draw_image(backdrop)
+    assert snapshot_gl_state() == before and _texture_state() == textures
+    gl.glFinish()
+    from viewport.lookdev_pass import read_back_buffer
+
+    rgba = read_back_buffer()  # top row first
+    upper, lower = rgba[SIZE // 2 - 60, SIZE // 2, :3], rgba[SIZE // 2 + 60, SIZE // 2, :3]
+    assert tuple(upper) == (255, 0, 0) and tuple(lower) == (0, 0, 255), (upper, lower)
+    assert passes.uploads == 0 and not passes.has_texture
+    passes.drop_image()
+    passes.release()
+    assert gl.glIsTexture(tex.value)  # still there: the video owns it
+    gl.glDeleteTextures(1, ctypes.byref(tex))
+    assert gl.glGetError() == gl.GL_NO_ERROR

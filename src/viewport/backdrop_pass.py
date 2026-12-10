@@ -2,7 +2,8 @@
 line and the wipe line.
 
 One program, an empty VAO and `gl_VertexID` (the LookDev background's pattern): corners, gate and colours are
-uniforms, there is no vertex buffer. One RGBA8 texture at a time, uploaded once per `image_serial`. Every draw saves
+uniforms, there is no vertex buffer. One RGBA8 texture at a time, uploaded once per `image_serial`; or (AD-047 §2) an
+external texture the backdrop names, bound as is - never uploaded, never deleted here. Every draw saves
 and restores exactly the GL state it sets (depth test / write, blend and its four factors, cull face, polygon mode,
 program, VAO, active unit, the unit-0 texture and sampler, the unpack alignment on upload).
 Drawn as is: not exposed, not tone-mapped, not encoded (the LookDev background's rule, AD-038 §8).
@@ -160,8 +161,8 @@ class BackdropPass:
 
     def draw_image(self, backdrop) -> bool:
         """The photo quad (behind or over the meshes, as the caller's slot says), clipped at the wipe line.
-        False = nothing to draw (no image)."""
-        if backdrop.image is None:
+        False = nothing to draw (no image, no texture)."""
+        if not backdrop.has_image:
             return False
         self._ensure_program()
         from pyglet import gl
@@ -169,9 +170,12 @@ class BackdropPass:
         with _SavedState(texture=True):
             gl.glActiveTexture(gl.GL_TEXTURE0)
             gl.glBindSampler(0, 0)
-            if self._serial != backdrop.image_serial or not self._texture:
-                self._upload(backdrop.image, backdrop.image_serial)
-            gl.glBindTexture(gl.GL_TEXTURE_2D, self._texture)
+            if backdrop.texture:  # AD-047 §2: the video's texture, owned by the video
+                gl.glBindTexture(gl.GL_TEXTURE_2D, backdrop.texture)
+            else:
+                if self._serial != backdrop.image_serial or not self._texture:
+                    self._upload(backdrop.image, backdrop.image_serial)
+                gl.glBindTexture(gl.GL_TEXTURE_2D, self._texture)
             self._begin()
             program = self._program
             program["u_mode"] = 0
@@ -201,7 +205,7 @@ class BackdropPass:
             program["u_mode"] = 2
             program["u_color"] = GATE_LINE_COLOUR
             gl.glDrawArrays(gl.GL_LINE_LOOP, 0, 4)
-            if backdrop.wipe is not None and backdrop.image is not None:
+            if backdrop.wipe is not None and backdrop.has_image:
                 program["u_mode"] = 3
                 program["u_wipe"] = float(backdrop.wipe)
                 gl.glDrawArrays(gl.GL_LINES, 0, 2)

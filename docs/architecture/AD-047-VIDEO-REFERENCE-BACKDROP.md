@@ -1,0 +1,215 @@
+# AD-047 — Video reference behind the likeness camera: libmpv into the AD-042 backdrop, session-only
+
+**Status:** **ACCEPTED and BUILT (2026-12-10)** — Manu 2026-12-10: „die Machbarkeitsstudie fiel sehr positiv aus und
+Claude gibt das Go“, then „bauen“ to the offer „write the AD first (video as a second source for the photo backdrop,
+session only, no Undo), then build“. The AD was written and built in one go: it hits no stop point (§11). Every
+engineering value below is `PROVISIONAL` until Manu's Praxistest (§13). Implementation note §14.
+**Mode (M5):** Architecture Gate (Type C) + promotion of spike code into `src/` (M3), ordered by Manu.
+**Baseline:** `main` @ `64f5025` (the spike's tip; it already contains AD-042 M5b, `325fcf2`).
+**References (binding):** [VIDEO_REFERENCE_SPIKE_2026-12-09](../research/VIDEO_REFERENCE_SPIKE_2026-12-09.md) §3, §5.1,
+§8, §9, §11, §13 (reference-PC run) · [AD-042](AD-042-LIKENESS-CAMERA-M1.md) §7 (backdrop seam), §8.1 (two-step load),
+§18.2 (compare modes), §18.3 (photo fit), §20 / §21 (marks, model points) · [AD-040](AD-040-LOOKDEV-LD3-QUALITY.md)
+§15.2 (LookDev stored frame and `_backdrop_signature`) · [AD-027](AD-027-INTERACTION-LAYER-SESSION-SLOT.md) §3.4
+(camera-touching code stays in `Application`) · [REFERENCE_HARDWARE](REFERENCE_HARDWARE.md).
+
+## Kurzfassung für Manu (Deutsch)
+
+- Im Panel „Kamera“ gibt es unter „Foto“ den neuen Abschnitt **„Video“**: **„Video laden …“** legt ein Video in den
+  Hintergrund der aktiven Kamera – an die Stelle des Fotos, mit Rahmen, Deckkraft, „Hinter / Vor / Wischen“, „Nur Foto
+  (halten)“, Drehen / Verschieben / Spiegeln und Umriss wie beim Foto. Das Foto bleibt erhalten und kommt zurück, wenn
+  du das Video entfernst.
+- Darunter: **`<` · Play/Pause · `>`** (ein Bild zurück / vor; gedrückt halten wiederholt), eine **Zeitleiste** zum
+  Ziehen (nach dem Loslassen steht genau das Bild unter der Maus) und die Anzeige „Bild 123 / 600 · 4,10 s“.
+- **Nur für diese Sitzung:** nichts davon kommt in die Szene, kein Rückgängig. Verlässt du die Kameraansicht, hält das
+  Video an. Neue Szene, Kamera löschen, „Entfernen“ oder Mirai schließen geben es frei.
+- **Merkpunkte und Pfeile** gehören zum Foto: solange ein Video zu sehen ist, sind sie ausgeblendet und „Setzen“ ist
+  gesperrt.
+- Am besten mit einer **Arbeitskopie** (H.264 All-Intra, feste Bildrate, 720p oder 1080p):
+  `prepare_reference.py` macht sie aus deinem Handyvideo. Nur damit stimmen Bildnummern und ±1 exakt.
+- **libmpv ist optional** (kein Python-Paket): ohne `vendor\libmpv\libmpv-2.dll` (+ `vulkan-1.dll`) ist „Video laden …“
+  ausgegraut, mit dem Grund als Tooltip. Der Rest von Mirai merkt nichts.
+- **Offen für dich (vor jeder Weitergabe von Mirai):** die Lizenzfrage. Der libmpv-Build ist GPL; für deine eigene Arbeit
+  folgt daraus nichts (§10).
+
+## 1. What exists (M1 of the Dev System)
+
+- **AD-042 backdrop:** `viewport.backdrop.Backdrop` (gate, passepartout, an RGBA `image` + `image_serial`, four NDC
+  corners, opacity, placement, wipe) drawn by `viewport.backdrop_pass.BackdropPass` (one RGBA8 texture uploaded once per
+  serial, rows flipped to GL order). `Application._push_backdrop()` builds it from the `LikenessSession` the
+  `LikenessRoom` owns. LookDev keys its stored frame on `Viewport._backdrop_signature()` (AD-040 §15.2).
+- **The spike** (`experiments/video_reference_spike/`, 2026-12-09/10): a ctypes binding of libmpv's documented C API
+  rendering into an app-owned texture + FBO on the GL thread; on the reference PC 0 wrong frames in 15 clips, ±1 by
+  exact seek p95 18 ms (720p all-intra) / 33 ms (1080p), Mirai's frame p95 ≤ 16 ms while playing or stepping **with
+  two decoder threads** (mpv's default starved the main thread: p95 42 ms), `dxva2-copy` slower than software.
+  Recommendation §8/§11: Go for exactly this integration.
+- **Tried and rejected:** hardware decoding (spike §13.2), keyframe seeks for scrubbing (land up to a GOP away, §5.1
+  point 4), `frame-step` for ±1 (paced by playback, §5.1 point 3), a dedicated render thread (§3.1, not needed).
+  Nothing about video existed in `src/` before.
+
+## 2. The backdrop seam gains an external texture (`src/viewport/backdrop.py`, `backdrop_pass.py`)
+
+```python
+@dataclass(frozen=True)
+class Backdrop:
+    ...
+    texture: int = 0                      # a GL texture name someone else owns (the video's), 0 = none
+    texture_size: tuple[int, int] = (0, 0)
+
+    @property
+    def has_image(self) -> bool: ...      # an `image` or a `texture`
+```
+
+- `image` and `texture` are exclusive (`ValueError`); a texture needs a positive size and four corners, like an image.
+  The texture must be GL-oriented (row 0 = the picture's bottom), the convention `_upload()` produces for a photo;
+  libmpv gives it with `MPV_RENDER_PARAM_FLIP_Y = 1` (spike §3, verified through `BackdropPass` on both machines).
+- `BackdropPass.draw_image()` binds the texture name and never uploads or deletes it; the photo path is unchanged.
+  `Viewport.set_backdrop()` still drops the pass's own uploaded photo when the new backdrop carries no `image`.
+- `image_serial` keeps its meaning „a new picture“: for a texture it is the video's frame serial, so
+  `_backdrop_signature()` changes once per **new** video frame. Consequence (spike §8 catch): in LookDev a **playing**
+  video re-renders the stored frame every video frame (no stored-frame saving, refinement restarts); a paused video is
+  as stable as a photo. **Accepted** (`PROVISIONAL`): LookDev with a playing video is an edge case; keeping the
+  backdrop out of the stored frame would need a second composite path. The probe measures it (§12).
+- No mipmaps for the video (linear filtering; spike §8): a 1080p video in a small gate may alias slightly.
+
+## 3. Modules
+
+| File | What | GL |
+|---|---|---|
+| `src/mirai/media/libmpv.py` | the ctypes binding of libmpv's documented C API (client.h, render.h, render_gl.h) — the spike's `mpv_gl.py` trimmed (no measurement code, no PE reader): `find_library()` / `availability()`, `MpvVideo` (texture + FBO owned by Mirai, async commands, non-blocking event pump, the render call only on `MPV_RENDER_UPDATE_FRAME`, GL state saved and restored around every mpv call) | yes |
+| `src/mirai/media/video_reference.py` | `VideoReference`: pure logic over a backend (frame numbers, ±1, coalesced scrubbing, play / pause, end of file, the frame serial); tested headless against a fake backend | no |
+| `controllers/likeness_room.py` | the session's video: load (two steps, like the photo), play / pause / step / seek / scrub, remove; the refusals | no |
+| `Application` | creates the backend in the tick (GL current), pumps and renders it each tick, pushes the backdrop, releases it | via the backend |
+| `src/gui/likeness_model.py` / `likeness_panel.py` | the section „Video“ | no |
+
+`src/viewport` stays free of `src/mirai` and of libmpv: it only ever sees a texture name (VIEWPORT_V02 §2).
+
+## 4. libmpv is optional (no new Python dependency)
+
+- Not in `requirements*.txt`. Search order: the environment variable `MIRAI_LIBMPV` (a path to the DLL), then
+  `vendor/libmpv/` at the repository root (git-ignored; Windows: `libmpv-2.dll`, plus `vulkan-1.dll` next to it,
+  spike §9), then the system's names (`libmpv-2.dll`; `libmpv.so.2`). Nothing under `experiments/` is searched.
+- `availability()` only tries to load the library once (cached): no mpv core is created at start. Without it the
+  panel's „Video laden …“ is disabled and its tooltip names the reason and the folder; every other feature runs as
+  before. A DLL that loads but fails later (an old client API, a broken build) refuses the load with one status line.
+- Required client API: ≥ 2.0 (libmpv 0.35+); `MPV_RENDER_PARAM_RENDERER` is passed only from API 2.7 on (spike §3).
+
+## 5. libmpv settings (fixed by the reference-PC run)
+
+`vo=libmpv`, **`hwdec=no`** (§13.2), **`vd-lavc-threads=2`** (§13.3: default threads → frame p95 42 ms), renderer
+`gpu` with `profile=fast`, `audio=no`, `keep-open=yes`, `pause=yes` at load, `hr-seek=yes`,
+`hr-seek-framedrop=no`, `video-timing-offset=0`, `demuxer-max-back-bytes=50MiB`, no config, no scripts, no OSC,
+no input bindings. Render parameters: the Mirai FBO, `FLIP_Y=1`, `BLOCK_FOR_TARGET_TIME=0`.
+
+## 6. Session model (all `PROVISIONAL`)
+
+- **One video per session**, attached to the camera it was loaded for (the active one). Loading a video for another
+  camera releases the first (one mpv core ≈ +15–65 MB RSS, spike §13.1).
+- **It replaces that camera's photo in the backdrop** while loaded; the photo stays on the camera (and in the scene
+  file) and returns on „Entfernen“. „Foto ein“ and „Deckkraft“, the compare modes, „Nur Foto (halten)“, the photo fit
+  (roll, shift, crop scale, mirror) and the outline apply to the video as they do to the photo; „90° drehen“ does not
+  (photo pixels only). The gate's aspect follows the **video's** size, as it follows a photo's (`frame_aspect`).
+- **Marks and model points** (AD-042 §20/§21) are (u, v) on the photo: while the viewed camera shows a video they are
+  not drawn, the arrows neither, and „Merkpunkte setzen“ is refused („Merkpunkte gelten dem Foto“). Marks per video
+  frame would be time-dependent data — a later decision, not this AD.
+- **Nothing is saved:** no field in `view.likeness`, no scene format change, no Core, no History. A scene replacement,
+  deleting the camera, „Entfernen“, loading another video and closing the window release it.
+- **Leaving the camera view pauses** it (no decode while nothing shows it); looking through again shows the same frame.
+  A video attached to a camera other than the one looked through is not drawn and stays paused.
+
+## 7. Transport
+
+- **Frame number** = `round(t · fps)` with `fps` = mpv's `container-fps`; the last frame = `round(duration · fps) − 1`.
+  Exact only for constant-frame-rate footage — hence the working copy (`prepare_reference.py`, spike §5.1 point 6).
+  Without a frame rate the panel shows only the time, and ±1 falls back to `frame-step` / `frame-back-step`.
+- **±1** = an exact seek to the neighbour's time, `seek <(n ± 1) / fps> absolute+exact` (spike §5.1 point 3: the
+  fastest ±1, and correct for MJPEG too). A step while the previous one is still on its way counts from the pending
+  target, so holding the button never loses frames. A step while playing pauses first. Clamped to 0 … last.
+- **Timeline drag** = coalesced exact seeks: a new seek only after the previous one has shown its frame
+  (`MPV_EVENT_PLAYBACK_RESTART`), or after 0.5 s; on release an exact seek to the frame under the pointer.
+- **Play** at the last frame starts again at 0. At the end of the file mpv pauses on the last frame (`keep-open`).
+- No keys (panel buttons only, like the dolly zoom): every binding waits for Manu's „Taste passt“ (AGENTS.md §7).
+
+## 8. The tick and the lifetime (`Application`)
+
+- „Video laden …“ → `LikenessRoom.load_video(index, path)` sets a pending load and the status line
+  „Video wird geladen …“; the tick after the frame that showed it creates the backend **with the GL context current**
+  (`mpv_render_context_create` needs it), hands it to the room and sends `loadfile`. A file mpv cannot open ends in
+  `MPV_EVENT_END_FILE` with an error: status line „Video: … lässt sich nicht öffnen“, released.
+- Each tick while a video exists: `pump()` the events (non-blocking), the room's scrub step, then
+  `render_if_needed()`; a new frame pushes the backdrop again (new serial) only when the camera with the video is the
+  one looked through. The render call happens before `Viewport.render()` on the same context (GL's in-order execution:
+  no fence, spike §3).
+- Release: `mpv_render_context_free` (GL current) → `mpv_terminate_destroy` → FBO and texture. `main.py` releases the
+  video in the window's `on_close` while the context still exists. A release while playing pauses first (spike §5.1
+  point 9: ≈ 200 ms when playing, 3–13 ms paused).
+
+## 9. Captures and LookDev
+
+A capture draws the backdrop only when it asks for it (AD-042 §7.4) — the video's texture like the photo's. LookDev: §2.
+
+## 10. Licence (open for Manu, `[O]`)
+
+The shinchiro Windows builds are GPL (mpv's default; spike §9). For Manu's own use nothing follows. **Before Mirai is
+distributed** with libmpv, Manu decides: GPL for that distribution, an LGPL build (`-Dgpl=false`), or no bundled DLL.
+The repository ships no DLL (`vendor/` is git-ignored).
+
+## 11. Stop points checked
+
+No Core change, no scene format, no Undo, no required dependency (libmpv optional, not in `requirements*.txt`), no
+key, existing photo behaviour unchanged (the photo path of `BackdropPass` and `_push_backdrop` is the same code with
+the same arguments; its tests are unchanged and run). Promotion of the spike's binding into `src/` is what Manu ordered
+(„bauen“ on the Go). → No stop; built in the same session.
+
+## 12. Tests and probe
+
+- **Headless:** `tests/test_video_reference.py` — `VideoReference` against a fake backend (frame math, ±1 from a
+  pending target, clamping, play at the end, coalesced scrub + release, frame-step fallback without fps, serial per
+  frame, release); `tests/test_likeness_video.py` — the room and `Application` with an injected fake backend (two-step
+  load, the backdrop carries the texture and the video's aspect, the photo returns on remove, marks hidden and the tool
+  refused, leaving pauses, delete / scene reset / another load release, nothing in the saved `view.likeness`,
+  `availability` refusal); `tests/test_gui_likeness_model.py` — the section's rows and enabled states.
+- **GL (own process):** `tests/test_gl_likeness_backdrop.py` — an external texture is drawn through `BackdropPass`
+  upright and never deleted by it; the photo path is untouched.
+- **libmpv end to end (skipped without libmpv):** `tests/test_gl_video_reference.py` — a generated CFR clip (ffmpeg),
+  real `MpvVideo`: load, the first frame in the texture, ±1 and an exact seek land on the right frame (a burnt-in
+  colour code), release frees the GL objects.
+- **Probe on the reference PC:** `experiments/drag_cost/probe_video_reference.py` (the `probe_likeness.py`
+  conventions): free · camera view + photo · video paused · playing · back step every 4th frame · scrub · playing +
+  stroke · LookDev + video paused / playing · free after; targets `PROVISIONAL`: paused within +1 ms of the photo row,
+  every other row frame p95 < 16.7 ms.
+
+## 13. Praxistest für Manu (Deutsch, ca. 15 Minuten)
+
+Vorbereitung (einmal, PowerShell im Repo-Ordner, Branch `claude/video-reference-backdrop`):
+
+1. Die beiden DLLs aus dem Spike-Ordner nach `vendor\libmpv\` kopieren:
+   `mkdir vendor\libmpv; copy experiments\video_reference_spike\libmpv\*.dll vendor\libmpv\`
+2. Eine Arbeitskopie deines Gesichtsvideos (falls noch nicht da):
+   `python experiments\video_reference_spike\prepare_reference.py C:\pfad\dein_video.mp4 --height 720 --ffmpeg C:\ffmpeg\bin\ffmpeg.exe`
+3. Messlauf (≈ 3 min, Ausgabe bitte mitschicken):
+   `python experiments\drag_cost\probe_video_reference.py > probe_video.txt`
+   (ohne `--video` nimmt er `experiments\video_reference_spike\clips\720p30_h264_intra.mp4`).
+
+Ausprobieren (`python src\main.py`, eine Szene mit Kopf):
+
+1. „Kamera [+]“ → „Neu aus Ansicht“ → „Durchschauen“. Unter „Video“: **„Video laden …“**, deine Arbeitskopie wählen.
+   Das Video erscheint im Rahmen hinter dem Modell, der Rahmen hat das Seitenverhältnis des Videos.
+2. **Play**, dann während es läuft den Kopf drehen und einen Pinselstrich machen: bleibt Mirai flüssig?
+3. Pause, dann **`<` / `>`** einzeln und gedrückt halten; die **Zeitleiste** ziehen und loslassen. Fühlt sich das
+   direkt genug an, um ein bestimmtes Bild (z. B. Mund halb offen) zu finden?
+4. „Vor“ mit Deckkraft, „Wischen“, „Nur Foto (halten)“, Umriss: alles wie beim Foto?
+5. Kameraansicht verlassen und wieder hinein: das Video hielt an und zeigt dasselbe Bild. „Entfernen“: dein Foto ist
+   wieder da.
+
+Dein Urteil bitte hier eintragen:
+
+| Punkt | Urteil |
+|---|---|
+| Flüssig beim Abspielen + Sculpten | |
+| ±1 und Zeitleiste direkt genug | |
+| Bedienung im Panel (Ort, Knöpfe, Anzeige) | |
+| Merkpunkte bei Video aus: so ok, oder Merkpunkte pro Videobild gewünscht? | |
+
+## 14. Implementation note — built (2026-12-10)
+
+*(filled in with the build; see below.)*

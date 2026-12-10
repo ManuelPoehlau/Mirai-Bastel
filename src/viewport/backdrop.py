@@ -8,6 +8,9 @@ camera record or anything of `src/mirai` (VIEWPORT_V02 §2). All lens and fit ma
 - `FRONT` (M2): drawn over the meshes in the overlay slot, under the passepartout, the gate line, the wire, the
   highlights and the points (they stay readable), alpha-blended at `opacity`, depth off.
 - `wipe` (M2): an NDC x; the photo is drawn only left of it and a 1 px line marks it inside the gate. None = no wipe.
+- `texture` (AD-047 §2): instead of an `image`, a GL texture name someone else owns (the video reference's), already
+  GL-oriented (row 0 = the picture's bottom, as `BackdropPass._upload` makes a photo); the pass binds it and never
+  uploads or deletes it. `image_serial` is then the video's frame serial (a new frame = a new picture).
 """
 
 from __future__ import annotations
@@ -30,6 +33,8 @@ class Backdrop:
     opacity: float = 1.0
     placement: str = BEHIND
     wipe: float | None = None  # NDC x of the wipe line (the photo left of it), None = the whole photo
+    texture: int = 0  # AD-047 §2: an external GL texture (the video's), 0 = none; exclusive with `image`
+    texture_size: tuple[int, int] = (0, 0)  # (w, h) of `texture`
 
     def __post_init__(self) -> None:
         if len(self.gate) != 2 or not all(math.isfinite(g) and 0.0 < g <= 1.0 for g in self.gate):
@@ -48,6 +53,20 @@ class Backdrop:
                 raise ValueError("the backdrop image must be an (h, w, 4) RGBA array")
             if len(self.corners) != 4 or not all(len(c) == 2 for c in self.corners):
                 raise ValueError("an image needs four NDC corners")
+        if self.texture:
+            if self.image is not None:
+                raise ValueError("a backdrop has an image or a texture, not both")
+            if not isinstance(self.texture, int) or self.texture < 0:
+                raise ValueError(f"texture must be a GL texture name, got {self.texture!r}")
+            if len(self.texture_size) != 2 or not all(isinstance(v, int) and v > 0 for v in self.texture_size):
+                raise ValueError(f"a texture needs a positive (w, h) size, got {self.texture_size!r}")
+            if len(self.corners) != 4 or not all(len(c) == 2 for c in self.corners):
+                raise ValueError("a texture needs four NDC corners")
+
+    @property
+    def has_image(self) -> bool:
+        """A picture to draw: an uploaded `image` or an external `texture` (AD-047 §2)."""
+        return self.image is not None or bool(self.texture)
 
 
 def gate_corners(gate: tuple[float, float]) -> tuple[tuple[float, float], ...]:

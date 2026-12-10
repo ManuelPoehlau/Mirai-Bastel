@@ -3,8 +3,11 @@
 compare mode, wipe, the outline of AD-042 §19), the dolly zoom, the photo marks of AD-042 §20 (their data and
 setters; the tool that places them is `likeness_marks_tool`, a tool session the camera view may run) and the model points
 with their residual arrows of AD-042 §21 (placed by the same tool with the click target „Modell“; re-snapped by the tick
-when geometry under them is deleted). Pure state and behaviour on `LikenessSession` (`controllers.likeness`), no
-GL and no interaction session (LC-D1, like LookDev) - the same split as `LookdevRoom` and `EyeRoom`.
+when geometry under them is deleted), and (AD-047) the session's video reference: load, play / pause, ±1, timeline,
+remove. Pure state and behaviour on `LikenessSession` (`controllers.likeness`), no GL and no interaction session (LC-D1,
+like LookDev) - the same split as `LookdevRoom` and `EyeRoom`. The one exception is the video's backend: the room
+creates (`video_step`), ticks (`video_tick`) and releases it, and `Application` calls those three from its tick / scene
+paths with the GL context current; the backend owns its GL objects.
 
 Entering, leaving and switching the camera view (`look_through`, `leave_camera_view`, `toggle_camera_view`), the
 navigation hooks around it (`_camera_view_route`, `_leave_at_camera`, `_camera_view_follow`), re-applying the lens to
@@ -48,12 +51,31 @@ from .services import AppServices
 
 #: the photo decodes after the frames that show "Foto wird geladen …" (AD-042 §8.1)
 PHOTO_FRAMES = 2
+#: AD-047 §8: the video's backend is created after the frames that show "Video wird geladen …"
+VIDEO_FRAMES = 2
+
+
+def _default_backend():
+    from ..media.libmpv import MpvVideo
+
+    return MpvVideo()
+
+
+def _default_availability() -> tuple[bool, str]:
+    from ..media.libmpv import availability
+
+    return availability()
 
 
 class LikenessRoom:
     def __init__(self, services: AppServices) -> None:
         self.services = services
         self.session = LikenessSession()
+        # AD-047 §3, §4: the video's backend (created with the GL context current, in the tick) and whether libmpv is
+        # there; both replaceable (the tests inject a fake backend)
+        self.video_backend = _default_backend
+        self.video_availability = _default_availability
+        self._video_known = True  # the loaded video's size and rate were announced (status line, the gate's aspect)
 
     def _index(self, index, what: str) -> int | None:
         cams = self.session.cameras
@@ -120,6 +142,8 @@ class LikenessRoom:
         session = self.session
         if session.view is not None and session.view.index == index:
             self.services.leave_likeness_view()
+        if session.video_on(index):  # AD-047 §6: the video goes with its camera
+            self.release_video(status=False)
         cam = session.remove(index)
         self.services.status(f"›{cam.name}‹ gelöscht")
         return True
@@ -242,6 +266,170 @@ class LikenessRoom:
         if cam.marks and before is not None and Path(before.path).resolve() != Path(path).resolve():
             extra += f" · {len(cam.marks)} Merkpunkte vom vorigen Foto sind noch da"
         self.services.status(f"Foto ›{path.name}‹: {w} × {h}{origin}, {took} s{extra}")
+
+    # -- the video reference (AD-047, session only, no Undo) -----------------------------------------------------------
+
+    def video_refusal(self) -> str | None:
+        """Why „Video laden …“ cannot run now (None = it can): libmpv missing (AD-047 §4), the marks tool running."""
+        ok, why = self.video_availability()
+        if not ok:
+            return f"Video: {why}"
+        if self.services.interaction_owner == "likeness_marks":
+            return "Video: erst „Fertig“ bei den Merkpunkten"
+        return None
+
+    def load_video(self, index: int, path: str | Path) -> bool:
+        """„Video laden …“ (AD-047 §8): step one - the status line; the tick after it creates the backend (GL current)
+        and opens the file. A video on another camera is released then (one per session)."""
+        if self._index(index, "Video") is None:
+            return False
+        refusal = self.video_refusal()
+        if refusal is not None:
+            self.services.status(refusal)
+            return False
+        session = self.session
+        session.pending_video = (index, Path(path))
+        session.pending_video_frames = VIDEO_FRAMES
+        self.services.status("Video wird geladen …")
+        return True
+
+    def video_step(self) -> None:
+        """The load's step two (`Application.update_viewport`, GL current): release the old video, create the
+        backend, open the file. A failure is one status line; the camera keeps its photo."""
+        from ..media.video_reference import VideoReference
+
+        session = self.session
+        session.pending_video_frames -= 1
+        if session.pending_video_frames > 0:
+            return
+        index, path = session.pending_video
+        session.pending_video = None
+        if session.video is not None:
+            self.release_video(status=False)
+        try:
+            backend = self.video_backend()
+        except Exception as exc:  # the DLL loads but the core / render context does not: a status line
+            self.services.status(f"Video: libmpv startet nicht ({exc})")
+            self.services.likeness_changed(index)
+            return
+        video = VideoReference(backend, path)
+        session.video, session.video_camera = video, index
+        try:
+            backend.load(path)
+        except Exception as exc:
+            self.release_video(status=False)
+            self.services.status(f"Video ›{Path(path).name}‹ lässt sich nicht öffnen ({exc})")
+            return
+        self._video_known = False
+        self.services.likeness_changed(index)  # the photo leaves the backdrop now
+
+    def video_tick(self) -> bool:
+        """Once per tick while a video exists (GL current): its events, the scrub, a new frame. True = a new frame
+        that the camera view shows (the caller pushes the backdrop). A video not looked through pauses."""
+        session = self.session
+        video = session.video
+        backend = video.backend
+        backend.pump()
+        if video.error is not None:
+            name = video.path.name
+            error = video.error
+            self.release_video(status=False)
+            self.services.status(f"Video ›{name}‹ lässt sich nicht öffnen ({error})")
+            return False
+        index = session.video_camera
+        viewed = session.view is not None and session.view.index == index
+        if video.playing and not viewed:
+            video.pause()
+        if not self._video_known and video.loaded and all(video.size):
+            self._video_known = True
+            self.services.status(self.video_line(prefix=True))
+            self.services.likeness_changed(index)  # the gate takes the video's aspect
+        changed = video.tick()
+        if changed:
+            session.video_serial = session.next_serial()
+        return changed and viewed
+
+    def video_line(self, prefix: bool = False) -> str:
+        """„name · 1280 × 720 · 30 fps · 600 Bilder“."""
+        video = self.session.video
+        if video is None:
+            return ""
+        parts = [f"Video ›{video.path.name}‹" if prefix else video.path.name]
+        w, h = video.size
+        if w and h:
+            parts.append(f"{w} × {h}")
+        if video.fps is not None:
+            parts.append(f"{mm_text(video.fps)} fps")
+        if video.frame_count is not None:
+            parts.append(f"{video.frame_count} Bilder")
+        elif video.loaded:
+            parts.append("ohne Bildrate: nur Zeit, ±1 über mpv")
+        return " · ".join(parts)
+
+    def _video(self, what: str):
+        video = self.session.video
+        if video is None or not video.loaded:
+            self.services.status(f"{what}: kein Video geöffnet")
+            return None
+        return video
+
+    def toggle_video_play(self) -> bool:
+        """Play / Pause; playing only in the camera view of its camera (AD-047 §6)."""
+        video = self._video("Video")
+        if video is None:
+            return False
+        session = self.session
+        if not video.playing and (session.view is None or session.view.index != session.video_camera):
+            self.services.status("Video: erst durch seine Kamera schauen")
+            return False
+        return video.toggle()
+
+    def pause_video(self) -> bool:
+        video = self.session.video
+        return video is not None and video.pause()
+
+    def step_video(self, direction: int) -> bool:
+        """±1 frame (an exact seek to the neighbour, AD-047 §7)."""
+        video = self._video("Bild")
+        return video is not None and video.step(direction)
+
+    def seek_video_frame(self, frame: int) -> bool:
+        video = self._video("Bild")
+        return video is not None and video.seek_frame(frame)
+
+    def scrub_video(self, frame: int) -> None:
+        """The timeline is being dragged (coalesced exact seeks, AD-047 §7)."""
+        video = self.session.video
+        if video is not None:
+            video.scrub(frame)
+
+    def end_video_scrub(self, frame: int) -> bool:
+        video = self.session.video
+        return video is not None and video.end_scrub(frame)
+
+    def remove_video(self) -> bool:
+        """„Entfernen“: the video is released, its camera shows its photo again."""
+        session = self.session
+        if session.video is None and session.pending_video is None:
+            return False
+        self.release_video()
+        return True
+
+    def release_video(self, status: bool = True) -> None:
+        """Free the video (GL current: the render context first) and forget it; the camera's backdrop shows its photo
+        again. Called on „Entfernen“, a new video, deleting its camera, a scene replacement and the window's close."""
+        session = self.session
+        video, index = session.video, session.video_camera
+        pending = session.pending_video
+        session.video = session.video_camera = session.pending_video = None
+        if video is not None:
+            video.release()
+        if status and (video is not None or pending is not None):
+            self.services.status("Video entfernt")
+        index = index if index is not None else (None if pending is None else pending[0])
+        if index is not None and 0 <= index < len(session.cameras):
+            self.services.likeness_changed(index)
+            self.services.push_likeness_backdrop()
 
     def turn_photo(self, index: int) -> bool:
         """„90° drehen“: the photo turned clockwise (lossless, new serial); the frame aspect inverts and re-applies."""
@@ -666,7 +854,7 @@ class LikenessRoom:
         its photo is loaded; [] otherwise."""
         session = self.session
         view = session.view
-        if view is None or not session.marks_shown:
+        if view is None or not session.marks_shown or session.video_on(view.index):  # AD-047 §6: marks are the photo's
             return []
         anchors = {n.name for n in session.mark_names if n.anchor}
         items = []
@@ -868,7 +1056,7 @@ class LikenessRoom:
         through only, when the marks are shown; an arrow where a name has both a photo mark and a drawn model point."""
         session = self.session
         view = session.view
-        if view is None or not session.marks_shown:
+        if view is None or not session.marks_shown or session.video_on(view.index):  # AD-047 §6
             return []
         model = self.model_point_px()
         if not model:

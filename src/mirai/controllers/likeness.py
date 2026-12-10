@@ -16,7 +16,10 @@ LikenessRoom` runs the cameras and their setters on this session; `Application` 
   serves every camera), `arrows_shown`, `arrow_scale`, and the tool's click target `mark_target` (not saved);
 - `flip_held`: „Umschalten“ - while held the photo is shown alone at full strength (never saved);
 - `pending_photo`: the two-step load (the status line is drawn before a long decode, AD-042 §8.1);
-- a serial counter for photos.
+- (AD-047 §6) the session's one video reference `video` (`media.video_reference.VideoReference`, never saved),
+  the camera it belongs to `video_camera`, its two-step load `pending_video`, and the serial of its current frame
+  `video_serial`; the caller releases the video before `reset` and before removing its camera;
+- a serial counter for photos (and video frames).
 
 The cameras belong to the scene (Q-LC-3): a scene replacement empties the session (`reset`), a file brings its own.
 
@@ -103,6 +106,11 @@ class LikenessSession:
         self.mark_target = PHOTO
         self.pending_photo: tuple[int, Path] | None = None
         self.pending_frames = 0  # ticks left before the pending photo decodes
+        self.video = None  # AD-047 §6: the VideoReference (session only), None = none
+        self.video_camera: int | None = None
+        self.pending_video: tuple[int, Path] | None = None
+        self.pending_video_frames = 0
+        self.video_serial = 0
         self._serial = 0
 
     def reset(self) -> None:
@@ -116,6 +124,19 @@ class LikenessSession:
     def viewing(self) -> LikenessCamera | None:
         """The camera looked through, None = the free view."""
         return None if self.view is None else self.cameras[self.view.index]
+
+    def video_on(self, index: int | None) -> bool:
+        """AD-047 §6: camera `index` has the session's video (loaded or loading) - it replaces that camera's photo."""
+        return index is not None and ((self.video is not None and self.video_camera == index)
+                                      or (self.pending_video is not None and self.pending_video[0] == index))
+
+    def picture_size(self, index: int) -> tuple[int, int] | None:
+        """The size of what camera `index`'s backdrop shows - its video's once known, else its photo's (None without
+        either): the frame aspect follows it (`lens.frame_aspect`)."""
+        if self.video is not None and self.video_camera == index and all(self.video.size):
+            return tuple(self.video.size)
+        photo = self.cameras[index].photo
+        return None if photo is None else photo.size
 
     @property
     def active_camera(self) -> LikenessCamera | None:
@@ -152,6 +173,12 @@ class LikenessSession:
             pending = self.pending_photo[0]
             self.pending_photo = None if pending == index else (
                 (pending - 1, self.pending_photo[1]) if pending > index else self.pending_photo)
+        if self.pending_video is not None:
+            pending = self.pending_video[0]
+            self.pending_video = None if pending == index else (
+                (pending - 1, self.pending_video[1]) if pending > index else self.pending_video)
+        if self.video_camera is not None and self.video_camera > index:
+            self.video_camera -= 1
         if self.active is not None:
             if self.active == index:
                 self.active = (min(index, len(self.cameras) - 1)) if self.cameras else None

@@ -1,4 +1,4 @@
-"""Pure logic of the panel „Kamera“ (AD-042 §8.2, M2 §18.6, M4a §19.7, M5a §20.4): labels, rows, ranges, enabled states - tested headless.
+"""Pure logic of the panel „Kamera“ (AD-042 §8.2, M2 §18.6, M4a §19.7, M5a §20.4; AD-047 the section „Video“): labels, rows, ranges, enabled states - tested headless.
 
 The panel (`likeness_panel`) only draws this and calls `Application`; it holds no state of its own. Lens and photo rows
 edit the **active** camera; without a camera only „Neu aus Ansicht“ is enabled. The cameras are saved with the scene
@@ -88,6 +88,20 @@ MARKS_DELETE_MODEL = "Modellpunkt des gewählten Namens löschen"
 MARKS_CLEAR_MODEL = "Alle Modellpunkte löschen"
 MARKS_CONFIRM = "Nachgeführte bestätigen"
 MARKS_RESIDUAL_VIEW = "Abweichung: nur in der Kameraansicht"
+# AD-047 (session only, no key): the section „Video“
+VIDEO_TITLE = "Video"
+VIDEO_LOAD = "Video laden …"
+VIDEO_LOAD_HINT = ("Ein Video statt des Fotos hinter das Modell (nur diese Sitzung, nichts wird gespeichert). Am besten "
+                   "eine Arbeitskopie: H.264 All-Intra, feste Bildrate (prepare_reference.py)")
+VIDEO_REMOVE = "Entfernen##video"
+VIDEO_REMOVE_HINT = "Video freigeben; die Kamera zeigt wieder ihr Foto"
+VIDEO_PREV = "<##video"
+VIDEO_NEXT = ">##video"
+VIDEO_PREV_HINT = "Ein Bild zurück (halten wiederholt)"
+VIDEO_NEXT_HINT = "Ein Bild vor (halten wiederholt)"
+VIDEO_PLAY_HINT = "Abspielen / Pause (nur in der Kameraansicht dieser Kamera)"
+VIDEO_SCRUB_HINT = "Ziehen = durchs Video; loslassen = genau dieses Bild"
+VIDEO_OTHER = "Video liegt auf ›{name}‹"
 ROTATION_RANGE = fit_math.ROTATION_RANGE
 OFFSET_RANGE = fit_math.OFFSET_RANGE
 SCALE_RANGE = fit_math.SCALE_RANGE
@@ -218,6 +232,47 @@ def residual_line(residuals: dict[str, float], ref_label: str) -> str:
     return (f"Abweichung Ø {percent(mean)} · max {percent(residuals[worst])} ({worst}) · in % {ref_label}")
 
 
+@dataclass(frozen=True)
+class VideoRow:
+    """AD-047: the section „Video“ for the active camera."""
+    available: bool  # libmpv is there and nothing blocks a load
+    refusal: str  # why „Video laden …“ is disabled ("" = it is not)
+    here: bool  # the session's video belongs to the active camera (loaded or loading)
+    pending: bool  # loading
+    loaded: bool  # open: the transport works
+    line: str  # „name · 1280 × 720 · 30 fps · 600 Bilder“, or where the video is
+    playing: bool = False
+    frame: int = 0
+    last: int = 0  # the last frame (0 without a frame rate)
+    stepped: bool = False  # frame numbers exist (a frame rate is known)
+    frame_line: str = ""  # „Bild 123 / 600 · 4,10 s“
+
+
+def video_state(app) -> VideoRow:
+    session = app.likeness
+    refusal = app.likeness_video_refusal() or ""
+    index = session.active
+    here = session.video_on(index)
+    pending = session.pending_video is not None and session.pending_video[0] == index
+    video = session.video if here else None
+    if not here:
+        line = ""
+        other = session.video_camera if session.video is not None else (
+            None if session.pending_video is None else session.pending_video[0])
+        if other is not None and 0 <= other < len(session.cameras):
+            line = VIDEO_OTHER.format(name=session.cameras[other].name)
+        return VideoRow(not refusal, refusal, False, False, False, line)
+    if video is None or not video.loaded:
+        return VideoRow(not refusal, refusal, True, True, False, "wird geladen …")
+    line = app._likeness_room.video_line()
+    frame, last = video.frame, video.last_frame
+    seconds = _decimal(video.time, 2)
+    if frame is None or last is None:
+        return VideoRow(not refusal, refusal, True, False, True, line, video.playing, 0, 0, False, f"{seconds} s")
+    return VideoRow(not refusal, refusal, True, False, True, line, video.playing, frame, last, True,
+                    f"Bild {frame} / {last} · {seconds} s")
+
+
 def toggle_marks_tool(app) -> bool:
     """„Setzen“ / „Fertig“."""
     if app.likeness_marks_tool is not None:
@@ -246,6 +301,7 @@ class PanelState:
     outline_colour: str = "cyan"
     outline_width: int = 1
     outline_threshold: float = likeness_ctl.OUTLINE_THRESHOLD_DEFAULT
+    video: bool = False  # AD-047: the active camera's backdrop shows the session's video
 
 
 def _decimal(value: float, digits: int = 1) -> str:
@@ -295,13 +351,16 @@ def state(app) -> PanelState:
             adoptable = suggestion is not None and (
                 abs(suggestion[0] - ln.focal_mm) > 1e-9 or (suggestion[1] and ln.sensor != "equiv35"))
             photo = PhotoRow(True, line, pending, cam.photo_fit, exif_line(suggestion), adoptable)
+        if session.video_on(session.active):  # AD-047 §6: the video stands in for the photo in the backdrop
+            photo = PhotoRow(photo.loaded, photo.line + " (Video davor)", photo.pending, photo.fit, photo.exif_line,
+                             photo.exif_adoptable)
         fixed = cam.fixed
         dist = distance_line(cam.distance)
-        angles = angles_line(ln, None if cam.photo is None else cam.photo.size)
+        angles = angles_line(ln, session.picture_size(session.active))
     return PanelState(rows, cam is not None, view is not None, lens, photo, fixed, dist, angles, session.overscan,
                       session.photo_opacity, session.photo_shown, session.compare, session.wipe, session.flip_held,
                       session.outline, session.outline_style, session.outline_colour, session.outline_width,
-                      session.outline_threshold)
+                      session.outline_threshold, session.video_on(session.active))
 
 
 def framing_locked(app) -> bool:

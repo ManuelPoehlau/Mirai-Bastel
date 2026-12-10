@@ -4,6 +4,7 @@
 > `claude/video-reference-spike`. No change to `src/`, no new dependency, no AD. Container run 2026-12-09 and
 > **reference-PC run 2026-12-10** (Manu; §13). Result: **Go** for the smallest integration in §8, with software
 > decoding limited to two decoder threads and H.264 all-intra CFR working copies. Promotion is Manu's decision.
+> **Promoted 2026-12-10** (Manu: „bauen“): [AD-047](../architecture/AD-047-VIDEO-REFERENCE-BACKDROP.md) — `src/mirai/media/`.
 
 ## Kurzfassung für Manu (Deutsch)
 

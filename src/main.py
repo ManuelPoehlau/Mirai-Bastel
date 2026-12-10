@@ -745,6 +745,12 @@ def install_handlers(
         if shown is not None:
             shown.draw()
 
+    @window.event
+    def on_close():
+        # AD-047 §8: the video's mpv render context and texture are freed while this window's GL context still exists;
+        # pyglet's own `on_close` then closes the window
+        app.release_likeness_video()
+
     if gui is not None:
         # Last: pyglet's `@window.event` handlers above share the top frame of the handler stack; pushing a frame now
         # puts the panel's input handlers above them without replacing any.
