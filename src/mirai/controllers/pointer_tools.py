@@ -113,7 +113,8 @@ class LassoHold(_Hold):
 
 
 class LightHold(_Hold):
-    """L held (AD-024 Q-L2): mouse motion turns the key light until it is let go. View state only."""
+    """L held (AD-024 Q-L2): mouse motion turns the key light until it is let go. View state only. In the LookDev room
+    it turns the room's active light instead (`LookdevRoom.drag_light`)."""
 
     command = commands.LIGHT_DRAG
 
@@ -123,7 +124,11 @@ class LightHold(_Hold):
         if self._gesture_armed():
             return False
         if self.key is None:
-            services.status("Light: move the mouse to turn the key light (release L to stop)")
+            room = services.lookdev
+            if room.open:
+                services.status(f"LookDev: Maus bewegen dreht {room.active_light.capitalize()} (L loslassen beendet)")
+            else:
+                services.status("Light: move the mouse to turn the key light (release L to stop)")
         self.key = key
         services.interaction.hold(self)
         return True
@@ -133,6 +138,9 @@ class LightHold(_Hold):
             return PASS
         # The Lab's light drag (E13): dx → key azimuth, dy → key elevation, in the light's space.
         services = self._controller.services
+        room = services.lookdev
+        if room.open:  # the room draws its studio, not the Worklight rig: the hold turns the room's active light
+            return room.drag_light(event.dx, event.dy, DRAG_DEGREES_PER_PIXEL)
         rig = services.display.light_rig
         changed = services.set_light(
             key_azimuth=rig.key_azimuth + event.dx * DRAG_DEGREES_PER_PIXEL,
@@ -147,7 +155,8 @@ class LightHold(_Hold):
         services = self._controller.services
         self.key = None
         services.interaction.unhold(self)
-        services.status(f"Light: {services.display.light_label}")
+        if not services.lookdev.open:
+            services.status(f"Light: {services.display.light_label}")
         return True
 
 

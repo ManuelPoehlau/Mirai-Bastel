@@ -2031,7 +2031,8 @@ class Application:
         """AD-040 §3.2: something holds the room Interactive although a tick left the frame unchanged - an interaction
         session, a gesture, a paint stroke, a held viewport button (a slow orbit), a held material control."""
         return (self.interaction.session is not None or self._gesture is not None or self._paint_room.stroking
-                or self._weight_room.stroking or self.pointer.active or bool(self._lookdev.preview))
+                or self._weight_room.stroking or self.pointer.active or bool(self._lookdev.preview)
+                or self._pointer_tools.light.key is not None)
 
     def frame_lookdev(self, yaw_degrees: float, pitch_degrees: float) -> None:
         """The room's framing (Front / ¾ / Profil): the edit object framed, seen from `yaw` / `pitch`. View only."""
@@ -2055,6 +2056,9 @@ class Application:
 
     def set_lookdev_light(self, which: str, **changes) -> bool:
         return self._lookdev.set_light(which, **changes)
+
+    def set_lookdev_active_light(self, which: str) -> bool:
+        return self._lookdev.set_active_light(which)
 
     def set_lookdev_effect(self, name: str, on: bool) -> bool:
         return self._lookdev.set_effect(name, on)

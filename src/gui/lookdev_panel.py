@@ -83,6 +83,11 @@ class LookdevPanel:
         imgui.separator_text("Licht")
         for row in st.lights:
             imgui.push_id(row.name)
+            if imgui.radio_button("##active", row.active):
+                app.set_lookdev_active_light(row.name)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(lm.LIGHT_ACTIVE_HINT)
+            imgui.same_line()
             changed, on = imgui.checkbox(row.label, row.on)
             if changed:
                 app.set_lookdev_light(row.name, on=on)

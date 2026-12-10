@@ -294,3 +294,39 @@ def test_a_display_mode_key_in_the_room_draws_flat_and_closing_restores_shaded(a
     assert keys and all(len(k) == 15 and k[-1] for k in keys)
     app.close_lookdev()
     assert app.display.mode is DisplayMode.SHADED and not app.viewport.flat
+
+
+# -- the L hold in the room: the active light ------------------------------------------------------------------------
+
+def test_holding_l_in_the_room_turns_the_active_light_not_the_worklight(app):
+    from mirai.interaction.input import Input
+
+    L = Input("key", "l", frozenset())
+    rig = app.display.light_rig
+    app.open_lookdev()
+    history = len(app.history)
+    fill = app.lookdev.studio.fill
+    assert app.set_lookdev_active_light("fill") and app.lookdev.active_light == "fill"
+    assert app.set_lookdev_active_light("fill") is False and app.set_lookdev_active_light("sun") is False
+    key = app.lookdev.studio.key
+    assert app.key_press(L) is True
+    assert app._quality_held()  # the held drag keeps the room Interactive
+    assert app.pointer_motion(400, 300, 20.0, -10.0) is True
+    after = app.lookdev.studio.fill
+    assert after.azimuth == pytest.approx(((fill.azimuth + 10.0 + 180.0) % 360.0) - 180.0)
+    assert after.elevation == pytest.approx(max(-90.0, fill.elevation - 5.0)) and after.on
+    assert app.lookdev.studio.key == key and app.display.light_rig == rig  # only the active light moves
+    assert app.key_release(L) is True
+    app.pointer_motion(410, 300, 20.0, 0.0)
+    assert app.lookdev.studio.fill == after
+    assert len(app.history) == history  # view state: no Undo step
+    app.close_lookdev()
+    assert app.display.light_rig == rig
+
+
+def test_the_light_drag_wraps_the_azimuth_and_stops_the_elevation(app):
+    app.open_lookdev()
+    app.set_lookdev_light("key", azimuth=170.0, elevation=80.0)
+    assert app.lookdev.drag_light(40.0, 40.0, 0.5)
+    key = app.lookdev.studio.key
+    assert key.azimuth == pytest.approx(-170.0) and key.elevation == pytest.approx(90.0)

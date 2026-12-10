@@ -973,3 +973,20 @@ Request (Manu, 2026-12-10): „Flat Shading im Lookdev einbauen“.
 - **Tests:** `tests/test_gl_lookdev_pass.py` (a tent of bent quads: Flat draws each quad in one colour, Smooth varies;
   checked to fail with per-triangle normals), `test_lookdev_shaders.py`, `test_lookdev_room.py`,
   `test_gui_lookdev_model.py`, `test_gl_lookdev_stored.py`.
+
+## Addendum 2026-12-10 — the L hold turns the room's active light
+
+Request (Manu, 2026-12-10): make the lights in LookDev easier to control, e.g. hold L as in the normal viewport to
+move the selected light.
+
+- **What:** the room has an *active light* (`LookdevRoom.active_light`, Key by default; session view state, not
+  saved). The panel shows a radio button in front of each light row (Key / Fill / Rim; tooltip `PROVISIONAL`). The
+  existing hold key `LightDrag` (L, `config/keymap.json` unchanged - no new binding) turns that light while the room is
+  open (`LightHold.background` → `LookdevRoom.drag_light`); outside the room it turns the Worklight key as before.
+- **Mapping:** the Worklight's rate and sign (`DRAG_DEGREES_PER_PIXEL`): dx → azimuth, dy → elevation, in the studio's
+  frame (with „Licht folgt Kamera“ camera-relative). The azimuth wraps into -180..180 (the panel slider's range), the
+  elevation stops at ±90; a switched-off light is switched on by the drag. View state, no Undo.
+- **Quality:** a held L counts as held activity (`Application._quality_held`), so the room draws Interactive during
+  the drag and refines after the release (AD-040 §3.2).
+- **Tests:** `tests/test_lookdev_room.py` (the drag moves only the active light, wrap / clamp, no Undo, Worklight rig
+  untouched), `tests/test_gui_lookdev_model.py` (the active row).

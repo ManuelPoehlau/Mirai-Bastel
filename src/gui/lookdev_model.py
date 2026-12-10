@@ -36,6 +36,8 @@ RESET_HINT = "kein LookDev-Material: das Objekt zeigt wieder Neutral"
 EYE_NOTE = "Auge - Werte im Panel „Auge“"
 LIGHTS = ("key", "fill", "rim")
 LIGHT_LABELS = {"key": "Key", "fill": "Fill", "rim": "Rim"}
+LIGHT_ACTIVE_HINT = ("Aktives Licht: L gedrückt halten und die Maus bewegen dreht es (rechts/links = Azimut, "
+                     "hoch/runter = Höhe)")
 TONE_LABELS = {"reinhard": "Neutral", "clamp": "Clamp (Diagnose)"}
 #: Front / ¾ / Profil: (yaw, pitch) in degrees after framing the edit object.
 VIEWS = {"Front": (0.0, 5.0), "¾": (35.0, 8.0), "Profil": (90.0, 5.0)}
@@ -51,6 +53,8 @@ class LightRow:
     elevation: float
     kelvin: float
     size: float
+    #: the light the L hold turns
+    active: bool = False
 
 
 #: AD-039 §2.1: the block „Effekte“ - one checkbox per built P3 effect, in slice order.
@@ -291,7 +295,8 @@ def state(app) -> LookdevPanelState:
     room = app.lookdev
     s = room.studio
     lights = tuple(LightRow(name, LIGHT_LABELS[name], light.on, light.intensity, light.azimuth, light.elevation,
-                            light.kelvin, light.size) for name, light in zip(LIGHTS, s.lights()))
+                            light.kelvin, light.size, name == room.active_light)
+                   for name, light in zip(LIGHTS, s.lights()))
     return LookdevPanelState(
         open=app.lookdev_open, preparing=bool(room.preparing), studio_preset=s.preset, rotation=s.rotation,
         env_intensity=s.env_intensity, exposure=s.exposure, tone_curve=s.tone_curve, follow_camera=s.follow_camera,
@@ -380,7 +385,7 @@ def targets_label(row: MaterialRow) -> str:
 __all__ = ["QUALITY_DRAG", "QUALITY_DRAG_CHOICES", "QUALITY_DRAG_LABELS", "QUALITY_HINTS", "QUALITY_IDLE_CHOICES",
            "QUALITY_IDLE_TIER", "QUALITY_REFINE", "QUALITY_TIER", "QUALITY_TIER_CHOICES", "QUALITY_TIER_LABELS",
            "QUALITY_TITLE", "QUALITY_WAIT", "QualityRow", "AREA", "AREA_DOWN", "AREA_HINT", "AREA_MISSING", "AREA_ORDER_HINT", "AREA_OWN", "AREA_RESET_HINT",
-           "AREA_UP", "FLAT", "FLAT_HINT", "AREA_WHOLE", "AreaRow", "area_label", "EFFECTS_TITLE", "EFFECT_HINTS", "EFFECT_LABELS", "EYE_NOTE", "EffectRow", "LIGHTS", "MAPS_HINT", "MAPS_TITLE",
+           "AREA_UP", "LIGHT_ACTIVE_HINT", "FLAT", "FLAT_HINT", "AREA_WHOLE", "AreaRow", "area_label", "EFFECTS_TITLE", "EFFECT_HINTS", "EFFECT_LABELS", "EYE_NOTE", "EffectRow", "LIGHTS", "MAPS_HINT", "MAPS_TITLE",
            "MAP_LABELS", "MAP_LOAD", "MAP_REMOVE", "MapRow", "NORMAL_GREEN_DOWN", "NORMAL_STRENGTH", "load_map",
            "LIGHT_LABELS", "MATERIAL_PRESETS", "MENU_CLOSE", "MENU_OPEN", "RESET", "RESET_HINT",
            "SAVED", "SAVE_IMAGE", "SAVE_IMAGE_HINT", "STUDIO_PRESETS", "TITLE", "TONE_LABELS", "VIEWS", "LightRow",

@@ -86,6 +86,13 @@ def test_flat_in_the_room_and_the_mode_from_before_on_closing(app):
     assert app.display.mode is DisplayMode.SHADED and not app.viewport.flat  # the value from before the room
 
 
+def test_the_active_light_row(app):
+    app.open_lookdev()
+    assert [r.name for r in lm.state(app).lights if r.active] == ["key"]
+    app.set_lookdev_active_light("rim")
+    assert [r.name for r in lm.state(app).lights if r.active] == ["rim"]
+
+
 def test_closed_state_has_no_material_section(app):
     st = lm.state(app)
     assert not st.open and st.material is None

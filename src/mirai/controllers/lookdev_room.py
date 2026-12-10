@@ -66,6 +66,8 @@ class LookdevRoom:
         self.objects = objects
         self.saved_view: dict | None = None
         self.studio = studio_preset(DEFAULT_PRESET)
+        #: the light the L hold turns (key / fill / rim; the panel's selection), view state of the session
+        self.active_light = "key"
         self.preview: dict = {}
         self.last_image = None  # the last "Bild speichern" file (§18.4)
         self.preparing = False
@@ -405,6 +407,30 @@ class LookdevRoom:
             return False
         self.set_studio_state(dataclasses.replace(state, **{which: light}))
         return True
+
+    def set_active_light(self, which: str) -> bool:
+        """The light the L hold turns (the panel's selection beside each light). True = changed."""
+        from viewport.lookdev_optics import LIGHT_NAMES
+
+        if which not in LIGHT_NAMES or which == self.active_light:
+            return False
+        self.active_light = which
+        self.services.status(f"LookDev: {which.capitalize()} aktiv - L halten und die Maus bewegen dreht es")
+        return True
+
+    def drag_light(self, dx: float, dy: float, degrees_per_pixel: float) -> bool:
+        """The L hold in the room: mouse motion turns the active light - dx its azimuth, dy its elevation, in the
+        studio's frame, with the Worklight's sign and rate (moving right turns the light right in the default view).
+        The azimuth wraps into -180..180, the elevation stops at ±90. A switched-off light is switched on. View state,
+        no Undo. True = changed."""
+        which = self.active_light
+        light = getattr(self.studio, which)
+        azimuth = (light.azimuth + dx * degrees_per_pixel + 180.0) % 360.0 - 180.0
+        elevation = max(-90.0, min(90.0, light.elevation + dy * degrees_per_pixel))
+        changed = self.set_light(which, azimuth=azimuth, elevation=elevation, on=True)
+        if changed:
+            self.services.status(f"LookDev {which.capitalize()}: Azimut {azimuth:+.1f}° · Höhe {elevation:+.1f}°")
+        return changed
 
     def set_effect(self, name: str, on: bool) -> bool:
         """AD-039 §2.1: switch one P3 effect (`viewport.lookdev_optics.LookdevEffects`: `shadow`). View state like the
