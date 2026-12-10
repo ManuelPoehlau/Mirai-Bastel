@@ -212,4 +212,35 @@ Dein Urteil bitte hier eintragen:
 
 ## 14. Implementation note — built (2026-12-10)
 
-*(filled in with the build; see below.)*
+Branch `claude/video-reference-backdrop` from `main` @ `64f5025`. Built as decided in §2–§9; no deviation.
+
+- **Where:** `viewport/backdrop.py` (`texture`, `texture_size`, `has_image`), `viewport/backdrop_pass.py` (binds an
+  external texture), `viewport/viewport.py` (`has_image` in the signature and the draw slot); `mirai/media/libmpv.py`,
+  `mirai/media/video_reference.py`; `controllers/likeness.py` (`video`, `video_camera`, `pending_video`,
+  `video_serial`, `video_on`, `picture_size`); `controllers/likeness_room.py` (`video_refusal`, `load_video`,
+  `video_step`, `video_tick`, transport setters, `remove_video`, `release_video`; marks / model points hidden while
+  `video_on`); `Application` (thin `*_likeness_video*` entries, `_likeness_aspects` and `_push_backdrop` take the video,
+  the tick, release on scene replacement / shutdown, pause on leaving the view, the marks refusal); `main.py`
+  (`on_close` releases); `gui/likeness_model.py` (`VideoRow`, `video_state`), `gui/likeness_panel.py` (section
+  „Video“), `gui/file_browser_model.py` (`VIDEO_FILTER`); `.gitignore` (`vendor/`).
+- **The room creates the backend** through `LikenessRoom.video_backend` (default: `MpvVideo`) and asks
+  `video_availability` (default: `libmpv.availability`); tests inject `tests/_video_fake.FakeBackend`.
+- **Tests (container, 2026-12-10, Python 3.13, libmpv 0.37 / client API 2.2 from Ubuntu, llvmpipe):**
+  `test_video_reference.py` 8, `test_likeness_video.py` 8, `test_main_wiring.py` (+ `on_close`, + the release),
+  `test_gl_likeness_backdrop.py` (+ the external texture: upright, never deleted, GL state restored),
+  `test_gl_video_reference.py` 2 with the real libmpv (frame 0, exact seeks to 10 / 23 / 4, −1, three held +1 from a
+  pending target, release frees texture + FBO; the app path draws frame 12 in the gate) — all pass. Full-suite result:
+  §14.1.
+- **Probe, container (function check only, llvmpipe):** every row ran; `video paused` −3.7 ms p95 vs the photo row,
+  playing 29 video frames/s, the stepping / scrub / stroke rows 15–17 ms p95 (llvmpipe samples the backdrop on the
+  CPU), `lookdev video playing` 45 ms p95 (the accepted per-frame LookDev re-render, §2, on llvmpipe), `free after`
+  −0.1 ms vs `free`. The reference PC decides.
+
+### 14.1 Full suite
+
+Container 2026-12-10, four parallel file shards of `tests/` (without GL) + the GL tests in their own process +
+`experiments/morph_lab/tests`: 8 963 passed, 8 skipped; GL 537 passed; Morph Lab 49 passed. Two failures, neither
+from this change: `test_layer_gate::test_every_mutating_method_and_menu_method_is_classified` (`set_morph_driver`,
+known on `main` since `c4fa07c`) and `test_gui_imgui_window::test_paint_room_panel_and_a_stroke_through_the_window_…`
+(a time-budgeted paint stroke under the load of four parallel shards; passes when re-run alone). Knife oracle not
+run (no trigger file touched).
