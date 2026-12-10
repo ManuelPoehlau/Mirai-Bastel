@@ -26,6 +26,13 @@ Mirai's viewport on the reference PC (Q9550 / 9800 GTX, GL 3.3) without hurting 
 
 `clips/`, `libmpv/` and `results_*.json` (fresh runs) are git-ignored; `results/` holds the committed container run.
 
+## Reference-PC result (2026-12-10)
+
+Measured on Manu's Q9550 / 9800 GTX, raw output in `results/reference_pc_2026-12-10_*.txt`, tables in the report §13.
+For the viewer or any further run use `--vd-threads 2`: mpv's default (all cores) starved Mirai's main thread during
+back steps and scrubs (frame p95 42 ms); two decoder threads keep it at 13–14 ms. `dxva2-copy` is slower than
+software decoding on this GPU. JSON results are named `results[_mirai]_<host>_<date>_<hwdec>_t<threads>.json`.
+
 ## Reading the numbers
 
 Container runs use llvmpipe (software GL) on a 4-core Xeon with AVX2: GPU, upload and frame times there are **not**

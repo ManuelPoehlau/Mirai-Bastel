@@ -1,0 +1,27 @@
+Video reference spike - bench_mirai (video as the AD-042 backdrop behind the real viewport)
+Machine: Intel(R) Core(TM)2 Quad CPU    Q9550  @ 2.83GHz, 4 logical CPUs, Windows-10-10.0.19045-SP0
+GL: 3.3.0 / GeForce 9800 GTX/9800 GTX+/PCIe/SSE2 / NVIDIA Corporation
+Python 3.12.10, pyglet 2.1.19, NumPy 2.2.6
+libmpv: mpv v0.42.0-5-g55d3feb45 (client API 2.6, FFmpeg N-128607-g1ddef7d76) from C:\Users\Manuel\Mirai_Bastel\experiments\video_reference_spike\libmpv\libmpv-2.dll; GPL build (mpv default; no -Dgpl=false in its configuration)
+Source: commit 5c91dfaeed, spike folder clean
+VRAM free at start: 299 MB (NVX)
+Scene: Gollum_Head_05.mirai.json, 1024x768, 180 frames per row at 60 Hz, hwdec=no, renderer=gpu, vd-threads=default
+  A  no video                        frame p50   7.06 p95  10.19 max  329.90 | view GPU p50   1.67 p95   1.71 | cpu 0.55 (other thr 0.16)
+  A2 still photo 1280x720 behind     frame p50   8.35 p95  10.98 max   13.23 | view GPU p50   1.83 p95   1.87 | cpu 0.78 (other thr 0.28) | vs A frame p95  +0.79
+  (open 720p30_h264_gop12.mp4: 266.1 ms to the first frame, init 20.0 ms)
+  B  720p loaded, paused             frame p50   7.06 p95  11.17 max   14.65 | view GPU p50   1.80 p95   1.84 | mpv p50  1.19 p95  1.19 max   1.19 (1 fr) | cpu 0.83 (other thr 0.28) | vs A frame p95  +0.98
+  orientation through BackdropPass: FBO code 0, window code 0 -> upright, ok
+  C  720p playing                    frame p50  11.28 p95  15.47 max   16.00 | view GPU p50   1.81 p95   1.85 | mpv p50  1.28 p95  1.67 max   4.56 (89 fr) | cpu 1.22 (other thr 0.52) | vs A frame p95  +5.28
+  E  fwd step every 4th frame        frame p50  10.70 p95  14.16 max   22.57 | view GPU p50   1.82 p95   1.85 | mpv p50  0.86 p95  1.13 max   1.43 (90 fr) | cpu 0.99 (other thr 0.38) | vs A frame p95  +3.97
+  F  back step every 4th frame       frame p50  14.19 p95  42.19 max   55.81 | view GPU p50   1.80 p95   1.85 | mpv p50  1.18 p95  1.54 max   1.68 (45 fr) | cpu 2.46 (other thr 2.03) | vs A frame p95 +32.00
+  G  scrub (exact, coalesced)        frame p50  26.67 p95  37.23 max   42.41 | view GPU p50   1.81 p95   1.86 | mpv p50  1.16 p95  1.73 max   2.46 (148 fr) | cpu 3.23 (other thr 2.81) | vs A frame p95 +27.04
+  H  720p playing + orbit            frame p50   9.69 p95  14.61 max   14.91 | view GPU p50   1.45 p95   1.82 | mpv p50  1.07 p95  1.38 max   1.54 (90 fr) | cpu 1.19 (other thr 0.50) | vs A frame p95  +4.42
+  H0 orbit, no video                 frame p50   6.20 p95   8.90 max   14.77 | view GPU p50   1.30 p95   1.66 | cpu 0.84 (other thr 0.44) | vs A frame p95  -1.29
+  I0 stroke (400 verts), no video    frame p50   6.73 p95  10.07 max   15.89 | view GPU p50   1.67 p95   1.71 | cpu 0.87 (other thr 0.44) | vs A frame p95  -0.12
+  I  720p playing + stroke           frame p50  10.28 p95  15.51 max   40.39 | view GPU p50   1.81 p95   1.86 | mpv p50  1.07 p95  1.27 max   1.71 (92 fr) | cpu 1.26 (other thr 0.58) | vs A frame p95  +5.32
+  D  1080p playing                   frame p50  10.79 p95  16.57 max   18.11 | view GPU p50   1.89 p95   1.93 | mpv p50  2.15 p95  2.90 max   3.17 (90 fr) | cpu 1.32 (other thr 0.67) | vs A frame p95  +6.38
+  J  video closed                    frame p50   6.29 p95   8.73 max   38.83 | view GPU p50   1.67 p95   1.71 | cpu 0.69 (other thr 0.26) | vs A frame p95  -1.46
+  memory: RSS A 245 MB, 720p paused 280 MB, after close 255 MB, after 3 more open/close cycles ['255', '256', '256'] MB
+  VRAM free (NVX): A 268 MB, with 720p 262 MB, after close 268 MB
+  release: 720p 13.3 ms, 1080p 193.8 ms
+JSON: C:\Users\Manuel\Mirai_Bastel\experiments\video_reference_spike\results_mirai_DESKTOP-R8J1BOV_2026-12-10.json

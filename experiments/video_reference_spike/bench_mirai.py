@@ -392,7 +392,8 @@ def main(argv=None) -> int:
     if vram_a is not None:
         print(f"  VRAM free (NVX): A {mb(vram_a)} MB, with 720p {mb(vram_v)} MB, after close {mb(vram_j)} MB")
     print(f"  release: 720p {res['release_720_ms']} ms, 1080p {res['release_1080_ms']} ms")
-    out = args.json or HERE / f"results_mirai_{platform.node()}_{date.today().isoformat()}.json"
+    out = args.json or HERE / (f"results_mirai_{platform.node()}_{date.today().isoformat()}_{args.hwdec}"
+                                    f"_t{args.vd_threads or 'auto'}.json")
     out.write_text(json.dumps(res, indent=1, default=str))
     print(f"JSON: {out}")
     window.close()

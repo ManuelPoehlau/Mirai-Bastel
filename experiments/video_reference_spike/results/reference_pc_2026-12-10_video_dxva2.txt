@@ -1,0 +1,64 @@
+Video reference spike - bench_video (libmpv render API -> own FBO)
+Machine: Intel(R) Core(TM)2 Quad CPU    Q9550  @ 2.83GHz, 4 logical CPUs, Windows-10-10.0.19045-SP0
+GL: 3.3.0 / GeForce 9800 GTX/9800 GTX+/PCIe/SSE2 / NVIDIA Corporation
+Python 3.12.10, pyglet 2.1.19, NumPy 2.2.6
+libmpv: mpv v0.42.0-5-g55d3feb45 (client API 2.6, FFmpeg N-128607-g1ddef7d76) from C:\Users\Manuel\Mirai_Bastel\experiments\video_reference_spike\libmpv\libmpv-2.dll; GPL build (mpv default; no -Dgpl=false in its configuration)
+Source: commit 5c91dfaeed, spike folder clean
+VRAM free at start: 295 MB (NVX)
+Options: hwdec=dxva2-copy renderer=gpu vd-threads=default max_size=None steps=30 seeks=20 play=8.0s
+
+== 1080p30_h264_gop12.mp4  (1920x1080 30 fps, 6.6 MB, 19.9 MB/min)
+  init 32.8 ms, first frame 543.3 ms, texture (1920, 1080), hwdec dxva2-copy, first code 0
+  fwd step   p50    42.4  p95    43.5  max    45.3 ms (n=30)  wrong 0, timeouts 0 
+  back step  p50   548.6  p95   658.3  max   814.8 ms (n=30)  wrong 0, timeouts 0 
+  +1 by pts  p50   276.6  p95   385.8  max   387.3 ms (n=30)  wrong 0   -1 by pts p50   293.3  p95   384.1  max   385.9 ms (n=30)  wrong 0
+  frame-step 1 seek  p50   571.3  p95   674.3  max   674.3 ms (n=10)  wrong 0
+  seek exact p50   293.4  p95   350.4  max   385.5 ms (n=20)  wrong 0, timeouts 0
+  seek kf    p50   217.8  p95   221.8  max   222.6 ms (n=20)  distance to target p50     6.0  p95    11.0  max    11.0 fr (n=20)
+  resume     paused at 90 (mpv estimate 90), step +1 ok, step -1 ok
+  drag keyframes       shown   9.0/s, lag p50    30.0  p95    46.0  max    46.0 fr (n=9), release 242.5 ms ok
+  drag exact           shown   7.0/s, lag p50    31.0  p95    42.0  max    42.0 fr (n=7), release 394.8 ms ok
+  drag exact-coalesced shown   4.0/s, lag p50    35.0  p95    64.0  max    64.0 fr (n=4), release 411.3 ms ok
+  play 8s   video 30.1 fps drawn, drops vo 0 / dec 0, tick p50     5.6  p95    10.1  max    10.6 ms (n=480)
+             mpv render wall p50     2.6  p95     3.1  max     3.6 ms (n=241); gpu p50     3.5  p95     3.9  max     4.5 ms (n=241)
+             CPU: process 0.48 cores, main thread 0.25, other threads 0.23
+             RSS 181.8 MB (+-3.7 during play), VRAM used 0.5 MB  sequence {'first': 31, 'last': 269, 'repeats': 0, 'skipped_frames': 0, 'unreadable': 0}
+  memory     with video +116.9 MB RSS, +69.1 MB VRAM; release 59.8 ms -> +30.2 MB RSS, +-8.0 MB VRAM
+
+== 1080p30_h264_intra.mp4  (1920x1080 30 fps, 17.9 MB, 53.7 MB/min)
+  init 17.9 ms, first frame 437.9 ms, texture (1920, 1080), hwdec dxva2-copy, first code 0
+  fwd step   p50    42.5  p95    43.6  max    43.7 ms (n=30)  wrong 0, timeouts 0 
+  back step  p50   371.1  p95   384.5  max   384.5 ms (n=30)  wrong 0, timeouts 0 
+  +1 by pts  p50   113.6  p95   116.0  max   116.6 ms (n=30)  wrong 0   -1 by pts p50   113.9  p95   119.9  max   130.4 ms (n=30)  wrong 0
+  frame-step 1 seek  p50   398.2  p95   400.1  max   400.1 ms (n=10)  wrong 0
+  seek exact p50   113.8  p95   115.6  max   123.2 ms (n=20)  wrong 0, timeouts 0
+  seek kf    p50   174.1  p95   176.1  max   179.2 ms (n=20)  distance to target p50     0.0  p95     0.0  max     0.0 fr (n=20)
+  resume     paused at 90 (mpv estimate 90), step +1 ok, step -1 ok
+  drag keyframes       shown  11.0/s, lag p50    18.0  p95    29.0  max    29.0 fr (n=11), release 279.4 ms ok
+  drag exact           shown  11.0/s, lag p50    18.0  p95    30.0  max    30.0 fr (n=11), release 276.1 ms ok
+  drag exact-coalesced shown  11.0/s, lag p50    29.0  p95    39.0  max    39.0 fr (n=11), release 274.8 ms ok
+  play 8s   video 30.1 fps drawn, drops vo 0 / dec 0, tick p50     3.7  p95    10.2  max    15.0 ms (n=480)
+             mpv render wall p50     2.6  p95     3.1  max     7.7 ms (n=241); gpu p50     3.4  p95     4.0  max     7.5 ms (n=241)
+             CPU: process 0.47 cores, main thread 0.24, other threads 0.22
+             RSS 168.0 MB (+-3.9 during play), VRAM used 0.5 MB  sequence {'first': 31, 'last': 269, 'repeats': 0, 'skipped_frames': 0, 'unreadable': 0}
+  memory     with video +73.0 MB RSS, +71.0 MB VRAM; release 54.3 ms -> +2.9 MB RSS, +0.0 MB VRAM
+
+== 720p30_h264_intra.mp4  (1280x720 30 fps, 8.3 MB, 25.0 MB/min)
+  init 17.9 ms, first frame 828.2 ms, texture (1280, 720), hwdec dxva2-copy, first code 0
+  fwd step   p50    40.2  p95    41.2  max    41.2 ms (n=30)  wrong 0, timeouts 0 
+  back step  p50   179.8  p95   182.3  max   189.8 ms (n=30)  wrong 0, timeouts 0 
+  +1 by pts  p50    57.4  p95    60.0  max    62.4 ms (n=30)  wrong 0   -1 by pts p50    57.5  p95    60.2  max    61.3 ms (n=30)  wrong 0
+  frame-step 1 seek  p50   195.6  p95   196.6  max   196.6 ms (n=10)  wrong 0
+  seek exact p50    57.6  p95    59.3  max    59.7 ms (n=20)  wrong 0, timeouts 0
+  seek kf    p50   158.0  p95   159.3  max   159.3 ms (n=20)  distance to target p50     0.0  p95     0.0  max     0.0 fr (n=20)
+  resume     paused at 90 (mpv estimate 90), step +1 ok, step -1 ok
+  drag keyframes       shown  12.0/s, lag p50     8.0  p95     9.0  max    10.0 fr (n=12), release 176.6 ms ok
+  drag exact           shown  12.0/s, lag p50     8.0  p95     9.0  max    10.0 fr (n=12), release 99.5 ms ok
+  drag exact-coalesced shown  12.0/s, lag p50    13.0  p95    13.0  max    14.0 fr (n=12), release 100.3 ms ok
+  play 8s   video 30.1 fps drawn, drops vo 0 / dec 0, tick p50     4.8  p95     6.8  max    29.1 ms (n=479)
+             mpv render wall p50     1.2  p95     1.5  max     7.0 ms (n=241); gpu p50     1.9  p95     2.2  max     7.6 ms (n=241)
+             CPU: process 0.26 cores, main thread 0.16, other threads 0.1
+             RSS 144.1 MB (+0.1 during play), VRAM used 0.0 MB  sequence {'first': 31, 'last': 269, 'repeats': 0, 'skipped_frames': 0, 'unreadable': 0}
+  memory     with video +46.0 MB RSS, +53.8 MB VRAM; release 49.3 ms -> +0.7 MB RSS, +8.0 MB VRAM
+
+JSON: C:\Users\Manuel\Mirai_Bastel\experiments\video_reference_spike\results_DESKTOP-R8J1BOV_2026-12-10.json

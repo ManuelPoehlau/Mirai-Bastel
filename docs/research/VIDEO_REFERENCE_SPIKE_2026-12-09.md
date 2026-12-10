@@ -1,36 +1,38 @@
 # Video reference backdrop — libmpv feasibility and performance spike (2026-12-09)
 
 > **Status:** research spike (Type B), experiments only. Baseline `main` @ `256b518`; branch
-> `claude/video-reference-spike`. No change to `src/`, no new dependency, no AD. Container results only: **the
-> reference-PC run is open** (steps in [`experiments/video_reference_spike/README.md`](../../experiments/video_reference_spike/README.md#auf-dem-referenz-pc-ausführen-manu)).
-> The Go / No-Go below is therefore conditional; §11 names exactly what the reference PC must show.
+> `claude/video-reference-spike`. No change to `src/`, no new dependency, no AD. Container run 2026-12-09 and
+> **reference-PC run 2026-12-10** (Manu; §13). Result: **Go** for the smallest integration in §8, with software
+> decoding limited to two decoder threads and H.264 all-intra CFR working copies. Promotion is Manu's decision.
 
 ## Kurzfassung für Manu (Deutsch)
 
-- **Was funktioniert (im Container nachgewiesen):** libmpv rendert Video direkt in eine Textur, die Mirai gehört, im
-  normalen pyglet-OpenGL-Kontext, ohne ANGLE und ohne Umweg über NumPy. Die vorhandene AD-042-Hintergrund-Zeichnung
-  (`BackdropPass`) zeigt diese Textur unverändert: Rahmen, Passepartout, Deckkraft, Vor/Hinter, Wischen funktionieren
-  wie beim Foto; das Bild kommt aufrecht an (per Rücklesen geprüft).
-- **Bildgenauigkeit:** mit H.264 (alle drei GOP-Varianten) und FFV1 zeigte jeder Schritt vor und zurück, jeder exakte
-  Sprung und jeder Schritt nach Pause/Weiter **genau das richtige Bild** — geprüft an einer maschinenlesbaren
-  Bildnummer in jedem Bild, nicht an mpvs Meldung. **Ausnahme:** MJPEG in MKV — dort bleibt `frame-back-step`
-  hängen; ein exakter Sprung auf die Zeit des Vorgängerbilds geht aber. Bei Handyvideos mit schwankender Bildrate
-  (VFR) stimmt mpvs eigene Bildnummer nicht; deshalb: Arbeitskopie mit fester Bildrate.
-- **Wie schnell (Container, nicht dein PC):** ein Bild vor oder zurück per exaktem Sprung: All-Intra 15 ms (720p) bzw.
-  33 ms (1080p) im p95, kurze GOP (12) ≈ 22 / 46 ms; bei normaler Download-GOP (250) **bis 440 ms zurück** (4K: 1,5 s)
-  — das Format ist der Engpass, nicht das Zeichnen. Beim Ziehen auf der Zeitleiste folgt All-Intra dem Mauszeiger auf
-  0–4 Bilder genau, eine Download-Datei hängt 20–90 Bilder hinterher.
-- **Empfohlenes Format:** H.264 **All-Intra** (jedes Bild ein Schlüsselbild), feste Bildrate, höchstens 1080 Zeilen
-  (720 für lange Clips). ≈ 25 MB/min bei 720p, ≈ 55 MB/min bei 1080p (synthetisches Testbild). Das Skript
-  `prepare_reference.py` macht diese Kopie aus deinem Video.
-- **Packt das dein PC?** Offen. Die Grafikkarte wird kaum belastet (das Umrechnen YUV → RGB ist eine kleine Pass); die
-  Frage ist die CPU: der Q9550 dekodiert in Software, und das läuft neben dem Sculpting. Das misst `bench_mirai.py`.
-  Hardware-Dekodierung geht im normalen OpenGL-Fenster nur als „Kopie zurück“ (`dxva2-copy`), das wird mitgemessen.
-- **Was die Produktion bräuchte:** ein zusätzliches Feld „fremde Textur“ an der vorhandenen Backdrop-Naht (≈ 10 Zeilen
-  in `src/viewport/`), ein kleines Video-Modul (die ctypes-Bindung aus dem Spike, aufgeräumt), im Kamera-Panel „Video
-  laden“ mit Play / ±1 Bild / Zeitleiste. Nur für die Sitzung, nichts in der Szene, kein Undo.
-- **Ist mpv richtig?** Ja, unter einer Bedingung: der Windows-Build ohne `-v3` muss auf dem Q9550 laufen (Schritt 2 der
-  Anleitung). Die beste Alternative wäre „Video als Bildfolge“ über den vorhandenen Fotoweg (§10).
+Gemessen auf deinem PC (Q9550 / 9800 GTX, 2026-12-10; §13), nicht geschätzt:
+
+- **Es funktioniert.** libmpv (Build 2026-11-08, mpv 0.42) läuft auf dem Q9550, sobald `vulkan-1.dll` danebenliegt.
+  Das Video landet direkt in einer Mirai-eigenen Textur und erscheint über die vorhandene Foto-Zeichnung aus AD-042
+  aufrecht hinter dem Modell – ohne ANGLE, ohne NumPy-Umweg.
+- **Bildgenau, ohne Ausnahme:** 15 Clips, jeder Schritt vor/zurück, jeder exakte Sprung, jedes Loslassen der
+  Zeitleiste zeigte genau das richtige Bild (0 Fehler, geprüft an der eingebrannten Bildnummer). Der
+  MJPEG-Rückwärtsfehler aus dem Container (mpv 0.37) tritt mit mpv 0.42 nicht mehr auf.
+- **Wie direkt fühlt sich Bild für Bild an?** Mit H.264 All-Intra: **≈ 14 ms (720p) bzw. 25 ms (1080p)** pro Bild in
+  beide Richtungen (p95 18 / 33 ms). Zeitleiste ziehen: 720p zeigt 60 Bilder/s, 1 Bild hinter der Maus; 1080p
+  38 Bilder/s, 3–5 Bilder dahinter; nach dem Loslassen steht das exakte Bild nach 14–60 ms. Eine normale
+  Download-Datei (GOP 250) braucht zurück **0,4 s (720p) bis 0,9 s (1080p)** pro Bild – darum die Arbeitskopie.
+- **Mirai bleibt flüssig:** ein pausiertes Video kostet so viel wie ein Foto (+1 ms); abspielen, drehen und
+  „sculpten“ zugleich bleibt unter 16,7 ms pro Bild (p95 ≈ 15,5 ms; ohne Video ≈ 10 ms). Die 9800 GTX zeichnet den
+  Hintergrund in +0,14 ms; mpv braucht 1,3 ms (720p) bzw. 2,5 ms (1080p) pro neuem Videobild, 6 bzw. 12 MB
+  Grafikspeicher. Ein Haken: Rückwärtsschritte und Scrubben belegten mit mpvs Standard (alle Kerne dekodieren) den
+  Q9550 so, dass Mirai bis 42 ms ruckelte – **mit 2 Dekoder-Threads** (`--vd-threads 2`) bleibt es bei 13–14 ms.
+- **Hardware-Dekodierung (`dxva2-copy`) lohnt nicht:** 4–8× langsamere Schritte, +50–70 MB Grafikspeicher, kaum
+  CPU gespart. Software-Dekodierung ist die Wahl.
+- **Empfohlenes Format:** H.264 All-Intra, feste Bildrate, 720p (1080p geht auch). `prepare_reference.py` macht die
+  Kopie aus deinem Video. MJPEG wäre genauso schnell, aber 3× so groß.
+- **Ist mpv die richtige Wahl?** Ja. Offen bleiben nur die Lizenzfrage vor einer Weitergabe von Mirai (GPL-Build)
+  und dein Praxistest mit dem Viewer und deinem eigenen Gesichtsvideo.
+- **Was die Produktion bräuchte:** ein Feld „fremde Textur“ an der Backdrop-Naht, ein kleines Video-Modul (die
+  Spike-Bindung aufgeräumt, 2 Dekoder-Threads), im Kamera-Panel „Video laden“ mit Play / ±1 Bild / Zeitleiste; nur
+  für die Sitzung, nichts in der Szene, kein Undo. Vorher eine AD (deine Freigabe).
 
 ## 1. What exists (M1)
 
@@ -215,8 +217,8 @@ VFR: 720vfr_h264_gop12.mp4: mpv `estimated-frame-number` wrong 0/6; 720vfr_mjpeg
    timestamp (60), the step after pause / resume, every drag release (45 releases), and no repeated or skipped code
    during real-time playback up to 1080p. **One failure:** `frame-back-step` on **MJPEG in MKV** (720p, 1080p and the
    VFR clip) shows the first previous frame and then stays there (29 of 30 wrong); an exact seek to the previous
-   frame's time works on the same files. Cause not investigated (container / codec specific in mpv 0.37); MJPEG is not
-   recommended anyway (point 7).
+   frame's time works on the same files. Specific to mpv 0.37: mpv 0.42 on the reference PC steps MJPEG back correctly
+   (§13.1); MJPEG is not recommended anyway (point 7).
 2. **The GOP sets the latency, not mpv or the GL path.** Back step at 1080p (p50 / p95 ms): all-intra 54 / 59,
    GOP 12 54 / 65, GOP 250 377 / 443, 2160p GOP 250 1339 / 1463. A back step (and any exact seek) decodes from the
    previous keyframe; that is the bottleneck the brief suspected.
@@ -240,7 +242,7 @@ VFR: 720vfr_h264_gop12.mp4: mpv `estimated-frame-number` wrong 0/6; 720vfr_mjpeg
    (user-facing recommendation).
 7. **Formats.** H.264 all-intra: correct everywhere, fastest steps / seeks / drags, 25 MB/min at 720p and 54 MB/min at
    1080p (≈ 3× a download GOP, still small). GOP 12: ≈ 20 MB/min at 1080p, back steps ≈ 2× all-intra — a fair
-   smaller choice. MJPEG: 80–150 MB/min, no speed gain over all-intra H.264, back step broken in MKV — no. FFV1:
+   smaller choice. MJPEG: 80–150 MB/min, no speed gain over all-intra H.264, back step broken in MKV on mpv 0.37 — no. FFV1:
    220–400 MB/min and heavier to decode — no. **4K:** even the container's AVX2 Xeon dropped to 18.9 fps with 88
    skipped frames and 1.3 s back steps — use a ≤ 1080p working copy (brief's optional question: yes).
 8. **Render call and threads.** `mpv_render_context_render` wall time p50 1–2 ms, p95 2–6 ms (1080p, llvmpipe — this
@@ -366,19 +368,21 @@ photo upload) — it gives up playback, not accuracy.
 
 ## 11. Go / No-Go
 
-**Conditional Go** for the smallest integration in §8 — on the evidence that the render path, the backdrop seam and
-frame accuracy work. The reference PC must show (targets `PROVISIONAL`):
+Thresholds were set before the reference run (`PROVISIONAL`); outcome on 2026-12-10 (§13):
 
-1. `python mpv_gl.py` loads the non-v3 `x86_64` DLL on the Q9550 (otherwise: an older or self-built DLL, else the
-   image-sequence fallback).
-2. `bench_video.py`, recommended format (H.264 all-intra, 720p and 1080p): ±1 frame p95 ≤ 100 ms, release-to-exact
-   p95 ≤ 150 ms, zero wrong frames, playback without drops.
-3. `bench_mirai.py`: rows B (paused) and E/F (stepping) within +1 ms p95 of A (a paused video costs nothing but the
-   draw); C (playing 720p) and I (playing + stroke) keep the frame p95 under 33 ms; `mpv render` p95 ≤ 2 ms.
-4. RSS / VRAM after closing back within a few MB of before.
+| # | Threshold | Reference PC | |
+|---|---|---|---|
+| 1 | the non-v3 DLL loads on the Q9550 | loads with `vulkan-1.dll` beside it | met |
+| 2 | recommended format: ±1 p95 ≤ 100 ms, release p95 ≤ 150 ms, 0 wrong, no drops | all-intra ±1 p95 18 / 33 ms (720p / 1080p), release 14–62 ms, 0 wrong in 15 clips, 0 drops | met |
+| 3a | B (paused) within +1 ms p95 of A | +0.98 ms (a still photo: +0.79) | met |
+| 3b | E / F (stepping) within +1 ms p95 of A | E +4.0, F **+32.0** (default threads); with 2 decoder threads E/F ≈ +4–5, frame p95 13–14 ms | not met as written; frame stays < 16.7 ms with 2 threads — the +1 ms bar was too strict for frames that receive a new video image |
+| 3c | C / I (playing, playing + stroke) frame p95 < 33 ms | 15.5 / 15.5 ms (≤ 16.7) | met |
+| 3d | mpv render p95 ≤ 2 ms | 720p 1.5–1.7 ms; 1080p 2.8–2.9 ms | 720p met, 1080p slightly over |
+| 4 | memory back after closing | RSS +10 MB after the first close, then flat over 3 cycles; VRAM back to A | met |
 
-If (2) fails only for 1080p: use 720p working copies. If (3) fails during playback: playback becomes a paused-only
-reference (stepping and scrubbing), or `--vd-threads 2` leaves cores to Mirai.
+**Go** for the smallest production integration in §8, with three settings the measurements fixed: software decoding
+(`hwdec=no`), `vd-lavc-threads=2`, and H.264 all-intra CFR working copies (720p default, 1080p allowed). ±1 by an
+exact seek to the neighbour's timestamp; coalesced exact seeks while dragging; exact seek on release.
 
 ## 12. Known limitations of the spike
 
@@ -390,3 +394,76 @@ reference (stepping and scrubbing), or `--vd-threads 2` leaves cores to Mirai.
   independent check.
 - The Mirai scenarios use a stroke stand-in (vertex moves), not a real brush; orbit is a camera set per frame.
 - `bench_video.py` latencies are raw polling latencies; an app adds up to one tick.
+
+## 13. Reference PC run (2026-12-10, Manu)
+
+Q9550 2.83 GHz (4 cores), GeForce 9800 GTX+ (GL 3.3.0, driver 342.01), Windows 10 19045, Python 3.12.10, pyglet
+2.1.19, NumPy 2.2.6; libmpv `v0.42.0-5-g55d3feb45` (client API 2.6, FFmpeg N-128607, GPL build) from
+`mpv-dev-x86_64-20261108-git-55d3feb45c.7z` + `vulkan-1.dll` (LunarG runtime); commit `5c91dfa`, spike folder clean.
+Raw output: [`results/reference_pc_2026-12-10_*.txt`](../../experiments/video_reference_spike/results/).
+Clips generated on that PC by `make_test_clips.py` (gyan.dev ffmpeg); sizes equal the container's.
+
+### 13.1 Accuracy and latency, software decoding (`bench_video.py`)
+
+**0 wrong frames in every row of all 15 clips** (fwd / back step, ±1 by pts, `frame-step 1 seek`, exact seeks,
+pause-resume, 45 drag releases, playback sequences). mpv 0.42 fixed the MJPEG-in-MKV `frame-back-step` failure
+seen with 0.37 (§5.1 point 1).
+
+| Clip | ±1 by pts p50 / p95 ms | `frame-step` / `frame-back-step` p50 ms | drag exact-coalesced: shown/s, lag p95 fr, release ms | play: CPU cores, mpv render wall / GPU p50 ms |
+|---|---|---|---|---|
+| 720p h264 all-intra | 13 / 18 | 40 / 33 | 60/s, 1, 17 | 0.41, 1.2 / 1.8 |
+| 720p h264 GOP 12 | 26–29 / 36 | 40 / 47 | 37/s, 4, 45 | 0.42, 1.4 / 2.1 |
+| 720p h264 GOP 250 | 194 / 224 (+1), 365 / 391 (−1) | 40 / 359 | 7/s, 56, 479 | 0.45, 1.4 / 2.1 |
+| 720p MJPEG | 13 / 14 | 40 / 54 | 60/s, 1, 11 | 0.22, 1.0 / 1.5 |
+| 720p FFV1 | 31 / 42 | 40 / 107 | 22/s, 6, 68 | 0.85, 1.1 / 1.7 |
+| 1080p h264 all-intra | 25 / 33 | 43 / 68 | 37/s, 3, 44 | 0.67, 2.3 / 3.4 |
+| 1080p h264 GOP 12 | 57–60 / 76 | 43 / 104 | 18/s, 11, 95 | 0.75, 2.6 / 3.6 |
+| 1080p h264 GOP 250 | 452 / 510 (+1), 859 / 925 (−1) | 43 / 847 | 3/s, 66, 1155 | 0.78, 2.6 / 3.6 |
+| 1080p MJPEG | 23 / 24 | 43 / 117 | 48/s, 2, 36 | 0.61, 2.4 / 3.5 |
+| 1080p FFV1 | 58–63 / 101 | 43 / 201 | 11/s, 14, 128 | 1.43, 2.3 / 3.3 |
+| 1080p24 h264 all-intra | 25 / 27 | 51 / 60 | 37/s, 3, 29 | 0.53, 2.2 / 3.2 |
+| 720p VFR h264 GOP 12 | 25–26 / 33 | 39 / 47 | 39/s, 5, 37 | 0.28, 1.1 / 1.6 |
+
+- Playback: every clip at its full rate, 0 drops, no repeated or skipped frame code; the app tick p95 ≤ 10 ms.
+- `frame-step` (play mode) costs about one frame duration plus ≈ 7 ms whatever the format; `frame-step 1 seek`
+  (available in 0.42) is as slow as `frame-back-step`. The exact seek to the neighbour's timestamp is the fastest ±1
+  on every short-GOP format — confirmed.
+- VFR: mpv's `estimated-frame-number` wrong 5 / 6 in MKV, 0 / 6 in MP4 (periodic test pattern, §5.1 point 6).
+- Memory: RSS +15–65 MB with a clip open (+89 MB for the very first clip), back to ±1 MB after release; VRAM
+  +5.8 MB (720p) / +12.1 MB (1080p), freed on release (NVX). Load → first frame 233–275 ms; the very first clip of
+  the run timed out at 15 s (`first frame None`, a cold start — DLL, shader compile or virus scan), then ran normally.
+
+### 13.2 Hardware decoding by copy-back (`--hwdec dxva2-copy`)
+
+DXVA2 decodes on the 9800 GTX (`hwdec-current dxva2-copy`), frames correct, but: ±1 by pts 57 / 60 ms (720p intra)
+and 114 / 116 ms (1080p intra) — 4–5× software; back steps 180–550 ms; drags 4–12 frames/s; +54–71 MB VRAM; CPU
+during playback 0.47 vs 0.67 cores at 1080p. **Not worth it**; software decoding stays.
+
+### 13.3 With Mirai's viewport (`bench_mirai.py`, 720p / 1080p H.264 GOP 12, Gollum_Head_05, 1024 × 768)
+
+| Row | default decoder threads: frame p50 / p95 ms (Δ p95 vs A) | `--vd-threads 2` | `dxva2-copy` |
+|---|---|---|---|
+| A no video | 7.1 / 10.2 | 6.4 / 9.1 | 6.1 / 8.9 |
+| A2 still photo behind | 8.4 / 11.0 (+0.8) | 7.2 / 11.1 (+2.1) | 7.6 / 11.1 (+2.3) |
+| B 720p paused | 7.1 / 11.2 (+1.0) | 7.8 / 11.2 (+2.1) | 7.6 / 11.3 (+2.5) |
+| C 720p playing | 11.3 / 15.5 (+5.3) | 10.1 / 15.1 (+6.0) | 10.6 / 15.1 (+6.2) |
+| D 1080p playing | 10.8 / 16.6 (+6.4) | 11.3 / 16.1 (+7.0) | 10.9 / 15.9 (+7.1) |
+| E fwd step every 4th frame | 10.7 / 14.2 (+4.0) | 10.9 / 14.2 (+5.1) | 11.0 / 14.0 (+5.2) |
+| F back step every 4th frame | 14.2 / **42.2 (+32.0)**, max 56 | 9.8 / 13.2 (+4.2) | 9.7 / 13.9 (+5.0) |
+| G scrub (exact, coalesced) | 26.7 / **37.2 (+27.0)** | 10.7 / 13.9 (+4.8) | 10.3 / 13.9 (+5.1) |
+| H 720p playing + orbit | 9.7 / 14.6 (+4.4) | 9.5 / 14.7 (+5.6) | 9.6 / 14.4 (+5.5) |
+| I 720p playing + stroke | 10.3 / 15.5 (+5.3) | 11.5 / 15.8 (+6.7) | 10.6 / 15.7 (+6.8) |
+| J video closed | 6.3 / 8.7 (−1.5) | 7.3 / 8.9 (−0.2) | 6.1 / 8.8 (0.0) |
+
+- The viewport's GPU time with the video behind: 1.81 ms vs 1.67 ms without (+0.14 ms, the textured quad); mpv's
+  render call 1.1–1.3 ms (720p) and 2.2–2.9 ms (1080p) wall per new video frame.
+- **The bottleneck is CPU contention, not the GPU:** with mpv's default (decoder threads = cores + 1) a back step or
+  a scrub seek decodes the GOP on all four cores and Mirai's main thread waits (F, G: up to 56 ms). Two decoder
+  threads keep F and G at 13–14 ms p95 and cost playback nothing measurable (C +0.7 ms vs default, still < 16.7).
+  All-intra footage needs one decode per step and would load the CPU less than this GOP-12 clip.
+- Process CPU while playing 720p: 1.1–1.2 cores in total (0.45–0.6 outside the main thread); scrubbing with 2
+  threads 2.5 cores — the remaining headroom on a 4-core Q9550 is what sculpting uses.
+- Memory: RSS 245 → 271–288 MB with the video, 255–259 MB after closing, flat over three more cycles; VRAM back
+  to A after closing (NVX). Release 13 ms paused, ≈ 200 ms while playing.
+- Orientation through `BackdropPass` upright in all three runs. The `A` row's max of 300–390 ms is the first frames
+  of the run (warm-up), not video-related.

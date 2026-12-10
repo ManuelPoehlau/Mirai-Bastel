@@ -19,7 +19,7 @@ Per clip, in this order (every "correct" means: the frame code read back from th
   play      real-time playback for S seconds at a 60 Hz app tick: tick time, video frames drawn, drops, CPU, memory
 Latencies are raw (a tight 0.5 ms poll); in a 60 Hz app add up to one tick (16.7 ms) until the next draw.
 
-Prints plain ASCII and writes the same numbers as JSON (`--json`, default results_<host>_<date>.json, git-ignored).
+Prints plain ASCII and writes the same numbers as JSON (`--json`, default results_<host>_<date>_<hwdec>_t<threads>.json, git-ignored).
 """
 
 from __future__ import annotations
@@ -459,7 +459,8 @@ def main(argv=None) -> int:
             except Exception as exc:  # one clip failing must not hide the others
                 print(f"  FAILED: {exc!r}")
                 results["clips"].append({"file": name, "error": repr(exc)})
-    out = args.json or HERE / f"results_{platform.node()}_{date.today().isoformat()}.json"
+    out = args.json or HERE / (f"results_{platform.node()}_{date.today().isoformat()}_{args.hwdec}"
+                                    f"_t{args.vd_threads or 'auto'}.json")
     out.write_text(json.dumps(results, indent=1, default=str))
     print(f"\nJSON: {out}")
     window.close()
