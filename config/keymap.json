@@ -40,6 +40,7 @@
     {"context": "global", "input": {"kind": "key", "value": "h", "modifiers": ["ctrl"]}, "command": "HideSelection", "set": "2026-11-07"},
     {"context": "global", "input": {"kind": "key", "value": "h", "modifiers": ["ctrl", "shift"]}, "command": "IsolateSelection", "set": "2026-11-07"},
     {"context": "global", "input": {"kind": "key", "value": "h", "modifiers": ["alt"]}, "command": "ShowAll", "set": "2026-11-07"},
+    {"context": "global", "input": {"kind": "key", "value": "h", "modifiers": ["alt", "shift"]}, "command": "HideHalf", "set": "2026-12-10"},
     {"context": "global", "input": {"kind": "key", "value": "g", "modifiers": ["ctrl"]}, "command": "RegionNew", "set": "2026-11-07"},
     {"context": "global", "input": {"kind": "key", "value": "g", "modifiers": ["alt"]}, "command": "RegionSelect", "set": "2026-11-07"},
     {"context": "global", "input": {"kind": "key", "value": "g", "modifiers": ["ctrl", "alt"]}, "command": "RegionRemove", "set": "2026-11-07"},

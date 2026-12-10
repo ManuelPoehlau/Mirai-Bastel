@@ -259,7 +259,7 @@ MASK_CLEAR = "MaskClear"
 HIDE_SELECTION = "HideSelection"
 ISOLATE_SELECTION = "IsolateSelection"
 SHOW_ALL = "ShowAll"
-# HIDE_HALF (Manu 2026-12-10, agent default key, not yet in keymap.json): with symmetry on, hide one mirror half (the
+# HIDE_HALF (Manu 2026-12-10, Alt+Shift+H in keymap.json): with symmetry on, hide one mirror half (the
 # side under the cursor, else the side facing the camera; again: the other side). Symmetry stays on: the visible half
 # is edited, the hidden half follows as its mirror (`mirai.hidden`, `HiddenSet.blocking`).
 HIDE_HALF = "HideHalf"

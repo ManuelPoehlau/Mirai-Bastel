@@ -308,7 +308,7 @@ def build_default_bindings() -> BindingSet:
     bs.set_default(_key("h", "ctrl"), cmd.HIDE_SELECTION)
     bs.set_default(_key("h", "ctrl", "shift"), cmd.ISOLATE_SELECTION)
     bs.set_default(_key("h", "alt"), cmd.SHOW_ALL)
-    bs.set_default(_key("h", "alt", "shift"), cmd.HIDE_HALF)  # agent default (2026-12-10), Manu's test decides
+    bs.set_default(_key("h", "alt", "shift"), cmd.HIDE_HALF)  # Manu 2026-12-10: "Alt+Shift+H passt"
     # Polygroups / saved regions (`PROVISIONAL`, AD-REGIONS-01): Ctrl+G makes the selection a new group, Shift+G /
     # Shift+Alt+G cycle the active group, Ctrl+Shift+G adds to it, Ctrl+Alt+G removes from it, Ctrl+Alt+N saves it as a
     # named set, Alt+G selects it (Ctrl+Alt+Shift+G adds it to the selection), Ctrl+Alt+H isolates it, Ctrl+Alt+M
