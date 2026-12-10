@@ -14,6 +14,8 @@ from mirai.controllers import likeness as likeness_ctl
 from mirai.viewport import lens as lens_math
 from mirai.viewport import photo_fit as fit_math
 
+from . import video_lane_model as vlm
+
 TITLE = "Kamera"
 NEW = "Neu aus Ansicht"
 LOOK = "Durchschauen"
@@ -95,13 +97,20 @@ VIDEO_LOAD_HINT = ("Ein Video statt des Fotos hinter das Modell (nur diese Sitzu
                    "eine Arbeitskopie: H.264 All-Intra, feste Bildrate (prepare_reference.py)")
 VIDEO_REMOVE = "Entfernen##video"
 VIDEO_REMOVE_HINT = "Video freigeben; die Kamera zeigt wieder ihr Foto"
-VIDEO_PREV = "<##video"
-VIDEO_NEXT = ">##video"
-VIDEO_PREV_HINT = "Ein Bild zurück (halten wiederholt)"
-VIDEO_NEXT_HINT = "Ein Bild vor (halten wiederholt)"
-VIDEO_PLAY_HINT = "Abspielen / Pause (nur in der Kameraansicht dieser Kamera)"
-VIDEO_SCRUB_HINT = "Ziehen = durchs Video; loslassen = genau dieses Bild"
 VIDEO_OTHER = "Video liegt auf ›{name}‹"
+# AD-047 §15: < Play > and the timeline live in the video lane above the timeline strip (`video_lane_model`); the panel
+# keeps the range of the lane's track (`PROVISIONAL`); Latin-1 texts only (the default ImGui font has no „“ – …)
+VIDEO_FROM = "Von"
+VIDEO_TO = "Bis"
+VIDEO_FROM_HINT = ("Erstes Bild der Videospur (nur zum Navigieren; Abspielen läuft darüber hinaus). Enter oder Feld "
+                   "verlassen übernimmt")
+VIDEO_TO_HINT = "Letztes Bild der Videospur (nur zum Navigieren). Enter oder Feld verlassen übernimmt"
+VIDEO_FROM_CURRENT = "Start = aktuelles Bild"
+VIDEO_TO_CURRENT = "Ende = aktuelles Bild"
+VIDEO_CURRENT_HINT = "Nimmt das Bild, das die Videoleiste gerade zeigt (Bild {frame})"
+VIDEO_ALL = "Ganzes Video"
+VIDEO_ALL_HINT = "Die Spur zeigt wieder das ganze Video"
+VIDEO_LANE_HINT = "Abspielen, ±1 und die Spur: in der Videoleiste über der Zeitleiste"
 ROTATION_RANGE = fit_math.ROTATION_RANGE
 OFFSET_RANGE = fit_math.OFFSET_RANGE
 SCALE_RANGE = fit_math.SCALE_RANGE
@@ -245,7 +254,10 @@ class VideoRow:
     frame: int = 0
     last: int = 0  # the last frame (0 without a frame rate)
     stepped: bool = False  # frame numbers exist (a frame rate is known)
-    frame_line: str = ""  # „Bild 123 / 600 · 4,10 s“
+    frame_line: str = ""  # „Bild 123 / 600 · 4,10 s“ (`video_lane_model.frame_line`)
+    lo: int = 0  # AD-047 §15: the lane's range (the whole video without one)
+    hi: int = 0
+    ranged: bool = False  # a range other than the whole video is set
 
 
 def video_state(app) -> VideoRow:
@@ -266,11 +278,12 @@ def video_state(app) -> VideoRow:
         return VideoRow(not refusal, refusal, True, True, False, "wird geladen …")
     line = app._likeness_room.video_line()
     frame, last = video.frame, video.last_frame
-    seconds = _decimal(video.time, 2)
-    if frame is None or last is None:
-        return VideoRow(not refusal, refusal, True, False, True, line, video.playing, 0, 0, False, f"{seconds} s")
-    return VideoRow(not refusal, refusal, True, False, True, line, video.playing, frame, last, True,
-                    f"Bild {frame} / {last} · {seconds} s")
+    frame_line = vlm.frame_line(video)
+    rng = app.likeness_video_range()
+    if frame is None or last is None or rng is None:
+        return VideoRow(not refusal, refusal, True, False, True, line, video.playing, 0, 0, False, frame_line)
+    return VideoRow(not refusal, refusal, True, False, True, line, video.playing, frame, last, True, frame_line,
+                    rng[0], rng[1], session.video_range is not None)
 
 
 def toggle_marks_tool(app) -> bool:

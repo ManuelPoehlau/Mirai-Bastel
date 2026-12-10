@@ -1578,6 +1578,22 @@ class Application:
     def end_likeness_video_scrub(self, frame: int) -> bool:
         return self._likeness_room.end_video_scrub(frame)
 
+    def likeness_video_range(self) -> tuple[int, int] | None:
+        """AD-047 §15: the video lane's range (`(lo, hi)`, the whole video without one); None without a frame rate."""
+        return self._likeness_room.video_range_effective()
+
+    def set_likeness_video_range(self, lo: int | None = None, hi: int | None = None) -> bool:
+        """„Von“ / „Bis“ (navigation only; playback ignores it). See `LikenessRoom.set_video_range`."""
+        return self._likeness_room.set_video_range(lo, hi)
+
+    def likeness_video_range_to_current(self, end: str) -> bool:
+        """„Start = aktuelles Bild“ (`"start"`) / „Ende = aktuelles Bild“ (`"end"`)."""
+        return self._likeness_room.video_range_to_current(end)
+
+    def clear_likeness_video_range(self) -> bool:
+        """„Ganzes Video“."""
+        return self._likeness_room.clear_video_range()
+
     def remove_likeness_video(self) -> bool:
         """„Entfernen“: the video is released; its camera shows its photo again."""
         return self._likeness_room.remove_video()

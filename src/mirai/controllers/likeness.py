@@ -18,7 +18,8 @@ LikenessRoom` runs the cameras and their setters on this session; `Application` 
 - `pending_photo`: the two-step load (the status line is drawn before a long decode, AD-042 §8.1);
 - (AD-047 §6) the session's one video reference `video` (`media.video_reference.VideoReference`, never saved),
   the camera it belongs to `video_camera`, its two-step load `pending_video`, and the serial of its current frame
-  `video_serial`; the caller releases the video before `reset` and before removing its camera;
+  `video_serial`; the caller releases the video before `reset` and before removing its camera; (AD-047 §15) the
+  video's navigation range `video_range` for the video lane (`(lo, hi)`, None = the whole video; reset on release);
 - a serial counter for photos (and video frames).
 
 The cameras belong to the scene (Q-LC-3): a scene replacement empties the session (`reset`), a file brings its own.
@@ -111,6 +112,7 @@ class LikenessSession:
         self.pending_video: tuple[int, Path] | None = None
         self.pending_video_frames = 0
         self.video_serial = 0
+        self.video_range: tuple[int, int] | None = None  # AD-047 §15: the lane's Von–Bis (navigation only), None = all
         self._serial = 0
 
     def reset(self) -> None:

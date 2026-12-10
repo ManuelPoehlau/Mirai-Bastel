@@ -65,3 +65,21 @@ def test_timeline_state_and_key_click():
     assert tm.timeline_state(app).busy is not None
     assert tm.key_click(app, 5, False) and tm.key_click(app, 5, True)
     assert app.calls == [("key", 5), ("delete", 5)]
+
+
+def test_the_video_lane_sits_on_the_strip_or_on_the_hud_and_the_zones_end_above_it():
+    """AD-047 §15: the video lane is its own window right above the strip (LANE_GAP), or where the strip would sit
+    while it is closed; the zones end MARGIN above the topmost of the two."""
+    w, h, hud = 1200.0, 1920.0, 30.0
+    strip = tm.strip_rect(w, h, hud)
+    assert strip == (MARGIN, h - hud - MARGIN - tm.STRIP_HEIGHT, w - 2 * MARGIN, tm.STRIP_HEIGHT)  # unchanged
+    on_strip = tm.video_lane_rect(w, h, hud, True)
+    assert on_strip[1] + on_strip[3] == strip[1] - tm.LANE_GAP
+    assert (on_strip[0], on_strip[2], on_strip[3]) == (strip[0], strip[2], tm.VIDEO_LANE_HEIGHT)
+    alone = tm.video_lane_rect(w, h, hud, False)
+    assert alone[1] + alone[3] == strip[1] + strip[3]
+    for strip_open, video_open, top in ((False, False, h - hud), (True, False, strip[1]),
+                                        (False, True, alone[1]), (True, True, on_strip[1])):
+        zone_bottom = h - tm.zone_bottom_inset(hud, strip_open, video_open) - MARGIN
+        assert zone_bottom == top - MARGIN, (strip_open, video_open)
+    assert tm.zone_bottom_inset(hud, True) == tm.zone_bottom_inset(hud, True, False)

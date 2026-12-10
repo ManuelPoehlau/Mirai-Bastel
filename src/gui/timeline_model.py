@@ -82,9 +82,28 @@ def strip_rect(window_w: float, window_h: float, bottom_inset: float) -> Rect:
             STRIP_HEIGHT)
 
 
-def zone_bottom_inset(bottom_inset: float, open_: bool) -> float:
-    """Die Zonen enden über dem Streifen, solange er offen ist."""
-    return bottom_inset + (STRIP_HEIGHT + MARGIN if open_ else 0.0)
+def zone_bottom_inset(bottom_inset: float, open_: bool, video_open: bool = False) -> float:
+    """Die Zonen enden über dem Streifen, solange er offen ist, und über der Videoleiste (AD-047 §15), solange sie
+    sichtbar ist."""
+    inset = bottom_inset + (STRIP_HEIGHT + MARGIN if open_ else 0.0)
+    if video_open:
+        inset += VIDEO_LANE_HEIGHT + (LANE_GAP if open_ else MARGIN)
+    return inset
+
+
+#: AD-047 §15: die Videoleiste, ein eigenes Fenster direkt über dem Streifen (Höhe und Abstand `PROVISIONAL`)
+VIDEO_LANE_HEIGHT = 40.0
+LANE_GAP = 2.0
+
+
+def video_lane_rect(window_w: float, window_h: float, bottom_inset: float, strip_open: bool) -> Rect:
+    """Die Videoleiste: volle Breite wie der Streifen, `LANE_GAP` darüber, solange er offen ist, sonst direkt über dem
+    HUD-Streifen (dort, wo der Streifen säße)."""
+    if strip_open:
+        y = strip_rect(window_w, window_h, bottom_inset)[1] - LANE_GAP - VIDEO_LANE_HEIGHT
+    else:
+        y = window_h - bottom_inset - MARGIN - VIDEO_LANE_HEIGHT
+    return (MARGIN, max(0.0, y), max(0.0, window_w - 2 * MARGIN), VIDEO_LANE_HEIGHT)
 
 
 def tick_fraction(frame: int, start: int, end: int) -> float | None:

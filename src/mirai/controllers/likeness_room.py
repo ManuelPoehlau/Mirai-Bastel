@@ -4,7 +4,7 @@ compare mode, wipe, the outline of AD-042 §19), the dolly zoom, the photo marks
 setters; the tool that places them is `likeness_marks_tool`, a tool session the camera view may run) and the model points
 with their residual arrows of AD-042 §21 (placed by the same tool with the click target „Modell“; re-snapped by the tick
 when geometry under them is deleted), and (AD-047) the session's video reference: load, play / pause, ±1, timeline,
-remove. Pure state and behaviour on `LikenessSession` (`controllers.likeness`), no GL and no interaction session (LC-D1,
+the lane's navigation range (§15), remove. Pure state and behaviour on `LikenessSession` (`controllers.likeness`), no GL and no interaction session (LC-D1,
 like LookDev) - the same split as `LookdevRoom` and `EyeRoom`. The one exception is the video's backend: the room
 creates (`video_step`), ticks (`video_tick`) and releases it, and `Application` calls those three from its tick / scene
 paths with the GL context current; the backend owns its GL objects.
@@ -407,6 +407,65 @@ class LikenessRoom:
         video = self.session.video
         return video is not None and video.end_scrub(frame)
 
+    # -- AD-047 §15: the video lane's navigation range (session only, no Undo, playback ignores it) ------------------
+
+    def video_range_effective(self) -> tuple[int, int] | None:
+        """The range the lane maps across its track: `video_range`, else the whole video; None without a frame rate."""
+        video = self.session.video
+        last = None if video is None or not video.loaded else video.last_frame
+        if last is None:
+            return None
+        return self.session.video_range or (0, last)
+
+    def set_video_range(self, lo: int | None = None, hi: int | None = None) -> bool:
+        """„Von“ / „Bis“: clamped to 0…last, at least two frames; the edited end wins (a „Von“ at or past „Bis“ moves
+        „Bis“ to the last frame, a „Bis“ at or before „Von“ moves „Von“ to 0). 0…last is stored as None."""
+        video = self._video("Bereich")
+        if video is None:
+            return False
+        last = video.last_frame
+        if last is None:
+            self.services.status("Bereich: das Video hat keine Bildrate")
+            return False
+        if last < 1:
+            self.services.status("Bereich: das Video hat nur ein Bild")
+            return False
+        cur_lo, cur_hi = self.video_range_effective()
+        note = ""
+        new_lo = cur_lo if lo is None else min(max(0, int(lo)), last - 1)
+        new_hi = cur_hi if hi is None else min(max(1, int(hi)), last)
+        if new_hi <= new_lo:
+            if hi is not None and lo is None:
+                new_lo, note = 0, " (Von auf 0, weil Bis davor lag)"
+            else:
+                new_hi, note = last, f" (Bis auf {last}, weil Von dahinter lag)"
+        before = self.session.video_range
+        self.session.video_range = None if (new_lo, new_hi) == (0, last) else (new_lo, new_hi)
+        if self.session.video_range is None:
+            self.services.status("Bereich: ganzes Video" + note)
+        else:
+            self.services.status(f"Bereich: Bild {new_lo} – {new_hi}{note}")
+        return self.session.video_range != before
+
+    def video_range_to_current(self, end: str) -> bool:
+        """„Start = aktuelles Bild“ (`end="start"`) / „Ende = aktuelles Bild“ (`"end"`): the frame shown or on its way."""
+        video = self._video("Bereich")
+        if video is None:
+            return False
+        frame = video.frame
+        if frame is None:
+            self.services.status("Bereich: das Video hat keine Bildrate")
+            return False
+        return self.set_video_range(lo=frame) if end == "start" else self.set_video_range(hi=frame)
+
+    def clear_video_range(self) -> bool:
+        """„Ganzes Video“."""
+        if self.session.video_range is None:
+            return False
+        self.session.video_range = None
+        self.services.status("Bereich: ganzes Video")
+        return True
+
     def remove_video(self) -> bool:
         """„Entfernen“: the video is released, its camera shows its photo again."""
         session = self.session
@@ -422,6 +481,7 @@ class LikenessRoom:
         video, index = session.video, session.video_camera
         pending = session.pending_video
         session.video = session.video_camera = session.pending_video = None
+        session.video_range = None  # AD-047 §15: the range belongs to that one video
         if video is not None:
             video.release()
         if status and (video is not None or pending is not None):

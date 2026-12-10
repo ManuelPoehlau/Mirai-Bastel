@@ -19,6 +19,7 @@ from typing import Callable
 
 from . import outliner_model as om
 from . import timeline_model as tm
+from . import video_lane_model as vlm
 from . import zone_layout as zl
 from .input_gate import InputGate, rect_hit
 from .menus import ATTACH_ENTRIES, attach_request
@@ -214,6 +215,8 @@ class ImguiLayer:
         self.likeness_open = False
         self.timeline = None  # AD-046 §12.3: die Zeitleiste über dem HUD (Knopf „Zeit“, Standard zu)
         self.timeline_open = False
+        self.video_lane = None  # AD-047 §15: die Videoleiste über der Zeitleiste (sichtbar, solange ein Video geladen ist)
+        self.lane_inset = 0.0  # Höhe von Zeitleiste + Videoleiste über dem HUD (letzter Frame): das Achsenkreuz weicht aus
         self.eye_lab = None  # Eye LookDev Phase 2 (I-1): das Eye-Lab-Fenster, offen solange `app.eye_lab_open`
         self._release_paint = False
         self.paint = None  # AD-037 Phase 2: das Paint-Room-Panel, offen solange `app.paint_room_open`
@@ -294,6 +297,9 @@ class ImguiLayer:
         from .timeline_panel import TimelinePanel
 
         self.timeline = TimelinePanel(imgui, self.app, self)
+        from .video_lane_panel import VideoLanePanel
+
+        self.video_lane = VideoLanePanel(imgui, self.app, self)
         if self.services is not None:
             from .goz_panel import GozPanel
             from .menus import Menus
@@ -594,8 +600,10 @@ class ImguiLayer:
         w, h = self.window.get_size()
         inset_top, inset_bottom = self.hud_insets
         timeline = self.timeline is not None and self.timeline_open
+        video_lane = self.video_lane is not None and vlm.visible(self.app)
+        self.lane_inset = tm.zone_bottom_inset(0.0, timeline, video_lane)
         left, right = zl.zone_rects(w, h, max(row_bottom, float(inset_top)) + 4.0,
-                                    tm.zone_bottom_inset(float(inset_bottom), timeline),
+                                    tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane),
                                     self.open_panel, bool(listed) and self.zone.open)
         self.zone_rect_now = {"left": left, "right": right}
         self._drawn = set()
@@ -605,6 +613,9 @@ class ImguiLayer:
             rects.append(self._zone_window("Properties", right, lambda: self._right_zone(view)))
         if timeline:  # AD-046 §12.3: the strip above the HUD, between the zones' ends and the HUD
             rects.append(self._zone_window("Zeitleiste", tm.strip_rect(w, h, float(inset_bottom)), self.timeline.draw))
+        if video_lane:  # AD-047 §15: its own window right above the strip (or above the HUD while the strip is closed)
+            rects.append(self._zone_window("Videoleiste", tm.video_lane_rect(w, h, float(inset_bottom), timeline),
+                                           self.video_lane.draw))
         if self.paint is not None and self.app.paint_room_open:
             rects.extend(self.paint.extra_rects)  # AD-037 §14: the import card (a floating window)
         # AD-037 §14: the picker's thumbnails live while the room is open. They are freed after the render: the frame that

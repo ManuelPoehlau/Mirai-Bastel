@@ -3,7 +3,8 @@
 **Status:** **ACCEPTED and BUILT (2026-12-10)** — Manu 2026-12-10: „die Machbarkeitsstudie fiel sehr positiv aus und
 Claude gibt das Go“, then „bauen“ to the offer „write the AD first (video as a second source for the photo backdrop,
 session only, no Undo), then build“. The AD was written and built in one go: it hits no stop point (§11). Every
-engineering value below is `PROVISIONAL` until Manu's Praxistest (§13). Implementation note §14.
+engineering value below is `PROVISIONAL` until Manu's Praxistest (§13). Implementation note §14. **Addendum §15
+(2026-12-10, Manu „bauen wir das erstmal so“):** the video lane above the timeline and its navigation range; Praxistest §15.4.
 **Mode (M5):** Architecture Gate (Type C) + promotion of spike code into `src/` (M3), ordered by Manu.
 **Baseline:** `main` @ `64f5025` (the spike's tip; it already contains AD-042 M5b, `325fcf2`).
 **References (binding):** [VIDEO_REFERENCE_SPIKE_2026-12-09](../research/VIDEO_REFERENCE_SPIKE_2026-12-09.md) §3, §5.1,
@@ -18,8 +19,10 @@ engineering value below is `PROVISIONAL` until Manu's Praxistest (§13). Impleme
   Hintergrund der aktiven Kamera – an die Stelle des Fotos, mit Rahmen, Deckkraft, „Hinter / Vor / Wischen“, „Nur Foto
   (halten)“, Drehen / Verschieben / Spiegeln und Umriss wie beim Foto. Das Foto bleibt erhalten und kommt zurück, wenn
   du das Video entfernst.
-- Darunter: **`<` · Play/Pause · `>`** (ein Bild zurück / vor; gedrückt halten wiederholt), eine **Zeitleiste** zum
-  Ziehen (nach dem Loslassen steht genau das Bild unter der Maus) und die Anzeige „Bild 123 / 600 · 4,10 s“.
+- **Seit §15 (2026-12-10):** `<` · Play/Pause · `>`, die Anzeige „Bild 123 / 599 · 4,10 s“ und die Spur zum Ziehen
+  stehen in der **Videoleiste** über der Zeitleiste (volle Breite, erscheint von selbst, solange ein Video geladen ist).
+  Im Panel bleiben Laden, Entfernen, die Info-Zeile und neu der **Bereich `Von`–`Bis`** der Spur (nur zum Navigieren,
+  Abspielen läuft darüber hinaus).
 - **Nur für diese Sitzung:** nichts davon kommt in die Szene, kein Rückgängig. Verlässt du die Kameraansicht, hält das
   Video an. Neue Szene, Kamera löschen, „Entfernen“ oder Mirai schließen geben es frei.
 - **Merkpunkte und Pfeile** gehören zum Foto: solange ein Video zu sehen ist, sind sie ausgeblendet und „Setzen“ ist
@@ -180,6 +183,8 @@ the same arguments; its tests are unchanged and run). Promotion of the spike's b
 
 ## 13. Praxistest für Manu (Deutsch, ca. 15 Minuten)
 
+*(Schritt 3 „Zeitleiste ziehen“ meint seit §15 die Spur der Videoleiste; das Panel hat keinen Schieberegler mehr.)*
+
 Vorbereitung (einmal, PowerShell im Repo-Ordner, Branch `claude/video-reference-backdrop`):
 
 1. Die beiden DLLs aus dem Spike-Ordner nach `vendor\libmpv\` kopieren:
@@ -244,3 +249,116 @@ from this change: `test_layer_gate::test_every_mutating_method_and_menu_method_i
 known on `main` since `c4fa07c`) and `test_gui_imgui_window::test_paint_room_panel_and_a_stroke_through_the_window_…`
 (a time-budgeted paint stroke under the load of four parallel shards; passes when re-run alone). Knife oracle not
 run (no trigger file touched).
+
+## 15. Addendum — the video lane and its navigation range (2026-12-10)
+
+**Decision (Manu, 2026-12-10):** build the lane as proposed in
+`PROPOSAL_VIDEO_REFERENCE_TIMELINE_2026-12-10.md` (project file, planning thread): „ok, bauen wir das erstmal so. Nach
+einem Praxistest merke ich, ob wir was ändern müssen.“ **Artist (Manu's brief, same day):** a full-width lane above the
+animation timeline; range controls in the panel „Kamera“; the range is navigation only; playback unrestricted (it runs
+past „Bis“); an off-range indicator, no clamping and no jump; session only; no Undo; no handles for now.
+**Engineering (`PROVISIONAL`, confirmed by nobody yet):** two stacked ImGui windows; a custom cell track; the range in
+`LikenessSession`; „the edited end wins“; minimum span 2 frames; **the lane shows by itself while a video is loaded (no
+own switch)**; **`< Play >` and the slider move out of the panel into the lane** (one home per control); video frames
+stay 0-based (§7) while animation frames start at 1. Builds on branch `claude/video-reference-backdrop` @ `b56045f`.
+
+### 15.1 What changes (and what does not)
+
+- **Transport untouched.** `media/*` (`VideoReference`, `MpvVideo`) is not changed: the lane calls the existing
+  `Application` video entries (`scrub_…`, `end_…_scrub`, `step_…`, `toggle_…_play`). Playback, ±1 and exact seeks clamp
+  to `0…last` only; Play from the last frame restarts at 0, not at „Von“.
+- **State:** `LikenessSession.video_range: (lo, hi) | None` (None = the whole video). `LikenessRoom.release_video()`
+  resets it, so „Entfernen“, another video, deleting the camera and a scene replacement start from the whole video.
+  Never saved (`view.likeness` unchanged), no History, no key.
+- **Setters** (`LikenessRoom`, thin `Application` wrappers in the AD-047 block): `set_video_range(lo, hi)` (clamped to
+  `0…last`, span ≥ 2; a „Von“ at or past „Bis“ moves „Bis“ to `last`, a „Bis“ at or before „Von“ moves „Von“ to 0; one
+  status line says so; `0…last` is stored as None), `video_range_to_current("start" | "end")` (the frame shown or on its
+  way, i.e. `VideoReference.frame`), `clear_video_range()`, `video_range_effective()` (None without a frame rate).
+- **Lane** (`gui/video_lane_model.py` pure, `gui/video_lane_panel.py`): label „Video“, `<` Play `>` (hold repeats),
+  the frame line (its width reserved for the widest value, so the track does not jitter), the track, the range label.
+  The track maps `lo…hi` across its width with one equal cell per frame, the frame at its cell's centre
+  (`frame_at_x`, `x_of_frame`); positions beyond the ends clamp to `lo` / `hi`. Press pauses and scrubs, drag = coalesced
+  exact seeks, release = an exact seek to the frame under the pointer (§7 unchanged). Hover tooltip „Bild n“. Ticks:
+  the smallest step of 1/2/5/10/25/… that keeps ≥ 6 px, every 5th taller. Off range: no playhead; an orange triangle
+  at that edge with the frame number beside it. Without a frame rate: transport and time only, no track.
+- **Layout** (`timeline_model`, additive; `strip_rect` and `TimelinePanel` unchanged): `VIDEO_LANE_HEIGHT = 40`,
+  `LANE_GAP = 2`, `video_lane_rect(w, h, hud_inset, strip_open)` (on the strip while it is open, else where the strip
+  would sit), `zone_bottom_inset(inset, open_, video_open=False)`. `ImguiLayer.draw` adds the window „Videoleiste“ and
+  its rect to `panel_rects`. +42 px only while a video is loaded; the viewport is not resized (overlay, as the strip).
+- **Panel „Kamera“ › Video:** „Video laden …“, „Entfernen“, the info line; new rows `Von` [int] + „Start = aktuelles
+  Bild“, `Bis` [int] + „Ende = aktuelles Bild“ (fields commit on Enter or leaving the field), „Ganzes Video“ (disabled
+  without a range). Slider and `< Play >` are gone from the panel.
+- **Triad (side fix, seen in the screenshot):** in a bottom corner the orientation triad was covered by the timeline
+  strip (before this change) and by the lane. `ImguiLayer.lane_inset` (last frame's strip + lane height) is added to
+  its bottom inset in `main.py`.
+- **Font (finding):** the default ImGui font is Latin-1 only (measured: no „ “ – … › ‹ ≈). The lane's texts use plain
+  ASCII quotes and „-“; the range label is `78 - 244`. Older panel texts with „…“ (e.g. „Video laden …“) show „?“:
+  pre-existing, not touched here.
+
+### 15.2 Measured (container, 2026-12-10, llvmpipe, xvfb)
+
+- Lane body per frame (`VideoLanePanel.draw`, 80 frames): p50 0.18 ms, p95 0.24 ms
+  (`test_gui_video_lane_window.py::test_the_lane_costs_little`, budget 1 ms).
+- `probe_video_reference.py` gained the row `video playing + lane` (the lane's per-tick model work on top of playing);
+  container function check: same as `video playing` within noise, 30 video frames/s. The reference PC decides.
+- Track width: at 1200 px window width the track is ≈ 740 px (the reserved frame line is wider than the proposal's
+  estimate): 600 frames ≈ 1.2 px/frame, the range 78–244 ≈ 4.4 px/frame.
+- Gate occlusion (screenshots, 16:9 video at 1280 × 900, 9:16 video at 1200 × 1900, strip and lane open): the gate's
+  bottom edge stays just above the lane in both. „Rand“ (overscan) is the existing remedy if it does not.
+
+### 15.3 Tests
+
+New: `tests/test_gui_video_lane_model.py` (mapping round trip and monotonicity for n = 2 / 167 / 600 / 3000 and
+sub-pixel cells, ends, off-range, tick step, lane state with / without a frame rate),
+`tests/test_gui_video_lane_window.py` (xvfb: the lane only with a loaded video, above the strip or the HUD, zones above
+it, no overlap; press / drag / release and a click seek exactly and leave the animation frame alone; the strip's scrub
+and Play leave the video alone; transport, off-range side, Play's refusal outside the camera view; the panel's range
+rows commit, the slider is gone; the cost). Extended: `tests/test_likeness_video.py` (range validation, start / end from
+a pending ±1 target, reset on every release path, not in the scene file, playback and ±1 past the range with no seek
+back, Play from the end restarts at 0, a lane drag clamps to the range and the release is exact, panel rows),
+`tests/test_gui_timeline_model.py` (lane geometry for all four open / closed combinations; `strip_rect` unchanged).
+`tests/test_gui_timeline_window.py` passes **unchanged**. Full-suite result below (§15.5).
+
+### 15.4 Praxistest für Manu (Deutsch, ca. 20 Minuten)
+
+Vorbereitung wie §13 (DLLs in `vendor\libmpv\`, Arbeitskopie). Branch holen (PowerShell im Repo-Ordner):
+
+```
+git fetch origin
+git checkout claude/video-reference-timeline
+python src\main.py
+```
+
+Eine Szene mit Kopf laden, „Kamera [+]“ → „Neu aus Ansicht“ → „Durchschauen“ → unter „Video“: „Video laden …“.
+
+1. **Erscheinen:** Die Videoleiste erscheint unten über der Zeitleiste, ohne dass du etwas einschaltest. Einmal mit
+   „Zeit [-]“ (Zeitleiste offen) und einmal mit „Zeit [+]“ (zu) anschauen: sitzt sie jeweils richtig?
+2. **Ganzes Video ziehen**, dann einen Bereich setzen: im Panel „Kamera“ unter „Video“ bei `Von` z. B. 78 eintippen,
+   Enter; dann mit `>` / Ziehen zu einem späteren Bild und „Ende = aktuelles Bild“ drücken. Rechts in der Leiste steht
+   jetzt `78 - 244` (oder dein Bereich). **Triffst du jetzt ein bestimmtes Bild direkt** (Maus darüber: „Bild n“)?
+3. **Über das Ende hinaus:** Play, und laufen lassen, bis es über „Bis“ hinaus ist; dann Pause und `<` / `>`. Erwartet:
+   am rechten Rand ein orangefarbenes Dreieck mit der Bildnummer, die Zahl links läuft weiter, nichts springt zurück.
+   Ein Klick auf die Spur holt den Abspielkopf in den Bereich.
+4. **Zwei Zeiten getrennt:** Animationszeitleiste Play, Ziehen, Keys wie vorher. Rührt sich das Video dabei nicht?
+   Und umgekehrt: Videoleiste ziehen, Animation bleibt stehen?
+5. **Hochkant-Handyvideo:** verdecken die Leisten Kinn oder Gesicht? Hilft der Regler „Rand“?
+6. **Panel:** Fehlen dir `< Play >` und die Leiste im Panel „Kamera“, oder ist die Videoleiste der bessere Ort?
+
+Dein Urteil bitte hier eintragen:
+
+| Punkt | Urteil |
+|---|---|
+| Leiste erscheint von selbst (ohne eigenen Knopf) — ok? (`PROVISIONAL`) | |
+| Bild direkt treffen mit Bereich | |
+| Über „Bis“ hinaus: Marke am Rand, kein Sprung | |
+| Video und Animation getrennt | |
+| Hochkant-Video: Leisten im Weg? | |
+| Play/Spur nur noch in der Leiste, nicht im Panel — ok? (`PROVISIONAL`) | |
+
+### 15.5 Full suite
+
+Container 2026-12-10, four parallel file shards of `tests/` (without GL, xvfb) + the GL tests in their own process +
+`experiments/morph_lab/tests`: 8 988 passed, 8 skipped; GL 537 passed; Morph Lab 49 passed. Two failures, neither from
+this change: `test_layer_gate::test_every_mutating_method_and_menu_method_is_classified` (`set_morph_driver`, known on
+`main` since `c4fa07c`) and `test_gui_imgui_window::test_paint_channels_the_channel_view_and_lookdev_inside_the_room_…`
+(under the load of four parallel shards; passes when re-run alone). Knife oracle not run (no trigger file touched).

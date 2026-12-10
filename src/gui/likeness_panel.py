@@ -2,7 +2,8 @@
 Objektiv, Foto, Vergleich, Video, Prüfen (Umriss), Merkpunkte, Ansicht.
 
 Rechte Spalte (wie „Bone“ und „Auge“), Knopf „Kamera [+]“ in der Leiste. Die Logik (Zeilen, Bereiche, Freigaben) steht
-in `likeness_model`; das Panel zeichnet nur und ruft `Application` - es hält keinen Zustand außer dem Auf/Zu von „Mehr“.
+in `likeness_model`; das Panel zeichnet nur und ruft `Application` - es hält keinen Zustand außer dem Auf/Zu von „Mehr“
+und Eingabepuffern.
 Regler wirken sofort (kein Undo); die Kameras werden mit der Szene gespeichert (Q-LC-3, `view.likeness`).
 """
 
@@ -24,6 +25,7 @@ class LikenessPanel:
         self.imgui, self.app, self.layer = imgui, app, layer
         self.more = False  # „Mehr“ auf/zu: reiner Panel-Zustand
         self.new_name = ""  # das Eingabefeld „Name hinzufügen“ (reiner Panel-Zustand)
+        self.range_buf: dict = {}  # AD-047 §15: Eingabepuffer „Von“ / „Bis“, nur während der Eingabe
 
     def draw(self) -> None:
         imgui, app = self.imgui, self.app
@@ -179,7 +181,8 @@ class LikenessPanel:
             app.set_likeness_flip(held)
 
     def _video(self, vs: lm.VideoRow) -> None:
-        """AD-047: „Video laden …“, Entfernen, die Zeile, < Play >, die Zeitleiste (ziehen, loslassen = genaues Bild)."""
+        """AD-047: „Video laden …“, Entfernen, die Zeile; (§15) der Bereich der Videospur. < Play > und die Spur stehen in
+        der Videoleiste über der Zeitleiste (`video_lane_panel`)."""
         imgui, app, layer = self.imgui, self.app, self.layer
         imgui.separator_text(lm.VIDEO_TITLE)
         imgui.begin_disabled(not vs.available or vs.pending)
@@ -200,40 +203,47 @@ class LikenessPanel:
             imgui.text_disabled(vs.line)
         if not vs.loaded:
             return
-        imgui.push_item_flag(imgui.ItemFlags_.button_repeat, True)  # halten = wiederholen
-        if imgui.button(lm.VIDEO_PREV):
-            app.step_likeness_video(-1)
-        layer._remember("likeness_video_prev", 0)
         if imgui.is_item_hovered():
-            imgui.set_tooltip(lm.VIDEO_PREV_HINT)
-        imgui.pop_item_flag()
-        imgui.same_line()
-        if imgui.button(f"{'Pause' if vs.playing else 'Play'}##video", imgui.ImVec2(48.0, 0.0)):
-            app.toggle_likeness_video_play()
-        layer._remember("likeness_video_play", 0)
-        if imgui.is_item_hovered():
-            imgui.set_tooltip(lm.VIDEO_PLAY_HINT)
-        imgui.same_line()
-        imgui.push_item_flag(imgui.ItemFlags_.button_repeat, True)
-        if imgui.button(lm.VIDEO_NEXT):
-            app.step_likeness_video(1)
-        layer._remember("likeness_video_next", 0)
-        if imgui.is_item_hovered():
-            imgui.set_tooltip(lm.VIDEO_NEXT_HINT)
-        imgui.pop_item_flag()
-        imgui.same_line()
-        imgui.text(vs.frame_line)
+            imgui.set_tooltip(lm.VIDEO_LANE_HINT)
         if not vs.stepped:
             return
-        changed, value = imgui.slider_int("##video_scrub", vs.frame, 0, max(vs.last, 1), "%d",
-                                          imgui.SliderFlags_.always_clamp)
-        layer._remember("likeness_video_scrub", 0)
-        if changed:
-            app.scrub_likeness_video(value)
-        if imgui.is_item_deactivated():
-            app.end_likeness_video_scrub(value)
-        if imgui.is_item_hovered():
-            imgui.set_tooltip(lm.VIDEO_SCRUB_HINT)
+        current = lm.VIDEO_CURRENT_HINT.format(frame=vs.frame)
+        for name, label, value, tip, button, end in (
+            ("from", lm.VIDEO_FROM, vs.lo, lm.VIDEO_FROM_HINT, lm.VIDEO_FROM_CURRENT, "start"),
+            ("to", lm.VIDEO_TO, vs.hi, lm.VIDEO_TO_HINT, lm.VIDEO_TO_CURRENT, "end"),
+        ):
+            imgui.align_text_to_frame_padding()
+            imgui.text(label)
+            imgui.same_line(32.0)
+            imgui.set_next_item_width(60.0)
+            changed, typed = imgui.input_int(f"##video_{name}", self.range_buf.get(name, value), 0, 0)
+            layer._remember(f"likeness_video_{name}", 0)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(tip)
+            if changed:
+                self.range_buf[name] = typed
+            if imgui.is_item_deactivated_after_edit():
+                final = self.range_buf.pop(name, typed)
+                if final != value:
+                    app.set_likeness_video_range(**({"lo": final} if name == "from" else {"hi": final}))
+                    layer.last_note = app.status_message
+            elif not imgui.is_item_active():
+                self.range_buf.pop(name, None)
+            imgui.same_line()
+            if imgui.button(f"{button}##video_{name}_now"):
+                app.likeness_video_range_to_current(end)
+                layer.last_note = app.status_message
+            layer._remember(f"likeness_video_{name}_now", 0)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(current)
+        imgui.begin_disabled(not vs.ranged)
+        if imgui.button(lm.VIDEO_ALL):
+            app.clear_likeness_video_range()
+            layer.last_note = app.status_message
+        imgui.end_disabled()
+        layer._remember("likeness_video_all", 0)
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip(lm.VIDEO_ALL_HINT)
 
     def _check(self, st: lm.PanelState) -> None:
         """AD-042 §19.7: „Prüfen“ - der Umriss des Modells über dem Foto (Art, Farbe, Linie; die Schwelle unter „Mehr“)."""

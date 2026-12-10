@@ -737,7 +737,9 @@ def install_handlers(
             hud.draw()
             inset_top, inset_bottom = hud.inset_top, hud.inset_bottom
         if triad is not None:  # always: also during gestures, in pose mode and in snapped ortho views
-            triad.draw(app.camera, window.width, window.height, inset_top, inset_bottom)
+            # AD-047 §15: in a bottom corner it sits above the timeline strip and the video lane (last frame's stack)
+            lanes = int(getattr(gui, "lane_inset", 0.0)) if gui is not None else 0
+            triad.draw(app.camera, window.width, window.height, inset_top, inset_bottom + lanes)
         if gui is not None:
             gui.hud_insets = (inset_top, inset_bottom)  # the zones keep clear of the strip (AD-030 §15)
             gui.draw()

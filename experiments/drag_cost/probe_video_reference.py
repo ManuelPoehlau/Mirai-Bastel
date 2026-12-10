@@ -19,6 +19,7 @@ wrapping it in another TIME_ELAPSED query). Rows:
 - `photo 1280x720 behind`        the camera view with a still photo (the floor for the video rows);
 - `video paused`                 the video instead of the photo, paused;
 - `video playing`                playing in real time (frames shown counted);
+- `video playing + lane`         the same plus the video lane's model work per tick (AD-047 §15);
 - `back step every 4th`          ±1 back by an exact seek every 4th tick (AD-047 §7);
 - `scrub (coalesced)`            the timeline dragged across 3 s, a new target every tick;
 - `stroke, video paused` /       the head's vertices move every tick (a stand-in for a sculpt stroke), paused / playing;
@@ -205,6 +206,19 @@ def main(argv=None) -> int:
         r = rows.run()
         assert app.toggle_likeness_video_play()
         print(rows.line("video playing", r))
+
+        # AD-047 §15: the video lane's per-frame model work (state, range, ticks) on top of playing; its ImGui
+        # draw-list part is measured in `tests/test_gui_video_lane_window.py::test_the_lane_costs_little`
+        from gui import video_lane_model as lane_model
+
+        assert app.set_likeness_video_range(0, min(166, video.last_frame or 166))
+        for _ in range(3):  # mpv's `pause` property arrives with the events of the next ticks
+            app.update_viewport(TICK_S)
+        assert app.toggle_likeness_video_play()
+        r = rows.run(lambda i: (lambda st: lane_model.ticks(st.lo, st.hi, 870.0))(lane_model.lane_state(app)))
+        assert app.toggle_likeness_video_play()
+        app.clear_likeness_video_range()
+        print(rows.line("video playing + lane", r))
 
         assert app.seek_likeness_video_frame(min(200, video.last_frame or 200))
         r = rows.run(lambda i: i % 4 == 0 and app.step_likeness_video(-1))
