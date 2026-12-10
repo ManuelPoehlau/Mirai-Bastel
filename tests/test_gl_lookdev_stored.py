@@ -382,6 +382,7 @@ RENDER_INPUTS = {
     "_sync_material_slots": "LookDraw regions / region faces and the mesh layout",
     "entry_surface_render_meshes": "objects rows (id, revisions, model)",
     "eye_display": "the eye display row",
+    "flat": "the worklight row (light rig, finish, flat, region tint): Flat draws the `FLAT` skin variant",
     "eye_pass": "draws the EyeDraw with the eye display",
     "lookdev_effects": "the effects rows (studio + wanted) and the feature report",
     "lookdev_frame": "the studio state and the camera",

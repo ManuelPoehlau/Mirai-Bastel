@@ -73,6 +73,19 @@ def test_views_and_wire(app):
     assert not app.display.wireframe_overlay  # the value from before the room
 
 
+def test_flat_in_the_room_and_the_mode_from_before_on_closing(app):
+    from mirai.viewport import DisplayMode
+
+    app.open_lookdev()
+    assert not lm.state(app).flat  # the room opens Shaded
+    assert app.set_lookdev_flat(True) and lm.state(app).flat and app.viewport.flat
+    assert app.set_lookdev_flat(True) is False  # no change
+    assert app.set_lookdev_flat(False) and not lm.state(app).flat and not app.viewport.flat
+    app.set_lookdev_flat(True)
+    app.close_lookdev()
+    assert app.display.mode is DisplayMode.SHADED and not app.viewport.flat  # the value from before the room
+
+
 def test_closed_state_has_no_material_section(app):
     st = lm.state(app)
     assert not st.open and st.material is None

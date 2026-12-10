@@ -294,6 +294,9 @@ How R-1 is held:
   `_set_face_samplers`) unchanged.
 - **Not exposed:** face normals, face corners, triangle→face rows, the R32F vertex views, region tints. A region or
   per-face material (LD-D8) or a quad normal would need some of these; that access is decided with such a feature.
+- **Addendum 2026-12-10 (Flat in the room):** Flat is such a feature. `bind_face_normals(normals_unit, faces_unit)`
+  exposes exactly the face normals and the triangle→face rows (same upload path `_flush_face_buffer`); corners, vertex
+  views and region tints stay private. See the addendum at the end of this AD.
 
 ### 4.3 The albedo binding — a deviation, named [P]
 
@@ -947,3 +950,26 @@ GL files each in their own process under xvfb (CLAUDE.md "Testing"):
 
 No reference-PC run is needed for LD-2's gate: the Worklight path renders the same calls (E1, the eye pins and the
 picking suites green); the capture costs one extra mesh render only in the frame it is asked for.
+
+## Addendum 2026-12-10 — Flat shading in the room
+
+Request (Manu, 2026-12-10): „Flat Shading im Lookdev einbauen“.
+
+- **What:** the display mode Flat (`DisplayMode.FLAT_SHADED`) is honoured by the LookDev skin. The room still opens
+  Shaded (§2.1 unchanged) and restores the mode from before on closing. Two ways in: the panel's checkbox „Flat“ beside
+  „Wire“ (`set_lookdev_flat` → `LookdevRoom.set_flat`, `PROVISIONAL` label) and the existing display-mode key, which
+  already reached the viewport and now draws Flat in the room too. View state only, no Undo.
+- **How:** a skin variant `FLAT` (`skin_sources(..., flat=True)`): the shading normal is the polygon's Newell normal
+  from the store's face data (`u_ld_face_normals`, `u_ld_triangle_faces` on units 1 / 2 - the Worklight's own units,
+  free in this pass), transformed like the Worklight's Flat (`mat3(u_model)`), before the normal's derivatives (the
+  specular AA then sees a constant normal per polygon). Without face data, the facet's screen-derivative normal. So a
+  bent quad is one colour, no triangulation diagonal - the Artist REJECT of per-triangle Flat (2026-09-27) holds here
+  as in the Worklight. Maps, shadow, thickness and the other effects work on top of the flat normal unchanged.
+- **Compatibility:** `flat=False` leaves every source pin unchanged (`tests/test_lookdev_shaders.py`); the program key
+  without Flat is unchanged, with Flat it is the full 14-value key plus one (`key[8]` stays the cube). A Flat switch whose
+  program is not compiled yet takes the I-10 path (`LookdevRoom.display_changed`). The stored-frame signature already
+  holds `flat` in its worklight row (AD-040 §3.1; `RENDER_INPUTS` row added).
+- **Not in scope:** the eyes keep their own pass (smooth); the Worklight's Flat is untouched.
+- **Tests:** `tests/test_gl_lookdev_pass.py` (a tent of bent quads: Flat draws each quad in one colour, Smooth varies;
+  checked to fail with per-triangle normals), `test_lookdev_shaders.py`, `test_lookdev_room.py`,
+  `test_gui_lookdev_model.py`, `test_gl_lookdev_stored.py`.

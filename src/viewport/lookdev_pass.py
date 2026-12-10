@@ -49,8 +49,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .lookdev_shaders import (ALBEDO_UNIT, CUBE_UNIT, MAP_UNITS, REGION_SLOTS, REGION_UNIT, SHADOW_RAW_UNIT,
-                              SHADOW_UNIT, UV_UNIT, background_sources, skin_sources)
+from .lookdev_shaders import (ALBEDO_UNIT, CUBE_UNIT, FACE_NORMALS_UNIT, MAP_UNITS, REGION_SLOTS, REGION_UNIT, SHADOW_RAW_UNIT,
+                              SHADOW_UNIT, TRIANGLE_FACES_UNIT, UV_UNIT, background_sources, skin_sources)
 
 _IDENTITY_4 = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
 
@@ -261,17 +261,21 @@ class LookdevPass:
                     thickness: bool = False, roughness_map: bool = False, normal_map: bool = False,
                     translucency_map: bool = False, cube_env: bool = False, regions: bool = False,
                     area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
-                    relief_map: bool = False) -> tuple:
+                    relief_map: bool = False, flat: bool = False) -> tuple:
         """The skin program's cache key: the 5 values of S4, plus the three map flags when a map is drawn (S7), plus
         those and `CUBE_ENV` when the cube is (S5; only with `env_spec`), plus those, the cube flag and `REGIONS` when
         region materials are (S6), plus all of those and `AREA_DIFFUSE` when the soft light is on (S8), plus all of
         those and `SOFT_SHADOW` when the soft shadow is (S9; only with `shadow`) - 5, 8, 9, 10, 11 or 12 values, so every
         key of a frame without the cube, regions, the soft light or the soft shadow stays as it was. The key is
-        `skin_sources`' positional arguments after the locations."""
+        `skin_sources`' positional arguments after the locations. `flat` (the display mode Flat) appends one more value
+        to the full 14-value key (15 values), so every key without it stays as it was."""
         key = (bool(albedo_map), bool(env_spec), bool(shadow), bool(dual_lobe), bool(thickness) and bool(shadow))
         maps = (bool(roughness_map), bool(normal_map), bool(translucency_map))
         cube = bool(cube_env) and bool(env_spec)
         painted = (bool(specular_map), bool(relief_map))
+        if flat:
+            return key + maps + (cube, bool(regions), bool(area_diffuse), bool(soft_shadow) and bool(shadow)) + painted \
+                + (True,)
         if any(painted):  # AD-037 §15
             return key + maps + (cube, bool(regions), bool(area_diffuse), bool(soft_shadow) and bool(shadow)) + painted
         if soft_shadow and shadow:
@@ -288,14 +292,14 @@ class LookdevPass:
                 thickness: bool = False, roughness_map: bool = False, normal_map: bool = False,
                 translucency_map: bool = False, cube_env: bool = False, regions: bool = False,
                 area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
-                relief_map: bool = False):
+                relief_map: bool = False, flat: bool = False):
         from pyglet.graphics.shader import Shader, ShaderProgram
 
         from .gl_render_store import GLRenderStore, _register_sampler_buffer_uniform
 
         key = self.program_key(albedo_map, env_spec, shadow, dual_lobe, thickness, roughness_map, normal_map,
                                translucency_map, cube_env, regions, area_diffuse, soft_shadow, specular_map,
-                               relief_map)
+                               relief_map, flat)
         program = self.programs.get(key)
         if program is None:
             _register_sampler_buffer_uniform()
@@ -311,7 +315,7 @@ class LookdevPass:
 
     def draw(self, render_mesh, look: LookDraw, frame: dict, shadow=None, dual_lobe: bool = False,
              thickness: bool = False, maps: bool = False, cube=None, regions: bool = False,
-             area_diffuse: bool = False, soft_shadow: bool = False) -> bool:
+             area_diffuse: bool = False, soft_shadow: bool = False, flat: bool = False) -> bool:
         """Draw one object. False = nothing drawn (no VertexList / camera yet, or a Ghost): the caller draws it with the
         Worklight. `shadow` (AD-039 S1): a rendered `KeyShadow` the object receives (the `SHADOW` variant), else None;
         `dual_lobe` (S3): the `DUAL_LOBE` variant; `thickness` (S4): the `THICKNESS` variant, only with a shadow;
@@ -321,7 +325,8 @@ class LookdevPass:
         variant, when the look has regions and the store holds slots), else the object's material everywhere;
         `area_diffuse` (S8): the `AREA_DIFFUSE` variant (the lights' diffuse term as finite emitters); `soft_shadow`
         (S9): the `SOFT_SHADOW` variant, only with a shadow (the key's penumbra from the blocker distance; it reads the
-        map's raw depth on `SHADOW_RAW_UNIT` as the thickness does)."""
+        map's raw depth on `SHADOW_RAW_UNIT` as the thickness does); `flat`: the `FLAT` variant (the display mode Flat,
+        one normal per polygon from the store's face normals, else the facets' own)."""
         from pyglet import gl
 
         from .gl_render_store import GLRenderStore
@@ -352,7 +357,9 @@ class LookdevPass:
         program = self.program(texture is not None, self.env_spec, shadow is not None, dual_lobe, thickness,
                                "roughness" in bound_maps, "normal" in bound_maps, "translucency" in bound_maps,
                                cube is not None, regions, area_diffuse, soft_shadow, "specular" in bound_maps,
-                               "relief" in bound_maps)
+                               "relief" in bound_maps, flat)
+        faces = bool(flat) and hasattr(store, "bind_face_normals") \
+            and store.bind_face_normals(FACE_NORMALS_UNIT, TRIANGLE_FACES_UNIT)
         program.use()
         active = program.uniforms  # pyglet builds this dict on every access: once per draw
         model = store.uniform_data("model_uniforms")
@@ -363,6 +370,9 @@ class LookdevPass:
                                "u_triangle_uvs": UV_UNIT, "u_albedo": ALBEDO_UNIT}, active)
         if regions:
             set_uniforms(program, look.slot_uniforms(), active)
+        if flat:
+            set_uniforms(program, {"u_ld_has_faces": 1 if faces else 0, "u_ld_face_normals": FACE_NORMALS_UNIT,
+                                   "u_ld_triangle_faces": TRIANGLE_FACES_UNIT}, active)
         if texture is not None:
             gl.glActiveTexture(gl.GL_TEXTURE0 + ALBEDO_UNIT)
             gl.glBindTexture(*texture)
@@ -418,6 +428,9 @@ class LookdevPass:
                 gl.glDisable(gl.GL_TEXTURE_CUBE_MAP_SEAMLESS)
         if regions:
             GLRenderStore.unbind_triangle_uvs(REGION_UNIT)  # a buffer texture like the UVs: the same unbind
+        if faces:
+            GLRenderStore.unbind_triangle_uvs(FACE_NORMALS_UNIT)
+            GLRenderStore.unbind_triangle_uvs(TRIANGLE_FACES_UNIT)
         program.stop()
         self.draws += 1
         return True

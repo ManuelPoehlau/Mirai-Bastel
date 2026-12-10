@@ -817,6 +817,24 @@ class GLRenderStore(ResourceStore):
         gl.glActiveTexture(gl.GL_TEXTURE0)
         return bound
 
+    def bind_face_normals(self, normals_unit: int, faces_unit: int) -> bool:
+        """The LookDev pass's Flat (`FLAT`): uploads the face normals and the triangle -> face rows if pending (as the
+        Worklight draw would) and binds their buffer textures to the two units; unit 0 is active afterwards. False =
+        this store holds no face data (nothing bound). Corners and vertex textures stay private (AD-038 §4.2)."""
+        from pyglet import gl
+
+        wanted = {"u_face_normals": normals_unit, "u_triangle_faces": faces_unit}
+        found = {uniform: (name, fmt) for name, (fmt, _unit, uniform) in self._face_buffers.items() if uniform in wanted}
+        if len(found) != len(wanted):
+            return False
+        bound = [self._flush_face_buffer(name, fmt, wanted[uniform]) for uniform, (name, fmt) in found.items()]
+        gl.glActiveTexture(gl.GL_TEXTURE0)
+        if not all(bound):
+            for unit in wanted.values():
+                self.unbind_triangle_uvs(unit)
+            return False
+        return True
+
     def bind_triangle_materials(self, unit: int) -> bool:
         """AD-039 §9 (S6): uploads the triangles' material slots if pending and binds their buffer texture to `unit`;
         unit 0 is active afterwards. False = this store holds none (nothing bound)."""

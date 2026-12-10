@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from mirai import look_maps
+from mirai.viewport import DisplayMode
 from mirai.lookdev_material import PRESET_NAMES as MATERIAL_PRESETS
 from mirai.lookdev_presets import PRESET_NAMES as STUDIO_PRESETS
 
@@ -27,6 +28,8 @@ MENU_OPEN = "LookDev öffnen"
 MENU_CLOSE = "LookDev schließen"
 SAVED = "Material und Studio werden mit der Szene gespeichert"
 SAVE_IMAGE = "Bild speichern"
+FLAT = "Flat"
+FLAT_HINT = "Eine Normale je Polygon: die Facetten des Modells im LookDev-Licht (wie Flat im Worklight)"
 SAVE_IMAGE_HINT = "PNG der LookDev-Ansicht ohne Overlays (Fenstergröße) - kein Render-Export"
 RESET = "Zurücksetzen"
 RESET_HINT = "kein LookDev-Material: das Objekt zeigt wieder Neutral"
@@ -233,6 +236,8 @@ class LookdevPanelState:
     status: str
     effects: tuple[EffectRow, ...] = ()
     quality: QualityRow | None = None
+    #: the display mode Flat: the skin drawn with one normal per polygon (closing the room restores the mode)
+    flat: bool = False
 
 
 def _albedo_label(app, obj) -> str:
@@ -294,7 +299,7 @@ def state(app) -> LookdevPanelState:
         material=_material(app) if app.lookdev_open else None, wire=app.display.wireframe_overlay,
         eye_preview=app.display.eye_preview,
         status="Shader werden vorbereitet …" if room.preparing else SAVED, effects=_effects(app, s),
-        quality=_quality(app),
+        quality=_quality(app), flat=app.display.mode is DisplayMode.FLAT_SHADED,
     )
 
 
@@ -375,7 +380,7 @@ def targets_label(row: MaterialRow) -> str:
 __all__ = ["QUALITY_DRAG", "QUALITY_DRAG_CHOICES", "QUALITY_DRAG_LABELS", "QUALITY_HINTS", "QUALITY_IDLE_CHOICES",
            "QUALITY_IDLE_TIER", "QUALITY_REFINE", "QUALITY_TIER", "QUALITY_TIER_CHOICES", "QUALITY_TIER_LABELS",
            "QUALITY_TITLE", "QUALITY_WAIT", "QualityRow", "AREA", "AREA_DOWN", "AREA_HINT", "AREA_MISSING", "AREA_ORDER_HINT", "AREA_OWN", "AREA_RESET_HINT",
-           "AREA_UP", "AREA_WHOLE", "AreaRow", "area_label", "EFFECTS_TITLE", "EFFECT_HINTS", "EFFECT_LABELS", "EYE_NOTE", "EffectRow", "LIGHTS", "MAPS_HINT", "MAPS_TITLE",
+           "AREA_UP", "FLAT", "FLAT_HINT", "AREA_WHOLE", "AreaRow", "area_label", "EFFECTS_TITLE", "EFFECT_HINTS", "EFFECT_LABELS", "EYE_NOTE", "EffectRow", "LIGHTS", "MAPS_HINT", "MAPS_TITLE",
            "MAP_LABELS", "MAP_LOAD", "MAP_REMOVE", "MapRow", "NORMAL_GREEN_DOWN", "NORMAL_STRENGTH", "load_map",
            "LIGHT_LABELS", "MATERIAL_PRESETS", "MENU_CLOSE", "MENU_OPEN", "RESET", "RESET_HINT",
            "SAVED", "SAVE_IMAGE", "SAVE_IMAGE_HINT", "STUDIO_PRESETS", "TITLE", "TONE_LABELS", "VIEWS", "LightRow",

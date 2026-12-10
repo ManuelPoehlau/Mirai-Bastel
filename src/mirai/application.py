@@ -2089,6 +2089,9 @@ class Application:
     def set_lookdev_wire(self, on: bool) -> bool:
         return self._lookdev.set_wire(on)
 
+    def set_lookdev_flat(self, on: bool) -> bool:
+        return self._lookdev.set_flat(on)
+
     def lookdev_eye_selected(self) -> bool:
         return self._lookdev.eye_selected()
 
@@ -4138,6 +4141,7 @@ class Application:
             self.display.set_mode(_SET_DISPLAY_MODES[command])
         self._apply_display()
         self._set_status(f"Display: {self.display.label}")
+        self._lookdev.display_changed()
         return True
 
     # -- Worklight and Look rows (AD-024 §8, `PROVISIONAL`) ------------------------------

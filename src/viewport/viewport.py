@@ -618,7 +618,7 @@ class Viewport:
                                                         shadow, effects.dual_lobe, effects.thickness,
                                                         "roughness" in maps, "normal" in maps, "translucency" in maps,
                                                         cube, regions, effects.area_diffuse, effects.soft_shadow,
-                                                        "specular" in maps, "relief" in maps))
+                                                        "specular" in maps, "relief" in maps, self.flat))
             eye_shadow = shadow and effects.eye_shadow and casts
             eye_keys.extend(e + (eye_shadow, effects.area_diffuse) for e in eyes)
         return sorted(set(skin)), sorted(set(eye_keys))
@@ -1905,7 +1905,7 @@ class Viewport:
                 look = self._entry_looks.get(eye_key)
             if look is None or not passes.draw(rm, look, frame, shadow, effects.dual_lobe, effects.thickness,
                                                effects.maps, cube, effects.regions, effects.area_diffuse,
-                                               effects.soft_shadow):
+                                               effects.soft_shadow, self.flat):
                 rm.render(camera)
 
     def wire_drawn(self) -> bool:

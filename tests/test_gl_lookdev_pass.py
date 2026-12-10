@@ -470,3 +470,55 @@ def test_save_lookdev_image_writes_the_png(gl_window, tmp_path):
     centre, corner = rgba[SIZE // 2, SIZE // 2, :3], rgba[0, 0, :3]
     assert np.any(centre != corner)  # the cube in front of the studio background
     app.close_lookdev()
+
+
+# -- Flat in the room: one normal per polygon -------------------------------------------------------------------------
+
+def _tent() -> Mesh:
+    """2x2 quads over [-1, 1]^2 with the centre lifted: each quad is bent (its two triangles have different normals)
+    and the vertex normals differ, so only a per-polygon normal draws each quad in one colour."""
+    mesh = Mesh()
+    ids = {(i, j): mesh.add_vertex((i - 1.0, j - 1.0, 0.8 if (i, j) == (1, 1) else 0.0))
+           for j in range(3) for i in range(3)}
+    for j in range(2):
+        for i in range(2):
+            mesh.add_face([ids[c] for c in ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))])
+    return mesh
+
+
+def test_flat_draws_each_bent_quad_in_one_colour_without_its_diagonal(gl_window):
+    def frame(flat: bool) -> np.ndarray:
+        viewport = _plane_viewport(gl_window, uvs=False)
+        viewport.set_object_entry("plane", _tent(), (0.5, 0.5, 0.5),
+                                  look=LookDraw((0.5, 0.5, 0.5), roughness=1.0, specular=0.0))
+        viewport.set_display(True, False, flat)
+        # a grazing key, so the normals' tilts show (at normal incidence Lambert barely changes)
+        viewport.set_shading("lookdev", _ld_state(key=lo.StudioLight(True, 1.0, 50.0, 30.0, 6500.0, 0.0)))
+        pixels = _frame(gl_window, viewport, clear=(1.0, 0.0, 1.0))
+        assert viewport.lookdev_pass.draws == 1
+        flat_keys = [k for k in viewport.lookdev_pass.programs if len(k) == 15 and k[-1]]
+        assert bool(flat_keys) == flat
+        _release(viewport)
+        return pixels
+
+    def lower_left_quad(pixels):  # inside the quad (-1, -1)..(0, 0), away from its edges; row 0 = bottom
+        inner = pixels[SIZE // 2 - 30:SIZE // 2 - 6, SIZE // 2 - 30:SIZE // 2 - 6].reshape(-1, 3)
+        return inner[~np.all(inner == (255, 0, 255), axis=1)]
+
+    smooth_frame, flat_frame = frame(False), frame(True)
+    smooth, flat = lower_left_quad(smooth_frame), lower_left_quad(flat_frame)
+    assert len(flat) == len(smooth) == 24 * 24
+    assert np.ptp(flat, axis=0).max() <= 1, np.ptp(flat, axis=0)  # one plane: the Newell normal, no diagonal
+    assert np.ptp(smooth, axis=0).max() > 4  # the interpolated normals vary over the quad
+    assert not np.array_equal(smooth_frame, flat_frame)
+
+
+def test_bind_face_normals_binds_the_face_data_on_the_two_units(gl_window):
+    from pyglet import gl
+
+    rm = _requested(gl_window, _tent())
+    assert rm.store.bind_face_normals(1, 2)
+    assert _bound(1, gl.GL_TEXTURE_BUFFER) and _bound(2, gl.GL_TEXTURE_BUFFER)
+    for unit in (1, 2):
+        GLRenderStore.unbind_triangle_uvs(unit)
+    assert gl.glGetError() == gl.GL_NO_ERROR

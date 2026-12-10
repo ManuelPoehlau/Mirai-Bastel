@@ -100,6 +100,10 @@ MAP_UNITS = {"roughness": 9, "normal": 10, "translucency": 11, "specular": 13, "
 CUBE_UNIT = 8
 #: AD-039 §2.4 / §9: the triangles' material slots (an R32F buffer texture), S6.
 REGION_UNIT = 12
+#: Flat shading (`FLAT`): the store's face normals and triangle -> face rows (the Worklight's own units, free in this
+#: pass), so a polygon is one plane (its Newell normal) and the triangulation diagonal never shows.
+FACE_NORMALS_UNIT = 1
+TRIANGLE_FACES_UNIT = 2
 #: AD-039 §9: the material slots of a `REGIONS` program - the object's own (0) and at most four regions
 #: (`core.scene.LOOK_REGIONS_MAX`).
 REGION_SLOTS = 5
@@ -312,6 +316,12 @@ in vec3 v_world_pos;
 in vec3 g_bary;
 uniform mat4 u_view;
 uniform mat4 u_proj;
+#ifdef FLAT
+uniform mat4 u_model;
+uniform int u_ld_has_faces;
+uniform samplerBuffer u_ld_face_normals;
+uniform samplerBuffer u_ld_triangle_faces;
+#endif
 #ifdef REGIONS
 // AD-039 §9: the material of each slot (0 = the object's, 1-4 its regions) and the triangles' slots; the body reads the
 // triangle's values through globals named like the uniforms of the variant without regions
@@ -389,6 +399,20 @@ void main() {{
     }}
 #endif
     vec3 n = normalize(v_normal);
+#ifdef FLAT
+    // Flat: one normal per polygon - the face's Newell normal (no triangulation diagonal, as the Worklight's Flat);
+    // without face data the facet's screen-derivative normal (uniform control flow; back faces are culled, so it faces
+    // the camera)
+    {{
+        vec3 facet = cross(dFdx(v_world_pos), dFdy(v_world_pos));
+        n = dot(facet, facet) > 0.0 ? normalize(facet) : n;
+        if (u_ld_has_faces != 0) {{
+            int face = int(texelFetch(u_ld_triangle_faces, gl_PrimitiveID).r + 0.5);
+            vec3 face_n = texelFetch(u_ld_face_normals, face).xyz;
+            n = dot(face_n, face_n) > 0.0 ? normalize(mat3(u_model) * face_n) : n;
+        }}
+    }}
+#endif
     // derivatives outside any branch (undefined in non-uniform control flow)
     vec3 dndx = dFdx(n);
     vec3 dndy = dFdy(n);
@@ -939,14 +963,15 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
                  normal_map: bool = False, translucency_map: bool = False,
                  cube_env: bool = False, regions: bool = False,
                  area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
-                 relief_map: bool = False) -> list[tuple[str, str]]:
+                 relief_map: bool = False, flat: bool = False) -> list[tuple[str, str]]:
     """The skin program (AD-038 §3.2): the textured Worklight program's vertex and geometry sources formatted with the
     Worklight program's attribute locations, the LookDev fragment source. Variants: `ALBEDO_MAP`, `ENV_SPEC`; P3
     (AD-039 §2.3): `SHADOW` (S1), `DUAL_LOBE` (S3), `THICKNESS` (S4, needs `shadow`); S7 (§10): `ROUGHNESS_MAP`,
     `NORMAL_MAP`, `TRANSLUCENCY_MAP` (with `LD_MAP_UV` for any of them); S5 (§8): `CUBE_ENV` (needs `env_spec`); S6 (§9):
     `REGIONS` (the material per triangle from its slot); S8 (§23): `AREA_DIFFUSE` (the lights' diffuse term as finite
     emitters); S9 (§24): `SOFT_SHADOW` (the key's penumbra from the blocker distance; needs `shadow`); AD-037 §15 (painted
-    channels): `SPECULAR_MAP`, `RELIEF_MAP` (`LD_GEO_NORMAL` with a normal or relief map). An effect that is
+    channels): `SPECULAR_MAP`, `RELIEF_MAP` (`LD_GEO_NORMAL` with a normal or relief map); `FLAT` (the display mode
+    Flat: one normal per polygon from the store's face normals). An effect that is
     off leaves no text behind
     (its library string is not appended, its body blocks are resolved away), so every effect off = M1's sources."""
     from .eye_shaders import _without
@@ -964,7 +989,7 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
              ("TRANSLUCENCY_MAP", translucency_map), ("LD_MAP_UV", maps), ("CUBE_ENV", cube_env),
              ("REGIONS", regions), ("AREA_DIFFUSE", area_diffuse), ("SOFT_SHADOW", soft_shadow),
              ("SPECULAR_MAP", specular_map), ("RELIEF_MAP", relief_map),
-             ("LD_GEO_NORMAL", normal_map or relief_map))
+             ("LD_GEO_NORMAL", normal_map or relief_map), ("FLAT", flat))
     defines = "".join(f"#define {name} 1\n" for name, on in flags if on)
     body = SKIN_BODY
     for name, on in flags[2:]:

@@ -639,6 +639,25 @@ class LookdevRoom:
         self.services.apply_display()
         return True
 
+    def set_flat(self, on: bool) -> bool:
+        """Flat inside the room (the panel's "Flat"; the display mode Flat / Shaded): the skin is drawn with one normal
+        per polygon. Closing the room restores the mode from before. True = changed."""
+        display = self.services.display
+        if bool(on) == (display.mode is DisplayMode.FLAT_SHADED):
+            return False
+        display.set_mode(DisplayMode.FLAT_SHADED if on else DisplayMode.SHADED)
+        self.services.apply_display()
+        self.display_changed()
+        return True
+
+    def display_changed(self) -> None:
+        """After a display change while open (the panel's "Flat", a display-mode key): a Flat program not compiled yet
+        takes the I-10 path (one frame with the status line, then the compile) instead of a hitch in the draw."""
+        viewport = self.services.viewport
+        if self.open and not self.preparing and viewport is not None and viewport.lookdev_prepare_needed():
+            self.preparing = self.PREPARE_FRAMES
+            self.services.status("LookDev: Shader werden vorbereitet …")
+
     def eye_selected(self) -> bool:
         """An eye is among the selected objects (the panel says its values stay in the panel "Auge")."""
         objects = self.services.scene.objects

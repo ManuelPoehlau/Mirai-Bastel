@@ -282,3 +282,15 @@ def test_an_effect_that_needs_a_compile_keeps_the_frame_before(app, monkeypatch)
     assert compiled == [1] and app.viewport.lookdev_state == app.lookdev.studio
     assert app.viewport.lookdev_state.effects.shadow != shown.effects.shadow
     assert app.viewport.lookdev_state.exposure == 1.0
+
+
+def test_a_display_mode_key_in_the_room_draws_flat_and_closing_restores_shaded(app):
+    """The display-mode key Flat works inside the room (the LookDev skin's `FLAT` variant); the panel's "Flat" is the
+    same mode. Closing restores the mode from before the room."""
+    app.open_lookdev()
+    app.dispatch_command(commands.SET_FLAT_SHADED)
+    assert app.display.mode is DisplayMode.FLAT_SHADED and app.viewport.flat
+    keys = app.viewport._lookdev_programs()[0]
+    assert keys and all(len(k) == 15 and k[-1] for k in keys)
+    app.close_lookdev()
+    assert app.display.mode is DisplayMode.SHADED and not app.viewport.flat

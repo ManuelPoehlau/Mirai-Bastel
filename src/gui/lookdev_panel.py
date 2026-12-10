@@ -171,6 +171,12 @@ class LookdevPanel:
         if changed:
             app.set_lookdev_wire(on)
         imgui.same_line()
+        changed, on = imgui.checkbox(lm.FLAT, st.flat)
+        if changed:
+            app.set_lookdev_flat(on)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(lm.FLAT_HINT)
+        imgui.same_line()
         changed, on = imgui.checkbox("Augen: Vorschau", st.eye_preview)
         if changed:
             app.set_eye_display(preview=on)

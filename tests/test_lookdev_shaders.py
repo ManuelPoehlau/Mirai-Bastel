@@ -454,3 +454,21 @@ def test_the_soft_shadow_variant_replaces_the_two_key_lookups_and_reads_the_raw_
 
 def re_uniforms(src: str) -> list[str]:
     return re.findall(r"^uniform \w+ (\w+)", src, flags=re.M)
+
+
+def test_flat_off_keeps_every_pin_and_the_flat_variant_reads_the_face_normals():
+    """Flat (the display mode in the room): `flat=False` = the sources before it; the `FLAT` variant takes the
+    polygon's Newell normal from the face data (no triangulation diagonal) before the normal's derivatives."""
+    from viewport.lookdev_pass import LookdevPass
+
+    assert skin_sources_digest(flat=False) == (12, PINNED_SKIN_SOURCES_SHA256)
+    assert skin_sources_digest(shadow=True, flat=False) == (12, PINNED_S1_SKIN_SOURCES_SHA256)
+    fragment = ls.skin_sources({"position": 0, "normal": 1}, False, True, flat=True)[2][0]
+    assert "#define FLAT 1" in fragment
+    assert fragment.index("texelFetch(u_ld_face_normals") < fragment.index("vec3 dndx = dFdx(n);")
+    plain = ls.skin_sources({"position": 0, "normal": 1}, False, True)[2][0]
+    assert "u_ld_face_normals" not in plain
+    # the key: unchanged without flat, one more value after the full key with it (key[8] stays the cube)
+    assert LookdevPass.program_key(False, True) == LookdevPass.program_key(False, True, flat=False)
+    key = LookdevPass.program_key(False, True, cube_env=True, flat=True)
+    assert len(key) == 15 and key[8] and key[-1]
