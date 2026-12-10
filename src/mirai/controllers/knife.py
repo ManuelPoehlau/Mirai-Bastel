@@ -476,6 +476,7 @@ class KnifeController:
         knife = KnifeTool()
         knife.activate()
         knife.begin(mesh=services.scene.mesh, scene=services.scene, selection=services.selection,
+                    derive=services.inherit_hidden,
                     **({} if view is None else {"symmetric_commit": coordinator, "symmetric_view": view}))
         services.interaction.start(KnifeSession(self, knife, view, before))
         # R-SEL-2 (as in the Playground): the Knife draws its own preview, the selection hover must not stay drawn

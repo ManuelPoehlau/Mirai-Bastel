@@ -122,6 +122,7 @@ class ExtrudeTool(Tool):
         self._before_sel_faces: frozenset = frozenset()
         self._total_distance: float = 0.0
         self._symmetric = None  # optionaler Plan (siehe Modul-Docstring)
+        self._derive = None  # Folge-Callback des Hosts für neue Faces (`_on_begin`)
         self._refusal: str | None = None
 
     @property
@@ -146,7 +147,11 @@ class ExtrudeTool(Tool):
 
     # -- Tool hooks ----------------------------------------------------------
 
-    def _on_begin(self, scene, camera, face_ids: set[FaceId], symmetric_plan=None, shown=None, **_: Any) -> None:
+    def _on_begin(self, scene, camera, face_ids: set[FaceId], symmetric_plan=None, shown=None, derive=None,
+                  **_: Any) -> None:
+        # `derive(mesh, change, parents)`: the host's view-state follow-up of new faces (hidden faces stay hidden,
+        # `Application._hidden_inherit`), called after the topology is built and again at the commit, inside the
+        # recording, with the source face of every wall and cap.
         # Validation first: a refused begin must leave the mesh and the tool untouched.
         mesh = scene.mesh
         face_ids_frozen = frozenset(face_ids)
@@ -173,6 +178,7 @@ class ExtrudeTool(Tool):
         self._scene = scene
         self._camera = camera
         self._symmetric = symmetric_plan
+        self._derive = derive
         self._refusal = None
 
         # Änderungs-Journal vor jeder Mutation (AD-023 H1): Commit -> MeshDelta, Cancel -> Rollback
@@ -296,6 +302,8 @@ class ExtrudeTool(Tool):
                 valid_new = {fid for fid in self._new_face_ids if mesh.is_valid_face(fid)}
                 if valid_new:
                     sel.add(valid_new)
+        if self._derive is not None:  # after the selection sync: the host drops what stays hidden from it
+            self._derive(mesh, self._before_state, {f: (src,) for f, src in self._face_source.items()})
 
     def _on_update(self, dx: float, dy: float, width: int, height: int) -> None:
         if self._normal is None or not self._old_to_new:
@@ -343,6 +351,8 @@ class ExtrudeTool(Tool):
         # Saved regions (PROVISIONAL, Manu 2026-10-25): caps and walls inherit from the face they grew from; written
         # inside the still active recording, so Undo restores the mesh and the regions together.
         inherit_children_into(mesh, {f: (src,) for f, src in self._face_source.items()})
+        if self._derive is not None:
+            self._derive(mesh, change, {f: (src,) for f, src in self._face_source.items()})
         self._scene.history.push(
             MeshDeltaCommand(mesh=mesh, delta=mesh.end_change(change), description="Extrude")
         )
@@ -387,6 +397,7 @@ class ExtrudeTool(Tool):
         self._before_sel_faces = frozenset()
         self._total_distance = 0.0
         self._symmetric = None
+        self._derive = None
         self._refusal = None
 
     # -- Intern --------------------------------------------------------------

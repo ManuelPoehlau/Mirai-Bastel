@@ -360,6 +360,12 @@ class AppServices:
         app = self._app
         return app._hidden.border(app.scene.mesh)
 
+    def inherit_hidden(self, mesh, change, parents=None) -> bool:
+        """After a topology edit, inside its active recording: new faces made out of hidden geometry stay hidden
+        (`Application._hidden_inherit`, pushed at once). Reason for the member (AD-027 M6): the Extrude, Bevel / Inset
+        and Knife gestures commit on their own; Hide stays in `Application` (§3.4)."""
+        return self._app._hidden_inherit(mesh, change, parents)
+
     def hidden_faces(self) -> set:
         """The edit object's hidden faces (`mirai.hidden`; also a face whose corners are hidden). Reason for the member
         (AD-027 M6): Surface Slide never enters hidden faces (walls); Hide stays in `Application` (§3.4)."""

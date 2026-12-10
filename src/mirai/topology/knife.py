@@ -222,6 +222,7 @@ class KnifeTool(Tool):
         self.last_resolution: KnifeResolution | None = None
         self.last_problem: str | None = None
         self._symmetric_commit = None
+        self._derive = None  # the host follow-up at commit (`_on_begin`)
         self._symmetric_view = None
         self._stretch_faces: dict = {}
 
@@ -239,10 +240,13 @@ class KnifeTool(Tool):
         self._view = None if camera is None else View(camera, width, height, cache, occlusion)
 
     def _on_begin(self, mesh=None, scene=None, selection=None, symmetric_commit=None, symmetric_view=None,
-                  **_) -> None:
+                  derive=None, **_) -> None:
         """`symmetric_commit`: the optional commit coordinator `(mesh, session path, session_before) ->
         KnifeResolution` (AD-SYM-03 §10); `symmetric_view`: the optional click-time view of the same
-        symmetry (`.refusal(path, cut_faces)`, slice 6c); `None` = the Knife as it always was."""
+        symmetry (`.refusal(path, cut_faces)`, slice 6c); `None` = the Knife as it always was. `derive(mesh, change)`:
+        the host's view-state follow-up of the cut, run with the region inheritance inside the commit's recording
+        (hidden faces stay hidden, `Application._hidden_inherit`)."""
+        self._derive = derive
         self._mesh = mesh
         self._geom = mesh
         self._symmetric_commit = symmetric_commit
@@ -731,7 +735,10 @@ class KnifeTool(Tool):
         self._redo.clear()
         self.last_problem = None
         # Saved regions: the faces the cuts create join their parents' regions, in the same Undo step.
-        start = self._session_before = SessionStart(self._mesh, on_finish=inherit_into)
+        derive = self._derive
+        on_finish = inherit_into if derive is None else (lambda mesh, change: (inherit_into(mesh, change),
+                                                                              derive(mesh, change)))
+        start = self._session_before = SessionStart(self._mesh, on_finish=on_finish)
         try:
             if self._symmetric_commit is None:
                 # Points in space are no mesh points: the resolver gets the path without them, the "space"

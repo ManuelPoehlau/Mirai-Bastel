@@ -678,6 +678,7 @@ class ExtrudeGesture(GestureSession):
             faces = set(plan.face_ids)
             context["symmetric_plan"] = plan
         context["face_ids"] = faces
+        context["derive"] = services.inherit_hidden  # walls and caps grown from hidden faces stay hidden
         try:
             self._controller.tool_manager.begin_current_interaction(context)
         except TopologyToolError as exc:
@@ -1190,6 +1191,7 @@ class OffsetGesture(GestureSession):
                 self.before = None
                 raise
             self.begun = True
+            services.inherit_hidden(mesh, self.before)  # the mirrored part on a hidden half stays hidden while dragged
             self._controller.topology_changed()
             dx = px
         result = self.result
@@ -1219,6 +1221,7 @@ class OffsetGesture(GestureSession):
             if self.symmetric is not None:
                 self.symmetric.finish(mesh, self.before)
             face_regions_api.inherit_into(mesh, self.before)
+            services.inherit_hidden(mesh, self.before)
         except SymmetryRefusal as exc:
             self.abort()
             services.status(str(exc))

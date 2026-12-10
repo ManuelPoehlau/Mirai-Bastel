@@ -292,8 +292,8 @@ _MASK_COMMANDS = commands.MASK_COMMANDS
 _HIDE_COMMANDS = commands.HIDE_COMMANDS
 _REGION_COMMANDS = commands.POLYGROUP_COMMANDS
 
-#: Commands that rewrite topology next to their selection: with hidden geometry around the selection they are
-#: refused instead of silently changing faces the artist cannot see (`Application._hidden_refusal`). Loop Insert is not in
+#: Commands that rewrite topology next to their selection: with hidden geometry in the way around the selection they
+#: are refused instead of silently changing faces the artist cannot see (`Application._hidden_refusal`). Loop Insert is not in
 #: the list: its ring ends at hidden faces (`edge_ring(..., blocked)`) and `_edge_connect` guards the rest.
 _TOPOLOGY_COMMANDS = frozenset(
     {
@@ -3464,9 +3464,8 @@ class Application:
             return result
 
         hidden = self._hidden
-        guarded = (
-            [f for f in mesh.all_face_ids() if hidden.is_hidden_face(mesh, f)] if hidden else []
-        )
+        # Hidden faces in the way must survive (a hidden mirror half is rewritten as the mirror and stays hidden).
+        guarded = list(hidden.blocking(mesh).faces) if hidden else []
         try:
             self._mesh_transaction(description, mutate, on_applied=residue)
         except (TopologyToolError, SymmetryRefusal) as exc:
@@ -4559,6 +4558,18 @@ class Application:
         self._mask_push()
         self._soft_preview_refresh()
 
+    def _hidden_inherit(self, mesh: Mesh, change, parents=None, push: bool = True) -> bool:
+        """After a topology edit, inside its still active recording `change`: the faces it created out of hidden
+        geometry join the hidden set (`HiddenSet.inherit`; `parents`: child -> source faces when the tool knows them,
+        else read from the journal). `push`: the viewport, the pickers and the selection learn it at once (a tool that
+        commits on its own); `_mesh_transaction` pushes after its residue. True = the hidden set grew."""
+        hidden = self._hiddens.get(self._hidden_owner)
+        if not hidden or not hidden.inherit(mesh, change, parents):
+            return False
+        if push:
+            self._hidden_push()
+        return True
+
     def _prune_hidden_selection(self) -> None:
         hidden = self._hidden
         if not hidden:
@@ -4579,9 +4590,11 @@ class Application:
 
     def _hidden_refusal(self, command: str) -> str | None:
         """The refusal text (`can_run` stage 5) if `command` would rewrite geometry the artist has hidden: the
-        selection (else the hovered element) touches a hidden vertex, or - the Knife, `C` with nothing
-        selected - anything is hidden at all. Cheap exit when nothing is hidden. Pure (reads, never creates,
-        the edit object's `HiddenSet`)."""
+        selection (else the hovered element) touches hidden geometry that is in the way (`touches_hidden`), or - the
+        Knife, `C` with nothing selected - anything in the way is hidden at all. Under symmetry a hidden element whose
+        mirror partner is visible is not in the way: the edit is mirrored onto it and its new faces stay hidden
+        (`HiddenSet.inherit`). Cheap exit when nothing is hidden. Pure (reads, never creates, the edit object's
+        `HiddenSet`)."""
         hidden = self._hiddens.get(self._hidden_owner)
         if not hidden or self.selection.mode is SelectionMode.OBJECT:
             return None
@@ -4591,8 +4604,9 @@ class Application:
         if not vertices and selection.hovered is not None and command != commands.CONNECT:
             vertices = set(element_vertices(mesh, selection.hovered))
         if not vertices:
-            if command != commands.CONNECT:
-                return None  # the command's own "nothing selected" refusal speaks
+            if command != commands.CONNECT or not hidden.blocking(mesh):
+                # the command's own "nothing selected" refusal speaks; a hidden mirror half is not in the Knife's way
+                return None
             text = "Knife"
         elif touches_hidden(mesh, hidden, vertices):
             text = "Topology edit"
@@ -4614,7 +4628,7 @@ class Application:
             if not hidden:
                 self._set_status("Nothing is hidden")
                 return False
-            count = hidden.describe()
+            count = hidden.describe(mesh)
             hidden.show_all()
             self._hidden_push()
             self._set_status(f"Shown all ({count})")
@@ -4708,7 +4722,7 @@ class Application:
             self._set_status("Hide: everything would be hidden")
             return False
         self._hidden_push()  # a hidden element leaves the selection; Isolate keeps what it isolated
-        self._set_status(f"{label} ({hidden.describe()} hidden, Alt+H shows all)")
+        self._set_status(f"{label} ({hidden.describe(self.scene.mesh)} hidden, Alt+H shows all)")
         return True
 
     def _mask_command(self, command: str) -> bool:
@@ -4981,7 +4995,7 @@ class Application:
             return True
         hidden.hide_faces(group)
         self._hidden_push()
-        self._set_status(f"{label} hidden ({hidden.describe()} hidden, Shift+Ctrl+click on empty space shows all)")
+        self._set_status(f"{label} hidden ({hidden.describe(mesh)} hidden, Shift+Ctrl+click on empty space shows all)")
         return True
 
     def _region_edit(self, command: str, name: str) -> bool:
@@ -6158,6 +6172,9 @@ class Application:
         try:
             result = mutate(mesh)
             face_regions_api.inherit_into(mesh, change)
+            # Hidden faces (view state, no Undo needed: dead IDs stay in the set): a face this edit made out of
+            # hidden geometry stays hidden - the mirror half of a symmetric edit with one half hidden (Manu 2026-12-10).
+            hidden_grew = self._hidden_inherit(mesh, change, push=False)
         except BaseException:
             mesh.rollback_change(change)
             raise
@@ -6176,6 +6193,8 @@ class Application:
         self.history.push(command if companion is None else CompositeCommand([command, companion], description))
         if on_applied is not None:
             on_applied(result)
+        if hidden_grew:
+            self._hidden_push()  # after the residue: the selection keeps nothing that stayed hidden
         # AD-025 §4.2: a change of point layers only moves nothing the viewport draws (the rest
         # shape): no topology rebuild now, and none on its Undo / Redo (a non-mesh mirror entry).
         layer_only = not (delta.vertices or delta.edges or delta.faces or delta.face_uvs) and (

@@ -3,7 +3,8 @@
 - Smooth / Relax keep the border of what is visible fixed, like a mesh border (`HiddenSet.border`).
 - Under symmetry a hidden element whose mirror partner is visible is not in the way (`HiddenSet.blocking`): with one
   half hidden (Alt+Shift+H, `HIDE_HALF`) the visible half is edited with symmetry on, the hidden half follows exactly;
-  topology edits whose mirror side reaches hidden geometry stay refused (`touches_hidden`).
+  topology edits whose mirror side reaches it are allowed, their new faces there stay hidden (`touches_hidden`,
+  `HiddenSet.inherit`; the edits themselves: `test_hidden_topology.py`).
 """
 
 from __future__ import annotations
@@ -146,18 +147,24 @@ def test_smooth_on_the_visible_half_mirrors_onto_the_hidden_half():
     assert all(abs(a - b) < 1e-9 for a, b in zip(mesh.vertex_position(p), expected))
 
 
-def test_topology_edit_is_refused_when_its_mirror_side_reaches_hidden_geometry():
+def test_a_hidden_mirror_half_is_not_in_the_way_of_a_topology_edit():
+    """Before 2026-12-10 (second slice) refused: new faces on the hidden side would not have stayed hidden."""
     app = make_app("head_basemesh")
     mesh = app.scene.mesh
     hidden = HiddenSet()
     hidden.hide_faces(half_faces(mesh, True))
     partner = mirror_partners(mesh)
-    v = next(v for v in mesh.all_vertex_ids() if partner.get(v) not in (None, v)
-             and not touches_hidden(mesh, HiddenSet(), [v]))
-    side_of = lambda u: hidden.is_hidden_vertex(mesh, u)  # noqa: E731
-    visible = v if not side_of(v) else partner[v]
-    assert touches_hidden(mesh, hidden, [visible])  # its partner lies in the hidden half
+    pairs = [(v, p) for v, p in partner.items() if p != v and hidden.is_hidden_vertex(mesh, p)
+             and not hidden.is_hidden_vertex(mesh, v)]
+    assert pairs
+    assert not any(touches_hidden(mesh, hidden, [v]) for v, _p in pairs)  # its partner lies in the hidden half
+    # hidden on both sides (a pair hidden together) is in the way again
+    v, p = pairs[0]
+    around = {f for e in mesh.vertex_edges(v) for f in mesh.edge_faces(e)}
+    hidden.hide_faces(around)
+    assert touches_hidden(mesh, hidden, [v]) and touches_hidden(mesh, hidden, [p])
     mesh.symmetry_definition = None
     hidden._changed()
     far = [u for u in mesh.all_vertex_ids() if not touches_hidden(mesh, hidden, [u])]
     assert far  # without symmetry only the neighbourhood counts
+    assert touches_hidden(mesh, hidden, [p])  # and every hidden element is in the way

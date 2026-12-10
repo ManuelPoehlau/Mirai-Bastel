@@ -774,7 +774,7 @@ def test_without_a_definition_t_is_the_b9_extrude():
         hold_t(app)
     finally:
         ExtrudeTool.begin = original
-    assert seen == [["camera", "face_ids", "scene"]]  # no plan was passed
+    assert seen == [["camera", "derive", "face_ids", "scene"]]  # no plan was passed (`derive`: hidden faces, 2026-12-10)
     assert app.status_message == "Extrude committed"
 
 

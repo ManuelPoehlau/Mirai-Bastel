@@ -20,24 +20,30 @@ Where it acts (one choke point each, all fed by `Application._hidden_push`):
 - transforms: hidden vertices (also those whose faces are all hidden) count as fully masked
   (`Application._mask_values`); a corner a visible face still uses moves, as in Blender;
 - loops, rings and topology commands stop at the corners of hidden faces: a loop does not take a hidden edge, a
-  ring does not enter a hidden face, a topology command next to a hidden face or edge - or, under symmetry, whose
-  mirror side is next to one - is refused (`touches_hidden`);
+  ring does not enter a hidden face, a topology command next to a hidden face or edge that is *in the way*
+  (`blocking`) - or, under symmetry, whose mirror side is next to one - is refused (`touches_hidden`);
+- topology edits: a face an edit creates stays hidden when the faces it came from were hidden (`inherit`, read from
+  the edit's change journal like the region inheritance), so a symmetric edit that rewrites a hidden mirror half
+  leaves its new faces hidden there (Manu 2026-12-10);
 - Smooth / Relax (gesture and brush) keep the border of what is visible fixed, like a mesh border (`border`,
   Manu 2026-12-10: "wie eine normale Mesh Border").
 
 Symmetry and a hidden mirror half (Manu 2026-12-10): under a symmetry definition a hidden element whose mirror
 partner is visible is not *in the way* - the edit on the visible side is mirrored onto it as always. Only the hidden
 elements whose partner is hidden too (or that have none) block (`blocking`): they are fully masked and form the
-border. So one half can be hidden (`half_faces`, the Hide Half command) and the other one worked on with symmetry on;
-the seam stays on the plane and the hidden half follows exactly.
+border. So one half can be hidden (`half_faces`, the Hide Half command) and the other one worked on with symmetry on,
+topology edits included; the seam stays on the plane and the hidden half follows exactly. The same holds for an
+isolated group whose mirror group is hidden; at the group's own border the rest of the mesh stays in the way.
 
-IDs are never reused (AD-001), so a hidden ID that an Undo brings back is still hidden; stale IDs are
-ignored where they are read.
+IDs are never reused (AD-001), so a hidden ID that an Undo brings back is still hidden; stale IDs stay in the sets
+(`prune` keeps them) and are ignored where they are read. Undo / Redo therefore need no hidden bookkeeping: the parents
+an Undo brings back were never taken out, the children a Redo brings back were added by `inherit`.
 """
 
 from __future__ import annotations
 
-from typing import Iterable
+from collections import defaultdict
+from typing import Iterable, Mapping
 
 from core import EdgeId, FaceId, Mesh, VertexId
 from viewport.hidden_rule import NOTHING, Resolved, edge_is_hidden, face_is_hidden, resolve, vertex_is_hidden
@@ -69,13 +75,17 @@ class HiddenSet:
         """The explicitly hidden faces (face mode)."""
         return frozenset(self._faces)
 
-    def describe(self) -> str:
-        """"12 points", "4 faces" or "12 points, 4 faces" - for status lines."""
+    def describe(self, mesh: Mesh | None = None) -> str:
+        """"12 points", "4 faces" or "12 points, 4 faces" - for status lines (with `mesh`: only the live IDs)."""
+        vertices, faces = self._vertices, self._faces
+        if mesh is not None:
+            vertices = [v for v in vertices if mesh.is_valid_vertex(v)]
+            faces = [f for f in faces if mesh.is_valid_face(f)]
         parts = []
-        if self._vertices:
-            parts.append(f"{len(self._vertices)} points")
-        if self._faces:
-            parts.append(f"{len(self._faces)} faces")
+        if vertices:
+            parts.append(f"{len(vertices)} points")
+        if faces:
+            parts.append(f"{len(faces)} faces")
         return ", ".join(parts) or "nothing"
 
     def hide(self, vertices: Iterable[VertexId]) -> None:
@@ -118,11 +128,109 @@ class HiddenSet:
         self._changed()
 
     def prune(self, mesh: Mesh) -> None:
-        vertices = {v for v in self._vertices if mesh.is_valid_vertex(v)}
-        faces = {f for f in self._faces if mesh.is_valid_face(f)}
-        if vertices != self._vertices or faces != self._faces:
-            self._vertices, self._faces = vertices, faces
-            self._changed()
+        """Nothing to drop: a dead ID stays, because an Undo / Redo of a topology edit can bring it back and it must
+        come back hidden (AD-001: IDs are never reused). Kept as the hook `Application._hidden_push` calls."""
+
+    def inherit(self, mesh: Mesh, change, parents: Mapping[FaceId, Iterable[FaceId]] | None = None) -> bool:
+        """After a topology edit: every face the edit created joins the hidden face set when it comes from hidden
+        geometry. Read from `change` (the edit's still active `MeshChange`: before-records, None for a created
+        element) like the region inheritance (`mirai.regions.candidate_parents`). True = the sets changed.
+
+        - A created face with parents (`parents`, child -> the faces it grew from, else the journal's candidate
+          parents) is hidden when *all* of them were hidden before the edit; a face that mixes hidden and visible
+          parents (a Dissolve across the visible border) stays visible - fail open, the artist sees it.
+        - A created face without parents (walls, caps, bridges): hidden when it has corners that existed before and
+          all of them were hidden vertices; with no such corner it follows its neighbours (hidden when every
+          neighbour that is decided is hidden).
+        - A face that keeps its ID and was hidden stays hidden (its hidden corner may have been replaced).
+
+        Only adds: nothing visible becomes hidden that did not come from hidden geometry, and a symmetric edit that
+        rewrites a hidden mirror half leaves its new faces hidden there."""
+        if not self:
+            return False
+        records = change.faces
+        hidden_vertices, hidden_faces = self._vertices, self._faces
+        created = [f for f, rec in records.items() if rec is None and mesh.is_valid_face(f)]
+        kept = [f for f, rec in records.items() if rec is not None and mesh.is_valid_face(f)]
+        if not created and not kept:
+            return False
+
+        def was_hidden(face: FaceId) -> bool:
+            if face in hidden_faces:
+                return True
+            rec = records[face] if face in records else (mesh.face_vertices(face) if mesh.is_valid_face(face) else None)
+            return rec is not None and any(v in hidden_vertices for v in rec)
+
+        added = {
+            f for f in kept
+            if f not in hidden_faces and was_hidden(f)
+            and not any(v in hidden_vertices for v in mesh.face_vertices(f))
+        }
+        if not created:
+            return self._add_faces(added)
+
+        before_faces_of: dict[VertexId, list[FaceId]] = defaultdict(list)
+        for f, rec in records.items():
+            if rec is not None:
+                for v in rec:
+                    before_faces_of[v].append(f)
+
+        def vertex_was_hidden(v: VertexId) -> bool:
+            # the vertex rule (`viewport.hidden_rule`) on the faces around `v` before the edit
+            if v in hidden_vertices:
+                return True
+            around = {f for e in mesh.vertex_edges(v) for f in mesh.edge_faces(e) if f not in records}
+            around.update(before_faces_of.get(v, ()))
+            return bool(around & hidden_faces) and all(was_hidden(f) for f in around)
+
+        if parents is None:
+            from .regions import candidate_parents
+
+            parents = candidate_parents(mesh, change)
+        vertex_records = change.vertices
+        decided: dict[FaceId, bool] = {}
+        open_faces: list[FaceId] = []
+        for c in created:
+            ps = tuple(parents.get(c, ()))
+            if ps:
+                decided[c] = all(was_hidden(p) for p in ps)
+                continue
+            old = [v for v in mesh.face_vertices(c) if vertex_records.get(v, True) is not None]
+            if old:
+                decided[c] = all(vertex_was_hidden(v) for v in old)
+            else:
+                open_faces.append(c)
+        created_set = set(created)
+
+        def hidden_now(face: FaceId) -> bool:
+            if face in decided:
+                return decided[face]
+            return face in hidden_faces or face in added or any(v in hidden_vertices for v in mesh.face_vertices(face))
+
+        while open_faces:
+            progress = False
+            for c in list(open_faces):
+                known = [
+                    hidden_now(g)
+                    for e in mesh.face_edges(c) for g in mesh.edge_faces(e)
+                    if g != c and (g in decided or g not in created_set)
+                ]
+                if known:
+                    decided[c] = all(known)
+                    open_faces.remove(c)
+                    progress = True
+            if not progress:
+                break  # an island of new faces without a decided neighbour stays visible
+        added.update(c for c, hidden in decided.items() if hidden)
+        return self._add_faces(added)
+
+    def _add_faces(self, faces: set[FaceId]) -> bool:
+        faces = faces - self._faces
+        if not faces:
+            return False
+        self._faces.update(faces)
+        self._changed()
+        return True
 
     def resolve(self, mesh: Mesh) -> Resolved:
         """Every hidden vertex, edge and face of `mesh` (`viewport.hidden_rule.resolve`)."""
@@ -198,13 +306,16 @@ class HiddenSet:
 
 
 def touches_hidden(mesh: Mesh, hidden: HiddenSet, vertices: Iterable[VertexId]) -> bool:
-    """True if a vertex, edge or face around any of `vertices` is hidden - i.e. an operation on them would reach
-    geometry the artist cannot see (a corner of a hidden face counts). Under symmetry the mirror partners count too:
-    a symmetric topology edit rewrites both sides, and new faces on a hidden side would not stay hidden. Cheap exit
-    when nothing is hidden."""
+    """True if a vertex, edge or face around any of `vertices` is hidden and in the way (`HiddenSet.blocking`) - i.e.
+    an operation on them would reach geometry the artist cannot see (a corner of a hidden face counts). Under symmetry
+    the mirror partners count too: a symmetric topology edit rewrites both sides. A hidden element whose mirror partner
+    is visible is not in the way: the edit reaches it as the mirror of the visible side, and the faces it creates there
+    stay hidden (`HiddenSet.inherit`, Manu 2026-12-10). Cheap exit when nothing is hidden."""
     if not hidden:
         return False
-    resolved = hidden.resolve(mesh)
+    resolved = hidden.blocking(mesh)
+    if not resolved:
+        return False
     if mesh.symmetry_definition is not None:
         partner = mirror_partners(mesh)
         vertices = set(vertices)

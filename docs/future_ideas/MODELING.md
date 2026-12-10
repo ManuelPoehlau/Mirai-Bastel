@@ -47,8 +47,21 @@ Beide sollen die aktuelle Auswahl oder einen gezielten Bereich berücksichtigen,
 > maskiert, bildet keinen Rand und folgt der gespiegelten Bearbeitung. `Alt+Shift+H` (Manu 2026-12-10 „Alt+Shift+H passt“,
 > `keymap.json`) blendet bei eingeschalteter Symmetrie die Spiegelhälfte unter dem Cursor aus (ohne
 > Hover die zur Kamera), erneut die andere Hälfte; polygongenau, die Seam bleibt sichtbar. So bleibt Symmetrie an (kein
-> Verschieben der Seam, kein Re-Symmetrize) und die versteckte Hälfte folgt exakt. Topologie-Befehle, deren Spiegelseite
-> an Verstecktes reicht, bleiben abgelehnt (neue Faces auf der versteckten Seite blieben nicht versteckt).
+> Verschieben der Seam, kein Re-Symmetrize) und die versteckte Hälfte folgt exakt.
+>
+> **Topologie unter Symmetrie mit Verstecktem (Manu 2026-12-10, `PROVISIONAL`):** Eine Face, die eine Topologie-Operation
+> aus versteckter Geometrie erzeugt, bleibt versteckt (`HiddenSet.inherit`, aus dem Änderungs-Journal der Operation wie
+> die Regionen-Vererbung): mit Eltern (Split, Knife, Loop Insert, Dissolve; Extrude nennt sie selbst) genau dann, wenn
+> *alle* Eltern versteckt waren — gemischte Eltern (ein Dissolve über den sichtbaren Rand) bleiben sichtbar; ohne Eltern
+> (Wände, Deckel) nach ihren alten Ecken, sonst nach ihren Nachbarn. Angeschlossen an jeder Commit-Stelle
+> (`Application._mesh_transaction`, Extrude- und Bevel/Inset-Geste schon während des Ziehens, Knife-Commit). Damit sind
+> Topologie-Befehle nur noch abgelehnt, wenn Verstecktes *im Weg* ist (`touches_hidden` auf `HiddenSet.blocking`):
+> eine versteckte Hälfte (Alt+Shift+H) oder eine versteckte Spiegelgruppe einer isolierten Gruppe (Shift+Ctrl+Klick) wird
+> gespiegelt mitbearbeitet und bleibt versteckt; am Rand einer isolierten Gruppe (dort ist auch die Spiegelseite
+> versteckt) bleibt es bei „hidden geometry in the way“, der Rand bleibt bestehen. Knife ohne Auswahl ist nur noch
+> abgelehnt, wenn etwas im Weg versteckt ist. Undo/Redo brauchen keine Buchhaltung: tote IDs bleiben in der Menge
+> (`prune` verwirft sie nicht mehr), ein Undo bringt die Eltern versteckt zurück, ein Redo die Kinder. Grenze: wer
+> zwischen Undo und Redo die versteckte Hälfte wechselt, bekommt die wiederkehrenden Faces mit ihrem alten Zustand.
 
 Ein Mesh soll sich lokal leichter bearbeiten lassen:
 
