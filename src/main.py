@@ -154,7 +154,7 @@ Scope (binding, see the handoffs):
   X/Y/Z = 0, Break pair, Re-sync pair - mode `4`, on the selected objects (`Application.mirror_copy`, ...).
   A paired object's partner follows W/E/R and the gizmo mirrored (`install_handlers(..., mirror_menu=...)`).
 - Polygroups / saved regions (`PROVISIONAL`, AD-REGIONS-01, `src/mirai/regions.py`): Ctrl+G makes the selected faces a new group
-  (`Group N`; never overwrites one, a face is in one group), Shift+G / Shift+Alt+G pick the active group, Ctrl+Shift+G adds,
+  (`Group N`; never overwrites one, a face is in one group; faces left in no group become one more group), Shift+G / Shift+Alt+G pick the active group, Ctrl+Shift+G adds,
   Ctrl+Alt+G removes, Ctrl+Alt+N saves the group as a named set (Brow, Upper Lip, …), Alt+G selects it, Ctrl+Alt+H isolates,
   Ctrl+Alt+M masks (the whole group, hidden parts included), Ctrl+Alt+Backspace deletes it; stored in the Mesh (Undo, scene file); a face a topology edit creates joins a region when all its
   parents were in it. Every region has its own desaturated face colour (Ctrl+Alt+D shows / hides them). Shift+Ctrl+click (ZBrush-like) takes the
@@ -164,7 +164,8 @@ Scope (binding, see the handoffs):
 - Hide / Isolate (`PROVISIONAL`, `src/mirai/hidden.py`): Ctrl+H hides the selection, Ctrl+Shift+H isolates it, Alt+H shows
   all; in face mode exactly the selected faces (their neighbours stay whole), in vertex / edge mode the selected vertices
   and what touches them; hidden geometry is neither drawn nor picked nor moved, loops stop at it, and topology edits next
-  to it are refused.
+  to it are refused; Smooth / Relax keep the border of what is visible fixed. Alt+Shift+H (symmetry on) hides the mirror half
+  under the cursor (again: the other half): symmetry stays on and the hidden half follows the edits as the mirror.
 - Mask Geometry (`PROVISIONAL`, `src/mirai/mask.py`): Ctrl+M masks / unmasks the selection, Ctrl+Shift+M inverts,
   Alt+Shift+M clears; masked points are skipped by W/E/R and Smooth / Relax and drawn dark (`GLMaskOverlay` in `GL_TYPES`).
 - Symmetry display (Shift+Ctrl+S, window level): shows / hides the symmetry plane and the seam / problem

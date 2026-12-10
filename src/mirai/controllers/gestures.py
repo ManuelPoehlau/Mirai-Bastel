@@ -1025,7 +1025,8 @@ class SmoothGesture(GestureSession):
 
     def _replan(self, mesh, weights, mask):
         return plan_smooth(
-            mesh, self.seeds, relax=self.plan.relax, weights=weights, mask=mask, index=_index(self.pairing)
+            mesh, self.seeds, relax=self.plan.relax, weights=weights, mask=mask, index=_index(self.pairing),
+            pinned=self.services.smooth_pinned(),
         )
 
     def release(self) -> None:
@@ -1469,7 +1470,8 @@ class GestureController:
         try:
             weights = None if soft is None or not target else self.smooth_soft_weights(target, soft, pairing)
             plan = plan_smooth(
-                mesh, target, relax=relax, weights=weights, mask=services.mask_values(target), index=_index(pairing)
+                mesh, target, relax=relax, weights=weights, mask=services.mask_values(target), index=_index(pairing),
+                pinned=services.smooth_pinned(),
             )
         except (SmoothRefused, SoftSymmetryRefusal) as exc:
             label = RELAX_LABEL if relax else SMOOTH_LABEL

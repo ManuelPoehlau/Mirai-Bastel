@@ -394,7 +394,7 @@ class BrushStroke(GestureSession):
             self._ensure_pairing()
             if brush.id in ("smooth", "relax"):
                 moved = smooth_dab(mesh, seeds, soft, relax=brush.id == "relax", pairing=self.pairing, mask=mask,
-                                   amount=DAB_AMOUNT * strength)
+                                   amount=DAB_AMOUNT * strength, pinned=services.smooth_pinned())
             elif brush.id == "revert":
                 base = services.morph_base_mesh
                 if base is None:

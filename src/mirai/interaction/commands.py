@@ -259,6 +259,10 @@ MASK_CLEAR = "MaskClear"
 HIDE_SELECTION = "HideSelection"
 ISOLATE_SELECTION = "IsolateSelection"
 SHOW_ALL = "ShowAll"
+# HIDE_HALF (Manu 2026-12-10, agent default key, not yet in keymap.json): with symmetry on, hide one mirror half (the
+# side under the cursor, else the side facing the camera; again: the other side). Symmetry stays on: the visible half
+# is edited, the hidden half follows as its mirror (`mirai.hidden`, `HiddenSet.blocking`).
+HIDE_HALF = "HideHalf"
 
 # Saved regions / polygroups (docs/future_ideas/MODELING.md, Priorität 1; AD-REGIONS-01; `PROVISIONAL`). Group first,
 # name later (Manu 2026-10-25): NEW makes the faces of the selection (all corners selected) a new group `Group N` - it
@@ -520,7 +524,7 @@ MODE_COMMANDS = (SET_VERTEX_MODE, SET_EDGE_MODE, SET_FACE_MODE, SET_OBJECT_MODE)
 #: Mask Geometry (`mirai.mask`).
 MASK_COMMANDS = (MASK_TOGGLE, MASK_INVERT, MASK_CLEAR)
 #: Hide / Isolate (`mirai.hidden`).
-HIDE_COMMANDS = (HIDE_SELECTION, ISOLATE_SELECTION, SHOW_ALL)
+HIDE_COMMANDS = (HIDE_SELECTION, ISOLATE_SELECTION, SHOW_ALL, HIDE_HALF)
 #: Polygroups (AD-REGIONS-01); not `REGION_...`, which names the commands themselves.
 POLYGROUP_COMMANDS = (
     REGION_NEXT,

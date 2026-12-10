@@ -353,6 +353,13 @@ class AppServices:
         app = self._app
         return set(app._hidden.resolve(app.scene.mesh).vertices)
 
+    def smooth_pinned(self) -> frozenset:
+        """The border of what is visible (`HiddenSet.border`): Smooth / Relax keep it fixed like a mesh border
+        (Manu 2026-12-10). Reason for the member (AD-027 M6): the smooth gesture and brush plan with it; Hide stays
+        in `Application` (§3.4)."""
+        app = self._app
+        return app._hidden.border(app.scene.mesh)
+
     def hidden_faces(self) -> set:
         """The edit object's hidden faces (`mirai.hidden`; also a face whose corners are hidden). Reason for the member
         (AD-027 M6): Surface Slide never enters hidden faces (walls); Hide stays in `Application` (§3.4)."""

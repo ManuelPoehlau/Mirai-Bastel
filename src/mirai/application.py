@@ -64,7 +64,7 @@ from viewport.resource_store import ResourceStore, TraceStore
 from . import attach as attach_api
 from . import detach as detach_api
 from . import regions as face_regions_api
-from .hidden import HiddenSet, mirrored_faces, touches_hidden
+from .hidden import HiddenSet, half_faces, mirrored_faces, touches_hidden
 from .mask import (
     VertexMask,
     effective_mask,
@@ -4524,8 +4524,9 @@ class Application:
         if not self._mask and not hidden and not locked:
             return {}
         # Hidden vertices - also a corner whose faces are all hidden - are fully masked; a corner a visible face
-        # still uses moves with it (Blender).
-        return effective_mask(mesh, self._mask, extra_full=hidden.resolve(mesh).vertices | locked)
+        # still uses moves with it (Blender). Under symmetry a hidden vertex whose partner is visible is not masked:
+        # it follows the mirrored edit (a hidden mirror half, Manu 2026-12-10; `HiddenSet.blocking`).
+        return effective_mask(mesh, self._mask, extra_full=hidden.blocking(mesh).vertices | locked)
 
     def _mask_changed(self, status: str) -> bool:
         self._mask.prune(self.scene.mesh)
@@ -4618,6 +4619,8 @@ class Application:
             self._hidden_push()
             self._set_status(f"Shown all ({count})")
             return True
+        if command == commands.HIDE_HALF:
+            return self._hide_half()
         selection = self.selection
         if selection.mode is SelectionMode.FACE:
             faces = {f for f in selection.faces if mesh.is_valid_face(f)}
@@ -4634,6 +4637,44 @@ class Application:
         if mesh.symmetry_definition is not None:
             target |= mirrored_selection(mesh, target)  # a pair is hidden together
         return self._hide_vertices(command, target)
+
+    def _hide_half(self) -> bool:
+        """Alt+Shift+H (Manu 2026-12-10): with symmetry on, hide the mirror half under the cursor (else the half facing
+        the camera); when that half is hidden already, the other half is hidden instead (the sides swap). Polygon-exact,
+        so the seam stays visible. Symmetry stays on: the hidden half is not in the way, it follows the edits as the
+        mirror of the visible one (`HiddenSet.blocking`)."""
+        mesh = self.scene.mesh
+        definition = mesh.symmetry_definition
+        if definition is None:
+            self._set_status("Hide half: symmetry is off (Shift+S)")
+            return False
+        point, normal = definition.plane_point, definition.plane_normal
+
+        def side(p) -> float:
+            return sum((a - o) * n for a, o, n in zip(p, point, normal))
+
+        positive = None
+        hovered = self.selection.hovered
+        if hovered is not None:
+            corners = {v for f in face_regions_api.faces_around(mesh, hovered) for v in mesh.face_vertices(f)}
+            d = sum(side(mesh.vertex_position(v)) for v in corners) / len(corners) if corners else 0.0
+            if abs(d) > 1e-9:
+                positive = d > 0
+        if positive is None:
+            positive = side(self._objects.edit_camera.eye()) > 0  # the half nearer the camera
+        hidden = self._hidden
+        faces = half_faces(mesh, positive)
+        if faces and faces <= hidden.faces():
+            hidden.show_faces(faces)  # that half is hidden already: swap sides
+            positive = not positive
+            faces = half_faces(mesh, positive)
+        if not faces:
+            self._set_status("Hide half: no faces on that side of the symmetry plane")
+            return False
+        hidden.hide_faces(faces)
+        return self._hide_applied(
+            f"{'+' if positive else '-'} half hidden, symmetry stays on (Alt+Shift+H swaps, Alt+H shows all)"
+        )
 
     def _hide_vertices(self, command: str, target: set[VertexId]) -> bool:
         """Hide or isolate the vertices `target` (vertex and edge mode)."""
@@ -4962,15 +5003,18 @@ class Application:
         if mesh.symmetry_definition is not None:
             faces |= set(expand_faces(SymmetryIndex(mesh), faces).union)  # a pair belongs together
         if command == commands.REGION_REMOVE:
-            change = lambda regions: face_regions_api.removed(regions, name, faces)  # noqa: E731
+            change = lambda m: face_regions_api.removed(m.face_regions, name, faces)  # noqa: E731
             verb = "removed from"
+        elif command == commands.REGION_NEW:
+            # the faces in no group become a group of their own (Manu 2026-12-10: two groups, not one + ungrouped)
+            change = lambda m: face_regions_api.grouped_with_rest(m, name, faces)  # noqa: E731
+            verb = "grouped as"
         else:
-            add = command == commands.REGION_ADD
-            change = lambda regions: face_regions_api.grouped(regions, name, faces, add=add)  # noqa: E731
-            verb = "added to" if add else "grouped as"
+            change = lambda m: face_regions_api.grouped(m.face_regions, name, faces, add=True)  # noqa: E731
+            verb = "added to"
         done = self._mesh_transaction(
             f"New {name}" if command == commands.REGION_NEW else name,
-            lambda m: setattr(m, "face_regions", change(m.face_regions)),
+            lambda m: setattr(m, "face_regions", change(m)),
             moved_of=lambda _: set(),
         )
         if not done.changed:

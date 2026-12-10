@@ -63,6 +63,12 @@ def _group(app, faces) -> None:
     _sync(app)
 
 
+def _in_group_1(tints: dict) -> set:
+    """The faces drawn in Group 1's colour (Ctrl+G also makes the rest a group, 2026-12-10)."""
+    colour = api.region_color(api.slot_index("Group 1"))
+    return {f for f, c in tints.items() if c == colour}
+
+
 def _hide(app, faces) -> None:
     app.selection.mode = SelectionMode.FACE
     app.selection.set(set(faces))
@@ -129,7 +135,7 @@ def test_region_colours_stay_on_the_mix_at_every_weight():
     app = _app(4)
     _group(app, _faces(app, 0, 1, 5))
     tints = dict(app.viewport.render_mesh._tints)
-    assert len(tints) == 3
+    assert len(_in_group_1(tints)) == 3 and len(tints) == 16  # the rest is a group too (2026-12-10)
     lid = _target(app, 50)
     _assert_mix_shows_state(app, tints)
     app.set_morph_weight(100, lid)
@@ -159,7 +165,7 @@ def test_group_assign_undo_and_redo_update_the_colours_on_the_mix():
     _target(app, 50)
     _group(app, _faces(app, 4, 5, 6))
     tints = dict(app.viewport.render_mesh._tints)
-    assert len(tints) == 3
+    assert len(_in_group_1(tints)) == 3 and len(tints) == 16  # the rest is a group too (2026-12-10)
     _assert_mix_shows_state(app, tints)
     assert app.key_press(UNDO)
     _sync(app)
@@ -228,9 +234,9 @@ def test_subd_switched_on_after_hide_hides_the_derived_faces():
     _hide(app, _faces(app, 5))
     hidden = _hidden_edit_faces(app)
     _subd(app, True)
-    dead, tinted, per_face = _subd_surface_state(app)
+    dead, _tinted, per_face = _subd_surface_state(app)
     assert len(dead) == len(hidden) * per_face
-    assert len(tinted) == per_face
+    assert len(_in_group_1(app.viewport.surface_render_mesh._tints)) == per_face
 
 
 def test_subd_switched_on_after_show_all_shows_everything():
@@ -253,16 +259,18 @@ def test_morph_and_subd_follow_a_hide_made_before_subd():
     hidden = _hidden_edit_faces(app)
     _subd(app, True)
     assert isinstance(app.viewport.surface_provider, ChainedSurface)
-    dead, tinted, per_face = _subd_surface_state(app)
-    assert len(dead) == len(hidden) * per_face and len(tinted) == 2 * per_face
+    dead, _tinted, per_face = _subd_surface_state(app)
+    assert len(dead) == len(hidden) * per_face
+    assert len(_in_group_1(app.viewport.surface_render_mesh._tints)) == 2 * per_face
     # picking reads the mixed cage with the same hidden set
     cage = app.viewport.cage_mesh
     assert cage is not None and _dead_faces(app.viewport._cage_pick_render_mesh(cage)) == hidden
     for weight in (100, 0, 50):  # a weight step changes no display state
         app.set_morph_weight(weight, lid)
         _sync(app)
-        dead, tinted, _ = _subd_surface_state(app)
-        assert len(dead) == len(hidden) * per_face and len(tinted) == 2 * per_face
+        dead, _tinted, _ = _subd_surface_state(app)
+        assert len(dead) == len(hidden) * per_face
+        assert len(_in_group_1(app.viewport.surface_render_mesh._tints)) == 2 * per_face
     _subd(app, False)
     _assert_mix_shows_state(app, dict(app.viewport.render_mesh._tints))
 

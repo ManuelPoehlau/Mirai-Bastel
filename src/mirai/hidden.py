@@ -20,7 +20,16 @@ Where it acts (one choke point each, all fed by `Application._hidden_push`):
 - transforms: hidden vertices (also those whose faces are all hidden) count as fully masked
   (`Application._mask_values`); a corner a visible face still uses moves, as in Blender;
 - loops, rings and topology commands stop at the corners of hidden faces: a loop does not take a hidden edge, a
-  ring does not enter a hidden face, a topology command next to a hidden face or edge is refused (`touches_hidden`).
+  ring does not enter a hidden face, a topology command next to a hidden face or edge - or, under symmetry, whose
+  mirror side is next to one - is refused (`touches_hidden`);
+- Smooth / Relax (gesture and brush) keep the border of what is visible fixed, like a mesh border (`border`,
+  Manu 2026-12-10: "wie eine normale Mesh Border").
+
+Symmetry and a hidden mirror half (Manu 2026-12-10): under a symmetry definition a hidden element whose mirror
+partner is visible is not *in the way* - the edit on the visible side is mirrored onto it as always. Only the hidden
+elements whose partner is hidden too (or that have none) block (`blocking`): they are fully masked and form the
+border. So one half can be hidden (`half_faces`, the Hide Half command) and the other one worked on with symmetry on;
+the seam stays on the plane and the hidden half follows exactly.
 
 IDs are never reused (AD-001), so a hidden ID that an Undo brings back is still hidden; stale IDs are
 ignored where they are read.
@@ -43,6 +52,8 @@ class HiddenSet:
         # `resolve` per mesh, reused until the sets or the mesh's topology change (a move keeps it): the selection
         # prune, the mask and Soft read it several times per push.
         self._cache: tuple | None = None  # (mesh, MeshWatch, Resolved)
+        # `blocking` / `border` per resolved value and symmetry definition (both are rebuilt when either changes)
+        self._blocking: tuple | None = None  # (Resolved, SymmetryDefinition | None, Resolved, frozenset border)
 
     def __bool__(self) -> bool:
         return bool(self._vertices or self._faces)
@@ -73,6 +84,11 @@ class HiddenSet:
 
     def hide_faces(self, faces: Iterable[FaceId]) -> None:
         self._faces.update(faces)
+        self._changed()
+
+    def show_faces(self, faces: Iterable[FaceId]) -> None:
+        """`faces` leave the explicit face set (vertex-hidden geometry stays hidden)."""
+        self._faces.difference_update(faces)
         self._changed()
 
     def show_all(self) -> None:
@@ -124,6 +140,48 @@ class HiddenSet:
         self._cache = (mesh_, watch, resolved)
         return resolved
 
+    def blocking(self, mesh: Mesh) -> Resolved:
+        """The hidden elements that are in the way of an edit: all of them without symmetry; under a symmetry
+        definition only those whose mirror partner is hidden as well or missing (a seam vertex is its own partner).
+        A hidden element with a visible partner receives the mirrored edit instead."""
+        return self._blocking_and_border(mesh)[0]
+
+    def border(self, mesh: Mesh) -> frozenset[VertexId]:
+        """The visible vertices on the edge of what is visible: corners of a blocking hidden face or endpoints of a
+        blocking hidden edge that stay visible. Smooth / Relax keep them fixed like a mesh border. Closed under the
+        mirror pairs, so a pair stays exact."""
+        return self._blocking_and_border(mesh)[1]
+
+    def _blocking_and_border(self, mesh: Mesh) -> tuple[Resolved, frozenset[VertexId]]:
+        resolved = self.resolve(mesh)
+        if not resolved:
+            return NOTHING, frozenset()
+        definition = mesh.symmetry_definition
+        cached = self._blocking
+        if cached is not None and cached[0] is resolved and cached[1] is definition:
+            return cached[2], cached[3]
+        partner = mirror_partners(mesh) if definition is not None else None
+        if partner is None:
+            blocking = resolved
+        else:
+            blocking = Resolved(
+                frozenset(v for v in resolved.vertices if partner.get(v) is None or partner[v] in resolved.vertices),
+                frozenset(e for e in resolved.edges if (m := _mirror_edge(mesh, partner, e)) is None
+                          or m in resolved.edges),
+                frozenset(f for f in resolved.faces if (m := _mirror_face(mesh, partner, f)) is None
+                          or m in resolved.faces),
+            )
+        edge_vertices, face_vertices = mesh.edge_vertices, mesh.face_vertices
+        border = {v for f in blocking.faces for v in face_vertices(f)}
+        for e in blocking.edges:
+            border.update(edge_vertices(e))
+        border.difference_update(resolved.vertices)
+        if partner is not None:
+            border.update(p for v in list(border) if (p := partner.get(v)) is not None)
+        result = (blocking, frozenset(border))
+        self._blocking = (resolved, definition, *result)
+        return result
+
     def hides_everything(self, mesh: Mesh) -> bool:
         """True when nothing of `mesh` would stay visible."""
         resolved = self.resolve(mesh)
@@ -141,10 +199,16 @@ class HiddenSet:
 
 def touches_hidden(mesh: Mesh, hidden: HiddenSet, vertices: Iterable[VertexId]) -> bool:
     """True if a vertex, edge or face around any of `vertices` is hidden - i.e. an operation on them would reach
-    geometry the artist cannot see (a corner of a hidden face counts). Cheap exit when nothing is hidden."""
+    geometry the artist cannot see (a corner of a hidden face counts). Under symmetry the mirror partners count too:
+    a symmetric topology edit rewrites both sides, and new faces on a hidden side would not stay hidden. Cheap exit
+    when nothing is hidden."""
     if not hidden:
         return False
     resolved = hidden.resolve(mesh)
+    if mesh.symmetry_definition is not None:
+        partner = mirror_partners(mesh)
+        vertices = set(vertices)
+        vertices |= {p for v in list(vertices) if (p := partner.get(v)) is not None}
     for v in vertices:
         if not mesh.is_valid_vertex(v):
             continue
@@ -154,6 +218,62 @@ def touches_hidden(mesh: Mesh, hidden: HiddenSet, vertices: Iterable[VertexId]) 
             if e in resolved.edges or any(f in resolved.faces for f in mesh.edge_faces(e)):
                 return True
     return False
+
+
+def mirror_partners(mesh: Mesh) -> dict[VertexId, VertexId]:
+    """`{vertex: mirror partner}` under the mesh's symmetry (a seam vertex maps to itself, an unpaired one is
+    missing); empty without symmetry."""
+    from .symmetry import CorrespondenceState, vertex_correspondence
+
+    out: dict[VertexId, VertexId] = {}
+    for v, corr in vertex_correspondence(mesh).items():
+        if corr.state == CorrespondenceState.PAIRED and corr.partner is not None:
+            out[v] = corr.partner
+        elif corr.state == CorrespondenceState.SEAM:
+            out[v] = v
+    return out
+
+
+def _mirror_edge(mesh: Mesh, partner: dict, edge: EdgeId) -> EdgeId | None:
+    a, b = (partner.get(v) for v in mesh.edge_vertices(edge))
+    if a is None or b is None:
+        return None
+    for e in mesh.vertex_edges(a):
+        if b in mesh.edge_vertices(e) and (a != b or e == edge):
+            return e
+    return None
+
+
+def _mirror_face(mesh: Mesh, partner: dict, face: FaceId) -> FaceId | None:
+    mapped = [partner.get(v) for v in mesh.face_vertices(face)]
+    if any(v is None for v in mapped):
+        return None
+    target = frozenset(mapped)
+    for e in mesh.vertex_edges(mapped[0]):
+        for f in mesh.edge_faces(e):
+            if frozenset(mesh.face_vertices(f)) == target:
+                return f
+    return None
+
+
+def half_faces(mesh: Mesh, positive: bool) -> set[FaceId]:
+    """The faces on one side of the symmetry plane (`positive`: the side the plane normal points to), by the
+    centroid; a face centred on the plane belongs to neither side. Empty without symmetry."""
+    definition = mesh.symmetry_definition
+    if definition is None:
+        return set()
+    point, normal = definition.plane_point, definition.plane_normal
+    out: set[FaceId] = set()
+    for f in mesh.all_face_ids():
+        corners = mesh.face_vertices(f)
+        d = 0.0
+        for v in corners:
+            p = mesh.vertex_position(v)
+            d += (p[0] - point[0]) * normal[0] + (p[1] - point[1]) * normal[1] + (p[2] - point[2]) * normal[2]
+        d /= len(corners)
+        if (d > 1e-9) if positive else (d < -1e-9):
+            out.add(f)
+    return out
 
 
 def mirrored_faces(mesh: Mesh, faces: Iterable[FaceId]) -> set[FaceId]:

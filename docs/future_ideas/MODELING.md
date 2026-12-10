@@ -40,6 +40,15 @@ Beide sollen die aktuelle Auswahl oder einen gezielten Bereich berücksichtigen,
 > (Manu 2026-11-04, I2 „share one visibilty“): was auf der Basis versteckt ist, ist es auch auf dem Ziel und umgekehrt;
 > jede Ersatzfläche (Morph-Mischung, SubD, Pose) zeigt dieselbe Menge (2026-11-04, Manu I4). Offen: Speichern in Szenendateien, Hide für weitere Objekte gleichzeitig,
 > Verhalten von Shrink an der Grenze zu Verstecktem.
+>
+> **Rand und Symmetrie (Manu 2026-12-10, `PROVISIONAL`):** Smooth/Relax (Geste und Pinsel) halten den Rand des Sichtbaren
+> fest wie eine Mesh-Border (`HiddenSet.border`; später evtl. eine Option, wie Borders behandelt werden). Unter Symmetrie
+> ist ein verstecktes Element, dessen Spiegelpartner sichtbar ist, nicht „im Weg“ (`HiddenSet.blocking`): es ist nicht
+> maskiert, bildet keinen Rand und folgt der gespiegelten Bearbeitung. `Alt+Shift+H` (Agenten-Default, Manus Praxistest
+> entscheidet; nicht in `keymap.json`) blendet bei eingeschalteter Symmetrie die Spiegelhälfte unter dem Cursor aus (ohne
+> Hover die zur Kamera), erneut die andere Hälfte; polygongenau, die Seam bleibt sichtbar. So bleibt Symmetrie an (kein
+> Verschieben der Seam, kein Re-Symmetrize) und die versteckte Hälfte folgt exakt. Topologie-Befehle, deren Spiegelseite
+> an Verstecktes reicht, bleiben abgelehnt (neue Faces auf der versteckten Seite blieben nicht versteckt).
 
 Ein Mesh soll sich lokal leichter bearbeiten lassen:
 
@@ -72,7 +81,8 @@ Die Maske muss sichtbar und leicht zu ändern/aufzuheben sein. Zuerst den Scope 
 > Texteingabe. **Erst gruppieren, dann benennen (Manu 2026-10-25):** `Ctrl+G` macht die Faces der Auswahl (alle Ecken
 > ausgewählt; unter Symmetrie mit den Spiegelpartnern) zu einer **neuen** Gruppe `Group N` und überschreibt nie eine andere;
 > eine Face gehört zu einer Gruppe (sie verlässt ihre alte, eine leer gewordene Gruppe verschwindet), die neue Gruppe wird
-> aktiv. `Shift+G` / `Shift+Alt+G` wechseln durch die vorhandenen Gruppen, `Ctrl+Alt+N` speichert die aktive Gruppe als
+> aktiv. Faces, die danach in keiner Gruppe sind, werden im selben Undo-Schritt eine weitere Gruppe (Manu 2026-12-10:
+> ein Mesh ohne Gruppen wird zu zwei Gruppen, nicht „Auswahl gruppiert, Rest ungruppiert“; `grouped_with_rest`). `Shift+G` / `Shift+Alt+G` wechseln durch die vorhandenen Gruppen, `Ctrl+Alt+N` speichert die aktive Gruppe als
 > benanntes Set (Brow, Upper Lip, Lower Lip, Eyelids, Jaw; erneut = nächster freier Name, danach zurück zu `Group N`),
 > `Ctrl+Shift+G` fügt hinzu, `Ctrl+Alt+G` entfernt, `Alt+G` wählt die Gruppe im aktiven Modus aus (`Ctrl+Alt+Shift+G` zur
 > Auswahl hinzu, nie Verstecktes), `Ctrl+Alt+H` isoliert, `Ctrl+Alt+M` maskiert sie (beides die ganze Gruppe, auch

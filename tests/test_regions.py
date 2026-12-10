@@ -158,8 +158,8 @@ def test_ctrl_g_always_makes_a_new_group_and_never_overwrites_one(app):
     second = _select_faces(app, 4, 200)
     app.key_press(NEW)
     assert _stored(app, "Group 1") == frozenset(first)
-    assert _stored(app, "Group 2") == frozenset(second)
-    assert app.active_region == "Group 2"
+    assert _stored(app, "Group 3") == frozenset(second)  # Group 2 is the rest of the first Ctrl+G
+    assert app.active_region == "Group 3"
     assert api.region_named(app.scene.mesh, "Brow") is None  # no set name unless the artist saves one
 
 
@@ -169,11 +169,11 @@ def test_new_group_takes_its_faces_out_of_the_old_group(app):
     app.selection.set(set(first[:2]))
     app.key_press(NEW)
     assert _stored(app, "Group 1") == frozenset(first[2:])
-    assert _stored(app, "Group 2") == frozenset(first[:2])
+    assert _stored(app, "Group 3") == frozenset(first[:2])  # Group 2: the rest of the first Ctrl+G
     app.selection.set(set(first[2:]))
     app.key_press(NEW)
     assert _stored(app, "Group 1") is None  # emptied, gone
-    assert [r.name for r in app.scene.mesh.face_regions.regions] == ["Group 2", "Group 3"]
+    assert [r.name for r in app.scene.mesh.face_regions.regions] == ["Group 2", "Group 3", "Group 4"]
 
 
 def test_next_and_prev_cycle_the_existing_groups(app):
@@ -313,11 +313,36 @@ def test_group_commands_without_groups_are_refused_with_a_hint(app):
     assert not app.key_press(NEW)
 
 
+def test_ctrl_g_on_a_mesh_without_groups_makes_the_rest_a_group_too(app):
+    """Manu 2026-12-10: grouping a part of an ungrouped mesh makes two groups, not one group and an ungrouped rest."""
+    mesh = app.scene.mesh
+    faces = _select_faces(app)
+    assert app.key_press(NEW)
+    rest = _stored(app, "Group 2")
+    assert _stored(app) == frozenset(faces) and rest == frozenset(mesh.all_face_ids()) - faces
+    assert app.active_region == "Group 1"
+    assert app.key_press(UNDO) and mesh.face_regions is None  # one Undo step for both
+    app.selection.set(set(mesh.all_face_ids()))
+    assert app.key_press(NEW)
+    assert [r.name for r in mesh.face_regions.regions] == ["Group 1"]  # the whole mesh: no rest
+
+
+def test_grouped_with_rest_only_fills_faces_in_no_group():
+    mesh = _grid(2)
+    faces = mesh.all_face_ids()
+    mesh.face_regions = FaceRegions((FaceRegion("Brow", frozenset(faces[:2])),))
+    result = api.grouped_with_rest(mesh, "Group 1", faces[2:3])
+    assert result.get("Brow").faces == frozenset(faces[:2]) and result.get("Group 1").faces == {faces[2]}
+    assert result.get("Group 2").faces == frozenset(faces[3:])
+    mesh.face_regions = result
+    assert api.grouped_with_rest(mesh, "Group 3", faces[:1]).get("Group 4") is None  # covered: nothing to fill
+
+
 def test_delete_region_is_undoable(app):
     _select_faces(app)
     app.key_press(NEW)
     assert app.key_press(DELETE)
-    assert app.scene.mesh.face_regions is None
+    assert _stored(app) is None and _stored(app, "Group 2") is not None  # the rest group stays
     app.key_press(UNDO)
     assert _stored(app) is not None
 
@@ -331,6 +356,7 @@ def test_deleting_faces_keeps_the_stored_value_and_undo_makes_the_region_whole(a
     assert api.lost_count(mesh, "Group 1") == 1
     assert faces[0] in mesh.face_regions.get("Group 1").faces
     app.key_press(NEXT)
+    app.key_press(NEXT)  # past the rest group, back to Group 1
     assert "lost" in app.status_message
     app.key_press(UNDO)
     assert api.lost_count(mesh, "Group 1") == 0 and len(api.live_faces(mesh, "Group 1")) == 6

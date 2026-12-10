@@ -155,14 +155,16 @@ def _assign(app, count=6, start=100):
 def test_assign_undo_and_scene_load_update_the_viewport_colours(app):
     faces = _assign(app)
     app.update_viewport(0.016)
-    assert set(app.viewport.render_mesh._tints) == faces
-    assert all(c == api.region_color(api.slot_index("Group 1")) for c in app.viewport.render_mesh._tints.values())
+    tints = app.viewport.render_mesh._tints
+    assert set(tints) == set(app.scene.mesh.all_face_ids())  # Ctrl+G made the rest a group too (2026-12-10)
+    group, rest = api.region_color(api.slot_index("Group 1")), api.region_color(api.slot_index("Group 2"))
+    assert all(c == (group if f in faces else rest) for f, c in tints.items())
     app.key_press(UNDO)
     app.update_viewport(0.016)
     assert app.viewport.render_mesh._tints == {}
     app.key_press(_key("y", "ctrl"))
     app.update_viewport(0.016)
-    assert set(app.viewport.render_mesh._tints) == faces
+    assert {f for f, c in app.viewport.render_mesh._tints.items() if c == group} == faces
     app.init_scene("cube")
     app.update_viewport(0.016)
     assert app.viewport.render_mesh._tints == {}
@@ -200,7 +202,7 @@ def test_hud_row_shows_the_group_faces_and_colour_state(app):
 
     _assign(app)
     row = {r.label: r for r in hud_rows(hud_state(app), key_hints(app.bindings))}["Region"]
-    assert row.value == "Group 1 · 6 faces · 1 group · colours on" and row.on
+    assert row.value == "Group 1 · 6 faces · 2 groups · colours on" and row.on
     app.key_press(TOGGLE)
     row = {r.label: r for r in hud_rows(hud_state(app), key_hints(app.bindings))}["Region"]
     assert "colours off" in row.value
@@ -233,8 +235,9 @@ def test_subd_surface_faces_take_the_colour_of_their_control_face():
     _level, _vids, derived_faces = provider.derived_elements()
     rm = app.viewport.surface_render_mesh
     tinted = set(rm._tints)
-    assert tinted and len(tinted) == len(derived_faces) // len(mesh.all_face_ids())
-    assert set(rm._tints.values()) == {api.region_color(api.slot_index("Group 1"))}
+    group = api.region_color(api.slot_index("Group 1"))
+    assert len([f for f in tinted if rm._tints[f] == group]) == len(derived_faces) // len(mesh.all_face_ids())
+    assert set(rm._tints.values()) == {group, api.region_color(api.slot_index("Group 2"))}  # the rest group
     app.key_press(UNDO)
     app.update_viewport(0.016)
     assert rm._tints == {}

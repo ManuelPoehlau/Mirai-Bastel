@@ -165,6 +165,7 @@ _NON_MESH_COMMANDS = (
     # the symmetry definition, mask, hide and saved regions are not layer data
     commands.SYMMETRY_CYCLE, commands.MASK_TOGGLE, commands.MASK_INVERT, commands.MASK_CLEAR,
     commands.GROUP_MASK_TOGGLE, commands.HIDE_SELECTION, commands.ISOLATE_SELECTION, commands.SHOW_ALL,
+    commands.HIDE_HALF,
     commands.REGION_NEXT, commands.REGION_PREV, commands.REGION_NEW, commands.REGION_NAME, commands.REGION_ADD,
     commands.REGION_REMOVE, commands.REGION_SELECT, commands.REGION_SELECT_ADD, commands.REGION_ISOLATE,
     commands.REGION_MASK, commands.REGION_DELETE, commands.REGION_CLICK,

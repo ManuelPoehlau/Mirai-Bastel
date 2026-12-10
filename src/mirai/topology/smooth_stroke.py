@@ -66,6 +66,7 @@ def dab(
     pairing: SymmetryPairing | None = None,
     mask: Mapping[VertexId, float] | None = None,
     amount: float = DAB_AMOUNT,
+    pinned=frozenset(),
 ) -> set[VertexId]:
     """One dab at `seeds` (the hit face's points): their Soft field with `soft` (`SoftSettings`, its `world_radius`),
     `plan_smooth` on it from the current positions, `amount` steps written. Returns the moved points. Raises
@@ -74,7 +75,8 @@ def dab(
     seeds = set(seeds)
     weights = soft_weights(mesh, seeds, soft, None if pairing is None else pairing.correspondence)
     plan = plan_smooth(
-        mesh, seeds, relax=relax, weights=weights, mask=mask, index=None if pairing is None else pairing.index
+        mesh, seeds, relax=relax, weights=weights, mask=mask, index=None if pairing is None else pairing.index,
+        pinned=pinned,
     )
     positions = plan.positions(amount)
     for vid, position in positions.items():

@@ -86,12 +86,16 @@ def _is_boundary(mesh: Mesh, vid: VertexId) -> bool:
     return not edges or any(len(mesh.edge_faces(e)) < 2 for e in edges)
 
 
-def plan_smooth(mesh: Mesh, vertex_ids, *, relax: bool, weights=None, mask=None, index=None) -> SmoothPlan:
+def plan_smooth(
+    mesh: Mesh, vertex_ids, *, relax: bool, weights=None, mask=None, index=None, pinned=frozenset()
+) -> SmoothPlan:
     """`vertex_ids` = the selection (the Soft seeds). `weights` (Soft on) = the influence of the seeds,
     computed by the caller with the same function as W/E/R (plain or symmetric field): every vertex with a
     weight > 0 smooths, scaled by it; the field is already both-sided under symmetry. `mask` (Mask Geometry,
     `mirai.mask.effective_mask`): fully masked vertices stay fixed, a partial mask scales the weight. `index`: a
-    `SymmetryIndex` of this mesh's topology and pairing the caller already holds (a stroke builds one per stroke)."""
+    `SymmetryIndex` of this mesh's topology and pairing the caller already holds (a stroke builds one per stroke).
+    `pinned`: further vertices that stay fixed like border vertices (the border of an Isolate / Hide,
+    `HiddenSet.border`; pass it closed under the mirror pairs)."""
     label = RELAX_LABEL if relax else SMOOTH_LABEL
     selected = set(vertex_ids)
     if not selected:
@@ -119,7 +123,7 @@ def plan_smooth(mesh: Mesh, vertex_ids, *, relax: bool, weights=None, mask=None,
         selected = {v for v in selected if mask.get(v, 0.0) < 1.0}
         if not selected:
             raise SmoothRefused(f"{label}: all selected points are masked")
-    movable = frozenset(v for v in selected if not _is_boundary(mesh, v))
+    movable = frozenset(v for v in selected if v not in pinned and not _is_boundary(mesh, v))
     if not movable:
         raise SmoothRefused(f"{label}: only border points selected - they stay fixed")
 

@@ -263,6 +263,18 @@ def grouped(
     return FaceRegions(tuple(kept)) if kept else None
 
 
+def grouped_with_rest(mesh: Mesh, name: str, faces: Iterable[FaceId]) -> FaceRegions | None:
+    """Ctrl+G (Manu 2026-12-10, ZBrush-like): `faces` become group `name` (`grouped`), and every live face that is then
+    in no group becomes one more group (`new_group_name`): a mesh without groups splits into two, never "selection
+    grouped, rest ungrouped". Nothing is added when the groups already cover the mesh."""
+    result = grouped(mesh.face_regions, name, faces)
+    owned = set().union(*(r.faces for r in result.regions)) if result is not None else set()
+    rest = [f for f in mesh.all_face_ids() if f not in owned]
+    if not rest:
+        return result
+    return grouped(result, new_group_name(result), rest)
+
+
 def renamed(regions: FaceRegions | None, old: str, new: str) -> FaceRegions | None:
     """Region `old` is called `new` (same place, same faces). Unchanged when `old` is unknown or `new` is taken."""
     if regions is None or regions.get(old) is None or old == new or regions.get(new) is not None:
