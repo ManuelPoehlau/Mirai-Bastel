@@ -385,11 +385,23 @@ allen Achsen lokal transformieren." Supersedes amendment point 4 and the C1 refu
 
 - **Rule** (`interaction/tools/transform.py::_selection_tangent_basis`, used by `_resolve_space`, `ScaleTool` and
   `transform_space.normal_frame`): one face unchanged (`_face_tangent_basis`, X = first edge). Any other vertex /
-  edge / face selection: Z = the averaged `selection_normal`; the reference X = the object axis least aligned with Z
-  (ties X → Y → Z), projected perpendicular to Z; in edge mode X = the edges' dominant direction in that plane
-  (length-weighted 2D structure tensor, sign towards the reference), the reference when no direction dominates
-  (e.g. the four edges around a quad); Y = Z × X. `PROVISIONAL` until the practical test — the engineering choice
-  aims at "predictable", not at copying a specific app.
+  edge / face selection: Z = the averaged `selection_normal`; the reference X = **Blender's up-vector rule**
+  (`createSpaceNormal` in Blender's `editors/transform/transform_orientations.cc`, which Blender uses for more than
+  three selected vertices), translated to Mirai's Y-up: X = up × Z, horizontal — looking at the surface head-on,
+  X is right, Y up, Z towards you; a cap whose normal is (anti)parallel to up takes object X. In edge mode X = the
+  edges' dominant direction in that plane (length-weighted 2D structure tensor, sign towards the reference), the
+  reference when no direction dominates (e.g. the four edges around a quad); Y = Z × X. `PROVISIONAL` until the
+  practical test.
+- **Correction, same day (Manu: "teilweise kommt mir X richtig vor, teilweise nicht, je nachdem in welche Richtung
+  die Normale zeigt"):** the first reference, "the object axis least aligned with Z", jumped by 90° whenever the
+  normal crossed a 45° diagonal. The up-vector rule turns continuously with the normal (test
+  `test_the_multi_frame_turns_continuously_with_the_normal`).
+- **Blender for comparison** (read from source 2026-12-11): faces (any count) Z = summed face normals, Y = summed
+  per-face tangents (longest edge pair, `BM_face_calc_tangent_pair_auto`); one edge / two vertices: Y along the
+  edge; three vertices: the triangle; one vertex: its normal + its edge pair; more than three vertices: the
+  up-vector rule. "Active Element" pivot: the active element's frame only. Not adopted: the per-face tangent sum
+  (depends on each face's winding/edge choice, can cancel); Blender's edge axis is Y, Mirai's X (Manu's 3ds Max
+  reference).
 - **Gizmo:** shows X/Y/Z and the three planes for every such selection.
 - **Refusal left:** only a selection whose normals cancel out (no Z); Move / Rotate Z need only the normal.
 - **Not changed:** Core (`ScaleOperation` with `basis`), World space, mode `4`.

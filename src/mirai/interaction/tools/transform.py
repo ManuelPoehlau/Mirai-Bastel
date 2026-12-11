@@ -214,6 +214,10 @@ def _project_out(v: tuple[float, float, float], n: tuple[float, float, float]) -
     return (v[0] - d * n[0], v[1] - d * n[1], v[2] - d * n[2])
 
 
+#: Object-space up of the Normal frame's reference X (Mirai is Y-up: camera `world_up`).
+_UP = (0.0, 1.0, 0.0)
+
+
 def _selection_tangent_basis(
     mesh: Mesh, selection: Selection, derived_geometry
 ) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]:
@@ -221,11 +225,13 @@ def _selection_tangent_basis(
     several faces / edges / vertices, as in 3ds Max).
 
     One face: `_face_tangent_basis` (unchanged). Otherwise Z = the averaged `selection_normal`, and X:
-    - the reference: the object axis least aligned with the normal (ties: X before Y before Z), projected into
-      the plane perpendicular to Z — stable and predictable, a box's top cap gets X = object X;
+    - the reference, Blender's up-vector rule (`createSpaceNormal`, transform_orientations.cc; Mirai is Y-up):
+      X = up × Z, horizontal — as if looking at the surface head-on: X right, Y up, Z towards you. It turns
+      continuously with the normal (the earlier "least aligned object axis" jumped at 45°, Manu 2026-12-11).
+      Z (anti)parallel to up (a top / bottom cap): X = object X;
     - edges: their dominant direction in that plane (length-weighted 2D structure tensor, sign towards the
-      reference), so one edge, an edge ring or a long loop gives X along the edges; when no direction dominates
-      (the four edges around a quad) the reference stays.
+      reference X, else the reference Y), so one edge, an edge ring or a long loop gives X along the edges; when
+      no direction dominates (the four edges around a quad) the reference stays.
     Y = Z × X. Raises ValueError when the normals cancel out or the selection is not a component selection.
     """
     if selection.mode == SelectionMode.FACE and len(selection.faces) == 1:
@@ -236,9 +242,10 @@ def _selection_tangent_basis(
     if normal[0] ** 2 + normal[1] ** 2 + normal[2] ** 2 < 1e-12:
         raise ValueError("Normal of the selection is zero (normals cancel out). Cannot derive a tangent basis.")
 
-    axes = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
-    best = min(range(3), key=lambda i: (round(abs(normal[i]), 9), i))
-    u = _normalize(_project_out(axes[best], normal))
+    u = _cross(_UP, normal)
+    if u[0] ** 2 + u[1] ** 2 + u[2] ** 2 < 1e-12:
+        u = _project_out((1.0, 0.0, 0.0), normal)
+    u = _normalize(u)
     tangent_x = u
     if selection.mode == SelectionMode.EDGE and selection.edges:
         v = _cross(normal, u)
@@ -254,7 +261,7 @@ def _selection_tangent_basis(
         if a + c > 1e-12 and spread > 0.1 * (a + c):
             theta = 0.5 * math.atan2(2.0 * b, a - c)
             cu, cv = math.cos(theta), math.sin(theta)
-            if cu < -1e-9 or (abs(cu) <= 1e-9 and cv < 0.0):
+            if cu < -1e-9 or (abs(cu) <= 1e-9 and cv < 0.0):  # towards the reference X, else its Y
                 cu, cv = -cu, -cv
             tangent_x = _normalize((cu * u[0] + cv * v[0], cu * u[1] + cv * v[1], cu * u[2] + cv * v[2]))
     tangent_y = _normalize(_cross(normal, tangent_x))

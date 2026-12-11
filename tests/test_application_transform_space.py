@@ -3,7 +3,7 @@
 Headless. `K` toggles World <-> Normal (the Playground's key, `PROVISIONAL`) and clears the constraint. In
 Normal the constraints and the gizmo use the selection's frame: X/Y/Z of one face (first edge, normal ×
 first edge, normal), and since Manu 2026-12-11 X/Y/Z for every component selection (Z = averaged normal,
-X = along the edges or the object axis least aligned with the normal). No constraint stays free. Refusals
+X = along the edges or up × normal, Blender's up-vector rule). No constraint stays free. Refusals
 (a selection without a normal) leave mesh and History untouched.
 """
 
@@ -178,8 +178,8 @@ def _multi_ids(app, mode):
 
 @pytest.mark.parametrize("mode", [SelectionMode.VERTEX, SelectionMode.EDGE, SelectionMode.FACE])
 def test_normal_gizmo_on_any_other_selection_is_a_full_frame(app, mode):
-    """Manu 2026-12-11 (3ds Max local): several faces / edges / vertices get X/Y/Z too. On the tilted grid the
-    object axis least aligned with the normal is X; the four edges around a quad have no dominant direction."""
+    """Manu 2026-12-11 (3ds Max local): several faces / edges / vertices get X/Y/Z too. On the tilted grid
+    up × normal is X; the four edges around a quad have no dominant direction."""
     _select(app, mode, _multi_ids(app, mode))
     app.key_press(K)
     axes, planes = app._gizmo_frame()
@@ -357,3 +357,54 @@ def test_the_frame_helper_rules():
     sel.mode = SelectionMode.OBJECT
     assert transform_space.normal_frame(mesh, sel) is None
     assert transform_space.normal_refusal(None, "z", scale=False) == "the selection has no normal"
+
+
+def _two_quads(normal_yaw: float, pitch: float = 0.0) -> Mesh:
+    """Two quads side by side, facing +Z, pitched about X then turned about the up axis Y by `normal_yaw`."""
+    mesh = Mesh()
+    cp, sp, cy, sy = math.cos(pitch), math.sin(pitch), math.cos(normal_yaw), math.sin(normal_yaw)
+
+    def place(x, y):
+        y, z = y * cp, y * sp
+        return (x * cy + z * sy, y, -x * sy + z * cy)
+
+    p = [mesh.add_vertex(place(x, y)) for y in (0.0, 1.0) for x in (0.0, 1.0, 2.0)]
+    mesh.add_face([p[0], p[1], p[4], p[3]])
+    mesh.add_face([p[1], p[2], p[5], p[4]])
+    return mesh
+
+
+@pytest.mark.parametrize("pitch", [0.0, math.radians(40.0), math.radians(-60.0)])
+def test_the_multi_frame_turns_continuously_with_the_normal(pitch):
+    """Manu 2026-12-11 ("teilweise X richtig, teilweise nicht, je nachdem in welche Richtung die Normale zeigt"):
+    Blender's up-vector rule — X = up × Z stays horizontal and follows a full turn of the normal without a jump;
+    head-on X is right, Y up."""
+    from core import Selection
+
+    previous = None
+    for step in range(73):
+        mesh = _two_quads(math.radians(5.0 * step), pitch)
+        sel = Selection()
+        sel.mode = SelectionMode.FACE
+        sel.add(set(mesh.all_face_ids()))
+        frame = transform_space.normal_frame(mesh, sel)
+        assert frame.full
+        assert abs(frame.tangent_x[1]) < 1e-9  # horizontal
+        assert frame.tangent_y[1] > 0.0  # up-ish
+        if step == 0:
+            assert frame.tangent_x == pytest.approx((1.0, 0.0, 0.0))
+        if previous is not None:
+            assert _dot(previous, frame.tangent_x) > math.cos(math.radians(5.0)) - 1e-9
+        previous = frame.tangent_x
+
+
+def test_a_cap_facing_up_takes_object_x():
+    from core import Selection
+
+    mesh = _two_quads(0.0, math.radians(-90.0))  # normal +Y
+    sel = Selection()
+    sel.mode = SelectionMode.FACE
+    sel.add(set(mesh.all_face_ids()))
+    frame = transform_space.normal_frame(mesh, sel)
+    assert frame.normal == pytest.approx((0.0, 1.0, 0.0))
+    assert frame.tangent_x == pytest.approx((1.0, 0.0, 0.0))

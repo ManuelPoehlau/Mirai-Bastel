@@ -40,7 +40,7 @@ Influence-Berechnung pro Rad-Raste, wie beim Start der Geste; gemessen wird nur,
 
 Done on Manu's request (3ds Max local transform for several faces / edges); rule and status in
 `docs/architecture/AD-012-TRANSFORM-SPACE.md`, addendum 2026-12-11. Open: whether the X rule (edge direction /
-least-aligned object axis) matches the practical test.
+Blender's up-vector rule) matches the practical test.
 
 ## Tangent-Plane Movement (deferred per AD-012)
 

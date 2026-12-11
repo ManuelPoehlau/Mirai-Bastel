@@ -3,8 +3,8 @@
 The orientation decides what the axis constraints mean: in World, X/Y/Z (and the planes) are the world
 axes; in Normal they are the frame of the selection, as in the Playground (`playground/gizmo.py::
 gizmo_mode`). Every component selection has a full frame (`_selection_tangent_basis`, Manu 2026-12-11): one
-face X = its first edge; edges X = along the edges; several faces / vertices X = the object axis least aligned
-with the averaged normal; Y = normal × X, Z = the (averaged) normal. No
+face X = its first edge; edges X = along the edges; several faces / vertices X = up × normal (Blender's
+up-vector rule, horizontal); Y = normal × X, Z = the (averaged) normal. No
 constraint stays free in both orientations (`PROVISIONAL`; the Playground moved along the normal there).
 
 The frame is derived from the mesh as it is now (`SelectionNormals`), not from the viewport's derived
