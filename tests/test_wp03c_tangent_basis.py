@@ -257,11 +257,13 @@ class TangentBasisTests(unittest.TestCase):
         tangent_y = (-math.sin(a), math.cos(a), 0.0)
         self._run_plane_scale_and_check_no_shear("xz", tangent_y, "plane xz, frozen=tangent_y")
 
-    def test_multi_face_selection_raises_error(self):
-        """Multi-face selection with space='normal', axis='x' should raise ValueError."""
+    def test_multi_face_selection_gets_a_tangent_basis(self):
+        """Multi-face selection with space='normal', axis='x' scales (Manu 2026-12-11; was a ValueError)."""
         self.app.selection.mode = SelectionMode.FACE
-        faces = list(self.app.scene.mesh.all_face_ids())[:2]  # Two faces
-        self.app.selection.set(set(faces))
+        mesh = self.app.scene.mesh
+        first = list(mesh.all_face_ids())[0]
+        faces = set(mesh.edge_faces(mesh.face_edges(first)[0]))  # two adjacent faces: normals do not cancel
+        self.app.selection.set(faces)
 
         vertex_ids = resolve_selection_vertices(
             self.app.scene.mesh, self.app.selection, self.app.selection.mode
@@ -276,15 +278,15 @@ class TangentBasisTests(unittest.TestCase):
             "derived_geometry": self.derived_geometry,
         }
 
-        # Should raise ValueError due to multi-face selection
-        with self.assertRaises(ValueError) as cm:
-            self.app.dispatch_command(cmd.SCALE, context=context)
-        self.assertIn("exactly one face", str(cm.exception))
+        self.app.dispatch_command(cmd.SCALE, context=context)
+        self.assertIsNotNone(self.app.tool_manager.active_tool._tangent_basis)
+        self.app.tool_manager.cancel()
 
-    def test_vertex_mode_selection_raises_error(self):
-        """Vertex mode selection with space='normal', axis='x' should raise ValueError."""
+    def test_vertex_mode_selection_gets_a_tangent_basis(self):
+        """Vertex mode selection with space='normal', axis='x' scales (Manu 2026-12-11; was a ValueError)."""
         self.app.selection.mode = SelectionMode.VERTEX
-        vertices = list(self.app.scene.mesh.all_vertex_ids())[:2]
+        mesh = self.app.scene.mesh
+        vertices = mesh.face_vertices(list(mesh.all_face_ids())[0])
         self.app.selection.set(set(vertices))
 
         vertex_ids = resolve_selection_vertices(
@@ -300,10 +302,9 @@ class TangentBasisTests(unittest.TestCase):
             "derived_geometry": self.derived_geometry,
         }
 
-        # Should raise ValueError due to VERTEX mode (not FACE)
-        with self.assertRaises(ValueError) as cm:
-            self.app.dispatch_command(cmd.SCALE, context=context)
-        self.assertIn("FACE", str(cm.exception))
+        self.app.dispatch_command(cmd.SCALE, context=context)
+        self.assertIsNotNone(self.app.tool_manager.active_tool._tangent_basis)
+        self.app.tool_manager.cancel()
 
 
 class TangentBasisBackwardCompatTests(unittest.TestCase):

@@ -7474,7 +7474,7 @@ class Application:
 
     def _gizmo_frame(self) -> tuple[list, list]:
         """The gizmo's axes and planes in world space: the world axes, or in Normal space (C1) the
-        selection's frame (`transform_space.normal_frame`: X/Y/Z for one face, Z only otherwise, nothing
+        selection's frame (`transform_space.normal_frame`: X/Y/Z for any component selection, Z only if degenerate, nothing
         but the free handles when the selection has no normal). Mode `4` stays on the world axes (the
         object gesture). Cached with the same key as the pivot."""
         if (

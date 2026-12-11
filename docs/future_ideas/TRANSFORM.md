@@ -36,20 +36,11 @@ Früherer Stand (S2c-Verdikt): Radius pro Geste fest, Idee zurückgestellt. Kost
 Influence-Berechnung pro Rad-Raste, wie beim Start der Geste; gemessen wird nur, wenn es sich im Praxistest träge anfühlt
 (`experiments/drag_cost/README.md`).
 
-## Multi-Element Tangent-Basis Derivation (deferred per AD-012 Amendment, WP-03C)
+## Multi-Element Tangent-Basis Derivation — implemented 2026-12-11
 
-WP-03C implements tangent basis derivation for **single-face selections only**: `space="normal", axis="x"/"y"` works for exactly one selected face and raises `ValueError` for multi-face or non-face selections.
-
-Multi-element selections fall back to `selection_normal()`'s existing averaging:
-- `space="normal", axis="z"` / `None`: works (returns averaged normal)
-- `space="normal", axis="x"` / `"y"`: raises (no stable tangent for multiple faces)
-
-**Why deferred:**
-- Blender's own multi-element Normal orientation has a long-standing UX complaint (reference: https://developer.blender.org/T62124).
-- There is no settled convention for a multi-face tangent basis.
-- A stable rule should come from practical Playground research, not hypothetical design.
-
-**Next step:** gather use cases during experimentation with single-face basis. Revisit after concrete patterns emerge.
+Done on Manu's request (3ds Max local transform for several faces / edges); rule and status in
+`docs/architecture/AD-012-TRANSFORM-SPACE.md`, addendum 2026-12-11. Open: whether the X rule (edge direction /
+least-aligned object axis) matches the practical test.
 
 ## Tangent-Plane Movement (deferred per AD-012)
 

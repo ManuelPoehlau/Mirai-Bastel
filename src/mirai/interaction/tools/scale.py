@@ -32,7 +32,7 @@ from core import OperationContext, ScaleOperation
 from core.operations.transform import scale_keeps_plane
 
 from ...soft_selection import SoftScaleOperation
-from .transform import TransformTool, _face_tangent_basis, _resolve_space, world_axes_basis
+from .transform import TransformTool, _resolve_space, _selection_tangent_basis, world_axes_basis
 
 
 class ScaleTool(TransformTool):
@@ -120,7 +120,7 @@ class ScaleTool(TransformTool):
                         "space='normal' erfordert derived_geometry, mesh und selection."
                     )
                 # Derive full tangent basis (raises ValueError for invalid selections).
-                normal_vec, tx, ty = _face_tangent_basis(
+                normal_vec, tx, ty = _selection_tangent_basis(
                     self._scene.mesh,
                     self._scene.selection,
                     derived_geometry,

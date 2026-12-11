@@ -31,6 +31,7 @@ Maschinerie liegt hier.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from core import Mesh, OperationContext, Selection, SelectionMode, VertexId
@@ -208,6 +209,58 @@ def _face_tangent_basis(
     return (normal, tangent_x, tangent_y)
 
 
+def _project_out(v: tuple[float, float, float], n: tuple[float, float, float]) -> tuple[float, float, float]:
+    d = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
+    return (v[0] - d * n[0], v[1] - d * n[1], v[2] - d * n[2])
+
+
+def _selection_tangent_basis(
+    mesh: Mesh, selection: Selection, derived_geometry
+) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]:
+    """Orthonormal (normal, tangent_x, tangent_y) of any component selection (Manu 2026-12-11: local X/Y/Z for
+    several faces / edges / vertices, as in 3ds Max).
+
+    One face: `_face_tangent_basis` (unchanged). Otherwise Z = the averaged `selection_normal`, and X:
+    - the reference: the object axis least aligned with the normal (ties: X before Y before Z), projected into
+      the plane perpendicular to Z — stable and predictable, a box's top cap gets X = object X;
+    - edges: their dominant direction in that plane (length-weighted 2D structure tensor, sign towards the
+      reference), so one edge, an edge ring or a long loop gives X along the edges; when no direction dominates
+      (the four edges around a quad) the reference stays.
+    Y = Z × X. Raises ValueError when the normals cancel out or the selection is not a component selection.
+    """
+    if selection.mode == SelectionMode.FACE and len(selection.faces) == 1:
+        return _face_tangent_basis(mesh, selection, derived_geometry)
+    if selection.mode not in (SelectionMode.FACE, SelectionMode.EDGE, SelectionMode.VERTEX):
+        raise ValueError(f"_selection_tangent_basis() needs a component selection, got {selection.mode}.")
+    normal = selection_normal(derived_geometry, mesh, selection, selection.mode)
+    if normal[0] ** 2 + normal[1] ** 2 + normal[2] ** 2 < 1e-12:
+        raise ValueError("Normal of the selection is zero (normals cancel out). Cannot derive a tangent basis.")
+
+    axes = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+    best = min(range(3), key=lambda i: (round(abs(normal[i]), 9), i))
+    u = _normalize(_project_out(axes[best], normal))
+    tangent_x = u
+    if selection.mode == SelectionMode.EDGE and selection.edges:
+        v = _cross(normal, u)
+        a = b = c = 0.0
+        for eid in selection.edges:
+            ea, eb = mesh.edge_vertices(eid)
+            pa, pb = mesh.vertex_position(ea), mesh.vertex_position(eb)
+            d = (pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2])
+            du = d[0] * u[0] + d[1] * u[1] + d[2] * u[2]
+            dv = d[0] * v[0] + d[1] * v[1] + d[2] * v[2]
+            a, b, c = a + du * du, b + du * dv, c + dv * dv
+        spread = ((a - c) ** 2 + 4.0 * b * b) ** 0.5
+        if a + c > 1e-12 and spread > 0.1 * (a + c):
+            theta = 0.5 * math.atan2(2.0 * b, a - c)
+            cu, cv = math.cos(theta), math.sin(theta)
+            if cu < -1e-9 or (abs(cu) <= 1e-9 and cv < 0.0):
+                cu, cv = -cu, -cv
+            tangent_x = _normalize((cu * u[0] + cv * v[0], cu * u[1] + cv * v[1], cu * u[2] + cv * v[2]))
+    tangent_y = _normalize(_cross(normal, tangent_x))
+    return (normal, tangent_x, tangent_y)
+
+
 def _resolve_space(
     space: str | None,
     derived_geometry=None,
@@ -224,7 +277,7 @@ def _resolve_space(
     Orthogonale (space, axis)-Parameter (WP-03C):
         space="world", axis="x"/...   → Weltachse
         space="normal", axis=None/"z" → Single-direction normal (existing)
-        space="normal", axis="x"/"y"  → Tangent basis (single-face only)
+        space="normal", axis="x"/"y"  → Tangent basis (`_selection_tangent_basis`)
 
     Backward compat: flache Strings werden automatisch zu (space, axis) übersetzt.
     """
@@ -290,7 +343,7 @@ def _resolve_space(
 
         # Tangent basis (axis="x" or "y")
         if axis_lower in ("x", "y"):
-            normal, tangent_x, tangent_y = _face_tangent_basis(mesh, selection, derived_geometry)
+            normal, tangent_x, tangent_y = _selection_tangent_basis(mesh, selection, derived_geometry)
             return tangent_x if axis_lower == "x" else tangent_y
 
         # Normal-space plane constraints (WP-03D) — axis="xy"/"yz"/"xz"
@@ -300,7 +353,7 @@ def _resolve_space(
         # Both rotation and exclusion use the same perpendicular vector; the caller's
         # _on_update decides how to apply it.
         if axis_lower in ("xy", "yz", "xz"):
-            normal, tangent_x, tangent_y = _face_tangent_basis(mesh, selection, derived_geometry)
+            normal, tangent_x, tangent_y = _selection_tangent_basis(mesh, selection, derived_geometry)
             if axis_lower == "xy":
                 return normal
             elif axis_lower == "yz":

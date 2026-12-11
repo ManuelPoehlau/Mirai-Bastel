@@ -2,8 +2,9 @@
 
 Headless. `K` toggles World <-> Normal (the Playground's key, `PROVISIONAL`) and clears the constraint. In
 Normal the constraints and the gizmo use the selection's frame: X/Y/Z of one face (first edge, normal ×
-first edge, normal), only Z = normal for any other selection. No constraint stays free. Refusals (an axis
-the selection has no direction for) leave mesh and History untouched.
+first edge, normal), and since Manu 2026-12-11 X/Y/Z for every component selection (Z = averaged normal,
+X = along the edges or the object axis least aligned with the normal). No constraint stays free. Refusals
+(a selection without a normal) leave mesh and History untouched.
 """
 
 from __future__ import annotations
@@ -165,20 +166,42 @@ def test_normal_gizmo_on_one_face_is_its_full_frame(app):
     assert sorted(name for name, _, _ in planes) == ["xy", "xz", "yz"]
 
 
-@pytest.mark.parametrize("mode", [SelectionMode.VERTEX, SelectionMode.EDGE, SelectionMode.FACE])
-def test_normal_gizmo_on_any_other_selection_is_the_normal_only(app, mode):
+def _multi_ids(app, mode):
     mesh = app.scene.mesh
     face = _centre_face(app)
-    ids = {
+    return {
         SelectionMode.VERTEX: set(mesh.face_vertices(face)),
         SelectionMode.EDGE: set(mesh.face_edges(face)),
         SelectionMode.FACE: set(mesh.edge_faces(mesh.face_edges(face)[0])),  # two faces
     }[mode]
-    _select(app, mode, ids)
+
+
+@pytest.mark.parametrize("mode", [SelectionMode.VERTEX, SelectionMode.EDGE, SelectionMode.FACE])
+def test_normal_gizmo_on_any_other_selection_is_a_full_frame(app, mode):
+    """Manu 2026-12-11 (3ds Max local): several faces / edges / vertices get X/Y/Z too. On the tilted grid the
+    object axis least aligned with the normal is X; the four edges around a quad have no dominant direction."""
+    _select(app, mode, _multi_ids(app, mode))
     app.key_press(K)
     axes, planes = app._gizmo_frame()
-    assert [name for name, _ in axes] == ["z"] and planes == []
-    assert axes[0][1] == pytest.approx(NORMAL)
+    named = dict(axes)
+    assert sorted(named) == ["x", "y", "z"]
+    assert named["z"] == pytest.approx(NORMAL)
+    assert named["x"] == pytest.approx((1.0, 0.0, 0.0))
+    assert named["y"] == pytest.approx((0.0, math.cos(TILT), math.sin(TILT)))
+    assert sorted(name for name, _, _ in planes) == ["xy", "xz", "yz"]
+
+
+def test_normal_x_of_an_edge_runs_along_the_edge(app):
+    mesh = app.scene.mesh
+    tilted = next(
+        e for e in mesh.face_edges(_centre_face(app))
+        if abs(mesh.vertex_position(mesh.edge_vertices(e)[0])[0] - mesh.vertex_position(mesh.edge_vertices(e)[1])[0]) < 1e-9
+    )
+    _select(app, SelectionMode.EDGE, {tilted})
+    app.key_press(K)
+    named = dict(app._gizmo_frame()[0])
+    assert named["x"] == pytest.approx((0.0, math.cos(TILT), math.sin(TILT)))
+    assert named["z"] == pytest.approx(NORMAL)
 
 
 def test_the_normal_frame_follows_a_moved_selection(app):
@@ -277,27 +300,37 @@ def test_a_drag_on_the_normal_handle_of_the_gizmo_moves_along_the_normal(app):
     assert len(moved) == 4 and all(_parallel(d, NORMAL) for d in moved)
 
 
+@pytest.mark.parametrize("mode", [SelectionMode.VERTEX, SelectionMode.EDGE, SelectionMode.FACE])
 @pytest.mark.parametrize(
-    "mode_key, constraint_key, text",
-    [
-        (W, X, "X in Normal space needs exactly one selected face"),
-        (W, _key("z", "shift"), "XY plane in Normal space needs exactly one selected face"),
-        (R, Z, "Scale along an axis in Normal space needs exactly one selected face"),
-    ],
+    "constraint_key, axis",
+    [(X, (1.0, 0.0, 0.0)), (Y, (0.0, math.cos(TILT), math.sin(TILT))), (Z, None)],
 )
-def test_an_axis_without_a_direction_is_refused_visibly(app, mode_key, constraint_key, text):
-    mesh = app.scene.mesh
-    _select(app, SelectionMode.VERTEX, set(mesh.face_vertices(_centre_face(app))))
+def test_scale_along_any_normal_axis_works_on_a_multi_selection(app, mode, constraint_key, axis):
+    """Manu 2026-12-11: Scale along an axis in Normal space is no longer refused for several elements."""
+    _select(app, mode, _multi_ids(app, mode))
     app.key_press(K)
     app.key_press(constraint_key)
     before = _positions(app)
-    # `_gesture`'s True may be a hover change alone (the cursor stays on the mesh: nearest-on-face, Manu
-    # 2026-11-24); the refusal is the status, the unchanged positions and the empty history.
-    _gesture(app, mode_key)
-    assert text in app.status_message
+    assert _gesture(app, R, 60.0, 0.0)
+    assert "refused" not in app.status_message
+    moved = _displacements(before, _positions(app))
+    if axis is None:  # the flat selection has no extent along its normal: nothing to scale, but no refusal
+        assert moved == []
+        return
+    assert moved and all(_parallel(d, axis) for d in moved)
+    app.history.undo()
     assert _positions(app) == before
-    assert not app.history.can_undo()
-    assert app.transform_command is None
+
+
+def test_move_x_and_a_plane_on_vertices_use_the_full_frame(app):
+    mesh = app.scene.mesh
+    _select(app, SelectionMode.VERTEX, set(mesh.face_vertices(_centre_face(app))))
+    app.key_press(K)
+    app.key_press(X)
+    before = _positions(app)
+    assert _gesture(app, W)
+    moved = _displacements(before, _positions(app))
+    assert len(moved) == 4 and all(_parallel(d, (1.0, 0.0, 0.0)) for d in moved)
 
 
 def test_free_stays_free_and_world_z_stays_world(app):
@@ -318,6 +351,9 @@ def test_the_frame_helper_rules():
     sel.add(set(mesh.all_face_ids()))
     frame = transform_space.normal_frame(mesh, sel)
     assert frame.full and transform_space.normal_refusal(frame, "x", scale=True) is None
+    frame = transform_space.normal_frame(mesh, sel)
+    assert transform_space.normal_refusal(transform_space.NormalFrame(frame.normal), "x", scale=False) is not None
+    assert transform_space.normal_refusal(transform_space.NormalFrame(frame.normal), "z", scale=False) is None
     sel.mode = SelectionMode.OBJECT
     assert transform_space.normal_frame(mesh, sel) is None
     assert transform_space.normal_refusal(None, "z", scale=False) == "the selection has no normal"

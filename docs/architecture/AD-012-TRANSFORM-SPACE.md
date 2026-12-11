@@ -277,7 +277,7 @@ possible axis. It stops working now that Normal needs `x`/`y`/`z` sub-selection.
    - `axis="y"` → tangent 2 = `cross(normal, tangent_x)`.
    - `axis="xy"` / `"yz"` / `"xz"` → same plane-mask convention as World, expressed
      in this local basis instead of world axes.
-4. **Multi-element selections (multiple faces, or vertex/edge mode) get no tangent
+4. *(Superseded 2026-12-11, see the addendum at the end.)* **Multi-element selections (multiple faces, or vertex/edge mode) get no tangent
    basis.** `axis="x"`/`"y"` raises `ValueError` in this case; `axis="z"`/`None`
    continues to work exactly as today (falls back to `selection_normal()`'s
    existing averaging behavior — no regression). Deriving a stable tangent for
@@ -311,6 +311,7 @@ The production app (`src/mirai/application.py`) now reaches `space="normal"`; be
   keeps the world axes (object gesture, object-local stays ARCH-01).
 - **Refusals** (status line, nothing moves, no History): X/Y and the planes without one selected face; Scale along
   any axis without one selected face (`ScaleTool` needs the full basis); a selection whose normals cancel out.
+  *(2026-12-11: only the last one remains, see the addendum at the end.)*
 - **Not changed:** the tools, `_resolve_space`, Core. Multi-face tangent frames stay deferred
   (`docs/future_ideas/TRANSFORM.md`).
 - Tests: `tests/test_application_transform_space.py`.
@@ -375,3 +376,21 @@ around it, release, gone) that would share `place_pivot` and `params["pivot"]`, 
    Punkt/Kante richtig? Ist `P` die richtige Taste (sonst sag welche — erst dann kommt sie in `config/keymap.json`)?
    Ist der orange Marker gut sichtbar, aber nicht störend? Fehlt dir die Ausrichtung des Pivots (eigene Achsen)
    schon jetzt?
+
+## Addendum 2026-12-11: full Normal frame for every component selection (Manu)
+
+**Decision (Manu, chat 2026-12-11):** "Scale along an axis in normal space wird bei Mehrfachauswahl verweigert. Das
+muss möglich werden. [...] Ich bräuchte aber alle Achsen. Kenne es noch von 3dsmax da konnte man Kanten und Faces in
+allen Achsen lokal transformieren." Supersedes amendment point 4 and the C1 refusals for X/Y/planes/Scale.
+
+- **Rule** (`interaction/tools/transform.py::_selection_tangent_basis`, used by `_resolve_space`, `ScaleTool` and
+  `transform_space.normal_frame`): one face unchanged (`_face_tangent_basis`, X = first edge). Any other vertex /
+  edge / face selection: Z = the averaged `selection_normal`; the reference X = the object axis least aligned with Z
+  (ties X → Y → Z), projected perpendicular to Z; in edge mode X = the edges' dominant direction in that plane
+  (length-weighted 2D structure tensor, sign towards the reference), the reference when no direction dominates
+  (e.g. the four edges around a quad); Y = Z × X. `PROVISIONAL` until the practical test — the engineering choice
+  aims at "predictable", not at copying a specific app.
+- **Gizmo:** shows X/Y/Z and the three planes for every such selection.
+- **Refusal left:** only a selection whose normals cancel out (no Z); Move / Rotate Z need only the normal.
+- **Not changed:** Core (`ScaleOperation` with `basis`), World space, mode `4`.
+- Tests: `tests/test_application_transform_space.py`, `tests/test_wp03c_tangent_basis.py`.

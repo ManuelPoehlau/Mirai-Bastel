@@ -2,8 +2,9 @@
 
 The orientation decides what the axis constraints mean: in World, X/Y/Z (and the planes) are the world
 axes; in Normal they are the frame of the selection, as in the Playground (`playground/gizmo.py::
-gizmo_mode`). One selected face has a full frame (X = first edge of the face, Y = normal × X, Z = the
-face normal, `_face_tangent_basis`); every other selection has only its averaged normal (Z). No
+gizmo_mode`). Every component selection has a full frame (`_selection_tangent_basis`, Manu 2026-12-11): one
+face X = its first edge; edges X = along the edges; several faces / vertices X = the object axis least aligned
+with the averaged normal; Y = normal × X, Z = the (averaged) normal. No
 constraint stays free in both orientations (`PROVISIONAL`; the Playground moved along the normal there).
 
 The frame is derived from the mesh as it is now (`SelectionNormals`), not from the viewport's derived
@@ -19,19 +20,15 @@ from core import FaceId, Mesh, Selection, SelectionMode, VertexId
 from viewport.derived import face_normal
 
 from .interaction.tools.selection_helpers import selection_normal
-from .interaction.tools.transform import _face_tangent_basis
+from .interaction.tools.transform import _selection_tangent_basis
 
 WORLD = "world"
 NORMAL = "normal"
 
 Vec3 = tuple[float, float, float]
 
-#: Constraints that need the tangents (a single selected face) in Normal space.
-_TANGENT_CONSTRAINTS = frozenset({"x", "y", "xy", "yz", "xz"})
-
-
 class SelectionNormals:
-    """The part of `viewport.derived.DerivedGeometry` that `selection_normal` and `_face_tangent_basis`
+    """The part of `viewport.derived.DerivedGeometry` that `selection_normal` and `_selection_tangent_basis`
     read (`face_normals`, `vertex_normals`, `vertex_to_faces`), computed now for the faces around the
     selection only."""
 
@@ -63,7 +60,7 @@ class SelectionNormals:
 
 @dataclass(frozen=True)
 class NormalFrame:
-    """The selection's frame: `normal` always, the tangents only for one selected face."""
+    """The selection's frame: `normal` always, the tangents whenever a tangent basis could be derived."""
 
     normal: Vec3
     tangent_x: Vec3 | None = None
@@ -98,28 +95,18 @@ def normal_frame(mesh: Mesh, selection: Selection, normals: SelectionNormals | N
     normal = selection_normal(normals, mesh, selection, selection.mode)
     if normal == (0.0, 0.0, 0.0):
         return None
-    if selection.mode is SelectionMode.FACE and len(selection.faces) == 1:
-        try:
-            n, tx, ty = _face_tangent_basis(mesh, selection, normals)
-        except ValueError:
-            return NormalFrame(normal)
-        return NormalFrame(n, tx, ty)
-    return NormalFrame(normal)
+    try:
+        n, tx, ty = _selection_tangent_basis(mesh, selection, normals)
+    except ValueError:
+        return NormalFrame(normal)
+    return NormalFrame(n, tx, ty)
 
 
 def normal_refusal(frame: NormalFrame | None, constraint: str, *, scale: bool) -> str | None:
     """Why a Normal-space gesture with `constraint` cannot begin, None when it can. Scale's tool needs
-    the full frame for every axis (`ScaleTool`, AD-012 amendment)."""
+    the full frame for every axis (`ScaleTool`, AD-012 amendment); Move / Rotate along Z only the normal."""
     if frame is None:
         return "the selection has no normal"
-    if frame.full:
+    if frame.full or (not scale and constraint == "z"):
         return None
-    if scale:
-        return "Scale along an axis in Normal space needs exactly one selected face"
-    if constraint in _TANGENT_CONSTRAINTS:
-        return f"{_label(constraint)} in Normal space needs exactly one selected face (Z = normal works for any selection)"
-    return None
-
-
-def _label(constraint: str) -> str:
-    return constraint.upper() if len(constraint) == 1 else f"{constraint.upper()} plane"
+    return "the selection has no tangent direction in Normal space (degenerate geometry)"
