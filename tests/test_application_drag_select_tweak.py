@@ -4,8 +4,9 @@ Shift adds); the `Tweak` drag transforms with the last W/E/R (Move by default) t
 the element under the press point. Ctrl+LMB click still removes. None of the selections is a
 History step; a `Tweak` drag is exactly one.
 
-2026-10-28 (Manu A3): the Ctrl+LMB-drag binding is removed - a Ctrl+LMB drag does nothing by default. The
-command stays bindable (E4), so its tests bind it themselves (`_bind_tweak`)."""
+2026-10-28 (Manu A3): the Ctrl+LMB-drag `Tweak` binding is removed; the command stays bindable (E4), so its tests
+bind it themselves (`_bind_tweak`). 2026-12-11 (Manu): Ctrl+LMB drag removes (Box / Lasso / Paint), and Box / Lasso
+select through the mesh by default - Alt at the release limits them to what is visible."""
 
 from __future__ import annotations
 
@@ -105,7 +106,7 @@ def test_drag_bindings():
     bindings = build_default_bindings()
     assert bindings.command_for(Input("drag", "LEFT")) == cmd.SELECT_DRAG
     assert bindings.command_for(Input("drag", "LEFT", frozenset({"shift"}))) == cmd.SELECT_DRAG_ADD
-    assert bindings.command_for(CTRL_DRAG) is None  # Manu A3, 2026-10-28
+    assert bindings.command_for(CTRL_DRAG) == cmd.SELECT_DRAG_REMOVE  # Manu 2026-12-11
     # The clicks stay as they were.
     assert bindings.command_for(_mouse("LEFT", "ctrl")) == cmd.SELECT_REMOVE
     assert bindings.command_for(Input("drag", "LEFT", frozenset({"alt"}))) == cmd.ORBIT
@@ -136,7 +137,7 @@ def test_box_replaces_and_shift_box_adds(app):
     assert len(app.selection.faces) == 2
     _drag(app, _mouse("LEFT"), b0, b1)
     assert len(app.selection.faces) == 1
-    assert app.status_message == "Box: 1 face selected"
+    assert app.status_message == "Box (through): 1 face selected"
 
 
 def test_box_rect_is_shown_while_dragging_and_esc_discards_it(app):
@@ -204,16 +205,37 @@ def test_stroke_samples_are_spaced():
 # -- Tweak ----------------------------------------------------------------------------------
 
 
-def test_a_ctrl_drag_does_nothing_by_default(app):
+def test_ctrl_box_removes_and_keeps_the_rest(app):
     mesh = app.scene.mesh
     app.key_press(K1)
-    vid = _vertex(mesh, 0.0, 0.0)
-    app.selection.vertices = {vid}
-    before = _state(app)
-    start = _screen(app, (0.0, 0.0, 0.0))
-    assert not _drag(app, _mouse("LEFT", "ctrl"), start, (start[0] + 40, start[1]))
-    assert _state(app) == before
-    assert app.selection.vertices == {vid}  # no Ctrl+click removal either: it was a drag
+    everything = set(mesh.all_vertex_ids())
+    app.selection.vertices = set(everything)
+    corner = _screen(app, (-2.4, -2.4, 0.0))
+    inner = _screen(app, (0.2, 0.2, 0.0))
+    assert _drag(app, _mouse("LEFT", "ctrl"), corner, inner) is True
+    removed = {_vertex(mesh, x, y) for x in (-2.0, -1.0, 0.0) for y in (-2.0, -1.0, 0.0)}
+    assert app.selection.vertices == everything - removed
+    assert app.status_message.startswith("Box")
+    assert not app.history.can_undo()
+
+
+def test_ctrl_paint_removes_what_it_passes_and_esc_restores(app):
+    mesh = app.scene.mesh
+    app.key_press(K1)
+    everything = set(mesh.all_vertex_ids())
+    app.selection.vertices = set(everything)
+    start = _screen(app, (-1.0, 0.0, 0.0))
+    end = _screen(app, (1.0, 0.0, 0.0))
+    assert _drag(app, _mouse("LEFT", "ctrl"), start, end) is True
+    passed = {_vertex(mesh, x, 0.0) for x in (-1.0, 0.0, 1.0)}
+    assert app.status_message.startswith("Paint")
+    assert app.selection.vertices == everything - passed
+    app.selection.vertices = set(everything)
+    _drag(app, _mouse("LEFT", "ctrl"), start, end, release=False)
+    assert app.selection.vertices != everything
+    assert app.key_press(ESC) is True
+    app.pointer_release("LEFT", *end)
+    assert app.selection.vertices == everything
     assert not app.history.can_undo()
 
 
@@ -286,7 +308,7 @@ def test_tweak_with_nothing_under_the_press_point_does_nothing(app):
     assert "nothing to move" in app.status_message
 
 
-def test_box_skips_hidden_vertices_while_faces_are_shown():
+def test_box_selects_hidden_vertices_by_default():
     app = Application()
     app.init_scene("cube")
     app.frame_scene()
@@ -294,8 +316,8 @@ def test_box_skips_hidden_vertices_while_faces_are_shown():
     app.key_press(K1)
     everything = ((2.0, 2.0), (WIDTH - 2.0, HEIGHT - 2.0))
     _drag(app, _mouse("LEFT"), *everything)
-    shaded = len(app.selection.vertices)
-    assert 0 < shaded < 8  # the far corner is hidden
+    assert app.display.show_faces
+    assert len(app.selection.vertices) == 8  # the far corner too (Manu 2026-12-11)
     app.key_press(_key("d"))
     app.key_press(_key("d"))  # Wireframe: everything is pickable, as with a click
     assert not app.display.show_faces
@@ -303,7 +325,7 @@ def test_box_skips_hidden_vertices_while_faces_are_shown():
     assert len(app.selection.vertices) == 8
 
 
-# -- Select through: Alt held at the release (WP Toolbox Gaps A2, Manu 2026-10-23) --------------
+# -- Only visible: Alt held at the release (Manu 2026-12-11; the reverse of WP Toolbox Gaps A2) ----------
 
 
 def _cube_app() -> Application:
@@ -322,32 +344,32 @@ def _box_with_alt(app, *, alt_during: bool, alt_at_release: bool) -> None:
     start, end = EVERYTHING
     _drag(app, _mouse("LEFT"), start, end, release=False)
     assert app.selection_box is not None
-    assert app.selection_through is False
+    assert app.selection_through is True
     if alt_during:
         app.set_alt_held(True)
-        assert app.selection_through is True
+        assert app.selection_through is False
     app.set_alt_held(alt_at_release)
     app.pointer_release("LEFT", *end)
     app.set_alt_held(False)
 
 
-def test_alt_held_at_the_release_makes_a_box_select_through():
+def test_alt_held_at_the_release_limits_a_box_to_what_is_visible():
     app = _cube_app()
     _box_with_alt(app, alt_during=False, alt_at_release=True)
     assert app.display.show_faces
-    assert len(app.selection.vertices) == 8  # the hidden corner too
-    assert app.status_message == "Box (through): 8 vertices selected"
+    assert 0 < len(app.selection.vertices) < 8  # the far corner is hidden
+    assert app.status_message.startswith("Box: ")
     assert not app.history.can_undo()
 
 
-def test_alt_let_go_before_the_release_keeps_the_visible_rule():
+def test_alt_let_go_before_the_release_keeps_selecting_through():
     app = _cube_app()
     _box_with_alt(app, alt_during=True, alt_at_release=False)
-    assert 0 < len(app.selection.vertices) < 8
-    assert app.status_message.startswith("Box: ")
+    assert len(app.selection.vertices) == 8
+    assert app.status_message == "Box (through): 8 vertices selected"
 
 
-def test_alt_does_not_make_paint_or_a_click_select_through():
+def test_paint_and_a_click_never_select_through():
     app = _cube_app()
     app.set_alt_held(True)
     assert app.selection_through is False  # no drag running

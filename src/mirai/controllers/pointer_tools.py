@@ -48,9 +48,10 @@ from .services import AppServices
 #: Pixels the pointer must move before the next Lasso outline point is added (`PROVISIONAL`).
 LASSO_POINT_SPACING_PX = 3.0
 
-_SELECT_DRAGS = frozenset({commands.SELECT_DRAG, commands.SELECT_DRAG_ADD})
+_SELECT_DRAGS = commands.SELECT_DRAG_COMMANDS
 #: The drag steps a refused LMB gesture swallows until its release: select drags, the Tweak drag (navigation runs).
 _SWALLOWED_DRAGS = _SELECT_DRAGS | {commands.TWEAK}
+_DRAG_OPS = {commands.SELECT_DRAG: "replace", commands.SELECT_DRAG_ADD: "add", commands.SELECT_DRAG_REMOVE: "remove"}
 #: What a running Box / Paint / Lasso drag lets through (it owns the selection until the LMB release).
 DRAG_SELECT_ALLOWS = frozenset(
     {
@@ -99,7 +100,7 @@ class LassoHold(_Hold):
         if services.viewport is None or self._gesture_armed():
             return False
         if self.key is None:
-            services.status("Lasso: drag with LMB (Shift adds, Esc cancels)")
+            services.status("Lasso: drag with LMB (Shift adds, Ctrl removes, Esc cancels)")
         self.key = key
         services.interaction.hold(self)
         return True
@@ -329,20 +330,21 @@ class PivotHold(_Hold):
 
 class DragSelect:
     """A running LMB drag selection (2026-10-15, Manu: "Startpunkt entscheidet"): `box` when the press was in empty
-    space, else `paint`; with the Lasso key held (2026-10-21) `lasso` whatever the press point. `add` = Shift (adds)
-    instead of replacing. `before` is the selection at the start (Esc restores it); `last` the last painted point;
-    `points` the lasso outline so far (window pixels). Alt held at the release makes a box or lasso select through
-    the mesh (WP Toolbox Gaps A2, Manu 2026-10-23); paint stays visible-only. Esc keeps it in the slot as
+    space, else `paint`; with the Lasso key held (2026-10-21) `lasso` whatever the press point. `op` = "replace" (no
+    modifier), "add" (Shift) or "remove" (Ctrl, Manu 2026-12-11). `before` is the selection at the start (Esc
+    restores it); `last` the last painted point; `points` the lasso outline so far (window pixels). A box or lasso
+    selects through the mesh; Alt held at the release limits it to what is visible (Manu 2026-12-11, the reverse
+    of WP Toolbox Gaps A2); paint stays visible-only. Esc keeps it in the slot as
     `cancelled` until the LMB release. A press session (owner None)."""
 
     owner = None
     exclusive = False
 
-    def __init__(self, controller: "PointerToolsController", kind: str, add: bool, start, end, before: tuple,
+    def __init__(self, controller: "PointerToolsController", kind: str, op: str, start, end, before: tuple,
                  last, points: list) -> None:
         self._controller = controller
         self.kind = kind
-        self.add = add
+        self.op = op
         self.start = start
         self.end = end
         self.before = before
@@ -375,7 +377,7 @@ class DragSelect:
             return False
         self.end = cursor
         if self.kind == "paint":
-            self._controller.paint_at(stroke_samples(self.last, cursor))
+            self._controller.paint_at(stroke_samples(self.last, cursor), remove=self.op == "remove")
             self.last = cursor
         elif self.kind == "lasso":
             last = self.points[-1]
@@ -410,23 +412,32 @@ class DragSelect:
         through = "" if occlusion or not services.display.show_faces else " (through)"
         if self.kind == "box":
             found = services.pick_in_rect(normalized_rect(self.start, self.end), occlusion)
-            services.focus_on_elements(found)
-            if self.add:
-                selection.add(found)
-            else:
-                selection.set(found)
+            self._apply(found)
             label = "Box" + through
         else:
             label = "Paint"
-            painted = set(controller.active_selection_ids())
-            if self.add:
-                painted -= set(self.before[1]) | set(self.before[2]) | set(self.before[3])
-            services.focus_on_elements(painted)
+            if self.op != "remove":
+                painted = set(controller.active_selection_ids())
+                if self.op == "add":
+                    painted -= set(self.before[1]) | set(self.before[2]) | set(self.before[3])
+                services.focus_on_elements(painted)
         services.notify_selection_changed()
         services.soft_preview_refresh()
         services.status(f"{label}: {controller.selected_text()}")
         services.refresh_hover()
         return True
+
+    def _apply(self, found) -> None:
+        """A box / lasso result into the selection by `op`; added or replaced elements become the focus."""
+        services = self._controller.services
+        if self.op == "remove":
+            services.selection.remove(found)
+            return
+        services.focus_on_elements(found)
+        if self.op == "add":
+            services.selection.add(found)
+        else:
+            services.selection.set(found)
 
     def _finish_lasso(self) -> bool:
         """Apply a finished Lasso: the elements whose corners all lie inside the outline (as Box, with the same
@@ -442,11 +453,7 @@ class DragSelect:
         occlusion = controller.region_occlusion()
         through = "" if occlusion or not services.display.show_faces else " (through)"
         found = services.pick_in_polygon(polygon, occlusion)
-        services.focus_on_elements(found)
-        if self.add:
-            selection.add(found)
-        else:
-            selection.set(found)
+        self._apply(found)
         services.notify_selection_changed()
         services.soft_preview_refresh()
         services.status(f"Lasso{through}: {controller.selected_text()}")
@@ -604,7 +611,7 @@ class PointerToolsController:
         drag = DragSelect(
             self,
             kind="lasso" if lasso else "paint" if on_mesh else "box",
-            add=command == commands.SELECT_DRAG_ADD,
+            op=_DRAG_OPS[command],
             start=start,
             end=cursor,
             before=services.selection_snapshot(),
@@ -614,17 +621,20 @@ class PointerToolsController:
         services.interaction.start_press(drag)
         services.set_hovered(None)
         if drag.kind == "paint":
-            if not drag.add:
+            if drag.op == "replace":
                 services.selection.clear()
                 services.notify_selection_changed()
-            self.paint_at([start])
+            self.paint_at([start], remove=drag.op == "remove")
         return drag.step(cursor)
 
-    def paint_at(self, points) -> None:
+    def paint_at(self, points, remove: bool = False) -> None:
         services = self.services
         hits = {hit for hit in (services.pick(x, y) for x, y in points) if hit is not None}
         before = len(self.active_selection_ids())
-        services.selection.add(hits)
+        if remove:
+            services.selection.remove(hits)
+        else:
+            services.selection.add(hits)
         if len(self.active_selection_ids()) != before:
             services.notify_selection_changed()
 
@@ -644,6 +654,6 @@ class PointerToolsController:
         return f"{count} {noun} selected"
 
     def region_occlusion(self) -> bool:
-        """The occlusion rule of a Box / Lasso release: only what is visible while faces are shown, unless Alt is
-        held (`Application.selection_through`)."""
-        return self.services.display.show_faces and not self.services.modifiers[2]
+        """The occlusion rule of a Box / Lasso release: through the mesh, only what is visible while faces are shown
+        and Alt is held (Manu 2026-12-11; `Application.selection_through`)."""
+        return self.services.display.show_faces and self.services.modifiers[2]

@@ -222,9 +222,10 @@ Scope (binding, see the handoffs):
 - Playground tools promoted 2026-10-15 (Manu; keys and look `PROVISIONAL`): LMB drag
   from empty space = Box Select (rubber band drawn here, `draw_selection_box`; with the Lasso key `Q` held a
   Lasso outline, `draw_selection_lasso`), from the mesh
-  = Paint Select; no modifier replaces, Shift adds; Esc discards. Alt held at the release of a Box /
-  Lasso selects through the mesh (WP Toolbox Gaps A2, band drawn blue meanwhile). Ctrl+LMB drag is unbound
-  since 2026-10-28 (Manu A3; it was the `Tweak` drag), Ctrl+LMB click still removes; "Tweak" now names the
+  = Paint Select; no modifier replaces, Shift adds, Ctrl removes (2026-12-11, Manu); Esc discards. Box /
+  Lasso select through the mesh (band blue); Alt held at the release limits them to what is visible (band
+  yellow; Manu 2026-12-11, the reverse of WP Toolbox Gaps A2). Ctrl+LMB drag was the `Tweak` drag until
+  2026-10-28 (Manu A3); Ctrl+LMB click still removes; "Tweak" now names the
   hold-key gesture (W/E/R held + mouse). Edge mode: Shift+L / Shift+R
   add the edge loop / ring, I inserts a loop through the ring, hold G slides the selected
   loop(s); under symmetry Loop Insert and Loop Slide mirror. All in `Application`.
@@ -782,8 +783,8 @@ def _variant_switch(command: str | None, hud: Hud | None, triad: OrientationTria
     return False
 
 
-#: Rubber band / lasso colour (look `PROVISIONAL`): pale yellow = only what is visible; cool blue
-#: while Alt is held = select through the mesh (WP Toolbox Gaps A2, `Application.selection_through`).
+#: Rubber band / lasso colour (look `PROVISIONAL`): cool blue = select through the mesh (the default since
+#: 2026-12-11); pale yellow while Alt is held = only what is visible (WP Toolbox Gaps A2, `Application.selection_through`).
 BAND_RGB = (255, 236, 160)
 BAND_THROUGH_RGB = (150, 205, 255)
 

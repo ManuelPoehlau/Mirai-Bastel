@@ -259,8 +259,11 @@ def test_box_paint_and_lasso_select_and_esc_cancels_a_box() -> None:
     d.press()
     for step in range(4):
         d.motion(5 + 100 * (step + 1), 5 + 80 * (step + 1))
-    assert app.selection_box is not None and app.interaction_owner is None
+    assert app.selection_box is not None and app.interaction_owner is None and app.selection_through
+    d.set_modifier("alt", True)  # Alt at the release: only what is visible (Manu 2026-12-11)
+    assert not app.selection_through
     assert d.release() and app.status_message == "Box: 5 vertices selected" and _counts(app) == (5, 0, 0, 0)
+    d.set_modifier("alt", False)
     face = centre_face(d)
     d.motion(*face)
     d.press(modifiers=("shift",))
@@ -269,16 +272,13 @@ def test_box_paint_and_lasso_select_and_esc_cancels_a_box() -> None:
     # nearest-on-face hover (Manu 2026-11-24, AD-022 §11): the stroke starts at the face centre, so its nearest corner
     # is painted too (radius only: 5)
     assert d.release() and app.status_message == "Paint: 6 vertices selected"
-    assert d.key_down(Q) and app.status_message == "Lasso: drag with LMB (Shift adds, Esc cancels)"
+    assert d.key_down(Q) and app.status_message == "Lasso: drag with LMB (Shift adds, Ctrl removes, Esc cancels)"
     d.motion(100, 100)
     d.press()
     for x, y in ((700, 120), (680, 520), (120, 500)):
         d.motion(x, y)
-    assert app.selection_lasso is not None and not app.selection_through
-    d.set_modifier("alt", True)
-    assert app.selection_through
+    assert app.selection_lasso is not None and app.selection_through  # through by default (Manu 2026-12-11)
     assert d.release() and app.status_message == "Lasso (through): 22 vertices selected"
-    d.set_modifier("alt", False)
     assert d.key_up("q") and app.status_message == "Lasso off"
     d.motion(5, 5)
     d.press()

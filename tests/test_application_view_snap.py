@@ -218,7 +218,9 @@ def test_box_select_hides_the_far_corner_in_both_projections(app, ortho):
     app.pointer_motion(*everything[0])
     app.pointer_press(_mouse("LEFT"), *everything[0])
     app.pointer_drag(everything[1][0] - everything[0][0], everything[1][1] - everything[0][1], *everything[1])
+    app.set_alt_held(True)  # Alt at the release: only what is visible (Manu 2026-12-11)
     app.pointer_release("LEFT", *everything[1])
+    app.set_alt_held(False)
     selected = {tuple(app.scene.mesh.vertex_position(i)) for i in app.selection.vertices}
     assert len(selected) == 7
     # The default view looks from (+x, +y, +z): the corner opposite to the eye is the hidden one.

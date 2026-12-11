@@ -146,7 +146,7 @@ def test_lasso_selects_the_vertices_inside_the_outline(app):
     assert len(expected) == 15
     assert app.selection.vertices == expected
     assert app.selection_lasso is None
-    assert app.status_message == "Lasso: 15 vertices selected"
+    assert app.status_message == "Lasso (through): 15 vertices selected"
     assert not app.history.can_undo()
 
 
@@ -156,7 +156,7 @@ def test_lasso_in_face_mode_needs_all_corners_inside(app):
     _stroke(app, _mouse("LEFT"), _triangle(app))
     # A quad (c, r) spans x in [c-2, c-1], y in [r-2, r-1]: its far corner has x + y = c + r - 2 <= 0.
     assert len(app.selection.faces) == 6
-    assert app.status_message == "Lasso: 6 faces selected"
+    assert app.status_message == "Lasso (through): 6 faces selected"
 
 
 def test_lasso_replaces_and_shift_lasso_adds(app):
@@ -245,8 +245,9 @@ def test_lasso_is_refused_in_object_mode_with_a_status_line(app):
     assert app.selection_lasso is None
 
 
-def test_alt_held_at_the_release_makes_a_lasso_select_through():
-    """WP Toolbox Gaps A2 (Manu 2026-10-23): Alt after drawing the outline = through the mesh."""
+def test_a_lasso_selects_through_and_alt_at_the_release_limits_it_to_what_is_visible():
+    """Manu 2026-12-11 (the reverse of WP Toolbox Gaps A2): through the mesh by default, Alt after drawing the
+    outline = only what is visible."""
     app = Application()
     app.init_scene("cube")
     app.frame_scene()
@@ -255,13 +256,17 @@ def test_alt_held_at_the_release_makes_a_lasso_select_through():
     app.key_press(Q)
     outline = [(2.0, 2.0), (WIDTH - 2.0, 2.0), (WIDTH - 2.0, HEIGHT - 2.0), (2.0, HEIGHT - 2.0)]
     _stroke(app, _mouse("LEFT"), outline, release=False)
-    hidden_rule = app.selection_through
+    through_rule = app.selection_through
     app.set_alt_held(True)
-    assert hidden_rule is False and app.selection_through is True
+    assert through_rule is True and app.selection_through is False
     app.pointer_release("LEFT", *outline[-1])
     app.set_alt_held(False)
+    assert 0 < len(app.selection.vertices) < 8  # Alt: the far corner stays hidden
+    assert app.status_message.startswith("Lasso: ")
+    app.key_press(Q)  # same outline without Alt: through the mesh
+    _stroke(app, _mouse("LEFT"), outline)
     assert len(app.selection.vertices) == 8
     assert app.status_message == "Lasso (through): 8 vertices selected"
-    app.key_press(Q)  # same outline without Alt: the far corner stays hidden
-    _stroke(app, _mouse("LEFT"), outline)
-    assert 0 < len(app.selection.vertices) < 8
+    app.key_press(Q)  # Ctrl removes what the outline encloses
+    _stroke(app, _mouse("LEFT", "ctrl"), outline)
+    assert app.selection.vertices == set()
