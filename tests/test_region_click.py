@@ -191,9 +191,10 @@ def test_selection_and_mesh_are_untouched(app):
 
 
 def test_the_chord_adds_no_ctrl_drag(app):
-    """The new chord adds no drag binding; a plain Ctrl+drag has none either since 2026-10-28 (Manu A3)."""
+    """The chord adds no drag binding; a plain Ctrl+drag removes (Box / Lasso / Paint, Manu 2026-12-11)."""
     bindings = build_default_bindings()
-    assert bindings.command_for(Input("drag", "LEFT", frozenset({"ctrl"}))) is None
+    assert bindings.command_for(Input("drag", "LEFT", frozenset({"ctrl", "shift"}))) is None
+    assert bindings.command_for(Input("drag", "LEFT", frozenset({"ctrl"}))) == cmd.SELECT_DRAG_REMOVE
 
 
 def test_click_makes_the_clicked_group_the_active_one(app):
