@@ -1,11 +1,11 @@
 """Tests for WP-03C/WP-CORE-01: Normal space tangent basis for scale operations.
 
 Verifies:
-1. Tangent basis orthonormality for single-face selections
+1. Tangent basis orthonormality for single-face selections (up-vector frame since 2026-12-11)
 2. No shear when scaling along tangent X/Y on a non-axis-aligned face (WP-CORE-01)
 3. No shear for plane-constraint scale (xy/yz/xz) on a non-axis-aligned face
 4. Incremental contract for ScaleOperation with basis parameter
-5. Single-face requirement enforcement (multi-face raises error)
+5. Multi-face / vertex selections get a tangent basis too (Manu 2026-12-11; was a ValueError)
 6. Backward compatibility: space="normal" still works (single direction)
 7. New API: space="normal", axis="x"/"y" works (tangent directions)
 """
@@ -24,25 +24,29 @@ from mirai.interaction.tools.selection_helpers import resolve_selection_vertices
 
 
 def _make_rotated_quad_app(angle_deg: float = 30.0) -> Application:
-    """Application with a single quad rotated angle_deg degrees around Z.
-
-    Face lies in the XY plane, so normal = (0, 0, 1).
-    tangent_x = (cos(a), sin(a), 0) — first edge direction.
-    tangent_y = (-sin(a), cos(a), 0) — normal × tangent_x.
-
-    This face is NOT world-axis-aligned (for angle_deg != 0/90/180/270),
-    so the old diagonal-approximation shear bug is visible here.
+    """Application with a single quad rotated angle_deg degrees around Z, then tilted 40° about X and turned
+    25° about Y, so its normal and the up-vector frame (`_selection_tangent_basis`, Manu 2026-12-11) are
+    oblique: no basis vector is world-axis-aligned, so the old diagonal-approximation shear bug is visible here.
+    `_frame(app)` gives the basis the tools use.
     """
     from viewport import Viewport
 
     a = math.radians(angle_deg)
     c, s = math.cos(a), math.sin(a)
 
+    ct, st = math.cos(math.radians(40.0)), math.sin(math.radians(40.0))
+    cy, sy = math.cos(math.radians(25.0)), math.sin(math.radians(25.0))
+
+    def tilt(p):
+        x, y, z = p
+        y, z = y * ct - z * st, y * st + z * ct
+        return (x * cy + z * sy, y, -x * sy + z * cy)
+
     mesh = Mesh()
-    v0 = mesh.add_vertex((0.0, 0.0, 0.0))
-    v1 = mesh.add_vertex((c, s, 0.0))
-    v2 = mesh.add_vertex((c - s, s + c, 0.0))
-    v3 = mesh.add_vertex((-s, c, 0.0))
+    v0 = mesh.add_vertex(tilt((0.0, 0.0, 0.0)))
+    v1 = mesh.add_vertex(tilt((c, s, 0.0)))
+    v2 = mesh.add_vertex(tilt((c - s, s + c, 0.0)))
+    v3 = mesh.add_vertex(tilt((-s, c, 0.0)))
     mesh.add_face([v0, v1, v2, v3])
 
     app = Application()
@@ -54,6 +58,19 @@ def _make_rotated_quad_app(angle_deg: float = 30.0) -> Application:
 
 def _dot(a, b):
     return sum(x * y for x, y in zip(a, b))
+
+
+def _frame(app):
+    """(normal, tangent_x, tangent_y) of the app's single selected face, as the tools derive it."""
+    from mirai.interaction.tools.transform import _selection_tangent_basis
+
+    app.selection.mode = SelectionMode.FACE
+    app.selection.set(set(list(app.scene.mesh.all_face_ids())[:1]))
+    return _selection_tangent_basis(app.scene.mesh, app.selection, app.viewport.render_mesh.derived)
+
+
+def _axis_aligned(v) -> bool:
+    return max(abs(c) for c in v) > 1.0 - 1e-6
 
 
 def _length(v):
@@ -76,9 +93,9 @@ class TangentBasisTests(unittest.TestCase):
         faces = list(self.app.scene.mesh.all_face_ids())[:1]
         self.app.selection.set(set(faces))
 
-        from mirai.interaction.tools.transform import _face_tangent_basis
+        from mirai.interaction.tools.transform import _selection_tangent_basis
 
-        normal, tangent_x, tangent_y = _face_tangent_basis(
+        normal, tangent_x, tangent_y = _selection_tangent_basis(
             self.app.scene.mesh, self.app.selection, self.derived_geometry
         )
 
@@ -110,10 +127,8 @@ class TangentBasisTests(unittest.TestCase):
         app = _make_rotated_quad_app(30.0)
         derived = app.viewport.render_mesh.derived
 
-        a = math.radians(30.0)
-        normal = (0.0, 0.0, 1.0)
-        tangent_x = (math.cos(a), math.sin(a), 0.0)
-        tangent_y = (-math.sin(a), math.cos(a), 0.0)
+        normal, tangent_x, tangent_y = _frame(app)
+        assert not any(_axis_aligned(b) for b in (normal, tangent_x, tangent_y))
 
         app.selection.mode = SelectionMode.FACE
         faces = list(app.scene.mesh.all_face_ids())[:1]
@@ -159,10 +174,8 @@ class TangentBasisTests(unittest.TestCase):
         app = _make_rotated_quad_app(30.0)
         derived = app.viewport.render_mesh.derived
 
-        a = math.radians(30.0)
-        normal = (0.0, 0.0, 1.0)
-        tangent_x = (math.cos(a), math.sin(a), 0.0)
-        tangent_y = (-math.sin(a), math.cos(a), 0.0)
+        normal, tangent_x, tangent_y = _frame(app)
+        assert not any(_axis_aligned(b) for b in (normal, tangent_x, tangent_y))
 
         app.selection.mode = SelectionMode.FACE
         faces = list(app.scene.mesh.all_face_ids())[:1]
@@ -242,19 +255,17 @@ class TangentBasisTests(unittest.TestCase):
 
     def test_scale_plane_xy_no_shear(self):
         """Scale in tangent plane (axis='xy') must not displace along face normal."""
-        normal = (0.0, 0.0, 1.0)
+        normal, _, _ = _frame(_make_rotated_quad_app(30.0))
         self._run_plane_scale_and_check_no_shear("xy", normal, "plane xy, frozen=normal")
 
     def test_scale_plane_yz_no_shear(self):
         """Scale in yz plane (axis='yz') must not displace along tangent_x."""
-        a = math.radians(30.0)
-        tangent_x = (math.cos(a), math.sin(a), 0.0)
+        _, tangent_x, _ = _frame(_make_rotated_quad_app(30.0))
         self._run_plane_scale_and_check_no_shear("yz", tangent_x, "plane yz, frozen=tangent_x")
 
     def test_scale_plane_xz_no_shear(self):
         """Scale in xz plane (axis='xz') must not displace along tangent_y."""
-        a = math.radians(30.0)
-        tangent_y = (-math.sin(a), math.cos(a), 0.0)
+        _, _, tangent_y = _frame(_make_rotated_quad_app(30.0))
         self._run_plane_scale_and_check_no_shear("xz", tangent_y, "plane xz, frozen=tangent_y")
 
     def test_multi_face_selection_gets_a_tangent_basis(self):

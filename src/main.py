@@ -244,7 +244,7 @@ Scope (binding, see the handoffs):
   Object level (2026-10-23, `PROVISIONAL`): in mode `4` the same gizmo sits at the centroid of the selected
   Normal objects' pivots (Reference: none) and drives the object gesture along the world axes.
   World / Normal (WP Toolbox Gaps C1, `PROVISIONAL`): K toggles the transform space; in Normal the gizmo and
-  X/Y/Z use the selection's frame (one face: first edge / normal × edge / normal; otherwise the normal only),
+  X/Y/Z use the selection's frame (Z = normal, X = up × normal or along selected edges; AD-012 2026-12-11),
   shown in the HUD row "Space" (`mirai.transform_space`).
 - Working Pivot (2026-10-28, Manu U-1..U-4, AD-012 addendum; key `PROVISIONAL`): hold P + LMB click places it
   (inside the mesh under the cursor; Shift = on a vertex / edge; off the mesh = same depth), a tap on P switches it

@@ -2,8 +2,8 @@
 
 Headless. `K` toggles World <-> Normal (the Playground's key, `PROVISIONAL`) and clears the constraint. In
 Normal the constraints and the gizmo use the selection's frame: X/Y/Z of one face (first edge, normal ×
-first edge, normal), and since Manu 2026-12-11 X/Y/Z for every component selection (Z = averaged normal,
-X = along the edges or up × normal, Blender's up-vector rule). No constraint stays free. Refusals
+first edge, normal) until 2026-12-11; since then X/Y/Z for every component selection (Z = averaged normal,
+X = along the edges or up × normal, Blender's up-vector rule, one face included). No constraint stays free. Refusals
 (a selection without a normal) leave mesh and History untouched.
 """
 
@@ -161,7 +161,7 @@ def test_normal_gizmo_on_one_face_is_its_full_frame(app):
     named = dict(axes)
     assert sorted(named) == ["x", "y", "z"]
     assert named["z"] == pytest.approx(NORMAL)
-    assert named["x"] == pytest.approx((1.0, 0.0, 0.0))  # the face's first edge runs along world X
+    assert named["x"] == pytest.approx((1.0, 0.0, 0.0))  # up × normal (Blender's up-vector rule)
     assert abs(_dot(named["x"], named["y"])) < 1e-12 and abs(_dot(named["y"], named["z"])) < 1e-12
     assert sorted(name for name, _, _ in planes) == ["xy", "xz", "yz"]
 
@@ -408,3 +408,27 @@ def test_a_cap_facing_up_takes_object_x():
     frame = transform_space.normal_frame(mesh, sel)
     assert frame.normal == pytest.approx((0.0, 1.0, 0.0))
     assert frame.tangent_x == pytest.approx((1.0, 0.0, 0.0))
+
+
+@pytest.mark.parametrize("yaw", [0.0, 50.0, 135.0, 260.0])
+def test_one_face_has_the_frame_of_its_wall_whatever_its_winding_starts_with(yaw):
+    """Manu 2026-12-11 ("Einzelnes Face auch auf die Oben-Achsen-Regel umstellen"): one face takes the up-vector
+    frame too, so it matches two faces on the same wall and no longer depends on which vertex starts the face."""
+    from core import Selection
+
+    def frame(mesh, faces):
+        sel = Selection()
+        sel.mode = SelectionMode.FACE
+        sel.add(set(faces))
+        return transform_space.normal_frame(mesh, sel)
+
+    mesh = _two_quads(math.radians(yaw), math.radians(20.0))
+    both = frame(mesh, mesh.all_face_ids())
+    for face in mesh.all_face_ids():
+        one = frame(mesh, [face])
+        assert one.tangent_x == pytest.approx(both.tangent_x) and one.tangent_y == pytest.approx(both.tangent_y)
+    rolled = Mesh()  # the same quad, its vertex list starting one corner later
+    corners = [mesh.vertex_position(v) for v in mesh.face_vertices(next(iter(mesh.all_face_ids())))]
+    ids = [rolled.add_vertex(c) for c in corners[1:] + corners[:1]]
+    rolled.add_face(ids)
+    assert frame(rolled, rolled.all_face_ids()).tangent_x == pytest.approx(both.tangent_x)

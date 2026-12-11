@@ -19,7 +19,7 @@ from core import SelectionMode
 from mirai.application import Application
 from mirai.interaction import commands as cmd
 from mirai.interaction.tools.selection_helpers import resolve_selection_vertices
-from mirai.interaction.tools.transform import _face_tangent_basis
+from mirai.interaction.tools.transform import _selection_tangent_basis
 
 
 def _dot(a, b):
@@ -45,7 +45,7 @@ class NormalPlaneMoveTests(unittest.TestCase):
         self.derived_geometry = (
             self.app.viewport.render_mesh.derived if self.app.viewport else None
         )
-        self.normal, self.tangent_x, self.tangent_y = _face_tangent_basis(
+        self.normal, self.tangent_x, self.tangent_y = _selection_tangent_basis(
             self.app.scene.mesh, self.app.selection, self.derived_geometry
         )
 
@@ -129,7 +129,7 @@ class NormalPlaneScaleTests(unittest.TestCase):
         self.derived_geometry = (
             self.app.viewport.render_mesh.derived if self.app.viewport else None
         )
-        self.normal, self.tangent_x, self.tangent_y = _face_tangent_basis(
+        self.normal, self.tangent_x, self.tangent_y = _selection_tangent_basis(
             self.app.scene.mesh, self.app.selection, self.derived_geometry
         )
         # Compute pivot (centroid of selected vertices)
