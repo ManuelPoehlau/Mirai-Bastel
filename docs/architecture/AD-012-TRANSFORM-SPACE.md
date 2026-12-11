@@ -267,7 +267,7 @@ possible axis. It stops working now that Normal needs `x`/`y`/`z` sub-selection.
    form internally: `space="x"` → `space="world", axis="x"`; `space="normal"`
    (no axis) → `space="normal", axis="z"`. No caller, test, or Playground wiring
    needs to change.
-3. **`space="normal"` now resolves a basis, not a vector**, for a single selected
+3. *(X/Y rule superseded 2026-12-11, see the addendum at the end.)* **`space="normal"` now resolves a basis, not a vector**, for a single selected
    face (`SelectionMode.FACE`, exactly one face in `selection.faces`):
    - `axis="z"` / `None` → the face normal (today's behavior, unchanged output).
    - `axis="x"` → tangent 1, derived from the face's first edge
@@ -384,8 +384,8 @@ muss möglich werden. [...] Ich bräuchte aber alle Achsen. Kenne es noch von 3d
 allen Achsen lokal transformieren." Supersedes amendment point 4 and the C1 refusals for X/Y/planes/Scale.
 
 - **Rule** (`interaction/tools/transform.py::_selection_tangent_basis`, used by `_resolve_space`, `ScaleTool` and
-  `transform_space.normal_frame`): one face unchanged (`_face_tangent_basis`, X = first edge). Any other vertex /
-  edge / face selection: Z = the averaged `selection_normal`; the reference X = **Blender's up-vector rule**
+  `transform_space.normal_frame`): every vertex / edge / face selection, one face included: Z = the averaged
+  `selection_normal`; the reference X = **Blender's up-vector rule**
   (`createSpaceNormal` in Blender's `editors/transform/transform_orientations.cc`, which Blender uses for more than
   three selected vertices), translated to Mirai's Y-up: X = up × Z, horizontal — looking at the surface head-on,
   X is right, Y up, Z towards you; a cap whose normal is (anti)parallel to up takes object X. In edge mode X = the
@@ -396,6 +396,10 @@ allen Achsen lokal transformieren." Supersedes amendment point 4 and the C1 refu
   die Normale zeigt"):** the first reference, "the object axis least aligned with Z", jumped by 90° whenever the
   normal crossed a 45° diagonal. The up-vector rule turns continuously with the normal (test
   `test_the_multi_frame_turns_continuously_with_the_normal`).
+- **One face too (Manu, same day: "Einzelnes Face auch auf die Oben-Achsen-Regel umstellen"):** the amendment's
+  first-edge X (point 3) is superseded; it depended on which vertex starts the face and differed from two faces on
+  the same wall. `_face_tangent_basis` is removed. Test
+  `test_one_face_has_the_frame_of_its_wall_whatever_its_winding_starts_with`.
 - **Blender for comparison** (read from source 2026-12-11): faces (any count) Z = summed face normals, Y = summed
   per-face tangents (longest edge pair, `BM_face_calc_tangent_pair_auto`); one edge / two vertices: Y along the
   edge; three vertices: the triangle; one vertex: its normal + its edge pair; more than three vertices: the

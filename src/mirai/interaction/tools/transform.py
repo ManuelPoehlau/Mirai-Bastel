@@ -151,64 +151,6 @@ def _cross(a: tuple[float, float, float], b: tuple[float, float, float]) -> tupl
     )
 
 
-def _face_tangent_basis(
-    mesh: Mesh, selection: Selection, derived_geometry
-) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]:
-    """Derive orthonormal basis (normal, tangent_x, tangent_y) for single-face selection.
-
-    Requires:
-    - selection.mode == SelectionMode.FACE
-    - exactly one face in selection.faces
-
-    Tangent basis is right-handed:
-    - tangent_x: normalized direction of first edge of the face (winding-order-deterministic)
-    - tangent_y: normal × tangent_x
-    - normal: face normal (from selection_normal)
-
-    Returns (normal, tangent_x, tangent_y) — all unit vectors, orthonormal.
-    Raises ValueError if selection is not a single face or if normal is degenerate.
-    """
-    if selection.mode != SelectionMode.FACE:
-        raise ValueError(
-            f"_face_tangent_basis() requires FACE mode, got {selection.mode}."
-        )
-    if len(selection.faces) != 1:
-        raise ValueError(
-            f"_face_tangent_basis() requires exactly one face, got {len(selection.faces)}."
-        )
-
-    # Get the face
-    face_id = list(selection.faces)[0]
-    face_verts = mesh.face_vertices(face_id)
-    if len(face_verts) < 2:
-        raise ValueError(f"Face {face_id} has fewer than 2 vertices (degenerate).")
-
-    # Get the normal
-    normal = selection_normal(derived_geometry, mesh, selection, SelectionMode.FACE)
-    normal_length = (normal[0] ** 2 + normal[1] ** 2 + normal[2] ** 2) ** 0.5
-    if normal_length < 1e-12:
-        raise ValueError(
-            "Normal for single face is zero (degenerate). Cannot derive tangent basis."
-        )
-
-    # Get the first edge (from first vertex to second vertex)
-    v0 = mesh.vertex_position(face_verts[0])
-    v1 = mesh.vertex_position(face_verts[1])
-    edge = (v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2])
-    tangent_x = _normalize(edge)
-
-    if (tangent_x[0] ** 2 + tangent_x[1] ** 2 + tangent_x[2] ** 2) < 1e-12:
-        raise ValueError(
-            f"First edge of face {face_id} is degenerate (zero length)."
-        )
-
-    # Compute tangent_y = normal × tangent_x (right-handed)
-    tangent_y = _cross(normal, tangent_x)
-    tangent_y = _normalize(tangent_y)
-
-    return (normal, tangent_x, tangent_y)
-
-
 def _project_out(v: tuple[float, float, float], n: tuple[float, float, float]) -> tuple[float, float, float]:
     d = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
     return (v[0] - d * n[0], v[1] - d * n[1], v[2] - d * n[2])
@@ -222,20 +164,19 @@ def _selection_tangent_basis(
     mesh: Mesh, selection: Selection, derived_geometry
 ) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]:
     """Orthonormal (normal, tangent_x, tangent_y) of any component selection (Manu 2026-12-11: local X/Y/Z for
-    several faces / edges / vertices, as in 3ds Max).
+    one or several faces / edges / vertices, as in 3ds Max).
 
-    One face: `_face_tangent_basis` (unchanged). Otherwise Z = the averaged `selection_normal`, and X:
+    Z = the averaged `selection_normal` (one face: its normal), and X:
     - the reference, Blender's up-vector rule (`createSpaceNormal`, transform_orientations.cc; Mirai is Y-up):
       X = up × Z, horizontal — as if looking at the surface head-on: X right, Y up, Z towards you. It turns
       continuously with the normal (the earlier "least aligned object axis" jumped at 45°, Manu 2026-12-11).
+      A single face uses it too (Manu 2026-12-11; before: X = the face's first edge, which depended on winding);
       Z (anti)parallel to up (a top / bottom cap): X = object X;
     - edges: their dominant direction in that plane (length-weighted 2D structure tensor, sign towards the
       reference X, else the reference Y), so one edge, an edge ring or a long loop gives X along the edges; when
       no direction dominates (the four edges around a quad) the reference stays.
     Y = Z × X. Raises ValueError when the normals cancel out or the selection is not a component selection.
     """
-    if selection.mode == SelectionMode.FACE and len(selection.faces) == 1:
-        return _face_tangent_basis(mesh, selection, derived_geometry)
     if selection.mode not in (SelectionMode.FACE, SelectionMode.EDGE, SelectionMode.VERTEX):
         raise ValueError(f"_selection_tangent_basis() needs a component selection, got {selection.mode}.")
     normal = selection_normal(derived_geometry, mesh, selection, selection.mode)
