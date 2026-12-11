@@ -140,7 +140,7 @@ _NON_MESH_COMMANDS = (
     commands.SET_VERTEX_MODE, commands.SET_EDGE_MODE, commands.SET_FACE_MODE, commands.SET_OBJECT_MODE,
     commands.UNDO, commands.REDO, commands.CANCEL, commands.CLEAR_SELECTION,
     commands.SELECT, commands.SELECT_ADD, commands.SELECT_REMOVE, commands.SELECT_TOGGLE,
-    commands.SELECT_DRAG, commands.SELECT_DRAG_ADD, commands.LASSO_ARM,
+    *commands.SELECT_DRAG_COMMANDS, commands.LASSO_ARM,
     commands.SELECT_GROW, commands.SELECT_SHRINK, commands.SELECT_LINKED, commands.LOOP_GROW, commands.LOOP_SHRINK,
     commands.LOOP_NEXT, commands.LOOP_PREVIOUS, commands.EDGE_LOOP, commands.EDGE_RING, commands.BORDER_SELECT,
     commands.CONSTRAIN_AXIS_X, commands.CONSTRAIN_AXIS_Y, commands.CONSTRAIN_AXIS_Z,

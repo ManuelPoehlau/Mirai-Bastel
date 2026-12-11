@@ -75,7 +75,7 @@ _PREVIEW_ALLOWS = _PREVIEW_DISPLAY | {commands.RESYMMETRIZE, commands.CANCEL}
 _CLICKS = frozenset(
     {commands.SELECT, commands.SELECT_ADD, commands.SELECT_REMOVE, commands.SELECT_TOGGLE, commands.REGION_CLICK}
 )
-_DRAGS = frozenset({commands.SELECT_DRAG, commands.SELECT_DRAG_ADD, commands.TWEAK})
+_DRAGS = commands.SELECT_DRAG_COMMANDS | {commands.TWEAK}
 
 
 def symmetry_status_text(mesh: Mesh) -> str:

@@ -33,10 +33,12 @@ SELECT_REMOVE = "SelectRemove"
 SELECT_TOGGLE = "SelectToggle"
 # SELECT_DRAG* sind Drag-Commands (2026-10-15, Box KEEP + Paint, Manu: "Startpunkt
 # entscheidet"): der Press-Punkt entscheidet - im leeren Raum Box, auf dem Mesh Paint.
-# SELECT_DRAG ersetzt die Auswahl, SELECT_DRAG_ADD fügt hinzu (Entfernen per Drag gibt es
-# nicht: Ctrl+Drag war bis 2026-10-28 Tweak, Manu 2026-10-15 "Auswahl weicht"; seither ungebunden).
+# SELECT_DRAG ersetzt die Auswahl, SELECT_DRAG_ADD fügt hinzu, SELECT_DRAG_REMOVE nimmt weg (2026-12-11, Manu:
+# "Auswahl wegnehmen mit Strg und Drag" für Box, Lasso und Paint; Ctrl+Drag war bis 2026-10-28 Tweak).
 SELECT_DRAG = "SelectDrag"
 SELECT_DRAG_ADD = "SelectDragAdd"
+SELECT_DRAG_REMOVE = "SelectDragRemove"
+SELECT_DRAG_COMMANDS = frozenset({SELECT_DRAG, SELECT_DRAG_ADD, SELECT_DRAG_REMOVE})
 # LASSO_ARM (2026-10-21, Manu: "Lasso kommt auch in die Production"; Taste `PROVISIONAL`): solange die
 # Taste gehalten wird, wird aus dem LMB-Drag (SELECT_DRAG / SELECT_DRAG_ADD) ein Lasso-Polygon statt
 # Box/Paint. Wie W/E/R eine Halte-Taste; Shift fügt hinzu, kein Modifier ersetzt.

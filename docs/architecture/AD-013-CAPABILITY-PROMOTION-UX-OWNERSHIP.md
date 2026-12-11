@@ -1688,7 +1688,8 @@ checks and `Application` never resolves.
 - **Removed:** the dead `topology` defaults L → EdgeLoop, R → EdgeRing (no host resolves the context; the context stays
   valid in the schema).
 - **Fixed modifier grammar** listed in `bindings.FIXED_MODIFIER_RULES`: Shift fine (W/E/R), Ctrl snap (Rotate), Alt
-  orbit / Alt+Shift pan while W/E/R/T/G, Tweak or a gizmo drag runs, Alt at the release of Box / Lasso = select through,
+  orbit / Alt+Shift pan while W/E/R/T/G, Tweak or a gizmo drag runs, Alt at the release of Box / Lasso = select through (reversed 2026-12-11, Manu: Box / Lasso select through by
+  default, Alt at the release = only what is visible),
   Shift = Knife edge midpoint, Shift+click on a scene-menu row = add as Reference. Printed at start, HUD row "Fixed".
 
 ### Knife V — stop point, resolved by K-1 (Manu, 2026-10-28)
@@ -1722,6 +1723,7 @@ handoff's stop point the assert was not changed. Options for Manu:
 | global | Alt+LMB drag → Orbit, Alt+Shift+LMB drag → Pan, wheel up / down → Zoom | AD-019 basis A6; WP-06 intake log B2 (navigation KEEP) | 2026-09-26 |
 | global | LMB click → Select, Shift → SelectAdd, Ctrl → SelectRemove, Alt → SelectToggle | AD-019 basis A7; intake log B2 (selection KEEP) | 2026-09-26 |
 | global | LMB drag → SelectDrag, Shift+LMB drag → SelectDragAdd, Ctrl+LMB drag → Tweak | `WP_PLAYGROUND_TOOLS_PROMOTION.md` P-2 / P-3 (Manu, chat), T1–T4 KEEP | 2026-10-15 |
+| global | Ctrl+LMB drag → SelectDragRemove (Box / Lasso / Paint remove; the Tweak drag was removed 2026-10-28, A3) | Manu chat 2026-12-11: "Auswahl wegnehmen mit Strg und Drag" | 2026-12-11 |
 | global | 1 / 2 / 3 / 4 → Vertex / Edge / Face / Object mode | `V1_SPEC.md` §2 | — |
 | global | W / E / R → Move / Rotate / Scale, T → Extrude | Addendum 2026-09-26 (WP-06 B1) | 2026-09-26 |
 | global | X / Y / Z → axis, Shift+X / Y / Z → YZ / XZ / XY plane | Intake log B4 (Blender exclude-axis convention, "Artist decision Manu 2026-09-27") | 2026-09-27 |

@@ -186,8 +186,7 @@ GESTURE_REFUSES = frozenset(
         *commands.REMOVAL_COMMANDS,
         *commands.LOOP_COMMANDS,
         *commands.SELECTION_STEP_COMMANDS,
-        commands.SELECT_DRAG,
-        commands.SELECT_DRAG_ADD,
+        *commands.SELECT_DRAG_COMMANDS,
     }
 )
 #: ... and once it has begun: Undo/Redo (E23; only armed, the key disarms first) and `K` (its frame is fixed).

@@ -70,7 +70,7 @@ NOT_IN_TABLE = {
     # pointer clicks and drags (AD-019 `PointerGestures` -> `_execute_click` / `_execute_drag`)
     commands.SELECT: "click", commands.SELECT_ADD: "click", commands.SELECT_REMOVE: "click",
     commands.SELECT_TOGGLE: "click", commands.REGION_CLICK: "click",
-    commands.SELECT_DRAG: "drag", commands.SELECT_DRAG_ADD: "drag", commands.TWEAK: "drag",
+    commands.SELECT_DRAG: "drag", commands.SELECT_DRAG_ADD: "drag", commands.SELECT_DRAG_REMOVE: "drag", commands.TWEAK: "drag",
     commands.ORBIT: "navigation", commands.PAN: "navigation", commands.ZOOM: "navigation",
     # resolved by the Knife session in its own context (AD-017)
     commands.KNIFE_COMMIT: "knife", commands.KNIFE_LIFT: "knife", commands.KNIFE_MIRROR_VARIANT: "knife",

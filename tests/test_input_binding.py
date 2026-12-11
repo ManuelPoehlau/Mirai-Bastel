@@ -137,7 +137,7 @@ class DefaultBindingsTests(unittest.TestCase):
         # removed 2026-10-28 (Manu A3).
         self.assertEqual(self.bs.command_for(_drag("LEFT")), cmd.SELECT_DRAG)
         self.assertEqual(self.bs.command_for(_drag("LEFT", "shift")), cmd.SELECT_DRAG_ADD)
-        self.assertIsNone(self.bs.command_for(_drag("LEFT", "ctrl")))
+        self.assertEqual(self.bs.command_for(_drag("LEFT", "ctrl")), cmd.SELECT_DRAG_REMOVE)
         self.assertIsNone(self.bs.command_for(_drag("RIGHT")))
         self.assertIsNone(self.bs.command_for(_drag("MIDDLE")))
 

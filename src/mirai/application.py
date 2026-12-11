@@ -4485,8 +4485,8 @@ class Application:
 
     def set_alt_held(self, held: bool) -> bool:
         """The window reports whether any Alt key is held. During a transform, motion then navigates
-        (`_navigate_during_transform`); during a Box / Lasso drag it switches the release to select
-        through the mesh (`selection_through`); otherwise it is only stored. True = the state changed."""
+        (`_navigate_during_transform`); during a Box / Lasso drag it limits the release to what is
+        visible (`selection_through`); otherwise it is only stored. True = the state changed."""
         held = bool(held)
         if held == self._alt_held:
             return False
@@ -6968,9 +6968,9 @@ class Application:
         if outcome is not PASS:
             return outcome
         gizmo = self._pointer_tools.gizmo_press
-        if gizmo is not None and step.command in (commands.SELECT_DRAG, commands.SELECT_DRAG_ADD):
+        if gizmo is not None and step.command in commands.SELECT_DRAG_COMMANDS:
             return self._gizmo_step(gizmo, step.dx, step.dy)
-        if step.command in (commands.SELECT_DRAG, commands.SELECT_DRAG_ADD):
+        if step.command in commands.SELECT_DRAG_COMMANDS:
             return self._pointer_tools.start_drag_select(step.command)
         if step.command == commands.TWEAK:
             return self._tweak_step(step.dx, step.dy)
@@ -7297,12 +7297,12 @@ class Application:
 
     @property
     def selection_through(self) -> bool:
-        """True while a running Box / Lasso would select through the mesh if released now: Alt is
-        held (WP Toolbox Gaps A2, Manu 2026-10-23: "nach dem Gummiband-Aufziehen Alt gedrückt
-        halten"). Alt at the press is still Orbit - by then the drag is no selection. The window
-        draws the band in the through colour."""
+        """True while a running Box / Lasso would select through the mesh if released now: the default; Alt
+        held at the release limits it to what is visible (Manu 2026-12-11, the reverse of WP Toolbox Gaps A2,
+        2026-10-23). Alt at the press is still Orbit - by then the drag is no selection. The window draws the
+        band in the through colour."""
         drag = self._pointer_tools.drag_select
-        return drag is not None and drag.kind in ("box", "lasso") and not drag.cancelled and self._alt_held
+        return drag is not None and drag.kind in ("box", "lasso") and not drag.cancelled and not self._alt_held
 
     # -- Working Pivot (2026-10-28, Manu U-1..U-4, AD-012 addendum; `mirai.pivot`) ----------------------
     # Hold the key + LMB click places it, a tap switches it off / on (U-1); a click on the mesh lands inside the

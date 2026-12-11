@@ -444,7 +444,7 @@ def strip_rows(rows: list[HudRow], detail: str) -> list[HudRow]:
 
 
 #: The "Fixed" row: `bindings.FIXED_MODIFIER_RULES` in short (the full sentences are printed at start).
-FIXED_ROW = "Shift fine / view snap · Ctrl snap · Alt orbit / through"
+FIXED_ROW = "Shift fine / view snap · Ctrl snap · Alt orbit / visible only"
 
 
 def footer_hint(hints: dict[str, str], detail: str) -> str:

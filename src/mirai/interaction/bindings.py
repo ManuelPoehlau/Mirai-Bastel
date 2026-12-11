@@ -21,8 +21,10 @@ physische Taste kann beides tragen; `pointer.PointerGestures` entscheidet.
                     wurde mit U eingeschaltet)
 - LMB-Drag        → SelectDrag: Start im leeren Raum = Box, auf dem Mesh = Paint
                     (ersetzt die Auswahl); Shift+LMB-Drag → SelectDragAdd (fügt hinzu)
-- Ctrl+LMB-Drag   → ungebunden seit 2026-10-28 (Manu A3; bis dahin der `Tweak`-Drag, 2026-10-15
-                    "Ctrl+LMB, Auswahl weicht"); Ctrl+LMB-Klick bleibt SelectRemove. Box/Paint
+- Ctrl+LMB-Drag   → SelectDragRemove (nimmt weg; Box, Lasso und Paint; Manu 2026-12-11). Bis
+                    2026-10-28 der `Tweak`-Drag (Manu A3), dazwischen ungebunden; Ctrl+LMB-Klick bleibt
+                    SelectRemove. Box/Lasso wählen standardmäßig durch das Mesh, Alt beim Loslassen = nur
+                    Sichtbares (Manu 2026-12-11, vorher umgekehrt). Box/Paint
                     `PROVISIONAL`, Manu 2026-10-15 ("Startpunkt entscheidet"). "Tweak" heißt
                     nutzerseitig die Halte-Geste W/E/R + Maus (Manu A2, 2026-10-28)
 - Shift+Ctrl+LMB → (nur Klick, kein Drag) Polygroups: die Gruppen unter dem Cursor (Vertex/Edge: alle berührten)
@@ -206,7 +208,7 @@ FIXED_MODIFIER_RULES: tuple[tuple[str, str], ...] = (
     ("Shift", "W/E/R, Inset bzw. Bevel laufen: fein (x0,2)"),
     ("Ctrl", "Rotate läuft: Raster 5°, mit Shift 1°"),
     ("Alt", "Tweak (W/E/R), T/G/I/Ctrl+B oder Gizmo läuft: Maus = Orbit, Alt+Shift = Pan (nicht bei Smooth/Relax)"),
-    ("Alt", "Box/Lasso vor dem Loslassen: durch das Mesh wählen"),
+    ("Alt", "Box/Lasso vor dem Loslassen: nur Sichtbares wählen (ohne Alt: durch das Mesh)"),
     ("Shift", "Alt+LMB-Orbit läuft: Standardansicht einrasten (ortho), loslassen = frei"),
     ("Shift", "Knife: Hover und Klick auf die Kantenmitte"),
     ("Shift", "Klick auf eine Zeile im Szenen-Menü: als Referenz dazu"),
@@ -444,7 +446,9 @@ def build_default_bindings() -> BindingSet:
     # 2026-10-15 (Manu): Box/Paint und Tweak - siehe Moduldocstring.
     bs.set_default(_drag("LEFT"), cmd.SELECT_DRAG)
     bs.set_default(_drag("LEFT", "shift"), cmd.SELECT_DRAG_ADD)
-    # 2026-10-28 (Manu A3): no Ctrl+LMB drag (was `Tweak`); the command stays bindable.
+    # 2026-12-11 (Manu: "Auswahl wegnehmen mit Strg und Drag"): Ctrl+LMB drag removes (Box / Lasso / Paint).
+    # Until 2026-10-28 it was `Tweak` (Manu A3 removed that); the Tweak command stays bindable.
+    bs.set_default(_drag("LEFT", "ctrl"), cmd.SELECT_DRAG_REMOVE)
     # 2026-10-21 (Manu): Lasso kommt in die App. Halte-Taste Q (Artist Input Truth
     # `selection.lasso_select` ist leer, Q ist frei; `PROVISIONAL`, keymap.json kann umbinden).
     bs.set_default(_key("q"), cmd.LASSO_ARM)
