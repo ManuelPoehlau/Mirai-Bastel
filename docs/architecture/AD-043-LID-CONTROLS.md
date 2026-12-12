@@ -418,6 +418,9 @@ keys of the manual channel compose by the same "add" rule (§4.4). The panel wou
   (AD-028 §5.1) keeps the bulge riding the lid. Its data (which target, which angle range) is its own AD; nothing here
   blocks it. **Lid-closing correctives built as [AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md)** (slice 3, §16: a
   target follows the upper / lower lid's closing fraction); gaze-angle sources use the same record later.
+- *(2026-12-12)* **Both points above are proposed as [AD-048](AD-048-GAZE-CORRECTIVES.md)** (PROPOSED): part A —
+  a target follows one eye's gaze angle (four kinds per eye on the AD-045 record); part B — the lid follow as
+  `LidControl.upper_follow` / `lower_follow` `(up, down)`, composed as above, faded by the lid's closing fraction.
 - **DQ skinning** (AD-028 X-4) stays possible on the same weights; for points at 1.0 on a lid bone it changes nothing.
 
 ## 9. Effect on decided documents
