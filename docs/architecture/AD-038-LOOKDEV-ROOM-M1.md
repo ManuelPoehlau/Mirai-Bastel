@@ -142,9 +142,11 @@ estimate, **[O]** open for Manu.
   - an exclusive interaction runs (Knife, Bone chain, a Paint stroke): `interaction.session` with another owner;
   - an object gesture is held.
 - **Other rooms:**
-  - Opening LookDev **closes** an open Eye Lab (LD-D14, as `open_paint_room` does, `application.py:1082–1083`).
+  - ~~Opening LookDev **closes** an open Eye Lab (LD-D14)~~ — revised 2026-12-13: an open Eye Lab stays open (addendum
+    „Eye Lab in LookDev“).
   - Opening LookDev closes an open Paint Room between strokes, restoring the Paint Room's display values first.
-  - `open_eye_lab()` is **refused** while LookDev is open ("Eye Lab: erst LookDev schließen", LD-D14).
+  - ~~`open_eye_lab()` is **refused** while LookDev is open (LD-D14)~~ — revised 2026-12-13: it opens inside LookDev
+    (addendum „Eye Lab in LookDev“).
   - `open_paint_room()` while LookDev is open first checks `paint_room_refusal()`:
     - when it refuses (for example P-8 in a pose), LookDev **stays open** and nothing changes (R-1);
     - otherwise LookDev closes (restoring its values) and the Paint Room opens.
@@ -182,7 +184,7 @@ How R-1 is held:
    - enter / leave LookDev;
    - LookDev → Paint Room (refused in a pose: state and room unchanged) and back at rest;
    - Eye Lab → LookDev;
-   - Eye Lab refused inside LookDev.
+   - Eye Lab opened inside LookDev (refused until the 2026-12-13 revision of LD-D14).
 
    The test runs in a pose with a morph mix, with gaze on and with SubD on.
 
@@ -990,3 +992,24 @@ move the selected light.
   the drag and refines after the release (AD-040 §3.2).
 - **Tests:** `tests/test_lookdev_room.py` (the drag moves only the active light, wrap / clamp, no Undo, Worklight rig
   untouched), `tests/test_gui_lookdev_model.py` (the active row).
+
+## Addendum 2026-12-13 — Eye Lab in LookDev (LD-D14 revised)
+
+Request (Manu, 2026-12-13): „das EyeLab muss im Lookdev verfügbar sein“. LD-D14 („Eye Lab locked while LookDev is
+open, for now“, 2026-11-19) is revised; its open sub-question (Worklight or LookDev light in the Eye Lab) is answered
+by the agent's reading, not yet confirmed by Manu: **LookDev light** - the Eye Lab inside the room is a framing and
+isolation of the eye, the room keeps drawing.
+
+- **What:** `open_eye_lab()` no longer refuses inside LookDev; `open_lookdev()` no longer closes an open Eye Lab. Every
+  other room order is unchanged (the Paint Room and the Weight Room still close both). The Eye Lab window and the LookDev
+  panel are both listed in the right zone (`gui/zone_layout.ORDER`).
+- **Eye tier:** both raise `eye_tier` to "full" and restore their saved tier on leaving. Whichever leaves first keeps
+  "full" for the other and, if the other opened inside it, hands it the tier from before both
+  (`application._hand_over_eye_tier`), so any open/close order ends at the tier from before.
+- **Camera:** the Eye Lab saves and restores the camera as before; LookDev does not touch the camera (LD-D4), so closing
+  the Eye Lab inside the room returns to the room's framing.
+- **Tests:** `tests/test_lookdev_room.py` (both open in either order, the tier in all four orders),
+  `tests/test_room_rule.py` (R-1 across Eye Lab ↔ LookDev in both orders).
+- **Praxistest (Manu):** LookDev öffnen, ein Auge wählen, Eye Lab öffnen: das Auge wird gerahmt und im LookDev-Licht
+  gezeigt; Eye Lab schließen: Kamera wie vorher, LookDev bleibt offen. Umgekehrt: Eye Lab offen, dann LookDev öffnen:
+  beide bleiben offen.

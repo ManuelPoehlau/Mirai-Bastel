@@ -69,7 +69,7 @@ Manu approved LD-D1 … LD-D14 as proposed in §16, with two refinements (verbat
 | LD-D11 | SH9 + analytic studio reflections | Ja |
 | LD-D12 | Persistence only after the M1 practical test | Ja |
 | LD-D13 | R-1 as the basic rule for all rooms | Ja |
-| LD-D14 | Eye Lab locked while LookDev is open, for now | Ja |
+| LD-D14 | Eye Lab locked while LookDev is open, for now | Ja; **revised 2026-12-13** („das EyeLab muss im Lookdev verfügbar sein“, AD-038 addendum 2026-12-13) |
 
 **LD-D2 – Modellieren:** „Der Modelling Room bleibt der primäre Arbeitsraum für alltägliche Modellierarbeit. Im LookDev
 bleiben Modellierwerkzeuge verfügbar, werden aber gezielt für gestalterische Korrekturen und Beurteilungen eingesetzt.“

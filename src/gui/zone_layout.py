@@ -25,8 +25,8 @@ VARIANTS = (TABS, STACKED, TABS_MORPH)
 VARIANT_LABELS = {TABS: "T", STACKED: "S", TABS_MORPH: "T+M"}
 PIN_MAX_FRACTION = 0.4  # der angeheftete Morph bekommt höchstens so viel der Zonenhöhe, der Rest scrollt in ihm
 
-#: Reihenfolge in der rechten Zone: der geöffnete Raum zuerst (Räume schließen einander, AD-041 / AD-038 LD-D14), dann das
-#: Brush-Mode-Panel, dann die Werkzeug-Panels.
+#: Reihenfolge in der rechten Zone: der geöffnete Raum zuerst (Räume schließen einander, AD-041; nur das Eye Lab darf im
+#: LookDev offen sein, LD-D14 revidiert 2026-12-13), dann das Brush-Mode-Panel, dann die Werkzeug-Panels.
 ROOM_KEYS = ("eye_lab", "paint", "weight", "lookdev")
 ORDER = ROOM_KEYS + ("brush", "morph", "bone", "eye", "likeness", "goz")
 TITLES = {

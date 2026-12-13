@@ -509,6 +509,15 @@ class _AnimationTargets:
         return self._app._morph.follows_text(layer_id, obj)
 
 
+def _hand_over_eye_tier(closing: dict, other: dict) -> None:
+    """The Eye Lab and the LookDev room both raise the eye tier to "full" and restore their saved tier on leaving
+    (LD-D14 revised, Manu 2026-12-13: both can be open). The one leaving first keeps "full" for the other; when the
+    other opened inside it (its saved tier is that "full"), it inherits the tier from before both."""
+    if other["tier"] == "full":
+        other["tier"] = closing["tier"]
+    closing["tier"] = "full"
+
+
 class Application:
     """Window-unabhängiger Produktions-Orchestrator."""
 
@@ -1134,10 +1143,8 @@ class Application:
     def open_eye_lab(self) -> bool:
         """Open the Eye Lab: remember the camera, the isolation and the tier, raise the tier to "full" and frame the
         first selected eye frontally. View state only (no Undo, not saved). Refused without a selected eye; True =
-        opened (opening it again only frames again). AD-038 §2.1 (LD-14): refused while the LookDev room is open."""
-        if self._lookdev.open:
-            self._set_status("Eye Lab: erst LookDev schließen")
-            return False
+        opened (opening it again only frames again). LD-D14 revised (Manu 2026-12-13, „das EyeLab muss im Lookdev
+        verfügbar sein“): it opens inside the LookDev room too, and the eyes are then drawn in the LookDev light."""
         eyes = self._objects.eye_targets("Eye Lab")
         if eyes is None:
             return False
@@ -1161,6 +1168,8 @@ class Application:
         if lab is None:
             return False
         self.display.eye_lab = None
+        if self._lookdev.open:
+            _hand_over_eye_tier(lab, self._lookdev.saved_view)
         cam = self.camera
         cam.target, cam.distance, cam.yaw, cam.pitch = lab["camera"][:4]
         cam.set_ortho(lab["camera"][4])
@@ -2014,7 +2023,8 @@ class Application:
         return None
 
     def open_lookdev(self, keep_paint: bool = False) -> bool:
-        """Open the LookDev room (SPACE menu row; no key, D-L9): an open Eye Lab closes (LD-D14), an open Paint Room
+        """Open the LookDev room (SPACE menu row; no key, D-L9): an open Eye Lab stays open (LD-D14 revised, Manu
+        2026-12-13), an open Paint Room
         closes between strokes (its display values come back first), then the room enters (`LookdevRoom.enter`). View
         state only: no Undo, nothing saved. Refused with a status line; True = open."""
         if self._lookdev.open:
@@ -2026,14 +2036,14 @@ class Application:
         if refusal is not None:
             self._set_status(refusal)
             return False
-        if self.eye_lab_open:
-            self.close_eye_lab()
         if self._paint_room.session is not None and not keep_paint:
             self.close_paint_room(status="Paint Room closed")
         self._lookdev.enter()
         return True
 
     def close_lookdev(self, status: str | None = "LookDev closed") -> bool:
+        if self._lookdev.open and self.display.eye_lab is not None:
+            _hand_over_eye_tier(self._lookdev.saved_view, self.display.eye_lab)
         return self._lookdev.leave(status)
 
     def _quality_held(self) -> bool:

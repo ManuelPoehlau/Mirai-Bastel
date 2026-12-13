@@ -2,7 +2,7 @@
 
 E10: the display values saved and restored; a save in the room writes the restored `view.display`; a load closes the
 room and drops the session materials. E11: the refusals (an exclusive interaction, a held gesture, a paint stroke) and
-the room order (Eye Lab refused inside, Paint Room <-> LookDev with P-8). E12b: the UV request reaches the SubD surface
+the room order (Eye Lab open inside, LD-D14 revised 2026-12-13; Paint Room <-> LookDev with P-8). E12b: the UV request reaches the SubD surface
 and the entry surfaces, and goes again on closing. Also: no selection tint in the room, the LookDraw from the object,
 the shader preparation behind the status line.
 """
@@ -119,13 +119,33 @@ def test_refused_during_a_paint_stroke_and_closes_the_paint_room_between_strokes
     assert app.display.mode is DisplayMode.SHADED  # the Paint Room's own restored display, then LookDev's
 
 
-def test_eye_lab_closes_on_entry_and_is_refused_inside(app):
+def test_eye_lab_stays_open_on_entry_and_opens_inside(app):
+    """LD-D14 revised (Manu 2026-12-13): the Eye Lab is available in LookDev; the eyes keep the LookDev light."""
     app.add_eye()  # selected
     assert app.open_eye_lab() and app.eye_lab_open
-    assert app.open_lookdev() and not app.eye_lab_open
-    assert app.open_eye_lab() is False and app.status_message == "Eye Lab: erst LookDev schließen"
+    assert app.open_lookdev() and app.eye_lab_open and app.lookdev_open
+    app.close_eye_lab()
+    assert app.open_eye_lab() and app.eye_lab_open and app.lookdev_open
+    assert app.viewport.shading == "lookdev" or app._lookdev.preparing
     app.close_lookdev()
-    assert app.open_eye_lab()
+    assert app.eye_lab_open and app.viewport.shading == "worklight"
+
+
+@pytest.mark.parametrize("first,closes_first", [("lab", "lab"), ("lab", "lookdev"), ("lookdev", "lab"),
+                                                ("lookdev", "lookdev")])
+def test_the_eye_tier_survives_both_rooms_in_any_order(app, first, closes_first):
+    """Both raise the eye tier to "full"; it stays "full" while either is open and comes back after both."""
+    app.add_eye()  # selected
+    app.set_eye_display(tier="fast")
+    opens = {"lab": app.open_eye_lab, "lookdev": app.open_lookdev}
+    closes = {"lab": app.close_eye_lab, "lookdev": app.close_lookdev}
+    assert opens[first]() and opens["lookdev" if first == "lab" else "lab"]()
+    assert app.display.eye_tier == "full"
+    closes[closes_first]()
+    assert app.display.eye_tier == "full"
+    closes["lookdev" if closes_first == "lab" else "lab"]()
+    assert app.display.eye_tier == "fast"
+    assert not app.eye_lab_open and not app.lookdev_open
 
 
 def test_paint_room_from_the_room_closes_it_and_a_refusal_keeps_it_open(app):

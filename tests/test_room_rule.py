@@ -149,19 +149,24 @@ def test_lookdev_and_paint_room_at_rest(app):
     assert snapshot(app) == before
 
 
-def test_eye_lab_to_lookdev_and_eye_lab_refused_inside(app):
+def test_eye_lab_and_lookdev_together_in_either_order(app):
+    """LD-D14 revised (Manu 2026-12-13): the Eye Lab stays open when LookDev opens and opens inside LookDev."""
     _deform(app)
     _select_an_eye(app)
     before = snapshot(app)
     assert app.open_eye_lab(), app.status_message
-    assert app.open_lookdev() and app.lookdev_open and not app.eye_lab_open  # LD-D14: the Eye Lab closes
+    assert app.open_lookdev() and app.lookdev_open and app.eye_lab_open
     _tick(app)
     assert snapshot(app) == before
-    assert app.open_eye_lab() is False and app.status_message == "Eye Lab: erst LookDev schließen"
+    app.close_eye_lab()
     assert app.lookdev_open and not app.eye_lab_open
+    assert app.open_eye_lab(), app.status_message
+    assert app.lookdev_open and app.eye_lab_open
     _tick(app)
     assert snapshot(app) == before
     app.close_lookdev()
+    assert app.eye_lab_open
+    app.close_eye_lab()
     _tick(app)
     assert snapshot(app) == before
 
