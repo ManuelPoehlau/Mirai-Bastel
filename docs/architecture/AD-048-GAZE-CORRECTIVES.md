@@ -906,7 +906,12 @@ bars (16.7 / 41.7 ms) remain the reference PC's to decide; a reference-PC run of
 
 ### 24.5 Full run
 
-`xvfb-run -a python -m pytest tests -q -rs`: running at the time of this commit; the result follows in its own commit.
+`xvfb-run -a python -m pytest tests -q -rs` with pyglet installed (at `8aea3b4`): **9736 passed, 1 failed, 9 skipped, 66
+subtests passed** (40 min). The failure was `test_layer_gate.py::test_every_mutating_method_and_menu_method_is_classified`
+— the new `Application.set_lid_follow` was not in `layer_declarations.METHOD_CLASSES`; fixed in `b895e45` (both new
+methods `non-mesh`), `tests/test_layer_gate.py` then 34 passed. The 9 skips are by design or environment, as in §20.4:
+8 parametrized „no variant“ cases (`test_symmetric_removal.py`, `test_application_symmetric_tools.py`) and
+`test_gl_video_reference.py` (no libmpv in the container, AD-047 §4).
 
 ### 24.6 Next
 
