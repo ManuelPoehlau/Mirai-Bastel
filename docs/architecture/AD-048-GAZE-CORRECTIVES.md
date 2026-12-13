@@ -714,8 +714,19 @@ Ordered by Manu 2026-12-13 („Slice 2 in neuer Session starten“), built after
 
 `xvfb-run -a python experiments/drag_cost/probe_morph_gl.py --only-gaze --steps 120 --reps 3` (llvmpipe, 4 cores; the
 draw is software rasterisation): see `experiments/drag_cost/RESULTS_GAZE_CONTAINER_2026-12-13.md`. **Every gaze row
-`rebuilt 0`**; without the hold the 87.5k stand-in rebuilds at every crossing (≈ 1.5 s each). The 16.7 ms / 41.7 ms bars
-are the reference PC's to decide (the container's step + draw is dominated by llvmpipe's draw).
+`rebuilt 0`**; without the hold the 87.5k stand-in rebuilds at every crossing (≈ 1.1–1.7 s each). The 16.7 ms / 41.7 ms
+bars are the reference PC's to decide (the container's step + draw is dominated by llvmpipe's draw). The file holds the
+slice-3 session's run of all rows; slice 2's own run on an idle container gave the same `rebuilt` counts (ticks p50: pad
+2.2 ms, camera 3.2 ms, clock 5.6 ms on the Gollum scene, 87.5k stand-in 10.5 ms). **Open for the reference PC:** the
+same command; the rows decide the bars.
+
+**Full run** (`xvfb-run -a python -m pytest tests -q`, on slice 2 before slice 3 landed): **9715 passed, 9 skipped, 0 failed** (50 min).
+Skips: 2 by design (`test_application_symmetric_tools.py:927`, „vertex Dissolve has no no-cleanup variant“), 1 libmpv
+missing (`test_gl_video_reference.py`, AD-047 §4); the other 6 are not itemised (the combined run had no `-rs`) — the GL
+tests in their own process (`xvfb-run -a python -m pytest tests/test_gl_*.py tests/test_video*.py tests/test_goz*.py -q
+-rs`): 662 passed, 1 skipped (libmpv), so the combined run's remaining skips are the GL tests that skip once another
+module switched pyglet to headless (CLAUDE.md). The cleanup of `follows_text` after the run started (same output) was
+re-checked with the targeted suites (131 passed).
 
 ### 22.5 Findings (no decision changed)
 
