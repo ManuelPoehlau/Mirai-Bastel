@@ -2,8 +2,8 @@
 
 **Status:** **PROPOSED (2026-12-12)** — docs only; nothing built. Written from Manu's question (chat, 2026-12-12): „Wenn
 man einen seitlichen Blick animiert, wie bekommen wir es hin, dass sich die Augenlider und das Fleisch drumherum korrekt
-deformieren?“ and his order for this AD („ja, formulier den Auftrag für die neue Session vor“). Stops here for Manu's
-decisions E1–E9 (§18).
+deformieren?“ and his order for this AD („ja, formulier den Auftrag für die neue Session vor“). **Decided (Manu, 2026-12-13): E1–E9 as
+recommended** — „OK, wie 1-9 wie empfohlen“ (§18). Next: slice 1 (Core) in a fresh session, handoff §19.
 **Baseline:** `main` @ `e4b5404` (= the working branch `claude/inspiring-hypatia-mmuamb`, clean tree). **Tags:**
 **[V]** read in code at the baseline (file:line) · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the
 probe in §3.3 is a scratch script, not committed) · **[D]** a number recorded in a decided document (named) · **[H]**
@@ -422,7 +422,9 @@ subsystem.
 
 ## 18. Entscheidungen (Deutsch)
 
-| # | Frage | Empfehlung |
+Manu 2026-12-13: „OK, wie 1-9 wie empfohlen“ — every row below is decided as its recommendation.
+
+| # | Frage | Empfehlung (entschieden 2026-12-13) |
 |---|---|---|
 | E1 | Quelle: Winkel **jedes Auges** (wie der Blick den Augenknochen dreht, mit Schielen, 0 = Auge wie modelliert) oder die Pad-Winkel für beide? Ein von Hand gedrehter Augenknochen zählt nicht | pro Auge (§3) |
 | E2 | Arten: vier je Auge — Schläfe / Nase / hoch / runter, vom Auge aus benannt; Spiegeln tauscht nur den Augenknochen | ja (§4) |
@@ -434,7 +436,58 @@ subsystem.
 | E8 | Schräg: Seite + Höhe addieren; Kombinationsformen später | ja (§10) |
 | E9 | Lid-Schattierung: bei Korrekturen so lassen, bei der Lid-Folge den Lid-Rahmen mit dem Oberlid drehen | ja (§11) |
 
-**Next step:** Manu's decisions; then slice 1 (Core) in a fresh session, with the review of record unless waived.
+**Next step:** slice 1 (Core) in a fresh session (§19), with the review of record first (§14 row 1; Manu has not waived
+it).
+
+## 19. Handoff — slice 1 (Core), after the decisions of 2026-12-13
+
+Decided: E1–E9 as recommended (Manu 2026-12-13: „OK, wie 1-9 wie empfohlen“). Size L (a `src/core` change,
+CORE_V1_FREEZE §7). Baseline: the commit that records the decisions. **Read first:** §4, §5, §6, §9.2 here; AD-045 §14.5
+and §15 (the precedent: `MorphDriver`, format 22, the serializer gate R6); CORE_V1_FREEZE §7 / §7.1 (the AD-043 / AD-045
+entries); `src/core/mesh.py:116-200` (`DRIVER_KINDS`, `MorphDriver`, `PointLayerInfo`), `src/core/rig.py:188-260`
+(`LidControl`, its `_KEYS`, `to_dict` / `from_dict`), `src/core/serialization.py:190-330` (the version cascade, the
+`"driver"` gate, the read list).
+
+### 19.1 Scope (data only — no evaluation, no panel, no app behaviour)
+
+1. `DRIVER_KINDS` += `("gaze_temporal", "gaze_nasal", "gaze_up", "gaze_down")` (E2; names `PROVISIONAL`). `bone` = the
+   eye bone; the mesh does not check the rig (a dead source loads). The meaning (side `/ 45°`, height `/ 35°`, temporal =
+   away from the eyes' mid point) is the app's, but it is named in the CORE_V1_FREEZE entry as the kinds' file meaning
+   (E3: a change would be new kinds).
+2. `LidControl.upper_follow`, `lower_follow`: `(up, down)` floats, each finite and in `[0, 1]`, `-0.0` normalized, default
+   `(0.0, 0.0)`; a follow on a side without a lid bone is refused (as `*_closed`); the file form writes the key only when
+   non-zero, so every existing control's text is unchanged. Rig updates stay `dataclasses.replace` (AD-043 condition A).
+3. **Format 23** (`GAZE_FORMAT_VERSION`, `PROVISIONAL` name — unless another AD has taken 23 first, then the next free
+   number): written at the top of the cascade only when some driver has a gaze kind or some lid control has a non-zero
+   follow; reads 2–23. Refused (the file is invalid, input untouched): a gaze kind in a layer entry of a file below 23,
+   a follow key in a lid control of a file below 23, every malformed value.
+4. CORE_V1_FREEZE §7.1 entry and the „Revidiert“ line; this AD's implementation note §20; the index row; ATELIER R5.
+
+### 19.2 To settle in the review of record (before building)
+
+- **One version for both, or two:** recommended one (23) — both are AD-048's data, decided together (E4).
+- **The follow's shape:** a pair per lid (recommended, mirrors `upper` / `lower`) or four flat floats; the key names in
+  the file (`"upper_follow": [up, down]`).
+- **The kind gate's place:** the serializer checks the kind against the file version (a v22 file with `gaze_up` is
+  refused, not loaded by a newer build) — the R6 pattern; confirm the mesh's `MorphDriver` stays version-free.
+- **Mirror:** the Core copies both unchanged (AD-045 §14.5 R3, §4.3 here); AD-043's „Rechts aus Links“ copies the
+  follow values with the closed rotation (app, slice 3) — confirm that nothing in the Core must flip.
+
+### 19.3 Definition of Done
+
+- Contract tests (`tests/test_morph_driver.py` extended, `tests/test_lid_control_format.py` extended or a new
+  `tests/test_gaze_format.py`): the new kinds (construction, equality, file form); follow values (range, NaN / inf,
+  `-0.0`, a follow without its lid bone refused, default text unchanged); v23 round trip on the JSON text; files without
+  gaze data written exactly as before (the Gollum rigging scene byte-identical); 2–23 read, 24 refused; a gaze kind / a
+  follow below 23 refused with the input untouched; a dead eye bone loads; Undo / Redo of a gaze link exact (the existing
+  `layer_meta` record) and of a follow change (the rig command's Undo).
+- The pins of „23 is the first unknown version“ moved to 24 (§6 item 5 lists the files).
+- Targeted tests, then `tests/` fully (a `src/core` change, AGENTS.md §8a); skipped reported as skipped.
+
+### 19.4 Not in slice 1
+
+Per-eye angles, the gaze gate (E6), `6` parking the gaze, the hold, the panels (slice 2); the follow channel, the lid
+frame, the „Lider“ sliders (slice 3); any key.
 
 ## Praxistest-Plan für Manu nach dem Bau (Deutsch, ca. 15 Minuten)
 
