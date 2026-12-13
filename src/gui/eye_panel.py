@@ -475,6 +475,6 @@ def draw_gaze(imgui, app, st: em.EyePanelState, pad_size: tuple[float, float], l
         else:
             imgui.text_disabled(st.pose_text)
         if imgui.is_item_hovered():
-            imgui.set_tooltip("Folgt ein Morph-Target dem Blick, ist „Fester Punkt“ (Pad, Animation) eine Pose: "
+            imgui.set_tooltip("Folgt ein Morph-Target oder ein Lid dem Blick, ist „Fester Punkt“ (Pad, Animation) eine Pose: "
                               "Verschieben und Topologie gesperrt; 6 nimmt Blick und Pose zusammen weg und wieder her. "
                               "Kamera / Maus drehen nur die Augäpfel")

@@ -117,7 +117,8 @@ offset; the offsets are a smooth bump):
                  an entry (`gaze pad entry`: the tongue is the edit object, so only the §7.3 hold keeps the head's mix),
                  `gaze camera` (Blinzeln L at 50 % - a pose from the lids - and a camera gaze while the camera orbits),
                  `clock gaze` (a keyed gaze 0 / -45 / 30° at 1 / 12 / 24 with the jaw triangle and Blinzeln 0 / 100 / 0 %
-                 through the animation clock). The 87.5k fixture has no eyes: `gaze weight 87.5k` drives the same path
+                 through the animation clock), `clock gaze follow` (the same with the left upper lid following the gaze
+                 0.5 up / 0.9 down and the pitch keyed 0 / -30 / 20°, AD-048 slice 3). The 87.5k fixture has no eyes: `gaze weight 87.5k` drives the same path
                  (`show_pose` -> `update_driven` -> the §7.3 hold) with a stand-in gaze source on the probe's jaw bone,
                  the corrective crossing 0 % every 6 frames; `... no hold` the same without the hold. Each row counts
                  new surface `RenderMesh` objects (`rebuilt`; acceptance 0). Bars 16.7 ms (a pad / camera step) and
@@ -1307,6 +1308,18 @@ def gaze_rows(path: Path, steps: int, reps: int) -> list[str]:
         app.play_animation()
         tick(1.0 / 24.0)
         lines.append(measure("clock gaze", lambda i: None, reps * 24 - 1, PLAYBACK_P95_MS, advance=1.0 / 24.0))
+        app.pause_animation()
+        # AD-048 slice 3: the same clock with the upper lid following the gaze (0.5 up / 0.9 down) and the pitch keyed
+        # 0 / -30 / 20° - the lid bone turns every frame, faded by Blinzeln
+        app.set_lid_follow(left, "upper", (0.5, 0.9))
+        for frame_no, p in zip((1, 12, 24), (0.0, -30.0, 20.0)):
+            animation = animation.with_key(pitch, Key(frame_no, p, "linear"))
+        app.scene.animation = animation
+        app.set_animation_frame(1)
+        tick()
+        app.play_animation()
+        tick(1.0 / 24.0)
+        lines.append(measure("clock gaze follow", lambda i: None, reps * 24 - 1, PLAYBACK_P95_MS, advance=1.0 / 24.0))
         app.pause_animation()
     else:
         # the stand-in: a gaze kind on the probe's jaw bone, its angle set per frame (no eyes in this fixture)

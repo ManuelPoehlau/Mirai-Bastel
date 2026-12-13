@@ -7,7 +7,9 @@ recommended** — „OK, wie 1-9 wie empfohlen“ (§18). **Slice 1 (Core) order
 (agreed with §19 in every point); **slice 1 (Core) built 2026-12-13** (§20: four gaze kinds, `LidControl` follow,
 format 23). **Slice 2 (app, part A) ordered (Manu 2026-12-13: „Slice 2 in neuer Session starten“) and built 2026-12-13**
 — review §21 (agreed with the AD in every point), implementation note §22 (per-eye angles, the four kinds, the E6 gate
-and `6`, the hold, the panels). Next: Manu's Praxistest §22.7, then slice 3 (§14 row 3).
+and `6`, the hold, the panels). **Slice 3 (app, part B) ordered (Manu 2026-12-13: „Slice 3 in neuer Session starten“)
+and built 2026-12-13** — review §23 (agreed with the AD in every point), implementation note §24 (the lid follow, „blink
+wins“, the lid frame, the „folgt hoch / runter“ sliders). All three slices built. Next: Manu's Praxistest §22.7 + §24.7.
 **Baseline:** `main` @ `e4b5404` (= the working branch `claude/inspiring-hypatia-mmuamb`, clean tree). **Tags:**
 **[V]** read in code at the baseline (file:line) · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the
 probe in §3.3 is a scratch script, not committed) · **[D]** a number recorded in a decided document (named) · **[H]**
@@ -764,6 +766,170 @@ mit ihren Augenknochen verbunden. Im Augen-Panel heißt der Blick-Modus „Ziel�
 10. **Antwort:** „Blick-Korrekturen passen“ oder was stört — besonders: stimmt Schläfe / Nase je Auge; reichen 45° / 35°
     als 100 %; stört die Sperre bei „Fester Punkt“; sollen die 89 Punkte am linken Augenknochen bleiben?
 
+
+## 23. Review before building — slice 3 (app, part B), 2026-12-13
+
+Ordered by Manu 2026-12-13 („Slice 3 in neuer Session starten“). Verified at `9caf79a` [V]; each point a finding and a
+recommendation. Manu's Praxistest of slice 2 (§22.7) is still open — nothing of §22.2 is treated as final here.
+**Every recommendation agrees with §7.1, §9.2, §11, §13, §14 row 3 and §19.5 R4 — so built directly.**
+
+**R1 — Where the follow channel sits in `shown_pose`.** `ObjectController.shown_pose` (`objects.py:429-439`) is user →
+`_gaze_pose` (eye bones, and since slice 2 `gaze_angles` per driven eye bone) → `lid_controls.shown_pose(…, sliders)` →
+jaw. The follow needs the per-eye height, which exists only after `_gaze_pose`, and must sit under the slider.
+**Recommendation (§7.1, AD-043 §8.2):** a pure `lid_controls.follow_channels(rig, controls, values, heights, axes)`
+called in `shown_pose` right after `_gaze_pose`, composed with the same `compose` as the sliders:
+`lid_controls.shown_pose(lid_controls.shown_pose(gazed, follow), sliders)` = `L_slider ∘ L_follow ∘ L_user` per lid bone.
+No follow → `{}` → `shown_pose` hands the pose back unchanged (follow 0 = bit-exact today, §14 row 3).
+
+**R2 — „Blink wins“ exactly.** Per lid `angle = k·height·(1 − max(f, 0))` with `f` that lid's slider fraction
+(`LidValues.fractions`, the clamped integer sum divided once, so 100 % is exactly 1.0). At `f = 1` the factor is exactly
+0, the lid gets **no** follow channel (as `lid_rotation` gives none at `f = 0`), and `compose(closed, user)` is the
+slider's own result — the captured closed pose bit for bit, whatever the gaze. Both lids at `f = 1` are at their closed
+rotations, so they cannot cross. `f < 0` (wider open) follows fully. **Confirm (§9.2).** Named: `f` is the slider
+fraction even when the lid has no closed rotation (the rule as written; such a lid does not move with the blink, so its
+follow fades without a visible blink).
+
+**R3 — Which height per eye.** Slice 2 keeps `gaze_angles = {eye BoneId: (side°, height°)}` from `eye_gaze.eye_angles`
+(the same clamped `swing` as `gaze_channel`; equal to the angle the eye bone shows within 1e-12°, `test_gaze_correctives`).
+**Recommendation (§3.2, §9.2):** the follow reads `height` of the control's eye bone from there; an eye bone the gaze
+does not drive (no entry — „Ruhe“, not posed, no linked eye) gets no follow. `k = up` for `height > 0`, `down` for
+`height < 0`.
+
+**R4 — Axis and pivot.** §9.2: about the eye's head-carried horizontal axis through the eye centre „(= the lid bone's
+head, AD-043 §3.4)“, expressed in the lid bone's rest frame like `lid_rotation`. **Recommendation:** the axis
+`a = f × u` of the linked eye's own rest frame (the frame `eye_angles` measures `height` in; positive angle turns `f`
+toward `u`, so a positive height lifts the lid), turned into the lid bone's rest frame (`R_bᵀ·a`); the channel a pure
+rotation `R(R_bᵀ·a, angle)` — about the lid bone's head, the pivot the blink uses, so blink and follow share one point.
+Carried by the lid bone's parent, it equals the head-carried axis when the lid bones hang on the eye bone's parent
+(Manu's method; in `Gollum_Head_09_rigging_02` all six eye / lid bones are children of bone 0). **Finding (no decision
+changes):** in that scene the lid and eye bones' heads coincide exactly, but the eye **objects'** centres sit 0.0156
+units (0.16 eye radii) nasal of them (x ±0.152 vs ±0.168) — the lids turn about the bone head as they do for the blink;
+named for the Praxistest.
+
+**R5 — The lid frame of the eye shading (E9).** The eye pass reads only the rotation from the drawn frame to the lid
+frame (`eye_pass.rest_rotation` = `inverse(rest)·model`, 3×3; AD-036 F-7), and `ObjectController.lid_transform` gives the
+head-carried placement (`objects.py:408-413`). **Recommendation (§11):** `lid_transform` turns that placement by the
+upper lid's follow **as composed** (after the fade of R2) carried into the world by the lid bone's parent — the same turn
+the upper lid's margin makes, so the straight shadow edge stays on it; the lower margin moves with it (§11's
+approximation). No upper follow → the placement as today (bit-exact). The slider turn stays out of the frame (F-13, as
+today).
+
+**R6 — The gate (E6) and the follower count.** `gaze_followers()` counts live gaze-driven targets (§21 R3: „the lid
+follow joins in slice 3“). **Recommendation:** a lid with a non-zero follow whose control's eye bone a drawn eye follows
+is a follower too — so the pad alone poses, S5 locks and `6` parks the gaze (§9.2 „no new lock beyond E6“), and
+camera / mouse never on their own. The eye panel's hint names both („1 Korrektur, 1 Lid folgen dem Blick“,
+`PROVISIONAL`). In a pose from another source a camera / mouse gaze drives the follow per frame, as it drives the
+correctives (F-9, `sync_gaze` → `refresh_pose`).
+
+**R7 — Sliders and Undo.** **Recommendation (§13):** under „Lider“ → „Einrichten“, per assigned lid two sliders
+„folgt hoch“ / „folgt runter“ (0–100 %, default 0; rig data beside the captured angles, not view-state sliders). Drag =
+preview (view state `lid_follow_preview`, like the jaw's „Gleit-Verlauf“ preview, AD-044), release = one `RigCommand`
+(`set_lid_follow`), a release without a change = no step. The preview is read by the follow channel, the lid frame and
+the follower count, so the pose and the gate follow the drag live; a rig change ends it.
+
+**R8 — `assigned` / `mirrored_control` (§19.5 R4, §20.3).** Both build `LidControl` positionally and drop the follow.
+**Recommendation:** `assigned` keeps a side's follow by the closed rotation's rule (same bone, same side); otherwise the
+side's follow is dropped. `mirrored_control` copies both follows unchanged (§4.3: scalars per lid, mirror-invariant).
+
+**R9 — Order, cost, hold.** The follow is rig data, not animated, and moves only lid bones (the skin stage, lazy per draw,
+F-11); no morph driver reads it (the lid kinds read the slider fraction, AD-045 §16.2). **Confirm — no new hold, no
+reordering;** the probe row `clock gaze follow` (§7.4) measures it.
+
+**R10 — Save / load.** The data and format 23 exist since slice 1 (written only with a non-zero follow). **Confirm —
+nothing to add;** tested through the app.
+
+**Decision needed:** none.
+
+## 24. Implementation note — slice 3 (app, part B), built 2026-12-13
+
+Ordered by Manu 2026-12-13 („Slice 3 in neuer Session starten“), built after §23 (no deviation, so no stop). Baseline
+`9caf79a`. No Core change (the data since slice 1), no format change (23), no key, `config/keymap.json` untouched.
+
+### 24.1 What was built
+
+| Part | Where | What |
+|---|---|---|
+| Follow channel (§9.2, §23 R1–R4) | `lid_controls.follow_angle`, `follow_channels`; `eye_gaze.lift_axis`; `ObjectController._follow_channels` in `shown_pose` | per lid with a non-zero follow whose eye bone the gaze drives: `R(R_bᵀ·(f × u), k·height·(1 − max(f, 0)))`, a pure rotation about the lid bone's head; composed between the gaze and the sliders (`L_slider ∘ L_follow ∘ L_user`); kept as `lid_follow` |
+| Blink wins (§23 R2) | `follow_angle` | the factor is exactly 0 at `f = 1`: no channel, the slider's closed pose bit for bit |
+| Lid frame (§11, E9, §23 R5) | `lid_controls.follow_turn`, `ObjectController.lid_transform` | the head-carried placement turned by the upper lid's follow as composed (`P ∘ B ∘ F ∘ B⁻¹ ∘ P⁻¹`); unchanged without an upper follow |
+| Gate (E6, §23 R6) | `ObjectController.gaze_lid_followers`, `gaze_poses` | a following lid of a gazing eye is a follower: „Fester Punkt“ poses, S5 locks, `6` parks; camera / mouse never on their own |
+| Sliders, Undo (§13, §23 R7) | `SkeletonController.set_lid_follow` / `preview_lid_follow` / `lid_follow_controls` (`lid_follow_preview`); `Application.set_lid_follow` / `preview_lid_follow` / `gaze_lid_followers`; `lid_controls.with_follow`, `follow_of`, `previewed`, `LidSide.follow` | the preview is read by the channel, the frame and the gate; the release is one `RigCommand` („Lid follow Oberlid L“); the stored value again is no step; a rig change ends the preview |
+| Panel (§13) | `gui/bone_model.py` (`LidEyeRow.upper_follow` / `lower_follow`, `FOLLOW_SLIDERS`, `follow_percent`, `preview_lid_follow`, `commit_lid_follow`), `gui/bone_panel.py` (`_lid_follow_slider`) | „Lider“ → „Einrichten“, per assigned lid „Oberlid folgt hoch / runter“, „Unterlid folgt hoch / runter“ (0–100 %, default 0) |
+| Eye panel | `gui/eye_model.py` (`gaze_lid_followers`, `followers_text`) | „1 Korrektur, 2 Lider folgen dem Blick“; the rule line also with lids only |
+| Assign / mirror (§19.5 R4) | `lid_controls.assigned`, `mirrored_control` | the follow stays with the same bone on the same side; „Rechts aus Links“ copies it unchanged |
+| Probe (§7.4) | `experiments/drag_cost/probe_morph_gl.py --only-gaze` | row `clock gaze follow` |
+
+### 24.2 Decisions taken in the build (`PROVISIONAL`, Manu may overturn in the Praxistest)
+
+- **The follow sliders sit under „Einrichten“** beside the captured angles (rig data, saved, Undo per release), not
+  among the view-state sliders at the top of „Lider“.
+- **Pivot = the lid bone's head** (as the blink; §9.2's „eye centre = the lid bone's head“). In the Gollum scene the eye
+  objects' centres are 0.16 eye radii nasal of the eye / lid bones' heads (§23 R4) — the Praxistest asks whether the
+  lid's travel looks right on the eyeball.
+- **Eye panel text** „… Lider folgen dem Blick“ counts lids (upper and lower each), not controls.
+
+### 24.3 Tests
+
+- `tests/test_lid_follow.py` (21, Gollum rigging scene, headless): follow 0 = the shown pose and the lid frame of
+  before, bit-exact (against the same pose with the follow step removed), and no gate; a look up / down (four pad
+  points) turns each lid about its head (= the eye bone's head) by `k·|height|` (≤ 1e-9°) with the height from the drawn
+  eye (slice 2's independent oracle), the axis across the eye's rest forward and up, the rest forward lifted by exactly
+  `k·height`; the order `L_slider ∘ L_follow ∘ L_user` bit-exact with a hand turn and a slider; Blinzeln 100 % = both
+  captured closed rotations exactly at three gaze heights, the lid bones' skin transforms equal between a down and an
+  up look (no crossing), the frame back at the head-carried placement; the fade at Blinzeln 0 / 25 / 50 / 75 / 90 / 100
+  / −50 %; the lid frame's turn = the upper lid's follow in the world (≤ 1e-12), a lower follow alone leaves it;
+  the gate (`2 Lider folgen dem Blick`, camera / mouse no pose, S5 text, `6` parks and restores, a camera orbit in a
+  lid pose drives the follow per frame); the panel model: previews without a step and with the gate live, one step per
+  release with the status line, the same value no step, Undo / Redo (the stale gate re-derives the pose), a preview
+  ended without a release; refusals (no control, no lower lid bone, out of range, unknown side); `assigned` keeps /
+  drops, „Rechts aus Links“ copies and the right lid follows the right eye; save → reload (file version 23, the same
+  controls, values and shown pose bit-exact). **Mutation check:** without the fade the blink test fails.
+- `tests/test_gui_bone_panel_window.py` (+1, `xvfb-run`): dragging „Oberlid folgt runter“ previews without a History
+  step (the gaze poses during the drag) and the release commits one step.
+
+### 24.4 Measurement (§7.4) — container, not the reference PC
+
+`experiments/drag_cost/RESULTS_GAZE_CONTAINER_2026-12-13.md` (all gaze rows, this build): `clock gaze follow` tick p50
+4.00 ms / total p95 15.1 ms vs `clock gaze` 4.11 / 20.8 ms, **`rebuilt 0`** — the follow costs nothing measurable. The
+bars (16.7 / 41.7 ms) remain the reference PC's to decide; a reference-PC run of `--only-gaze` is open.
+
+### 24.5 Full run
+
+`xvfb-run -a python -m pytest tests -q -rs`: running at the time of this commit; the result follows in its own commit.
+
+### 24.6 Next
+
+Manu's Praxistest of slices 2 and 3 (§22.7 and §24.7). AD-048 is then fully built; what Manu overturns there (the
+`PROVISIONAL` items of §22.2 / §24.2, the 89 head points on the left eye bone, the pivot) is its own small follow-up.
+
+### 24.7 Praxistest für Manu — Scheibe 3 (Deutsch, ca. 10 Minuten)
+
+Am besten zusammen mit §22.7 (Scheibe 2). `python src/main.py`, `scenes/Gollum_Head_09_rigging_02.mirai.json` laden
+(vorher eine Kopie speichern). Die Lider dieser Szene müssen eingerichtet und „geschlossen“ übernommen sein
+(AD-043-Praxistest: Bone-Panel → „Lider“ → „Einrichten“, Ober- / Unterlid wählen, im Pose-Modus `E` schließen,
+„Geschlossen übernehmen“, danach „Lider auf 0“).
+
+1. **Ohne Folge wie heute:** Augen-Panel → Pad nach unten ziehen → ohne Blick-Korrektur und ohne Folge ändert sich am
+   Kopf nichts, Verschieben geht.
+2. **Folge einstellen:** Bone-Panel → „Lider“ → „Einrichten“ → unter dem linken Auge „Oberlid folgt runter“ auf 90 %
+   ziehen. Während des Ziehens wandert das Oberlid schon mit (das Pad steht noch unten); beim Loslassen ein Undo-Schritt
+   (Strg+Z nimmt ihn zurück, Strg+Y bringt ihn wieder). Im Augen-Panel steht „1 Lid folgt dem Blick“, die Pad-Zeile
+   „Fester Punkt = Pose (6 = Ruhe)“ wird orange; `W` am Kopf → abgelehnt mit „… Blick in Ruhe: 6“.
+3. **Pad hoch / runter:** langsam nach oben und unten → das Oberlid folgt runter stark, hoch gar nicht (0 %). „Oberlid
+   folgt hoch“ auf 50 %, „Unterlid folgt runter“ auf 40 % → beim Blick nach oben hebt sich das Oberlid halb mit, beim
+   Blick nach unten geht das Unterlid etwas mit. **Bitte prüfen:** Läuft das Lid dabei sauber über den Augapfel? (Es
+   dreht um den Kopf des Lidknochens; die Augäpfel sitzen in dieser Szene etwa 0,16 Augenradien — rund 2 mm — zur Nase versetzt davon.)
+4. **Blinzeln gewinnt:** Pad ganz nach unten, „Blinzeln“ auf 100 % → das Auge ist genau zu, die Lider kreuzen sich
+   nicht; Blinzeln langsam zurück → die Folge kommt gleichmäßig wieder.
+5. **Schatten:** LookDev aus, Augen sichtbar → der Lid-Schatten auf dem Augapfel sitzt bei Blick nach unten an der
+   Oberlidkante (der untere Rand geht mit dem Oberlid mit — eine Näherung).
+6. **Rechts aus Links:** „Rechts aus Links“ → die rechten Lider folgen genauso (die Werte werden kopiert). Links
+   „Unterlid“ auf „(keins)“ → dessen Folge geht mit weg, die des Oberlids bleibt; Strg+Z → beides wieder da.
+7. **`6`:** Ruhe → Blick und Lider in Ruhe, Verschieben geht; `6` → alles wieder da.
+8. **Speichern, neu laden** → die Folge-Werte stehen noch; Pad wieder nach unten → gleiches Bild.
+9. **Antwort:** „Lid-Folge passt“ oder was stört — besonders: Startwerte (z. B. Oberlid runter 80–100 %, hoch 50 %;
+   Unterlid runter 30–50 %, hoch 20 %); sitzen die Regler unter „Einrichten“ richtig; stimmt der Drehpunkt; sitzt der
+   Schatten.
 
 ## Praxistest-Plan für Manu nach dem Bau (Deutsch, ca. 15 Minuten)
 

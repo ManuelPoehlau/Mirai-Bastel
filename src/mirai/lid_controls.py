@@ -15,6 +15,11 @@ into lid-bone channels and holds the pure pieces of the app commands (capture pl
 - **Composition** ("add", L3, §4.4, `compose`): `L_shown = L_slider ∘ L_user` - the user's channel first, then the
   slider turn in the rest frame. `shown_pose` applies it after the gaze replaced the eye bones' channels (the order of
   `ObjectController.shown_pose`).
+- **Follow** (AD-048 part B, §9.2, `follow_channels`): per lid `(up, down)` of `LidControl.upper_follow` /
+  `lower_follow`; while the gaze drives the eye bone, the lid turns about the eye's horizontal axis (`f × u` of the linked
+  eye's rest frame, in the lid bone's rest frame) by `k·height·(1 − max(f, 0))` - `k` = up / down by the sign of the
+  eye's height (AD-048 §3.2), `f` the lid's slider fraction: at `f = 1` no follow channel at all, so the closed pose is
+  bit-exact („blink wins“). Composed under the slider: `L_shown = L_slider ∘ L_follow ∘ L_user`.
 - **Mirror** (§6, `mirror_closed`): `C' = R_rᵀ·M·R_l·C·R_lᵀ·M·R_r`; when the right rest frame is the left one's mirror
   image with X flipped (`R_r = M·R_l·F` within `FRAME_TOLERANCE`) the result is `F·C·F` - four sign flips, bit-exact,
   so mirroring twice gives `C` back exactly.
@@ -28,7 +33,7 @@ from dataclasses import dataclass, replace
 from typing import Optional
 
 from core import BoneId
-from core.rig import LID_ROTATION_TOLERANCE, Bone, LidControl, Rig, rest_frame
+from core.rig import LID_ROTATION_TOLERANCE, NO_FOLLOW, Bone, LidControl, Rig, rest_frame
 
 from .bone_mirror import MirrorPlane, split_side
 from .skinning import BonePose
@@ -55,6 +60,8 @@ _I3: Mat3 = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 _ZERO: Vec3 = (0.0, 0.0, 0.0)
 
 Slot = tuple  # BLINK or (BoneId, kind)
+#: AD-048 §9.2: the two lids of a control, as `LidControl` names them
+SIDES = ("upper", "lower")
 
 # -- texts (German, `PROVISIONAL`) -------------------------------------------------------------------------------------
 
@@ -311,6 +318,100 @@ def shown_pose(pose: Mapping, channels: Mapping) -> Mapping:
     return shown
 
 
+# -- AD-048 part B: the lids follow the gaze up / down (§9.2) --------------------------------------------------------
+
+
+def follow_angle(follow: tuple[float, float], height_degrees: float, f: float) -> float:
+    """§9.2: the follow turn of a lid in radians - `k·height` with `k = up` for a look up, `down` for a look down,
+    scaled by `1 − max(f, 0)` (`f` the lid's slider fraction): exactly 0.0 at `f = 1` („blink wins“), the full turn for a
+    wider-open lid (`f < 0`)."""
+    up, down = follow
+    k = up if height_degrees > 0.0 else down if height_degrees < 0.0 else 0.0
+    return math.radians(k * height_degrees) * (1.0 - max(f, 0.0))
+
+
+def _unit(v: Vec3) -> Vec3:
+    n = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    return (v[0] / n, v[1] / n, v[2] / n)
+
+
+def follow_channels(rig: Optional[Rig], controls: Iterable[LidControl], values: LidValues, heights: Mapping,
+                    axes: Mapping) -> dict:
+    """§9.2: `{lid BoneId: follow rotation}` of every lid with a non-zero follow whose eye bone has a height
+    (`heights`: eye BoneId -> degrees, the gaze's per-eye height, AD-048 §3.2 - only while the gaze drives that bone) and
+    an axis (`axes`: eye BoneId -> the world rest axis `f × u` of the linked eye; a positive turn lifts it). The rotation
+    is about that axis expressed in the lid bone's rest frame (`R_bᵀ·a`), a pure rotation about the lid bone's head as
+    `lid_rotation`. Empty = no lid follows now (follow 0 is the shown pose of before, bit-exact)."""
+    out: dict = {}
+    if rig is None or not heights:
+        return out
+    for control in controls:
+        height = heights.get(control.eye)
+        axis = axes.get(control.eye)
+        if height is None or axis is None:
+            continue
+        f_upper, f_lower = values.fractions(control.eye)
+        for bone, follow, f in ((control.upper, control.upper_follow, f_upper),
+                                (control.lower, control.lower_follow, f_lower)):
+            if bone is None or follow == NO_FOLLOW:
+                continue
+            angle = follow_angle(follow, height, f)
+            if angle == 0.0:
+                continue
+            frame, _ = rest_frame(rig.bone(bone))
+            out[bone] = rodrigues(_unit(_apply(_transpose(frame), axis)), angle)
+    return out
+
+
+def follow_turn(rig: Rig, lid: BoneId, channel: Mat3, parent_skin) -> tuple:
+    """AD-048 §11 (E9): the world turn `(M, d)` (`x -> M·x + d`) a lid's follow channel makes - its rest-frame rotation
+    about the lid bone's head, carried by the lid bone's parent (`parent_skin` its world skin transform, None = rest):
+    `P ∘ B ∘ F ∘ B⁻¹ ∘ P⁻¹`. The eye shading's lid frame is turned by it (only its rotation reaches the eye pass)."""
+    frame, head = rest_frame(rig.bone(lid))
+    world = _matmul(_matmul(frame, channel), _transpose(frame))
+    centre = head
+    if parent_skin is not None:
+        m, d = parent_skin
+        sigma = math.sqrt(m[0][0] * m[0][0] + m[1][0] * m[1][0] + m[2][0] * m[2][0])
+        q = tuple(tuple(m[i][j] / sigma for j in range(3)) for i in range(3))
+        world = _matmul(_matmul(q, world), _transpose(q))  # type: ignore[arg-type]
+        mh = _apply(m, head)
+        centre = (mh[0] + d[0], mh[1] + d[1], mh[2] + d[2])
+    mc = _apply(world, centre)
+    return world, (centre[0] - mc[0], centre[1] - mc[1], centre[2] - mc[2])
+
+
+def with_follow(control: LidControl, side: str, follow: tuple[float, float]) -> LidControl:
+    """The control with `side`'s („upper“ / „lower“) follow `(up, down)` replaced; raises what `LidControl` refuses."""
+    if side not in SIDES:
+        raise ValueError(f"Lid-Folge: unbekannte Seite {side!r}")
+    pair = (float(follow[0]), float(follow[1]))
+    return replace(control, **{f"{side}_follow": pair})
+
+
+def follow_of(control: LidControl, side: str) -> tuple[float, float]:
+    if side not in SIDES:
+        raise ValueError(f"Lid-Folge: unbekannte Seite {side!r}")
+    return control.upper_follow if side == "upper" else control.lower_follow
+
+
+def previewed(controls: tuple, preview) -> tuple:
+    """`controls` with a panel preview `(eye, side, (up, down))` applied (None = as they are; a preview of an eye
+    without a control, or one the Core refuses, changes nothing)."""
+    if preview is None:
+        return controls
+    eye, side, follow = preview
+    out = []
+    for control in controls:
+        if control.eye == eye:
+            try:
+                control = with_follow(control, side, follow)
+            except (ValueError, TypeError):
+                pass
+        out.append(control)
+    return tuple(out)
+
+
 # -- assignment and capture --------------------------------------------------------------------------------------------
 
 
@@ -321,14 +422,17 @@ def head_at_eye(rig: Rig, eye: BoneId, lid: BoneId) -> bool:
 
 
 def assigned(rig: Rig, eye: BoneId, upper: Optional[BoneId], lower: Optional[BoneId]) -> LidControl:
-    """The control `eye` gets for these lid bones: a closed rotation stays where the same bone keeps the same side,
-    otherwise it is dropped. Raises `ValueError` / `KeyError` for what the Core refuses (the caller shows the text)."""
+    """The control `eye` gets for these lid bones: a closed rotation and a follow (AD-048 §19.5 R4) stay where the same
+    bone keeps the same side, otherwise they are dropped. Raises `ValueError` / `KeyError` for what the Core refuses
+    (the caller shows the text)."""
     old = rig.lid_control(eye)
     keep_upper = old is not None and old.upper == upper and upper is not None
     keep_lower = old is not None and old.lower == lower and lower is not None
     return LidControl(eye, upper, lower,
                       old.upper_closed if keep_upper else None,
-                      old.lower_closed if keep_lower else None)
+                      old.lower_closed if keep_lower else None,
+                      old.upper_follow if keep_upper else NO_FOLLOW,
+                      old.lower_follow if keep_lower else NO_FOLLOW)
 
 
 @dataclass(frozen=True)
@@ -413,7 +517,7 @@ def mirror_closed(closed: Mat3, left: Bone, right: Bone, plane: MirrorPlane) -> 
 
 def mirrored_control(rig: Rig, control: LidControl, partners: Mapping, plane: MirrorPlane) -> LidControl:
     """The partner control (§6): every bone replaced by its partner (`partners`: bone -> partner), each closed rotation
-    mirrored. Raises what `LidControl` refuses."""
+    mirrored, the follow values copied unchanged (AD-048 §4.3: scalars per lid). Raises what `LidControl` refuses."""
     def side(bone, closed):
         if bone is None:
             return None, None
@@ -424,7 +528,8 @@ def mirrored_control(rig: Rig, control: LidControl, partners: Mapping, plane: Mi
 
     upper, upper_closed = side(control.upper, control.upper_closed)
     lower, lower_closed = side(control.lower, control.lower_closed)
-    return LidControl(partners[control.eye], upper, lower, upper_closed, lower_closed)
+    return LidControl(partners[control.eye], upper, lower, upper_closed, lower_closed, control.upper_follow,
+                      control.lower_follow)
 
 
 # -- what the panel reads ----------------------------------------------------------------------------------------------
@@ -449,6 +554,8 @@ class LidSide:
     fraction: float
     manual: bool
     head_off: bool
+    #: AD-048 §9.2: how far this lid follows the gaze `(up, down)` (with the panel's preview)
+    follow: tuple[float, float] = NO_FOLLOW
 
 
 @dataclass(frozen=True)
@@ -484,30 +591,33 @@ class LidState:
         return tuple(b for e in self.eyes for b in e.manual)
 
 
-def lid_state(rig: Optional[Rig], values: LidValues, pose: Mapping) -> LidState:
+def lid_state(rig: Optional[Rig], values: LidValues, pose: Mapping, controls: Optional[tuple] = None) -> LidState:
+    """`controls`: the rig's lid controls as shown (a follow preview applied); None = the rig's."""
     if rig is None:
         return LidState(values.blink, (), False)
     eyes = []
-    for control in rig.lid_controls:
+    for control in rig.lid_controls if controls is None else controls:
         f_upper, f_lower = values.fractions(control.eye)
 
-        def lid(bone, closed, f):
+        def lid(bone, closed, f, follow):
             if bone is None:
                 return None
             channel = pose.get(bone)
             return LidSide(bone, rig.bone(bone).name, None if closed is None else angle_degrees(closed), f,
-                           channel is not None and not channel.is_identity, not head_at_eye(rig, control.eye, bone))
+                           channel is not None and not channel.is_identity, not head_at_eye(rig, control.eye, bone),
+                           follow)
 
         b, u, lo = values.eye(control.eye)
         eyes.append(EyeLids(control.eye, rig.bone(control.eye).name, side_label(rig, control.eye), b, u, lo,
-                            lid(control.upper, control.upper_closed, f_upper),
-                            lid(control.lower, control.lower_closed, f_lower)))
+                            lid(control.upper, control.upper_closed, f_upper, control.upper_follow),
+                            lid(control.lower, control.lower_closed, f_lower, control.lower_follow)))
     return LidState(values.blink, tuple(eyes), bool(lid_channels(rig, values)))
 
 
 __all__ = [
-    "BLINK", "KINDS", "MAX_PERCENT", "MIN_PERCENT", "ZERO", "CapturePlan", "EyeLids", "LidSide", "LidState",
-    "LidValues", "angle_degrees", "assigned", "axis_angle", "check_slot", "compose", "flip_x", "head_at_eye",
-    "lid_channels", "lid_rotation", "lid_state", "mirror_closed", "mirrored_control", "plan_capture", "reflection",
-    "rodrigues", "shown_pose", "side_label",
+    "BLINK", "KINDS", "MAX_PERCENT", "MIN_PERCENT", "SIDES", "ZERO", "CapturePlan", "EyeLids", "LidSide", "LidState",
+    "LidValues", "angle_degrees", "assigned", "axis_angle", "check_slot", "compose", "flip_x", "follow_angle",
+    "follow_channels", "follow_of", "follow_turn", "head_at_eye", "lid_channels", "lid_rotation", "lid_state",
+    "mirror_closed", "mirrored_control", "plan_capture", "previewed", "reflection", "rodrigues", "shown_pose",
+    "side_label", "with_follow",
 ]

@@ -425,7 +425,11 @@ keys of the manual channel compose by the same "add" rule (§4.4). The panel wou
   a target follows one eye's gaze angle (four kinds per eye on the AD-045 record); part B — the lid follow as
   `LidControl.upper_follow` / `lower_follow` `(up, down)`, composed as above, faded by the lid's closing fraction.
   *(2026-12-13)* **Part A built as AD-048 slice 2** (four gaze kinds per eye, the angle per eye, §22 there); the data of
-  part B is in the Core (slice 1), its channel is slice 3.
+  part B is in the Core (slice 1), its channel is slice 3. *(2026-12-13)* **Part B built as AD-048 slice 3** (§24 there):
+  the follow turns each lid about its head by `k·height` of its eye (the per-eye height of slice 2, not the eye bone's
+  read-back pitch — the same number), composed as above, faded by `1 − max(f, 0)`; the „Lider“ panel's „Einrichten“
+  has „folgt hoch / runter“ per lid (one Undo step per release); „Lider einrichten“ keeps a side's follow with its bone,
+  „Rechts aus Links“ copies it.
 - **DQ skinning** (AD-028 X-4) stays possible on the same weights; for points at 1.0 on a lid bone it changes nothing.
 
 ## 9. Effect on decided documents

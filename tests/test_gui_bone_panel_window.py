@@ -298,6 +298,39 @@ def test_lids_ctrl_click_types_a_number_and_it_is_clamped(lids_env):
 # -- AD-044 slice 3: the „Kiefer“ section in the real window (Gollum rigging scene) ------------------------------------
 
 
+def test_lid_follow_drag_previews_and_commits_one_step_on_release(lids_env):
+    """AD-048 slice 3 (§13): „Oberlid folgt runter“ under „Einrichten“ - previews while dragged, one Undo step on release."""
+    from tests.test_application_lids import C_LO, C_UP
+    from mirai.skinning import BonePose
+
+    window, app, layer, (eye, up, lo, *_) = lids_env
+    assert app.assign_lid_bones(eye, up, lo)
+    app._skeleton.set_pose({up: BonePose(rotation=C_UP), lo: BonePose(rotation=C_LO)})
+    assert app.capture_lid_closed(eye)
+    app.set_lid_value((eye, "blink"), 0)
+    assert app.set_eye_gaze_angles(0.0, -30.0)
+    _frame(window, 2)
+    depth = len(app.history)
+    seen = []
+    original = app._skeleton.preview_lid_follow
+
+    def spy(e, side, follow):
+        seen.append((len(app.history), side, follow, app.posed))
+        return original(e, side, follow)
+
+    app._skeleton.preview_lid_follow = spy
+    x, y, w, h = _reveal(window, layer, ("bone_lid_follow", (int(eye), "upper", 1)), left=True)
+    _drag(window, (x + 3, y + h / 2), (x + w * 0.8, y + h / 2))
+    # while dragging: previews only (no History step; the gaze is a pose as soon as the lid follows), the release: one step
+    assert seen and all(n == depth and side == "upper" for n, side, _, _ in seen) and seen[-1][3]
+    assert len(app.history) == depth + 1, app.status_message
+    follow = app.scene.rig.lid_control(eye).upper_follow
+    assert follow == seen[-1][2] and follow[0] == 0.0 and follow[1] > 0.5 and app._skeleton.lid_follow_preview is None
+    assert app.status_message.startswith("Lid folgt dem Blick: Oberlid L")
+    assert up in app.skin.provider.pose and app.posed
+
+
+
 @pytest.fixture()
 def jaw_env():
     from tests.test_application_jaw import SCENE, _ids

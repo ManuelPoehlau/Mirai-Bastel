@@ -323,6 +323,11 @@ With `b` the eye bone, `P = S_parent(b)` (the head-carried transform; identity a
 - *(2026-12-03, [AD-043](AD-043-LID-CONTROLS.md) §4.4 / §5.1, slice 2)* **Extended order:** `ObjectController.shown_pose`
   is user pose → the gaze replaces the eye bones' channels → the lid sliders compose ("add") onto the lid bones; "in a
   pose" for the gaze's gate includes a non-zero lid fraction (a blink is a pose).
+- *(2026-12-13, [AD-048](AD-048-GAZE-CORRECTIVES.md) §9.2 / §11, E9, slice 3)* **Lid follow and the lid frame:** between the
+  gaze and the lid sliders the lids follow the gaze up / down (`L_slider ∘ L_follow ∘ L_user`, faded by the blink). The
+  lid frame (`EyeDraw.rest_matrix`) is then `W_F ∘ P ∘ T`, `W_F` the **upper** lid's follow turn as composed (carried by
+  the lid bone's parent) — so the shading's straight lid edge stays on the following upper lid; the lower margin moves
+  with it (an approximation). Without an upper follow the frame is `P ∘ T` as above (bit-exact).
 
 ### 5.3 E2 — does the gaze move the lids while modelling?
 

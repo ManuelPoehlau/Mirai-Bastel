@@ -206,6 +206,13 @@ def eye_angles(eye, target: Vec3, temporal: float, max_degrees: float = MAX_GAZE
     return side, height
 
 
+def lift_axis(eye) -> Vec3:
+    """AD-048 §9.2: the eye's horizontal axis in its (head-carried) rest frame, `f × u` - a positive turn about it lifts the
+    rest forward toward the rest up, so a turn by the height `eye_angles` measures follows the eye up / down."""
+    rotation = eye.transform.rotation
+    return _unit(_cross(rest_forward(eye), _column(rotation, 1))) or (1.0, 0.0, 0.0)
+
+
 def mouse_target(camera, cursor: tuple[float, float], width: int, height: int, frame: GazeFrame,
                  focus: float) -> Vec3 | None:
     """The point under `cursor` on the plane facing the view `focus` eye radii in front of the eyes (in perspective at
