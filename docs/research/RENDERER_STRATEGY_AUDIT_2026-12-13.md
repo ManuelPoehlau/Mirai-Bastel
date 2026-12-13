@@ -1,7 +1,11 @@
 # Mirai Rendering — Renderer Audit and Future Architecture Strategy
 
-**Status:** AUDIT / RESEARCH. No code change, no commit, no decision. Every Intent / Priority / Promotion question is
+**Status:** AUDIT / RESEARCH. No code change, no decision. Every Intent / Priority / Promotion question is
 listed in §11 as open for Manu.
+**Corrected 2026-12-13 (Manu's review, „Consistency Correction & Roadmap Reconciliation“):** the status of AD-040
+Stage 3 is reconciled with AD-040 §15.12 and AD-039 §26–§27 (Stage 3 is a conditionally accepted *design* whose
+*implementation* Manu deferred on 2026-12-01; its gates are open). Affected: M1, §1, §3.1, §5, §6.0, §9, §10, §11.3,
+§12. Findings, measurements and option comparisons are unchanged.
 **Date:** 2026-12-13
 **State inspected:** `main` @ `f96e6ef` (PR #83 merged). Working tree clean, nothing modified. Re-checked at `44b2795`
 (AD-048 slices 1–2): no change under `src/viewport/`, the LookDev modules or `src/core/scene.py`'s look types.
@@ -26,7 +30,9 @@ hypothesis, **[U]** unknown — no number invented, **[P]** proposal of this doc
   reflections, key shadow map with PCF/PCSS, dual-lobe GGX, wrap + key-thickness transmission, roughness/normal/
   translucency/specular/relief maps, region materials, eye shell with analytic cornea refraction); and the first piece of
   a Level-C path, the **progressive accumulator** (AD-040 Stage 1 + 2: stored frame, RGBA16F linear mean of 8
-  camera-jittered samples). Stage 3 (the jittered key) is accepted but not built.
+  camera-jittered samples). Stage 3 (the whole jittered key) is a **conditionally accepted design whose implementation
+  Manu explicitly deferred** (AD-040 §15.12, 2026-12-01: „Do not implement yet“, only after AD-039 §26 A1 is built
+  and visually accepted, and with E-5 repeated with visible eyes); see §10, Step A/B.
 - **Already decided direction (PROPOSAL, not ADR):** `RENDERING_VISION.md` §9 P4/P5 and `RENDERING_TECHNOLOGY_RESEARCH.md`
   §6: final images through an **external** renderer first (Cycles as benchmark, appleseed as candidate), a custom offline
   renderer only "with evidence". The LookDev proposal §13 cuts the same as stage P5.
@@ -36,6 +42,14 @@ hypothesis, **[U]** unknown — no number invented, **[P]** proposal of this doc
 - **This audit therefore does not re-open those directions.** It verifies them against the code, fills the gaps the
   brief names (Options A/B/C, scene interface, Gollum), and adds one option the existing documents do not name: using
   the accumulator already built as a **GL-accumulated final render** (§6, Option D).
+- **Stage 3 in detail [V, docs at `d6b96d7`]:** (1) *Design and requirements* — AD-040 §15.4 as revised by §15.12:
+  one `key_sample_frame()` helper that moves **all seven** key entries (`u_ld_light_dir/color/size[0]`, `u_key_dir`,
+  `u_key_color`, `u_ld_key_up/right`) for skin **and** eye, a per-sample map for both passes, the iris table per sample,
+  no eye-look change to pass a comparison (§15.12.2, accepted); gates S3-1 … S3-4 (§15.12.3). (2) *Implementation* —
+  **deferred** by Manu (2026-12-01). (3) *Outstanding prerequisites* — A1 (AD-039 §26) is **built** (2026-12-01) but its
+  visual acceptance **Q-A1-1** is open (§26.8), as are its reference-PC rows (§26.7) and the §27 crescent fix's practical
+  test (§27.6, Q-27-1) and reference-PC row (§27.5); the corrected E-5 with visible eyes (§15.12.4) has not been run, so
+  Q-LD3B-6 / Q-LD3B-7 stay open. The earlier E-5 ran with `eyes=False` and is **not** sufficient evidence for Stage 3.
 
 **Contradictions found (one sentence each):**
 1. `LookMaps` in Core holds three map paths (`roughness`, `normal`, `translucency`, `src/core/scene.py:545–547`) while the
@@ -67,8 +81,9 @@ hypothesis, **[U]** unknown — no number invented, **[P]** proposal of this doc
   subsurface diffusion through geometry, and refraction/caustics through arbitrary geometry. Everything else on the
   brief's list is missing or partial *implementation*, not a hardware wall.
 - **The single biggest reusable asset is the accumulator.** A "final" mode that renders offscreen at a chosen size and
-  accumulates hundreds of samples — each sample with a jittered camera, a jittered key position on its disc (Stage 3,
-  already accepted) and one random hard shadow map for fill/rim/environment — converges toward the same reference the
+  accumulates hundreds of samples — each sample with a jittered camera, one random hard shadow map for
+  fill/rim/environment and, once AD-040 Stage 3 has passed its own gates, a jittered key position on its disc —
+  converges toward the same reference the
   occlusion experiment computed. It needs no new API, no new dependency, runs on the reference PC, and reuses the very
   shaders the Artist judges in LookDev, so LookDev and Final never disagree in material response.
 - **External path tracing (Cycles) is the right second step, not the first.** It is the only realistic route to true GI
@@ -79,10 +94,13 @@ hypothesis, **[U]** unknown — no number invented, **[P]** proposal of this doc
 - **An embedded CPU path tracer is not recommended** (Python cannot reach usable ray rates; a native one adds a compiled
   dependency and a second material implementation to a pure-Python project, on a 2008 CPU). **A Vulkan/RT backend is
   premature** while the reference PC is the only PC.
-- **Recommendation:** finish the accepted AD-040 Stage 3, let Manu judge the occlusion boards, then build a small
-  "Final Still" on the existing accumulator (offscreen size, sample count, 16-bit/EXR output, per-sample occlusion for
-  fill/rim/env). Only after that: a one-way snapshot export to Cycles as an external, optional backend, tested on the
-  reference PC with a Blender version that actually runs there.
+- **Recommendation (corrected):** keep and extend the OpenGL 3.3 LookDev renderer. First close the open validation
+  gates as separate items (Stage-2 practical test; A1's visual acceptance Q-A1-1 and its reference-PC rows; the
+  eye-visible E-5 of AD-040 §15.12.4). Stage 3 returns for **implementation approval** only after A1 is accepted and
+  that comparison is evaluated; this document does not authorise it. The "Final Still" on the existing accumulator
+  (offscreen size, sample count, 16-bit/EXR output, per-sample occlusion for fill/rim/env, minimal `RenderSnapshot`) is
+  separate future architecture work; only its key-disc ingredient depends on Stage 3. Cycles stays an optional, later
+  external backend, tested on the reference PC with a Blender version that actually runs there.
 
 ### Kurzfassung (Deutsch)
 
@@ -97,15 +115,21 @@ hypothesis, **[U]** unknown — no number invented, **[P]** proposal of this doc
 - **Echte Grenzen der Rasterisierung** sind wenige: mehrfach gestreutes Licht im Mund, echte Lichtstreuung unter der
   Haut, Brechung durch beliebige Geometrie.
 - **Größter Hebel: der vorhandene Akkumulator.** Ein „Finales Standbild“ rendert in wählbarer Größe und mittelt viele
-  Samples (Kamera leicht verschoben, Key-Position auf der Lichtscheibe verschoben, Verdeckung für Fill/Rim/Umgebung).
+  Samples (Kamera leicht verschoben, Verdeckung für Fill/Rim/Umgebung, später auch die Key-Position auf der
+  Lichtscheibe – das ist AD-040 Stufe 3 und hat eigene offene Bedingungen).
   Das läuft auf deinem PC, braucht nichts Neues und nutzt dieselben Shader wie LookDev: was du in LookDev einstellst,
   sieht im Endbild gleich aus, nur sauberer.
 - **Cycles (Blender) als zweiter Schritt, optional und extern:** einziger realistischer Weg zu echtem Path Tracing, aber
   neuere Blender-Versionen starten auf deinem PC nicht (4.0+ braucht OpenGL 4.3, 4.2+ einen neueren Prozessor). Das
   Auge und das Wrap-Licht müssen übersetzt werden; Unterschiede werden angezeigt, nicht versteckt.
 - **Nicht empfohlen:** ein eigener CPU-Path-Tracer und ein Vulkan-/Raytracing-Backend, solange dein PC der einzige ist.
-- **Empfehlung:** AD-040 Stufe 3 fertig, deine Wahl bei den Verdeckungs-Tafeln, dann ein kleines „Finales Standbild“
-  auf dem Akkumulator; erst danach ein Cycles-Export.
+- **Stufe 3 (wandernder Key) ist nicht freigegeben (korrigiert):** Das Konzept und seine Anforderungen sind
+  angenommen (AD-040 §15.12), den Bau hast du am 2026-12-01 ausdrücklich zurückgestellt. Erst wenn A1 (Weiches Licht
+  auf dem Auge, AD-039 §26) von dir visuell angenommen ist und der Vergleich E-5 **mit sichtbaren Augen** ausgewertet
+  ist, kommt Stufe 3 wieder zur Freigabe. A1 ist gebaut; dein Praxistest (Q-A1-1) und die Messzeilen auf deinem PC
+  stehen noch aus.
+- **Empfehlung:** zuerst die offenen Prüfungen abschließen (Praxistest Stufe 2, A1-Abnahme, E-5 mit Augen), jede für
+  sich. Das „Finale Standbild“ und ein späterer Cycles-Export sind davon getrennte Zukunftsarbeit.
 
 ---
 
@@ -172,7 +196,7 @@ Legend: **Built** = in `src/`, tested; **Partial** = an approximation or a restr
 | Soft shadow (S9) | PCSS: 16-tap blocker search + 2×16 PCF on full-res map; default only in idle tiers | `LD_SOFT_SHADOW_SRC`; AD-040 F-R3 |
 | Geometric correctness | hard map is geometrically correct for the key direction; **softness is an approximation** (distance-independent penumbra in S1; PCSS in S9 is the standard approximation); eyeballs cast (AD-039 §25) | — |
 | Multiple shadowing lights | **not supported**; the uniform layout and the subtract-the-key design assume one shadowed light | — |
-| Jittered key (area-light shadow by accumulation) | **Planned**, accepted (AD-040 §15.4 Stage 3, §15.12) | not in `lookdev_shadow.py` |
+| Jittered key (area-light shadow by accumulation) | **Design conditionally accepted, implementation deferred** (AD-040 §15.4 as revised by §15.12; gates S3-1 … S3-4 and the eye-visible E-5 open) | not in `lookdev_shadow.py` / `lookdev_optics.py` (no `key_sample_frame`) |
 
 ### 3.2 Materials and surface
 
@@ -232,7 +256,7 @@ dim by nature.
 | No metallic | missing (low priority for characters) |
 | No true SSS diffusion | partly rasterization-bound (screen-space diffusion possible; random-walk not) |
 | No refraction for arbitrary geometry | **rasterization-bound** (eye is solved analytically) |
-| Superadditive cost of the combined effect variant (+5.9 to +20.4 ms vs +1.6/+2.1 ms alone) [M-RPC] | implementation; root cause **[U]** (R-2 leave-one-out never run) |
+| Superadditive cost of the combined effect variant (+5.9 to +20.4 ms vs +1.6/+2.1 ms alone) [M-RPC] | implementation; root cause **[U]** (AD-040's R-2 leave-one-out never run) |
 | CPU submission ≈ 10–12 ms per LookDev frame [M-RPC] | Python-side draw submission; the main CPU cost |
 | Driver fragility: float/cube render targets crashed on the reference PC (AD-039 §28) | platform risk for any new target format |
 
@@ -262,7 +286,7 @@ Columns: visual benefit for character work · complexity · performance · GL 3.
 
 | Technique | Benefit | Complexity | Performance | GL 3.3 | Ref PC | Level |
 |---|---|---|---|---|---|---|
-| **Jittered key (area-light shadow by accumulation)** — AD-040 Stage 3 | High: contact hardening, correct penumbra, no stairs, eyes included | Low (accepted design; one depth pass per sample) | one depth pass (0.5–1.2 ms [M-RPC]) + S1 per sample; 0 when converged | yes | yes | B (rest), C |
+| **Jittered key (area-light shadow by accumulation)** — AD-040 Stage 3 (implementation deferred, gates §15.12) | High: contact hardening, correct penumbra, no stairs, eyes included — the eye part is **not yet evidenced** (E-5 ran without eyes) | Low–medium (design accepted; the eye coherence of §15.12.2 adds the alias entries and the per-sample iris table; one depth pass per sample) | one depth pass (0.5–1.2 ms [M-RPC]) + S1 per sample; 0 when converged | yes | yes | B (rest), C |
 | **Occlusion for fill/rim/env, accumulated per sample** (one random hard map per sample from the fill/rim disc or env hemisphere) | High in lit presets; the reference itself | Medium: new define in the skin shader, prototype in `experiments/` first | one depth pass + 1 lookup per sample | yes | yes | C (and B at rest) |
 | **Occlusion per vertex on the displayed surface** (route (a), recomputed after a pose/morph change) | High in lit presets; matched reference ≤ 0.5/255 [M-C] | Medium: GPU depth maps + per-vertex gather; invalidation on any deformation | event cost [U]; zero per frame | yes | yes, if the bake stays off the drag path | B |
 | Revisit the **lifted wrap lookup** (Manu's boards, column 2 vs 3) | High in Manu's own setting (mouth corner −18.5/255) | Low–medium; risk: §16.7 blotches return | none | yes | yes | B, C |
@@ -278,7 +302,8 @@ Columns: visual benefit for character work · complexity · performance · GL 3.
 | Refraction beyond the eye | Low for characters | High | — | partial | — | **not planned** |
 | Approximate GI (one bounce): skin-colour bounce via SH of the head's own radiance, or per-vertex bent normals | Low–medium (warm bounce in the mouth and under the chin) | Medium | event cost | yes | yes | C later |
 
-**Priorities for character work [P]:** (1) jittered key, (2) occlusion for fill/rim/env decided by Manu's boards,
+**Priorities for character work [P]:** (1) jittered key, **when its AD-040 §15.12 gates are met and Manu approves
+the build**, (2) occlusion for fill/rim/env decided by Manu's boards,
 (3) HDR output at chosen size, (4) HDRI environment, (5) screen-space SSS diffusion only if the still image demands it,
 (6) transparency when hair/lashes start.
 
@@ -294,7 +319,12 @@ position on its disc (Stage 3), and **one** direction from fill/rim/environment 
 `OCC_REF` already used in `experiments/lookdev_occlusion/`). Optionally depth of field by jittering the lens of the
 likeness camera (AD-042 already stores focal length and sensor). Output 16-bit PNG or EXR plus the 8-bit preview.
 
-- **Converges to:** exact area-light shadows for the key, correct visibility for fill/rim/env, AA, DOF.
+- **Dependency on Stage 3 (corrected):** only the key-disc jitter is Stage 3. It reuses `key_sample_frame()` and
+  inherits Stage 3's requirements and gates (§15.12.2–§15.12.4) unchanged; it is not built ahead of them. Offscreen
+  rendering, output size, tiling, HDR output, camera jitter, the `RenderSnapshot` and the occlusion samples do not
+  depend on Stage 3; until Stage 3 passes, a Final Still uses the key as LookDev does at rest (S9). By analogy with
+  §15.12.1 [H]: any per-sample change of fill/rim/env visibility must reach the eye pass as well as the skin.
+- **Converges to:** exact area-light shadows for the key (with Stage 3), correct visibility for fill/rim/env, AA, DOF.
   **Does not give:** bounce light, true SSS diffusion, arbitrary refraction.
 - **Cost [E]:** at 1024×768, framed, ≈ 10.4 ms + 2 depth passes (≈ 1–2.4 ms) ≈ 12–13 ms per sample → 512 samples
   ≈ 6–7 s; close-up (24.4 ms) ≈ 13–14 s. 1920×1080 roughly ×2.6 pixels → 15–40 s. Derived from AD-040 §15.11.5 and the
@@ -449,7 +479,8 @@ Core / evaluated scene ──► RenderSnapshot (immutable, plain data)
 
 - One material model (`LookMaterial` + maps + regions + eye looks), one light model (`LookdevState`), one camera model.
 - Final Still is **a mode of the LookDev pass**, not a new renderer: an offscreen target, a sample budget, two extra
-  jitter sources (key disc — accepted; occlusion direction — new define), an HDR writer.
+  jitter sources (key disc — Stage 3, design accepted, implementation deferred behind its gates; occlusion direction —
+  new define), an HDR writer.
 - The snapshot is built only when a Final job starts; interactive LookDev keeps reading the live scene (no change to
   the Worklight, to picking or to the modelling path).
 - The external export reads the same snapshot and writes a feature-support report.
@@ -458,18 +489,46 @@ Core / evaluated scene ──► RenderSnapshot (immutable, plain data)
 
 ## 10. Phased Development Roadmap [P]
 
+**Corrected 2026-12-13:** Step A and Step B come from AD-039 / AD-040 and are reproduced here, not re-decided. They
+are gates, not implementation authorisation. Phases 1–4 below are this audit's proposals and run beside them.
+
+### Step A — Finish outstanding validation (separate gates, no order among them beyond the ADs')
+
+| Gate | Source | State at `d6b96d7` | What it gates (per the ADs) |
+|---|---|---|---|
+| A-1 Manu's practical test of AD-040 **Stage 2** | AD-040 §15.9 point 3, §15.11.5 | ref-PC run done 2026-12-05; practical test **open** | Stage 2's own stop point; AD-040's status line puts it before Stage 3 („practical test … open, then Stage 3“) |
+| A-2 **A1 visual acceptance** (Q-A1-1) | AD-039 §26.8; AD-040 §15.12.2 point 8 | A1 **built** 2026-12-01; practical test **open** | **explicit Stage-3 prerequisite** („built and visually accepted first“) |
+| A-3 A1 reference-PC rows (`lookdev +area` with eyes; key drag with an iris look) | AD-039 §26.7 | **open** | A1's own budget check (§2.5's +0.5 ms); not named as a Stage-3 condition |
+| A-4 §27 crescent fix: practical test (Q-27-1) and ref-PC row | AD-039 §27.5–§27.6 | built 2026-12-01; **open** | §27's own acceptance; built „before AD-040 Stage 3“ by Manu's decision |
+| A-5 **E-5 with visible eyes** | AD-040 §15.12.4 | **not run** | Stage 3 counts as evidenced only after it; Q-LD3B-6 / Q-LD3B-7 are decided on its results |
+
+A-5's required set-up, as AD-040 §15.12.4 fixes it: eyes shown and „Augen-Schatten“ on; Creature Skin*; a glossy eye
+set built only from **existing saved look values** (wet film, the cornea's own highlight, a glossy sclera roughness of
+the existing values) — no new eye-look values to improve the numbers; per-region masks and errors (mean and p99) for
+skin, sclera, iris, cornea reflection and tear-film highlights; JKF16 / JKF32 against S9 and the interactive frame;
+the REF = 32 hard keys with **every** key entry moved per key (the coherent reference). The earlier `eyes=False` run
+is not evidence for Stage 3.
+
+**R-2 is not a Stage-3 prerequisite [V]:** neither AD-039 nor AD-040 ties Stage 3 to the occlusion boards
+(reassessment Q-PR-6). R-2 only steers the cavity fix (Phase 1b).
+
+### Step B — Stage 3 decision gate
+
+When A-2 is accepted and A-5's results are evaluated, Stage 3 comes back to Manu for **implementation approval**, built
+to §15.12.2 and gated by S3-1 … S3-4. This document neither approves nor schedules it.
+
 ### Phase 1 — Improve the existing renderer (in LookDev)
 
-Steps: (1a) AD-040 Stage 3, the jittered key (accepted, unbuilt); (1b) Manu's verdict on the occlusion boards, then the
-chosen fix (lift revision and/or per-vertex occlusion for fill/rim/env, prototype in `experiments/` first); (1c) HDRI
-environment into the existing cube/SH9 path (optional).
+Steps: (1a) *moved to Step B* — AD-040 Stage 3 is not part of this phase's authorised work; (1b) Manu's verdict on the
+occlusion boards, then the chosen fix (lift revision and/or per-vertex occlusion for fill/rim/env, prototype in
+`experiments/` first); (1c) HDRI environment into the existing cube/SH9 path (optional).
 
 | | |
 |---|---|
-| Visual gain | correct soft key shadows incl. eyes; darker, believable cavities in lit presets |
-| Complexity | low (1a), medium (1b), low–medium (1c) |
-| Dependencies | AD-040 §15.4/§15.12; occlusion boards verdict |
-| Performance risk | 1a: one depth pass per sample, 0 when converged; 1b per-vertex: bake time after pose change [U] |
+| Visual gain | darker, believable cavities in lit presets; a richer environment (1c). (Soft key shadows incl. eyes come with Stage 3, Step B.) |
+| Complexity | medium (1b), low–medium (1c) |
+| Dependencies | occlusion boards verdict (R-2); not Stage 3 |
+| Performance risk | 1b per-vertex: bake time after pose change [U] |
 | Impact | LookDev only; Worklight, picking, modelling untouched |
 | Acceptance | ref-PC probe rows like Stage 2 (sample cost, converged GPU busy ≈ 1.5 %); pixel comparison against the 32-key / OCC_REF references; Manu's practical test |
 
@@ -495,7 +554,7 @@ DOF from the likeness camera; later the same per animation frame.
 |---|---|
 | Visual gain | noise-free AA, area shadows, occlusion for all lights, chosen resolution, HDR file |
 | Complexity | medium (offscreen variants of skin/eye passes; tiling; writer) |
-| Dependencies | 1a, 1b (occlusion define), Phase 2 |
+| Dependencies | 1b (occlusion define), Phase 2. The key-disc jitter only after Stage 3 has passed Step B (§6.0); without it the key renders as LookDev's idle tier |
 | Performance risk | float FBO at new sizes on this driver; VRAM above ~2K; GPU clock drops |
 | Impact | none on interaction (runs only on request; UI shows progress, cancel) |
 | Acceptance | ref-PC: 1024×768 and 1920×1080 at N = 256 without GL error, time recorded; image vs OCC_REF / 32-key reference within agreed tolerance; Manu judges a Gollum still |
@@ -518,7 +577,7 @@ Acceptance: every feature passes the reference-PC capability check or degrades v
 - **Driver:** float and cube render targets have crashed on the reference PC before (AD-039 §28). Every new target
   format/size needs a feature check and a ref-PC run.
 - **VRAM:** 512 MiB total, ~150–300 MiB free in the room; 4K finals need tiling.
-- **Superadditive shader cost** of the full effect variant is unexplained (R-2 never run); adding defines can tip it.
+- **Superadditive shader cost** of the full effect variant is unexplained (AD-040 §14.6's R-2 never run; not this document's R-2); adding defines can tip it.
 - **Blender versions:** the only Blenders that run on the Q9550 are old; a pipeline built on 3.6/2.79b will need a
   migration when the PC changes.
 - **Eye in external renderers:** the analytic eye has no geometry; an export may look clearly worse than LookDev.
@@ -535,24 +594,33 @@ the 2.79b pipeline Manu means; the project's license.
 | # | Frage | Empfehlung |
 |---|---|---|
 | **R-1** (Intent) | Wie soll ein „finales Bild“ in Mirai entstehen: **in Mirai selbst** (gleiche Shader wie LookDev, viele Samples) oder **extern in Blender/Cycles** (echtes Path Tracing, aber übersetzte Materialien und Augen)? | Zuerst in Mirai (Option D), Cycles später als optionale Zusatz-Route. |
-| **R-2** (Product Truth) | Bildtafeln der Verdeckung (Experiment 2026-12-02): Welche Spalte trifft „nicht zu beleuchtet“ für Nasenloch, Mundwinkel, Ohr? | Deine Antwort steuert Phase 1b; ohne sie wird nichts an der Abfrage geändert. |
-| **R-3** (Priority) | AD-040 Stufe 3 (wandernder Key) als nächster Render-Schritt — vor dem finalen Standbild? | Ja; sie ist angenommen und die Grundlage für alles Weitere. Dein Praxistest zu Stufe 2 steht noch aus. |
+| **R-2** (Product Truth) | Bildtafeln der Verdeckung (Experiment 2026-12-02): Welche Spalte trifft „nicht zu beleuchtet“ für Nasenloch, Mundwinkel, Ohr? | Deine Antwort steuert nur Phase 1b (die Lösung für die Hohlräume); ohne sie wird nichts an der Abfrage geändert. **Keine Bedingung für Stufe 3** – AD-039/AD-040 verknüpfen beides nicht. |
+| **R-3** (Priority) | Wann soll AD-040 Stufe 3 (wandernder Key) zur Bau-Freigabe zurückkommen? | **Korrigiert:** nicht jetzt. Nach deinen eigenen Bedingungen (AD-040 §15.12) erst, wenn A1 von dir visuell angenommen ist (Q-A1-1, AD-039 §26.8) und der Vergleich E-5 mit sichtbaren Augen ausgewertet ist (§15.12.4). Dann entscheidest du über den Bau; das Finale Standbild braucht Stufe 3 nur für die verschobene Key-Position. |
 | **R-4** (Intent) | Wie wichtig ist echtes indirektes Licht und echte Hautstreuung für dich — reicht ein sauberes Bild mit unserem Hautmodell, oder brauchst du den Path-Tracer-Look? | Erst am fertigen Standbild urteilen. |
 | **R-5** (Product Truth) | „Blender 2.79b für den Austausch“: Wofür genau nutzt du 2.79b heute (Import, Rendern, Rigging)? Im Repo ist dazu nichts festgehalten. | Kurz beschreiben; dann ist klar, ob der Cycles-Weg über 2.79b oder ein neueres Blender führen soll. |
 | **R-6** (Intent) | Das Auge ist bewusst übertreibbar (Sichel bis ×2). Soll der künstlerische Look immer in Mirai entstehen und ein externer Renderer nur als physikalische Referenz dienen? | Ja (§8). |
 | **R-7** (Promotion / Recht) | Lizenz: Das Repository hat keine Lizenzdatei. Ein mitgeliefertes Blender-Skript könnte unter die GPL fallen (wie die libmpv-Frage). | Vor einem Cycles-Export klären. |
 
+**Schon offen in den ADs (nicht neu, hier nur gesammelt):** Praxistest AD-040 Stufe 2 (§15.11.5) · Q-A1-1 A1 visuell
+angenommen? · Q-A1-2 eigener Wrap fürs Auge? · Q-A1-3 (durch §27 gebaut; Abnahme über Q-27-1) · Q-27-1
+Lid-Schatten auf der Iris bei hohem Key · Messzeilen A1 (§26.7) und §27 (§27.5) auf deinem PC · E-5 mit Augen
+(§15.12.4), danach Q-LD3B-6 / Q-LD3B-7.
+
 ---
 
 ## 12. Conclusion — what Mirai should do next, and why
 
-1. **Next:** let Manu record the Stage-2 practical test and his choice on the occlusion boards (R-2, R-3); then build
-   **AD-040 Stage 3, the jittered key**. It is already accepted, cheap, runs on the reference PC, and is the first
-   ingredient of any high-quality still.
-2. **Then:** a short Architecture Gate for a **"Final Still" on the existing accumulator** (Option D) with accumulated
-   fill/rim/environment occlusion and HDR output at a chosen size, plus the minimal `RenderSnapshot`.
-3. **Only after that:** a **spike** — not an integration — for Cycles via `blender -b` on the reference PC with a
-   Blender version that actually runs there.
+1. **Step A — next:** close the open validation gates, each on its own: Manu's Stage-2 practical test; A1's visual
+   acceptance (Q-A1-1) and its reference-PC rows; the §27 test (Q-27-1); the eye-visible E-5 of AD-040 §15.12.4.
+   Independently, Manu's choice on the occlusion boards (R-2) steers the cavity fix.
+2. **Step B:** only after A1 is accepted and the eye-visible E-5 is evaluated does **AD-040 Stage 3** come back for
+   Manu's implementation approval. This audit does not authorise it.
+3. **Step C — separate future work:** a short Architecture Gate for a **"Final Still" on the existing accumulator**
+   (Option D): minimal `RenderSnapshot`, offscreen rendering, configurable output size, progressive accumulation,
+   accumulated fill/rim/environment occlusion and HDR output. Its key-disc jitter waits for Stage 3's gates; the rest
+   does not.
+4. **Step D — later, optional:** a **spike** — not an integration — for Cycles via `blender -b` on the reference PC
+   with a Blender version that actually runs there.
 
 **Why:** the visible problems Manu named are implementation gaps solvable in OpenGL 3.3; the progressive machinery to
 solve them is already built and measured; and Mirai's art-directed eye and skin only stay consistent if the final image
