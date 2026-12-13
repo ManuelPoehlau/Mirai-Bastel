@@ -8,8 +8,9 @@ Verlassen des Felds (Enter oder Klick daneben): ein Undo-Schritt je Änderung; n
 Skinning: Gewichte aus der Gruppe mit Breite, Gewicht setzen mit Wert (Auswahl, mit Soft das Soft-Feld), Gewichtsansicht,
 „Gewichte malen …“ (öffnet den Weight Room, AD-041).
 Ganz unten der Abschnitt „Lider“ (AD-043 slice 3, `PROVISIONAL`, keine Taste): die sieben Regler und „Lider auf 0“, darunter
-„Einrichten“ je Auge (Ober- / Unterlid wählen, „Geschlossen übernehmen“, „Rechts aus Links“, „Lider entfernen“, „Handdrehung
-aktiv“ + Zurücksetzen, Warnungen).
+„Einrichten“ je Auge (Ober- / Unterlid wählen, „Geschlossen übernehmen“, je Lid „folgt hoch / runter“ (AD-048 slice 3:
+Vorschau beim Ziehen, ein Undo-Schritt beim Loslassen), „Rechts aus Links“, „Lider entfernen“, „Handdrehung aktiv“ +
+Zurücksetzen, Warnungen).
 Jeder Knopf ruft denselben `Application`-Weg wie die Taste bzw. das Werkzeug, mit denselben Ablehnungen; das Panel hält
 keinen Dokumentzustand (nur die Eingabepuffer der Felder und die Regler-Startwerte).
 """
@@ -41,6 +42,7 @@ class BonePanel:
         self.buf: dict = {}  # Eingabepuffer der Zahlen- und Textfelder: (Knochen, Feld[, Achse]) -> Wert, nur während der Eingabe
         self.falloff: float | None = None  # Regler „Breite“ (%), None = die Soft-Radius-Stufe
         self.weight = 1.0  # Regler „Wert“
+        self.follow_drag: dict = {}  # AD-048 „folgt hoch / runter“ während des Ziehens: (Auge, Seite, Index) -> Prozent
         self.curve_drag: dict = {}  # „Gleit-Verlauf“ während des Ziehens: Kiefer -> Prozent (die Vorschau; nur in der Ansicht)
 
     def draw(self) -> None:
@@ -368,6 +370,13 @@ class BonePanel:
                      lambda: app.capture_lid_closed(row.eye))
         imgui.same_line()
         imgui.text_disabled(row.captured_text)
+        # AD-048 §13: je Lid „folgt hoch / runter“ (Einrichtung: Vorschau beim Ziehen, ein Undo-Schritt beim Loslassen)
+        for side, bone, word in (("upper", row.upper, "Oberlid"), ("lower", row.lower, "Unterlid")):
+            if bone is None:
+                continue
+            values = bm.follow_percent(row, side)
+            for index, label in bm.FOLLOW_SLIDERS:
+                self._lid_follow_slider(ls, row, side, index, f"{word} {label}", values[index])
         self._button(row.mirror_label, row.mirror_blocker is None, "lid_mirror", key,
                      row.mirror_blocker or "Die Einrichtung über die L/R-Knochenpaare auf die Gegenseite (einmalig; "
                      "danach eigenständig; ein Undo-Schritt)",
@@ -390,6 +399,30 @@ class BonePanel:
                 imgui.text_colored(imgui.ImVec4(1.0, 0.55, 0.35, 1.0), text)
             imgui.pop_text_wrap_pos()
         imgui.separator()
+
+    def _lid_follow_slider(self, ls: bm.LidPanelState, row: bm.LidEyeRow, side: str, index: int, label: str,
+                           value: int) -> None:
+        imgui, app = self.imgui, self.app
+        key = (int(row.eye), side, index)
+        imgui.begin_disabled(ls.busy is not None)
+        imgui.set_next_item_width(160.0)
+        shown = self.follow_drag.get(key, value)
+        changed, new = imgui.slider_int(f"{label}##follow{side}{index}", shown, 0, 100, "%d %%",
+                                        imgui.SliderFlags_.always_clamp)
+        imgui.end_disabled()
+        self.layer._remember("bone_lid_follow", key)
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip(ls.busy or "Wie weit das Lid dem Blick hoch / runter folgt (Anteil des Augenwinkels). Wirkt, "
+                              "solange der Blick die Augenknochen dreht (Fester Punkt, Animation oder in einer Pose); "
+                              "Blinzeln gewinnt: bei 100 % ist das Lid genau zu. Vorschau beim Ziehen, ein Undo-Schritt "
+                              "beim Loslassen")
+        if changed and new != shown:
+            self.follow_drag[key] = new
+            bm.preview_lid_follow(app, row, side, index, new)
+        if imgui.is_item_deactivated() and key in self.follow_drag:
+            final = self.follow_drag.pop(key)
+            bm.commit_lid_follow(app, row, side, index, final)
+            self.layer.last_note = app.status_message
 
     def _lid_new_eye(self, ls: bm.LidPanelState) -> None:
         imgui, app = self.imgui, self.app

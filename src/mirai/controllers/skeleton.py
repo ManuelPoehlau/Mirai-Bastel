@@ -818,6 +818,10 @@ class SkeletonController:
         self.lid_values: lid_controls.LidValues = lid_controls.ZERO
         self.last_lid_values: lid_controls.LidValues = lid_controls.ZERO
         self._lid_cache: tuple | None = None  # (rig, values, channels): the channels of the current rig and values
+        #: AD-048 §23 R7: the panel's „folgt hoch / runter“ while dragged, `(eye, side, (up, down))` - view only, not
+        #: saved, no Undo step; the release commits one `RigCommand`
+        self.lid_follow_preview: tuple | None = None
+        self._follow_cache: tuple | None = None  # (rig, preview, controls)
         #: AD-044 §4.1 / §5: the „Öffnen“ values and the ones `6` brought to rest (view state, `jaw_controls`)
         self.jaw_values: jaw_controls.JawValues = jaw_controls.ZERO
         self.last_jaw_values: jaw_controls.JawValues = jaw_controls.ZERO
@@ -986,6 +990,7 @@ class SkeletonController:
         self.lid_values = self.last_lid_values = lid_controls.ZERO
         self.jaw_values = self.last_jaw_values = jaw_controls.ZERO
         self.jaw_preview = None
+        self.lid_follow_preview = None
         self.last_gaze = None
         self.current = None
         self.pose_mode = False
@@ -1009,6 +1014,8 @@ class SkeletonController:
         eyes = () if rig is None else [c.eye for c in rig.lid_controls]
         self.lid_values = self.lid_values.only_eyes(eyes)
         self.last_lid_values = self.last_lid_values.only_eyes(eyes)
+        if self.lid_follow_preview is not None and self.lid_follow_preview[0] not in eyes:
+            self.lid_follow_preview = None
         # AD-044 §5: a jaw value belongs to its control and goes with it, as a lid value does
         jaws = () if rig is None else [c.bone for c in rig.jaw_controls]
         self.jaw_values = self.jaw_values.only_bones(jaws)
@@ -1474,8 +1481,82 @@ class SkeletonController:
         self.show_pose()
 
     def lid_state(self) -> "lid_controls.LidState":
-        """What the panel reads (§10; condition B: each lid side says whether its user channel is not the identity)."""
-        return lid_controls.lid_state(self.rig, self.lid_values, self.pose)
+        """What the panel reads (§10; condition B: each lid side says whether its user channel is not the identity;
+        AD-048: each lid's follow, a dragged preview included)."""
+        return lid_controls.lid_state(self.rig, self.lid_values, self.pose, self.lid_follow_controls())
+
+    # -- AD-048 slice 3: the lids follow the gaze up / down (rig data; names and texts PROVISIONAL) ------------------
+
+    def lid_follow_controls(self) -> tuple:
+        """The rig's lid controls as shown: the panel's follow preview applied (cached per (rig, preview))."""
+        rig, preview = self.rig, self.lid_follow_preview
+        if rig is None:
+            return ()
+        cache = self._follow_cache
+        if cache is None or cache[0] is not rig or cache[1] != preview:
+            cache = self._follow_cache = (rig, preview, lid_controls.previewed(rig.lid_controls, preview))
+        return cache[2]
+
+    def _follow_args(self, label: str, eye, side, follow) -> Optional[tuple]:
+        """(rig, control, new control) for a follow of `eye`'s `side`, or None with the status line set."""
+        services = self.services
+        rig = self._lid_eye(label, eye)
+        if rig is None:
+            return None
+        control = rig.lid_control(eye)
+        if control is None:
+            services.status(f"{label}: kein Lid für dieses Auge eingerichtet")
+            return None
+        try:
+            new = lid_controls.with_follow(control, side, follow)
+        except (ValueError, TypeError, IndexError) as exc:
+            services.status(f"{label}: {exc}")
+            return None
+        return rig, control, new
+
+    def set_lid_follow(self, eye, side, follow) -> bool:
+        """AD-048 §13 / §23 R7: how far `eye`'s `side` lid („upper“ / „lower“) follows the gaze, `(up, down)` in [0, 1] -
+        one Undo step (`RigCommand`); ends a live preview. The stored value again commits nothing (a release without a
+        change). Refused: an interaction, an eye without a control, a side without a lid bone (the Core's rule)."""
+        services = self.services
+        label = "Lid folgt dem Blick"
+        self.lid_follow_preview = None
+        args = self._follow_args(label, eye, side, follow)
+        if args is None:
+            self.show_pose()
+            return False
+        rig, control, new = args
+        if new == control:
+            self.show_pose()
+            return False
+        word = "Oberlid" if side == "upper" else "Unterlid"
+        name = f"{word} {lid_controls.side_label(rig, eye)}"
+        up, down = lid_controls.follow_of(new, side)
+        self._lid_rig_step(rig.with_lid_control(new), f"Lid follow {name}")
+        services.status(f"{label}: {name} folgt hoch {round(up * 100)} %, runter {round(down * 100)} % "
+                        "(Strg+Z nimmt es zurück)")
+        return True
+
+    def preview_lid_follow(self, eye, side, follow) -> bool:
+        """The panel's follow while dragged: shown (the pose, the lid frame and the gaze gate follow it) without a History
+        step; `follow` None ends the preview. A value the Core refuses is ignored (the last preview stays)."""
+        if follow is None:
+            if self.lid_follow_preview is None:
+                return False
+            self.lid_follow_preview = None
+            self.show_pose()
+            return True
+        rig = self.rig
+        control = None if rig is None or eye is None or not rig.has_bone(eye) else rig.lid_control(eye)
+        if control is None:
+            return False
+        try:
+            lid_controls.with_follow(control, side, follow)
+        except (ValueError, TypeError, IndexError):
+            return False
+        self.lid_follow_preview = (eye, side, (float(follow[0]), float(follow[1])))
+        self.show_pose()
+        return True
 
     def eye_weight_counts(self) -> dict:
         """AD-043 §10 / §11: per controlled eye bone, `((object name, points), ...)` - the points with a weight share on it,

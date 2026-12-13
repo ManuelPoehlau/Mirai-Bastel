@@ -730,6 +730,10 @@ class Application:
         self._objects.refresh_pose = self._skeleton.show_pose
         # AD-043 §4.4: the lid sliders compose onto the lid bones after the gaze (`ObjectController.shown_pose`)
         self._objects.lid_channels = self._skeleton.lid_channels
+        # AD-048 part B (§9.2): the lids follow the gaze between the gaze and the sliders - faded by the slider values,
+        # read from the controls as shown (the panel's follow preview applied)
+        self._objects.lid_values = lambda: self._skeleton.lid_values
+        self._objects.lid_follow_controls = self._skeleton.lid_follow_controls
         # AD-044 §4.4: the jaw channels compose onto the jaw bones after the lids
         self._objects.jaw_channels = self._skeleton.jaw_channels
         # AD-046 §12.2: keys on control values - the current frame, playback and key edits (Undo); the C1 surface hold
@@ -2589,6 +2593,19 @@ class Application:
     def lid_mirror_blocker(self, eye) -> str | None:
         """Why „Rechts aus Links“ cannot run for `eye` now (None = it can); pure, for the panel."""
         return self._skeleton.mirror_lid_blocker(eye)
+
+    def set_lid_follow(self, eye, side, follow) -> bool:
+        """AD-048 §13: how far `eye`'s „upper“ / „lower“ lid follows the gaze, `(up, down)` in [0, 1]; one Undo step
+        (rig data, saved). See `SkeletonController.set_lid_follow`."""
+        return self._skeleton.set_lid_follow(eye, side, follow)
+
+    def preview_lid_follow(self, eye, side, follow) -> bool:
+        """The panel's follow while dragged (view only, no Undo step); None ends the preview."""
+        return self._skeleton.preview_lid_follow(eye, side, follow)
+
+    def gaze_lid_followers(self) -> int:
+        """AD-048 §23 R6: how many lids follow the gaze (the eye panel's hint)."""
+        return self._objects.gaze_lid_followers()
 
     # -- AD-043 slice 3: what the „Lider“ panel needs beyond slice 2 ---------------------------------------------------
 

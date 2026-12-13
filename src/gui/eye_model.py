@@ -140,19 +140,27 @@ class EyePanelState:
     #: AD-048 §13: how many morph targets follow the gaze, and whether the gaze is a pose now (E6)
     gaze_followers: int = 0
     gaze_posed: bool = False
+    #: AD-048 §23 R6: how many lids follow the gaze up / down (part B)
+    gaze_lid_followers: int = 0
 
     @property
     def followers_text(self) -> str:
-        """„2 Korrekturen folgen dem Blick“ - "" without a follower."""
-        n = self.gaze_followers
-        if not n:
+        """„2 Korrekturen folgen dem Blick“, „1 Korrektur, 2 Lider folgen dem Blick“ - "" without a follower."""
+        n, lids = self.gaze_followers, self.gaze_lid_followers
+        parts = []
+        if n:
+            parts.append(f"{n} Korrektur{'en' if n != 1 else ''}")
+        if lids:
+            parts.append(f"{lids} Lid{'er' if lids != 1 else ''}")
+        if not parts:
             return ""
-        return f"{n} Korrektur{'en' if n != 1 else ''} folg{'en' if n != 1 else 't'} dem Blick"
+        verb = "folgt" if n + lids == 1 else "folgen"
+        return f"{', '.join(parts)} {verb} dem Blick"
 
     @property
     def pose_text(self) -> str:
         """AD-048 E6: with a follower, a „Fester Punkt“ gaze is a pose - the rule, shown while a follower exists."""
-        return f"{GAZE_LABELS['target']} = Pose (6 = Ruhe)" if self.gaze_followers else ""
+        return f"{GAZE_LABELS['target']} = Pose (6 = Ruhe)" if self.gaze_followers or self.gaze_lid_followers else ""
 
     @property
     def gaze_dot(self) -> tuple[float, float] | None:
@@ -217,7 +225,7 @@ def state(app) -> EyePanelState:
     return EyePanelState(selected_eyes(app), display.eye_preview, display.eye_reflection, display.eye_refraction,
                          gaze.mode, gaze.focus, app.eye_gaze_angles(), len(app._objects.gaze_eyes()),
                          display.eye_tier, display.eyes_shown, display.eye_isolate, app.eye_lab_open,
-                         app.gaze_followers(), app.gaze_posed)
+                         app.gaze_followers(), app.gaze_posed, app.gaze_lid_followers())
 
 
 def set_gaze(app, **changes) -> bool:

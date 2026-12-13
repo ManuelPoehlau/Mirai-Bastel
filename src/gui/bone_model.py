@@ -214,6 +214,9 @@ class LidEyeRow:
     mirror_blocker: str | None
     manual: tuple[tuple[object, str], ...]  # (BoneId, Name) der Lidknochen, deren Handdrehung nicht die Ruhe ist
     warnings: tuple[str, ...]
+    #: AD-048 §13: wie weit Ober- / Unterlid dem Blick folgen, `(hoch, runter)` in 0…1 (die Vorschau beim Ziehen inklusive)
+    upper_follow: tuple[float, float] = (0.0, 0.0)
+    lower_follow: tuple[float, float] = (0.0, 0.0)
 
 
 @dataclass(frozen=True)
@@ -280,6 +283,8 @@ def lid_panel_state(app) -> LidPanelState:
             mirror_blocker=app.lid_mirror_blocker(e.eye),
             manual=tuple((s.bone, s.name) for s in (e.upper, e.lower) if s is not None and s.manual),
             warnings=tuple(warnings),
+            upper_follow=(0.0, 0.0) if e.upper is None else e.upper.follow,
+            lower_follow=(0.0, 0.0) if e.lower is None else e.lower.follow,
         ))
     taken = {b for c in rig.lid_controls for b in c.bone_ids()}
     owner = app.interaction_owner
@@ -316,6 +321,32 @@ def lids_to_zero(app) -> bool:
 def add_lid_eye(app, eye) -> bool:
     """Ein neues Auge unter „Einrichten“: die Lid-Einrichtung ohne Lider (die Lider wählt man danach einzeln)."""
     return app.assign_lid_bones(eye, None, None)
+
+
+#: AD-048 §13: die zwei Folge-Regler je Lid (Index in `(hoch, runter)`, Beschriftung)
+FOLLOW_SLIDERS = ((0, "folgt hoch"), (1, "folgt runter"))
+
+
+def follow_percent(row: LidEyeRow, side: str) -> tuple[int, int]:
+    """Die Folge eines Lids in ganzen Prozent (`side` „upper“ / „lower“)."""
+    follow = row.upper_follow if side == "upper" else row.lower_follow
+    return round(follow[0] * 100), round(follow[1] * 100)
+
+
+def _follow_with(row: LidEyeRow, side: str, index: int, percent: int) -> tuple[float, float]:
+    follow = list(row.upper_follow if side == "upper" else row.lower_follow)
+    follow[index] = max(0, min(100, int(percent))) / 100.0
+    return follow[0], follow[1]
+
+
+def preview_lid_follow(app, row: LidEyeRow, side: str, index: int, percent: int) -> bool:
+    """„folgt hoch / runter“ beim Ziehen: nur die Ansicht (kein Undo-Schritt)."""
+    return app.preview_lid_follow(row.eye, side, _follow_with(row, side, index, percent))
+
+
+def commit_lid_follow(app, row: LidEyeRow, side: str, index: int, percent: int) -> bool:
+    """„folgt hoch / runter“ beim Loslassen: ein Undo-Schritt (beendet die Vorschau; der gespeicherte Wert: kein Schritt)."""
+    return app.set_lid_follow(row.eye, side, _follow_with(row, side, index, percent))
 
 
 def set_lid_bone(app, row: LidEyeRow, which: str, bone) -> bool:

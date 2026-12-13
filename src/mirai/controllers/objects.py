@@ -30,6 +30,7 @@ from core import (
     SelectionMode,
 )
 from core.operations import MeshDeltaCommand, record_mesh_change
+from core.rig import NO_FOLLOW
 from core.scene import IDENTITY_TRANSFORM
 
 from viewport.eye_pass import EyeDraw
@@ -358,6 +359,12 @@ class ObjectController:
         self.refresh_pose: Callable[[], None] = self.sync_views
         #: AD-043 §4.4: the lid sliders' channels (`{lid BoneId: rotation}`; wired to `SkeletonController.lid_channels`)
         self.lid_channels: Callable[[], dict] = dict
+        #: AD-048 part B (§9.2): the lid slider values (for the fade) and the lid controls as shown (a follow preview
+        #: applied; wired to `SkeletonController.lid_values` / `lid_follow_controls`; None = the rig's), and the follow
+        #: channels of the shown pose (`{lid BoneId: rotation}`, {} while no lid follows)
+        self.lid_values: Callable[[], lid_controls.LidValues] = lambda: lid_controls.ZERO
+        self.lid_follow_controls: Callable[[], tuple] | None = None
+        self.lid_follow: dict = {}
         #: AD-044 §4.4: the jaw channels (`{jaw BoneId: BonePose}`; wired to `SkeletonController.jaw_channels`)
         self.jaw_channels: Callable[[], dict] = dict
         self._shown_key: tuple | None = None
@@ -407,10 +414,23 @@ class ObjectController:
 
     def lid_transform(self, obj: SceneObject) -> ObjectTransform:
         """AD-036 §5.2: an eye's lid frame - its placement carried by its eye bone's parent (the head), never by its own
-        turn; its placement itself when it follows no bone or the parent is at rest."""
+        turn; its placement itself when it follows no bone or the parent is at rest. AD-048 §11 (E9): turned by the upper
+        lid's follow as composed (after the blink's fade), so the shading's lid edge stays on the following upper lid."""
         if obj.bone is None:
             return obj.transform
-        return bone_links.head_carried(obj, self.services.scene.rig, self.shown_transforms())
+        rig = self.services.scene.rig
+        transforms = self.shown_transforms()
+        carried = bone_links.head_carried(obj, rig, transforms)
+        if not self.lid_follow or rig is None:
+            return carried
+        bone = bone_links.link_of(rig, obj)
+        control = None if bone is None else rig.lid_control(bone)
+        channel = None if control is None or control.upper is None else self.lid_follow.get(control.upper)
+        if channel is None:
+            return carried
+        parent = rig.bone(control.upper).parent
+        turn = lid_controls.follow_turn(rig, control.upper, channel, None if parent is None else transforms.get(parent))
+        return bone_links.follow(carried, obj.pivot, turn)
 
     def head_carried_eyes(self, transforms: dict | None = None) -> list:
         """The gaze eyes with their head-carried placements (the gaze pad's and the mouse plane's frame, §5.2)."""
@@ -432,11 +452,31 @@ class ObjectController:
         linked to comes from the gaze while the gaze is on) -> the lid sliders compose onto the lid bones ("add",
         `lid_controls.shown_pose`) -> the jaw channels compose onto the jaw bones ("add" with the slide,
         `jaw_controls.shown_pose`, AD-044 §4.4). "In a pose" is AD-043 §5.1's / AD-044 §5's: the user's pose, a
-        non-zero lid fraction or an open jaw. The user's pose itself is never written."""
+        non-zero lid fraction or an open jaw. The user's pose itself is never written. AD-048 part B (§9.2, §23 R1):
+        between the gaze and the sliders the lids follow the gaze up / down - `L_slider ∘ L_follow ∘ L_user`."""
         lids = self.lid_channels()
         jaw = self.jaw_channels()
-        shown = lid_controls.shown_pose(self._gaze_pose(pose, bool(lids) or bool(jaw)), lids)
+        gazed = self._gaze_pose(pose, bool(lids) or bool(jaw))
+        shown = lid_controls.shown_pose(lid_controls.shown_pose(gazed, self._follow_channels()), lids)
         return jaw_controls.shown_pose(shown, jaw)
+
+    def _lid_controls_shown(self) -> tuple:
+        if self.lid_follow_controls is not None:
+            return self.lid_follow_controls()
+        rig = self.services.scene.rig
+        return () if rig is None else rig.lid_controls
+
+    def _follow_channels(self) -> dict:
+        """AD-048 §9.2: the follow channels of the lids whose eye bone the gaze drives now (the heights `_gaze_pose`
+        just computed); kept as `lid_follow` for the lid frame (§11)."""
+        self.lid_follow = {}
+        if not self.gaze_angles:
+            return self.lid_follow
+        heights = {bone: angles[1] for bone, angles in self.gaze_angles.items()}
+        axes = {bone: eye_gaze.lift_axis(eye) for bone, eye in self.gaze_driven.items()}
+        self.lid_follow = lid_controls.follow_channels(self.services.scene.rig, self._lid_controls_shown(),
+                                                       self.lid_values(), heights, axes)
+        return self.lid_follow
 
     def _gaze_pose(self, pose: dict, lids_posed: bool) -> dict:
         scene = self.services.scene
@@ -482,7 +522,7 @@ class ObjectController:
 
     def gaze_followers(self) -> int:
         """AD-048 §8.2 / §13: how many morph targets in the scene follow a live gaze source (a gaze kind whose eye
-        bone a drawn eye follows; Schläfe / Nase with two eyes). The lid follow joins in slice 3 (§21 R3)."""
+        bone a drawn eye follows; Schläfe / Nase with two eyes). The following lids are `gaze_lid_followers`."""
         scene = self.services.scene
         rig = scene.rig
         if rig is None:
@@ -501,11 +541,24 @@ class ObjectController:
                     count += 1
         return count
 
+    def gaze_lid_followers(self) -> int:
+        """AD-048 §23 R6: how many lids follow the gaze - a non-zero follow on a lid of a control whose eye bone a drawn
+        eye follows (the controls as shown: a panel preview counts while it is dragged)."""
+        controls = self._lid_controls_shown()
+        if not controls:
+            return 0
+        bones = bone_links.gaze_bones(self.services.scene.rig, self.gaze_eyes())
+        return sum(1 for c in controls if c.eye in bones
+                   for bone, follow in ((c.upper, c.upper_follow), (c.lower, c.lower_follow))
+                   if bone is not None and follow != NO_FOLLOW)
+
     def gaze_poses(self) -> bool:
         """AD-048 E6 (§8.2 Z): the gaze counts as a pose - mode „target“ (the pad, an animated gaze) with a point, and
-        a live gaze follower in the scene. „Camera“ / „mouse“ never on their own (AD-036 E2 as before)."""
+        a live gaze follower in the scene: a gaze-driven target or a following lid (§23 R6). „Camera“ / „mouse“ never
+        on their own (AD-036 E2 as before)."""
         gaze = self.services.display.eye_gaze
-        return gaze.mode == "target" and gaze.target is not None and self.gaze_followers() > 0
+        return (gaze.mode == "target" and gaze.target is not None
+                and (self.gaze_lid_followers() > 0 or self.gaze_followers() > 0))
 
     def gaze_changed(self) -> None:
         """The gaze's mode, focus or target changed: re-derive the shown pose (in a pose the gaze drives the eye bones)
