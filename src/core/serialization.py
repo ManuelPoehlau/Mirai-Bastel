@@ -171,6 +171,17 @@ fehlende oder fremde Schlüssel, eine Knochen-ID, die keine nicht negative ganze
 `0 <= a < b <= 1` und ein Driver an einem Gewichts-Layer. Ob das Rig den Knochen hat, prüft die Datei nicht: ein Driver
 auf einen fehlenden Knochen lädt (eine tote Quelle, AD-045 §4.3).
 
+Version 23 (Blick-Korrekturen und Lid-Folge, AD-048 §6 / §19, Manu 2026-12-13 „OK, wie 1-9 wie empfohlen“ und „Slice 1 in
+neuer Session bauen“, CORE_V1_FREEZE §7.1) ist additiv: ein Driver darf eine der vier Blick-Quellen nennen
+(`core.mesh.GAZE_DRIVER_KINDS`: `"gaze_temporal"`, `"gaze_nasal"`, `"gaze_up"`, `"gaze_down"`; `bone` = der
+Augenknochen; Seite über 45°, hoch / runter über 35°, je auf 0...1 begrenzt - die Bedeutung der Arten), und ein
+Lid-Regler trägt `"upper_follow"` / `"lower_follow"`: `[hoch, runter]` (die Werte von `core.rig.LidControl`, je in
+[0, 1]; nur geschrieben, wenn nicht null). Nur geschrieben, wenn ein Driver eine Blick-Quelle hat oder ein Lid-Regler
+dem Blick folgt (sonst 4-22 wie bisher, Byte für Byte gleich), damit ein älterer Build die Datei ablehnt, statt die
+Verknüpfung oder die Folge still zu verlieren. Gelesen werden 2-23. Ungültig (die Datei wird abgelehnt): eine
+Blick-Quelle in einer Datei unter 23, ein `"upper_follow"` / `"lower_follow"` in einer Datei unter 23, eine Folge ohne
+ihren Lidknochen, als `[0, 0]` oder `null` geschrieben, nicht genau zwei Zahlen oder außerhalb von [0, 1].
+
 Selection und History werden bewusst NICHT mitgespeichert - beides ist
 transienter UI-/Session-Zustand, kein persistenter Scene-Inhalt. Das
 Edit-Objekt dagegen ist Scene-Zustand und wird gespeichert (AD-021 §2).
@@ -182,8 +193,8 @@ import json
 
 from .animation import Animation
 from .ids import BoneId, ObjectId
-from .mesh import LayerKind, Mesh
-from .rig import Rig
+from .mesh import GAZE_DRIVER_KINDS, LayerKind, Mesh
+from .rig import NO_FOLLOW, Rig
 from .scene import (EyeSpec, LookMaterial, MirrorPair, RegionLook, ObjectMaterial, ObjectState, ObjectTransform, PaintStack, Scene,
                     SceneObject)
 
@@ -224,6 +235,8 @@ ANIMATION_FORMAT_VERSION = 20
 PAINT_CHANNEL_FORMAT_VERSION = 21
 #: Written when a morph target follows a source (`PointLayerInfo.driver`, AD-045 §14).
 DRIVER_FORMAT_VERSION = 22
+#: Written when a driver has a gaze kind or a lid control follows the gaze (AD-048 §6; name PROVISIONAL).
+GAZE_FORMAT_VERSION = 23
 
 
 def scene_to_dict(scene: Scene) -> dict:
@@ -235,7 +248,9 @@ def scene_to_dict(scene: Scene) -> dict:
         obj.state is ObjectState.GROUP or obj.hidden or obj.parent is not None for obj in scene.objects.values()
     ) or (scene.rig is not None and bool(scene.rig.hidden_ids()))
     looks = [obj.eye.look for obj in objects if obj.eye is not None and obj.eye.look is not None]
-    if any(_has_driver(obj.mesh) for obj in objects):
+    if any(_has_gaze_driver(obj.mesh) for obj in objects) or _has_lid_follow(scene.rig):
+        version = GAZE_FORMAT_VERSION
+    elif any(_has_driver(obj.mesh) for obj in objects):
         version = DRIVER_FORMAT_VERSION
     elif any(obj.paint is not None and obj.paint.channels not in ((), ("color",)) for obj in objects):
         version = PAINT_CHANNEL_FORMAT_VERSION
@@ -292,10 +307,24 @@ def _has_driver(mesh: Mesh) -> bool:
     return any(mesh.point_layer_info(lid).driver is not None for lid in mesh.point_layer_ids())
 
 
+def _has_gaze_driver(mesh: Mesh) -> bool:
+    for lid in mesh.point_layer_ids():
+        driver = mesh.point_layer_info(lid).driver
+        if driver is not None and driver.kind in GAZE_DRIVER_KINDS:
+            return True
+    return False
+
+
+def _has_lid_follow(rig: Rig | None) -> bool:
+    return rig is not None and any(NO_FOLLOW != c.upper_follow or NO_FOLLOW != c.lower_follow
+                                    for c in rig.lid_controls)
+
+
 def _check_drivers_allowed(data: dict, version: int) -> None:
-    """AD-045 §14.1.3: a `"driver"` in a layer entry of a file below 20 refuses the file (an older reader
-    would otherwise drop the link silently, as it does for the rig controls)."""
-    if version >= DRIVER_FORMAT_VERSION:
+    """AD-045 §14.1.3: a `"driver"` in a layer entry of a file below 22 refuses the file (an older reader
+    would otherwise drop the link silently, as it does for the rig controls); AD-048 §19.5 R3: so does a driver with a
+    gaze kind in a file below 23."""
+    if version >= GAZE_FORMAT_VERSION:
         return
     if version >= 2:
         states = [(raw.get("id"), raw.get("mesh")) for raw in data.get("objects") or () if isinstance(raw, dict)]
@@ -305,8 +334,15 @@ def _check_drivers_allowed(data: dict, version: int) -> None:
         # a malformed shape is the mesh parser's to refuse; this gate only looks for the key
         layers = state.get("point_layers") if isinstance(state, dict) else None
         for entry in layers if isinstance(layers, list) else ():
-            if isinstance(entry, dict) and "driver" in entry:
+            if not isinstance(entry, dict) or "driver" not in entry:
+                continue
+            if version < DRIVER_FORMAT_VERSION:
                 raise ValueError(f"Objekt {oid!r}: \"driver\" erst ab Version {DRIVER_FORMAT_VERSION}, Datei {version}")
+            driver = entry["driver"]
+            kind = driver.get("kind") if isinstance(driver, dict) else None
+            if isinstance(kind, str) and kind in GAZE_DRIVER_KINDS:
+                raise ValueError(f"Objekt {oid!r}: Blick-Quelle {kind!r} erst ab Version {GAZE_FORMAT_VERSION}, "
+                                 f"Datei {version}")
 
 
 def scene_from_dict(data: dict) -> Scene:
@@ -315,7 +351,7 @@ def scene_from_dict(data: dict) -> Scene:
                    EYE_FORMAT_VERSION, EYE_LOOK_FORMAT_VERSION, EYE_IRIS_FORMAT_VERSION, EYE_SCLERA_FORMAT_VERSION,
                    BONE_LINK_FORMAT_VERSION, PAINT_FORMAT_VERSION, LOOK_FORMAT_VERSION, LOOK_MAPS_FORMAT_VERSION,
                    LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION,
-                   ANIMATION_FORMAT_VERSION, PAINT_CHANNEL_FORMAT_VERSION, DRIVER_FORMAT_VERSION):
+                   ANIMATION_FORMAT_VERSION, PAINT_CHANNEL_FORMAT_VERSION, DRIVER_FORMAT_VERSION, GAZE_FORMAT_VERSION):
         _check_drivers_allowed(data, version)
         scene = Scene.from_objects(
             (_object_from_dict(raw, version) for raw in data["objects"]),
@@ -339,6 +375,12 @@ def scene_from_dict(data: dict) -> Scene:
         raise ValueError(f"rig: \"lid_controls\" erst ab Version {LID_CONTROL_FORMAT_VERSION}, Datei {version}")
     if isinstance(raw_rig, dict) and "jaw_controls" in raw_rig and version < JAW_CONTROL_FORMAT_VERSION:
         raise ValueError(f"rig: \"jaw_controls\" erst ab Version {JAW_CONTROL_FORMAT_VERSION}, Datei {version}")
+    if isinstance(raw_rig, dict) and version < GAZE_FORMAT_VERSION:
+        listed = raw_rig.get("lid_controls")
+        for raw_control in listed if isinstance(listed, list) else ():
+            # a malformed control is `LidControl.from_dict`'s to refuse; this gate only looks for the keys
+            if isinstance(raw_control, dict) and ("upper_follow" in raw_control or "lower_follow" in raw_control):
+                raise ValueError(f"rig: Lid-Folge erst ab Version {GAZE_FORMAT_VERSION}, Datei {version}")
     scene.rig = None if raw_rig is None else Rig.from_dict(raw_rig)
     _check_links(scene)
     raw_animation = data.get("animation")

@@ -3,7 +3,9 @@
 **Status:** **PROPOSED (2026-12-12)** — docs only; nothing built. Written from Manu's question (chat, 2026-12-12): „Wenn
 man einen seitlichen Blick animiert, wie bekommen wir es hin, dass sich die Augenlider und das Fleisch drumherum korrekt
 deformieren?“ and his order for this AD („ja, formulier den Auftrag für die neue Session vor“). **Decided (Manu, 2026-12-13): E1–E9 as
-recommended** — „OK, wie 1-9 wie empfohlen“ (§18). **Slice 1 (Core) ordered (Manu 2026-12-13: „Slice 1 in neuer Session bauen“)** — handoff §19, review of record first.
+recommended** — „OK, wie 1-9 wie empfohlen“ (§18). **Slice 1 (Core) ordered (Manu 2026-12-13: „Slice 1 in neuer Session bauen“)** — handoff §19, review of record §19.5
+(agreed with §19 in every point); **slice 1 (Core) built 2026-12-13** (§20: four gaze kinds, `LidControl` follow,
+format 23). Next: slice 2 (§14, §19.4).
 **Baseline:** `main` @ `e4b5404` (= the working branch `claude/inspiring-hypatia-mmuamb`, clean tree). **Tags:**
 **[V]** read in code at the baseline (file:line) · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the
 probe in §3.3 is a scratch script, not committed) · **[D]** a number recorded in a decided document (named) · **[H]**
@@ -489,6 +491,102 @@ entries); `src/core/mesh.py:116-200` (`DRIVER_KINDS`, `MorphDriver`, `PointLayer
 
 Per-eye angles, the gaze gate (E6), `6` parking the gaze, the hold, the panels (slice 2); the follow channel, the lid
 frame, the „Lider“ sliders (slice 3); any key.
+
+### 19.5 Review of record — slice 1 (2026-12-13, before building)
+
+Verified at `8b8dbcd` [V] (`main` at `f96e6ef` holds the same code; no file in `src/` or `tests/` names a format 23, the
+UV audit's phases have not taken a number). Each point of §19.2 with a finding and a recommendation; R5–R6 are what the
+reading surfaced beyond §19.2. **Every recommendation agrees with §19** — so built directly (ordered).
+
+**R1 — One version for both.** `scene_to_dict` (`serialization.py:236-273`) picks one number from a cascade, highest
+first; the driver gate (`_check_drivers_allowed`) and the rig gates (`"lid_controls"` / `"jaw_controls"`, `:338-341`) are
+each a check against one constant. Two numbers would need two new cascade rows for data decided together (E4) and give
+nothing a reader could use: a build that knows one half and not the other does not exist. **Recommendation: one, 23
+(`GAZE_FORMAT_VERSION`)**, written when a driver has a gaze kind **or** a lid control a non-zero follow.
+
+**R2 — The follow's shape.** `LidControl` names its sides as pairs of fields (`upper` / `upper_closed`, `lower` /
+`lower_closed`, `rig.py:188-260`); a pair `(up, down)` per side keeps that rhythm and keeps the side's data in one field,
+so `without_side` clears one more field, not two. Four flat floats would double every side-indexed lookup. As the new
+fields are last with a default, every positional `LidControl(eye, upper, lower, upper_closed, lower_closed)` stays valid
+(`lid_controls.py:329`, `:427`). **Recommendation: a pair, `upper_follow` / `lower_follow`, file keys `"upper_follow":
+[up, down]` / `"lower_follow": [up, down]` after the closed rotations**, written only when non-zero (so `(0.0, 0.0)` and
+the key's absence are one spelling — a written `[0, 0]` is refused, as a written null is today and as `JawControl`
+refuses a written zero slide).
+
+**R3 — The kind gate's place.** `MorphDriver` and `_parse_point_layers` carry no version (`mesh.py:131-170`); the only
+version knowledge is the serializer's. The existing gate looks for the `"driver"` key only; it must now also look **into**
+it: a layer entry whose `"driver"` is a dict with a gaze `"kind"` in a file below 23 refuses the file; a malformed
+`"driver"` stays the mesh's to refuse. The follow keys are gated the same way, beside the `"lid_controls"` gate, on the
+raw rig before `Rig.from_dict`. **Recommendation: confirm — the mesh's `MorphDriver` stays version-free** (a gaze kind
+in a mesh state without a file version, e.g. the journal's snapshots, is valid).
+
+**R4 — Mirror.** The Core has no mirror for either value: `Rig` has no bone pairing and copies `lid_controls` as values;
+the object mirror copies `PointLayerInfo` unchanged (AD-045 §14.5 R3). The gaze kinds are eye-relative (§4.3) and the
+follow values are scalars per lid, so a mirrored copy needs no flip of the value at all — only the bone changes, which is
+the app's (a later „Target L → R“; AD-043's „Rechts aus Links“). **Recommendation: confirm — nothing in the Core
+flips.** Two app functions build a `LidControl` positionally and would drop a follow (slice 3's work, named so it is not
+missed): `lid_controls.assigned` (a re-assigned lid bone keeps its closed rotation only when the same bone keeps the same
+side — the follow should take the same rule) and `lid_controls.mirrored_control` („Rechts aus Links“ should copy the
+follow values unchanged, §4.3). Until slice 3 nothing in the app writes a follow; a follow reaches the app only through
+a written file.
+
+**R5 — The app reads a gaze kind as a lower lid (to guard in slice 1).** `mirai.morph_drivers` dispatches „jaw, else
+lid“: `dead_reason` / `source_fraction` take any non-jaw kind for a lid kind (`morph_drivers.py:62-80` — a gaze target
+would be driven by the **lower lid's** fraction), and `source_label` looks the kind up in `_LID_WORDS` (a `KeyError` in
+the morph panel). A v23 file with a gaze link — written by a test, by hand, or by slice 2's build and opened again — would
+then mis-drive or break the panel. §19.1 item 1 says „a dead source loads“: **recommendation — in this slice, the guard
+only, no evaluation:** a gaze kind is a dead source with the reason „Blick wird noch nicht ausgewertet“ (weight 0), and
+`source_label` names it („Blick Schläfe L“, §4.1). Precedent: AD-045 §14.5 R5 (a one-line app fix in the Core slice so
+the Core's promise holds). Slice 2 replaces the reason with the per-eye evaluation.
+
+**R6 — `without_side` must clear the follow.** `LidControl.without_side` (`rig.py:222`) clears a side's bone and closed
+rotation when its bone is deleted (`Rig.without_bone`); with the new rule „a follow on a side without a lid bone is
+refused“ it would raise on a control with a follow — so it clears that side's follow as well (a bone delete stays one rig
+value, its Undo restores all three).
+
+**Decision needed:** none — R1–R4 are §19.2 as recommended in §19.1, R5 and R6 keep §19.1's promises.
+
+## 20. Implementation note — slice 1 (Core), built 2026-12-13
+
+Ordered by Manu 2026-12-13 („Slice 1 in neuer Session bauen“), built after the review of record §19.5 (no deviation from
+§19, so no stop). Baseline `8b8dbcd`. CORE_V1_FREEZE §7.1 entry 2026-12-13.
+
+### 20.1 What was built
+
+- **`core.mesh.GAZE_DRIVER_KINDS`** `("gaze_temporal", "gaze_nasal", "gaze_up", "gaze_down")`, appended to
+  `DRIVER_KINDS` (exported from `core`). `MorphDriver` unchanged otherwise and version-free; `bone` = the eye bone.
+- **`LidControl.upper_follow` / `lower_follow`** (`core.rig`): `(up, down)`, each finite in [0, 1], floats, `-0.0`
+  normalized, default `NO_FOLLOW = (0.0, 0.0)`; the last fields (positional calls unchanged); a non-zero follow needs its
+  lid bone; `without_side` clears it with the bone and the closed rotation (R6). File form: `"upper_follow": [up, down]`
+  / `"lower_follow"` after the closed rotations, only when non-zero; a written `[0, 0]` / `null` is refused (one
+  spelling of „no follow“).
+- **Format 23** (`GAZE_FORMAT_VERSION`, name `PROVISIONAL`): written at the top of the cascade only when a driver has a
+  gaze kind or a lid control a follow; reads 2–23. Gates in the serializer (R3): a gaze kind inside a `"driver"` below
+  23 (version 1 included) and a follow key in a lid control below 23 refuse the file before anything is parsed; the
+  shape is the mesh's / `LidControl`'s to refuse.
+- **App guard** (R5, `mirai.morph_drivers`): a gaze kind is a dead source, „Blick wird noch nicht ausgewertet“, weight
+  0 %; `source_label` names it „Blick Schläfe L“ / „Blick Nase L“ / „Blick hoch L“ / „Blick runter L“ (§4.1). No other
+  app code changed: no panel row offers a gaze source yet (`source_options` lists jaw and lids only), nothing writes a
+  follow.
+
+### 20.2 Tests
+
+`tests/test_gaze_format.py` (new, 98 cases; the list is in the CORE_V1_FREEZE entry). The eleven pins of „23 is the first
+unknown version“ moved to 24 (§6 item 5; `test_goz_format.py` holds none); `test_morph_driver.py`'s kinds assertion
+checks the first three. Targeted: 638 passed (the format files, the drivers, `test_goz_format.py`). Full `tests/`: see
+§20.4.
+
+### 20.3 Open for the next slices (named by the review, not built)
+
+- **Slice 2:** replace the dead-source guard by the per-eye evaluation (§3, §4.2), the „Folgt:“ options, the gaze gate (E6).
+- **Slice 3:** `lid_controls.assigned` and `lid_controls.mirrored_control` build a `LidControl` positionally and drop a
+  follow today — re-assigning the same bone to the same side should keep it, „Rechts aus Links“ should copy it unchanged
+  (§19.5 R4). Until slice 3 a follow exists only in a written file.
+
+### 20.4 Full run
+
+`xvfb-run -a python -m pytest tests -q` started with the build; its result is added in the follow-up commit.
+
 
 ## Praxistest-Plan für Manu nach dem Bau (Deutsch, ca. 15 Minuten)
 

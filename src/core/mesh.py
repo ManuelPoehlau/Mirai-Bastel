@@ -113,7 +113,11 @@ _ORIGIN_SUM_TOLERANCE = 1e-9
 #: AD-045 §4.1 / §14.5 R2: what a morph target can follow - the jaw's „Öffnen“ (keyed by the jaw bone of a
 #: `JawControl`) and the closing share of an upper / lower lid (keyed by the eye bone of a `LidControl`). Names
 #: PROVISIONAL; a new source is an additive entry with its own format version (§14.5 R4).
-DRIVER_KINDS = ("jaw_open", "lid_upper", "lid_lower")
+#: AD-048 §4 / §19 (format 23): an eye's gaze direction relative to the eye, keyed by the eye bone - side to the
+#: temple / to the nose over 45°, up / down over 35°, each clamped to 0...1; temporal = away from the eyes' mid point.
+#: That meaning is the file's (a change would be new kinds, AD-048 E3); computing it is `src/mirai`'s.
+GAZE_DRIVER_KINDS = ("gaze_temporal", "gaze_nasal", "gaze_up", "gaze_down")
+DRIVER_KINDS = ("jaw_open", "lid_upper", "lid_lower") + GAZE_DRIVER_KINDS
 _DRIVER_KEYS = ("kind", "bone", "a", "b")
 
 
@@ -132,7 +136,8 @@ class MorphDriver:
     (`DRIVER_KINDS`), `bone` the bone that keys it (the jaw bone or the eye bone; an opaque id here - the
     mesh does not check the rig, a bone the rig lacks is a dead source, §4.3), `a` / `b` the range of the
     source value mapped to 0...100 % (K5: linear, `0 <= a < b <= 1`). What the value is and how it drives
-    the weight is `src/mirai`'s (slice 3)."""
+    the weight is `src/mirai`'s (slice 3). A gaze kind (AD-048) is keyed by the eye bone; the record carries no
+    format version - which file may hold which kind is the serializer's gate (AD-048 §19.5 R3)."""
 
     kind: str
     bone: BoneId

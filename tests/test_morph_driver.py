@@ -51,7 +51,7 @@ def _driven(n: int = 3, driver: MorphDriver | None = LID_L) -> tuple[Mesh, objec
 
 
 def test_the_kinds_are_the_three_sources_of_section_4_1():
-    assert DRIVER_KINDS == ("jaw_open", "lid_upper", "lid_lower")
+    assert DRIVER_KINDS[:3] == ("jaw_open", "lid_upper", "lid_lower")  # then AD-048's gaze kinds (test_gaze_format.py)
 
 
 def test_defaults_conversion_and_one_spelling_of_zero():
@@ -263,13 +263,13 @@ def test_the_gollum_scene_loads_and_saves_unchanged():
     assert json.dumps(json.loads(scene_to_json(scene)), indent=2) == text
 
 
-def test_versions_2_to_22_read_files_without_drivers_and_23_is_refused():
+def test_versions_2_to_23_read_files_without_drivers_and_24_is_refused():
     data = scene_to_dict(_scene(None))
-    for version in range(2, 23):
+    for version in range(2, 24):
         data["version"] = version
         scene = scene_from_dict(json.loads(json.dumps(data)))
         assert all(scene.mesh.point_layer_info(lid).driver is None for lid in scene.mesh.point_layer_ids())
-    data["version"] = 23
+    data["version"] = 24  # 23: gaze correctives / lid follow (AD-048)
     with pytest.raises(ValueError):
         scene_from_dict(data)
 

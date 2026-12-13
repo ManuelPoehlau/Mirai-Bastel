@@ -12,6 +12,8 @@ module gives it its meaning:
   `a = 0`, `b = 1`, so the weight is the source's percent, and a lid opened wider (negative) drives 0 %.
 - **Dead source** (§4.3): the rig lacks the bone, the control is gone, or the lid side has no bone - the target is
   driven to 0 % and the panel names what is missing (`dead_reason`).
+- **Gaze kinds** (AD-048, format 23): the Core stores them since AD-048 slice 1; until slice 2 evaluates the eye's
+  angles, a gaze source is dead with `TEXT_GAZE_NOT_EVALUATED` (weight 0 %) and labelled „Blick Schläfe L“ (§19.5 R5).
 - **Rest toggle** (§4.4): `6` sets the lid and jaw values to zero, so every driven weight is 0 % by the rule - nothing
   extra here.
 
@@ -24,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from core import BoneId, MorphDriver
+from core import GAZE_DRIVER_KINDS, BoneId, MorphDriver
 from core.rig import Rig
 
 from . import jaw_controls, lid_controls
@@ -36,6 +38,10 @@ LID_LOWER = "lid_lower"
 LID_KINDS = (LID_UPPER, LID_LOWER)
 
 _LID_WORDS = {LID_UPPER: "Oberlid", LID_LOWER: "Unterlid"}
+#: AD-048 §4.1 labels (German, PROVISIONAL), followed by the eye's side label.
+_GAZE_WORDS = {"gaze_temporal": "Blick Schläfe", "gaze_nasal": "Blick Nase", "gaze_up": "Blick hoch",
+               "gaze_down": "Blick runter"}
+TEXT_GAZE_NOT_EVALUATED = "Blick wird noch nicht ausgewertet"
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,8 @@ def dead_reason(driver: MorphDriver, rig: Optional[Rig]) -> Optional[str]:
         return "Knochen fehlt"
     if driver.kind == JAW_OPEN:
         return None if rig.jaw_control(driver.bone) is not None else "Kiefer nicht eingerichtet"
+    if driver.kind in GAZE_DRIVER_KINDS:
+        return TEXT_GAZE_NOT_EVALUATED
     control = rig.lid_control(driver.bone)
     if control is None:
         return "Lider nicht eingerichtet"
@@ -109,7 +117,7 @@ def source_label(driver: MorphDriver, rig: Optional[Rig]) -> str:
         if len(rig.jaw_controls) > 1:
             return f"Kiefer Öffnen ({rig.bone(driver.bone).name})"
         return "Kiefer Öffnen"
-    word = _LID_WORDS[driver.kind]
+    word = _GAZE_WORDS[driver.kind] if driver.kind in GAZE_DRIVER_KINDS else _LID_WORDS[driver.kind]
     if rig is None or not rig.has_bone(driver.bone):
         return f"{word} (Knochen {int(driver.bone)})"
     return f"{word} {lid_controls.side_label(rig, driver.bone)}"

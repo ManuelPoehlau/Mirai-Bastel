@@ -97,7 +97,7 @@ def test_existing_fixtures_are_written_unchanged(path):
 
 def test_versions_2_to_19_read_with_null_and_refuse_animation_below_20():
     plain = scene_to_dict(_scene(None))
-    for version in range(2, 23):
+    for version in range(2, 24):
         data = copy.deepcopy(plain)
         data["version"] = version
         assert scene_from_dict(data).animation is None
@@ -107,7 +107,7 @@ def test_versions_2_to_19_read_with_null_and_refuse_animation_below_20():
         data["version"] = version
         with pytest.raises(ValueError, match="animation"):
             scene_from_dict(data)
-    animated["version"] = 23  # 22: morph drivers (AD-045)
+    animated["version"] = 24  # 23: gaze correctives / lid follow (AD-048); 22: morph drivers (AD-045)
     with pytest.raises(ValueError):
         scene_from_dict(animated)
 

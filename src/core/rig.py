@@ -24,7 +24,10 @@ behaviour - the pose, the evaluation, the commands - lives in `src/mirai` (`mira
   holds at most one per eye, ascending by `eye`; every bone it names exists, `eye` / `upper` / `lower` are distinct
   and a lid bone is in at most one control and never another control's eye. What a slider does with it lives in
   `src/mirai` (AD-043 §4). `without_bone` keeps the references valid: a control whose eye goes is dropped, a lid side
-  whose bone goes is cleared (bone and closed rotation), so a bone delete stays one rig value and Undo restores both.
+  whose bone goes is cleared (bone, closed rotation and follow), so a bone delete stays one rig value and Undo restores
+  them. `upper_follow` / `lower_follow` (AD-048 §6 / §9.2, CORE_V1_FREEZE §7.1 2026-12-13): how far that lid follows the
+  gaze up / down, a pair `(up, down)` of floats in [0, 1], default `(0.0, 0.0)` = no follow; non-zero only with its lid
+  bone. What the follow does lives in `src/mirai` (AD-048 slice 3).
 - `JawControl` (frozen, AD-044 §3.3, CORE_V1_FREEZE §7.1 2026-12-04): a jaw bone's setup - the `bone`, its captured
   open pose (`open_rotation`, a 3x3 in the bone's rest frame, rows, with the lid rule; `open_translation`, the slide
   in the same frame, non-zero only with a rotation) and the slide's response `curve` in [0, 1]. `Rig.jaw_controls`
@@ -184,6 +187,26 @@ def _proper_turn(value: object, what: str) -> Mat3:
     return m  # type: ignore[return-value]
 
 
+#: AD-048 §9.2: a lid's follow of the gaze, `(up, down)`, each in [0, 1] (range PROVISIONAL).
+Follow = tuple[float, float]
+NO_FOLLOW: Follow = (0.0, 0.0)
+
+
+def _follow(value: object, what: str) -> Follow:
+    """A pair of finite numbers in [0, 1] as floats, `-0.0` written as `0.0` (one spelling of „no follow“)."""
+    if not isinstance(value, (tuple, list)) or len(value) != 2:
+        raise ValueError(f"{what} ist ein Paar (hoch, runter): {value!r}")
+    out = []
+    for v in value:
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError(f"{what}: erwartet Zahlen, nicht {value!r}")
+        v = float(v)
+        if not 0.0 <= v <= 1.0:  # NaN fails both comparisons
+            raise ValueError(f"{what} liegt in [0, 1]: {value!r}")
+        out.append(v + 0.0)
+    return (out[0], out[1])
+
+
 @dataclass(frozen=True)
 class LidControl:
     """An eye bone's lid setup (module docstring, AD-043 §3.4). Validated on its own here; the references against the
@@ -194,8 +217,10 @@ class LidControl:
     lower: BoneId | None = None
     upper_closed: Mat3 | None = None
     lower_closed: Mat3 | None = None
+    upper_follow: Follow = NO_FOLLOW
+    lower_follow: Follow = NO_FOLLOW
 
-    _KEYS = ("eye", "upper", "lower", "upper_closed", "lower_closed")
+    _KEYS = ("eye", "upper", "lower", "upper_closed", "lower_closed", "upper_follow", "lower_follow")
 
     def __post_init__(self) -> None:
         _require_bone_id(self.eye, "LidControl.eye")
@@ -208,6 +233,10 @@ class LidControl:
                 if bone is None:
                     raise ValueError(f"LidControl.{side}_closed ohne {side}-Lidknochen")
                 object.__setattr__(self, f"{side}_closed", _proper_turn(closed, f"LidControl.{side}_closed"))
+            follow = _follow(getattr(self, f"{side}_follow"), f"LidControl.{side}_follow")
+            if follow != NO_FOLLOW and bone is None:
+                raise ValueError(f"LidControl.{side}_follow ohne {side}-Lidknochen")
+            object.__setattr__(self, f"{side}_follow", follow)
         named = [b for b in (self.eye, self.upper, self.lower) if b is not None]
         if len(set(named)) != len(named):
             raise ValueError(f"LidControl: Auge, oberes und unteres Lid sind verschiedene Knochen: {self!r}")
@@ -220,15 +249,17 @@ class LidControl:
         return tuple(b for b in (self.upper, self.lower) if b is not None)
 
     def without_side(self, bone_id: BoneId) -> "LidControl":
-        """This control with the lid side whose bone is `bone_id` cleared (bone and closed rotation)."""
+        """This control with the lid side whose bone is `bone_id` cleared (bone, closed rotation and follow)."""
         if self.upper == bone_id:
-            return replace(self, upper=None, upper_closed=None)
+            return replace(self, upper=None, upper_closed=None, upper_follow=NO_FOLLOW)
         if self.lower == bone_id:
-            return replace(self, lower=None, lower_closed=None)
+            return replace(self, lower=None, lower_closed=None, lower_follow=NO_FOLLOW)
         return self
 
     def to_dict(self) -> dict:
-        """`{"eye", ["upper"], ["lower"], ["upper_closed"], ["lower_closed"]}`; an absent key is None (AD-043 §3.5)."""
+        """`{"eye", ["upper"], ["lower"], ["upper_closed"], ["lower_closed"], ["upper_follow"], ["lower_follow"]}`; an
+        absent key is None (AD-043 §3.5), an absent follow `(0.0, 0.0)` (AD-048 §6: written only when non-zero, so a
+        control without a follow is the same text as before format 23)."""
         raw: dict = {"eye": int(self.eye)}
         if self.upper is not None:
             raw["upper"] = int(self.upper)
@@ -238,6 +269,10 @@ class LidControl:
             raw["upper_closed"] = [list(row) for row in self.upper_closed]
         if self.lower_closed is not None:
             raw["lower_closed"] = [list(row) for row in self.lower_closed]
+        if self.upper_follow != NO_FOLLOW:
+            raw["upper_follow"] = list(self.upper_follow)
+        if self.lower_follow != NO_FOLLOW:
+            raw["lower_follow"] = list(self.lower_follow)
         return raw
 
     @classmethod
@@ -255,6 +290,14 @@ class LidControl:
                 values[side] = BoneId(_int(raw[side], f"lid_control.{side}"))
             if f"{side}_closed" in raw:
                 values[f"{side}_closed"] = raw[f"{side}_closed"]
+            if f"{side}_follow" in raw:
+                follow = raw[f"{side}_follow"]
+                if not isinstance(follow, list):
+                    raise ValueError(f"lid_control.{side}_follow ist eine Liste [hoch, runter]: {follow!r}")
+                follow = _follow(follow, f"lid_control.{side}_follow")
+                if follow == NO_FOLLOW:
+                    raise ValueError(f"lid_control: keine Folge fehlt als Schlüssel, nicht als [0, 0]: {raw!r}")
+                values[f"{side}_follow"] = follow
         return cls(**values)
 
 

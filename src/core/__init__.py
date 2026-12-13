@@ -11,7 +11,7 @@ vollständige Modeling-Feature-Menge.
 
 from .ids import VertexId, EdgeId, FaceId, LayerId, ObjectId, BoneId
 from .mesh import (
-    DRIVER_KINDS, FaceRegion, FaceRegions, LayerKind, Mesh, MorphDriver, PointLayerInfo, SymmetryDefinition, combine_values,
+    DRIVER_KINDS, GAZE_DRIVER_KINDS, FaceRegion, FaceRegions, LayerKind, Mesh, MorphDriver, PointLayerInfo, SymmetryDefinition, combine_values,
 )
 from .animation import Animation, Channel, Key, Track
 from .rig import Bone, JawControl, LidControl, Rig, rest_frame
@@ -36,6 +36,7 @@ __all__ = [
     "PointLayerInfo",
     "MorphDriver",
     "DRIVER_KINDS",
+    "GAZE_DRIVER_KINDS",
     "SymmetryDefinition",
     "combine_values",
     "Animation",
