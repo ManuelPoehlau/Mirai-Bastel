@@ -335,6 +335,9 @@ METHOD_CLASSES: Mapping[str, str] = MappingProxyType(
         "lid_capture_blocker": "non-mesh",
         "lid_mirror_blocker": "non-mesh",
         "lid_state": "non-mesh",
+        # AD-048 slice 3: the lid follow is rig data (a `RigCommand`); its preview is view state
+        "set_lid_follow": "non-mesh",
+        "preview_lid_follow": "non-mesh",
         # AD-043 slice 3: the panel's reset of a lid bone's manual turn (the pose, view state) and the eye-weight count (reads)
         "reset_bone_pose": "non-mesh",
         "lid_eye_weight_counts": "non-mesh",
