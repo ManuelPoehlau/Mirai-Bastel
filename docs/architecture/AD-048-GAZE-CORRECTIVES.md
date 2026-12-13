@@ -3,7 +3,7 @@
 **Status:** **PROPOSED (2026-12-12)** — docs only; nothing built. Written from Manu's question (chat, 2026-12-12): „Wenn
 man einen seitlichen Blick animiert, wie bekommen wir es hin, dass sich die Augenlider und das Fleisch drumherum korrekt
 deformieren?“ and his order for this AD („ja, formulier den Auftrag für die neue Session vor“). **Decided (Manu, 2026-12-13): E1–E9 as
-recommended** — „OK, wie 1-9 wie empfohlen“ (§18). Next: slice 1 (Core) in a fresh session, handoff §19.
+recommended** — „OK, wie 1-9 wie empfohlen“ (§18). **Slice 1 (Core) ordered (Manu 2026-12-13: „Slice 1 in neuer Session bauen“)** — handoff §19, review of record first.
 **Baseline:** `main` @ `e4b5404` (= the working branch `claude/inspiring-hypatia-mmuamb`, clean tree). **Tags:**
 **[V]** read in code at the baseline (file:line) · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the
 probe in §3.3 is a scratch script, not committed) · **[D]** a number recorded in a decided document (named) · **[H]**
@@ -441,7 +441,8 @@ it).
 
 ## 19. Handoff — slice 1 (Core), after the decisions of 2026-12-13
 
-Decided: E1–E9 as recommended (Manu 2026-12-13: „OK, wie 1-9 wie empfohlen“). Size L (a `src/core` change,
+Decided: E1–E9 as recommended (Manu 2026-12-13: „OK, wie 1-9 wie empfohlen“). **Ordered** (Manu 2026-12-13: „Slice 1 in
+neuer Session bauen“). Size L (a `src/core` change,
 CORE_V1_FREEZE §7). Baseline: the commit that records the decisions. **Read first:** §4, §5, §6, §9.2 here; AD-045 §14.5
 and §15 (the precedent: `MorphDriver`, format 22, the serializer gate R6); CORE_V1_FREEZE §7 / §7.1 (the AD-043 / AD-045
 entries); `src/core/mesh.py:116-200` (`DRIVER_KINDS`, `MorphDriver`, `PointLayerInfo`), `src/core/rig.py:188-260`
