@@ -575,8 +575,7 @@ Ordered by Manu 2026-12-13 („Slice 1 in neuer Session bauen“), built after t
 
 `tests/test_gaze_format.py` (new, 98 cases; the list is in the CORE_V1_FREEZE entry). The eleven pins of „23 is the first
 unknown version“ moved to 24 (§6 item 5; `test_goz_format.py` holds none); `test_morph_driver.py`'s kinds assertion
-checks the first three. Targeted: 638 passed (the format files, the drivers, `test_goz_format.py`). Full `tests/`: see
-§20.4.
+checks the first three. Targeted: 638 passed (the format files, the drivers, `test_goz_format.py`). Full `tests/`: §20.4.
 
 ### 20.3 Open for the next slices (named by the review, not built)
 
@@ -587,7 +586,11 @@ checks the first three. Targeted: 638 passed (the format files, the drivers, `te
 
 ### 20.4 Full run
 
-`xvfb-run -a python -m pytest tests -q` started with the build; its result is added in the follow-up commit.
+`xvfb-run -a python -m pytest tests -q -rs` with pyglet installed: **9693 passed, 9 skipped, 66 subtests passed**
+(35 min). The 9 skips are by design or environment: 8 parametrized „no variant“ cases (`test_symmetric_removal.py`,
+`test_application_symmetric_tools.py` — Vertex Dissolve has no such variant) and `test_gl_video_reference.py` (no libmpv
+in the container, AD-047 §4). A first run without pyglet in the container (8898 passed, 69 skipped — the pyglet tests)
+was repeated after `pip install -r requirements-dev.txt`; `tests/test_gl_*.py` alone: 537 passed, 1 skipped (libmpv).
 
 ## 21. Review before building — slice 2 (app, part A), 2026-12-13
 
