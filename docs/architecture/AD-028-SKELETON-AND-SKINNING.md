@@ -421,7 +421,9 @@ measured and reported ("usable, not fluid" expected); the reference-PC run of th
 
 - **"Posed"** = some bone has a non-identity pose *(2026-12-03, AD-043 §5.1: or a lid control resolves to a non-zero
   fraction on a lid bone with a captured closed rotation — a blink locks like a pose; 2026-12-04, AD-044 §5: or a jaw
-  control with a captured open pose has a non-zero „Öffnen“ value — an open jaw locks like a pose)*. **"Bound"** = the mesh has a WEIGHTS layer with a stored value and
+  control with a captured open pose has a non-zero „Öffnen“ value — an open jaw locks like a pose; 2026-12-13,
+  [AD-048](AD-048-GAZE-CORRECTIVES.md) E6: or the gaze is on „Fester Punkt“ (mode `target`) while a morph target follows
+  the gaze — the refusal then adds „Blick in Ruhe: 6“)*. **"Bound"** = the mesh has a WEIGHTS layer with a stored value and
   `Scene.rig` exists.
 - While posed, a bound edit mesh refuses every command that changes its positions or topology — the layer gate's
   position-only, declared, resolved (`C`) and locked classes except Apply transform, and the host method

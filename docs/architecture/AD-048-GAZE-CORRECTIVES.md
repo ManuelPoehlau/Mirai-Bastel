@@ -3,7 +3,11 @@
 **Status:** **PROPOSED (2026-12-12)** — docs only; nothing built. Written from Manu's question (chat, 2026-12-12): „Wenn
 man einen seitlichen Blick animiert, wie bekommen wir es hin, dass sich die Augenlider und das Fleisch drumherum korrekt
 deformieren?“ and his order for this AD („ja, formulier den Auftrag für die neue Session vor“). **Decided (Manu, 2026-12-13): E1–E9 as
-recommended** — „OK, wie 1-9 wie empfohlen“ (§18). Next: slice 1 (Core) in a fresh session, handoff §19.
+recommended** — „OK, wie 1-9 wie empfohlen“ (§18). **Slice 1 (Core) ordered (Manu 2026-12-13: „Slice 1 in neuer Session bauen“)** — handoff §19, review of record §19.5
+(agreed with §19 in every point); **slice 1 (Core) built 2026-12-13** (§20: four gaze kinds, `LidControl` follow,
+format 23). **Slice 2 (app, part A) ordered (Manu 2026-12-13: „Slice 2 in neuer Session starten“) and built 2026-12-13**
+— review §21 (agreed with the AD in every point), implementation note §22 (per-eye angles, the four kinds, the E6 gate
+and `6`, the hold, the panels). Next: Manu's Praxistest §22.7, then slice 3 (§14 row 3).
 **Baseline:** `main` @ `e4b5404` (= the working branch `claude/inspiring-hypatia-mmuamb`, clean tree). **Tags:**
 **[V]** read in code at the baseline (file:line) · **[C]** measured in the container (Linux, Python 3.13, NumPy 2.5; the
 probe in §3.3 is a scratch script, not committed) · **[D]** a number recorded in a decided document (named) · **[H]**
@@ -441,7 +445,8 @@ it).
 
 ## 19. Handoff — slice 1 (Core), after the decisions of 2026-12-13
 
-Decided: E1–E9 as recommended (Manu 2026-12-13: „OK, wie 1-9 wie empfohlen“). Size L (a `src/core` change,
+Decided: E1–E9 as recommended (Manu 2026-12-13: „OK, wie 1-9 wie empfohlen“). **Ordered** (Manu 2026-12-13: „Slice 1 in
+neuer Session bauen“). Size L (a `src/core` change,
 CORE_V1_FREEZE §7). Baseline: the commit that records the decisions. **Read first:** §4, §5, §6, §9.2 here; AD-045 §14.5
 and §15 (the precedent: `MorphDriver`, format 22, the serializer gate R6); CORE_V1_FREEZE §7 / §7.1 (the AD-043 / AD-045
 entries); `src/core/mesh.py:116-200` (`DRIVER_KINDS`, `MorphDriver`, `PointLayerInfo`), `src/core/rig.py:188-260`
@@ -488,6 +493,274 @@ entries); `src/core/mesh.py:116-200` (`DRIVER_KINDS`, `MorphDriver`, `PointLayer
 
 Per-eye angles, the gaze gate (E6), `6` parking the gaze, the hold, the panels (slice 2); the follow channel, the lid
 frame, the „Lider“ sliders (slice 3); any key.
+
+### 19.5 Review of record — slice 1 (2026-12-13, before building)
+
+Verified at `8b8dbcd` [V] (`main` at `f96e6ef` holds the same code; no file in `src/` or `tests/` names a format 23, the
+UV audit's phases have not taken a number). Each point of §19.2 with a finding and a recommendation; R5–R6 are what the
+reading surfaced beyond §19.2. **Every recommendation agrees with §19** — so built directly (ordered).
+
+**R1 — One version for both.** `scene_to_dict` (`serialization.py:236-273`) picks one number from a cascade, highest
+first; the driver gate (`_check_drivers_allowed`) and the rig gates (`"lid_controls"` / `"jaw_controls"`, `:338-341`) are
+each a check against one constant. Two numbers would need two new cascade rows for data decided together (E4) and give
+nothing a reader could use: a build that knows one half and not the other does not exist. **Recommendation: one, 23
+(`GAZE_FORMAT_VERSION`)**, written when a driver has a gaze kind **or** a lid control a non-zero follow.
+
+**R2 — The follow's shape.** `LidControl` names its sides as pairs of fields (`upper` / `upper_closed`, `lower` /
+`lower_closed`, `rig.py:188-260`); a pair `(up, down)` per side keeps that rhythm and keeps the side's data in one field,
+so `without_side` clears one more field, not two. Four flat floats would double every side-indexed lookup. As the new
+fields are last with a default, every positional `LidControl(eye, upper, lower, upper_closed, lower_closed)` stays valid
+(`lid_controls.py:329`, `:427`). **Recommendation: a pair, `upper_follow` / `lower_follow`, file keys `"upper_follow":
+[up, down]` / `"lower_follow": [up, down]` after the closed rotations**, written only when non-zero (so `(0.0, 0.0)` and
+the key's absence are one spelling — a written `[0, 0]` is refused, as a written null is today and as `JawControl`
+refuses a written zero slide).
+
+**R3 — The kind gate's place.** `MorphDriver` and `_parse_point_layers` carry no version (`mesh.py:131-170`); the only
+version knowledge is the serializer's. The existing gate looks for the `"driver"` key only; it must now also look **into**
+it: a layer entry whose `"driver"` is a dict with a gaze `"kind"` in a file below 23 refuses the file; a malformed
+`"driver"` stays the mesh's to refuse. The follow keys are gated the same way, beside the `"lid_controls"` gate, on the
+raw rig before `Rig.from_dict`. **Recommendation: confirm — the mesh's `MorphDriver` stays version-free** (a gaze kind
+in a mesh state without a file version, e.g. the journal's snapshots, is valid).
+
+**R4 — Mirror.** The Core has no mirror for either value: `Rig` has no bone pairing and copies `lid_controls` as values;
+the object mirror copies `PointLayerInfo` unchanged (AD-045 §14.5 R3). The gaze kinds are eye-relative (§4.3) and the
+follow values are scalars per lid, so a mirrored copy needs no flip of the value at all — only the bone changes, which is
+the app's (a later „Target L → R“; AD-043's „Rechts aus Links“). **Recommendation: confirm — nothing in the Core
+flips.** Two app functions build a `LidControl` positionally and would drop a follow (slice 3's work, named so it is not
+missed): `lid_controls.assigned` (a re-assigned lid bone keeps its closed rotation only when the same bone keeps the same
+side — the follow should take the same rule) and `lid_controls.mirrored_control` („Rechts aus Links“ should copy the
+follow values unchanged, §4.3). Until slice 3 nothing in the app writes a follow; a follow reaches the app only through
+a written file.
+
+**R5 — The app reads a gaze kind as a lower lid (to guard in slice 1).** `mirai.morph_drivers` dispatches „jaw, else
+lid“: `dead_reason` / `source_fraction` take any non-jaw kind for a lid kind (`morph_drivers.py:62-80` — a gaze target
+would be driven by the **lower lid's** fraction), and `source_label` looks the kind up in `_LID_WORDS` (a `KeyError` in
+the morph panel). A v23 file with a gaze link — written by a test, by hand, or by slice 2's build and opened again — would
+then mis-drive or break the panel. §19.1 item 1 says „a dead source loads“: **recommendation — in this slice, the guard
+only, no evaluation:** a gaze kind is a dead source with the reason „Blick wird noch nicht ausgewertet“ (weight 0), and
+`source_label` names it („Blick Schläfe L“, §4.1). Precedent: AD-045 §14.5 R5 (a one-line app fix in the Core slice so
+the Core's promise holds). Slice 2 replaces the reason with the per-eye evaluation.
+
+**R6 — `without_side` must clear the follow.** `LidControl.without_side` (`rig.py:222`) clears a side's bone and closed
+rotation when its bone is deleted (`Rig.without_bone`); with the new rule „a follow on a side without a lid bone is
+refused“ it would raise on a control with a follow — so it clears that side's follow as well (a bone delete stays one rig
+value, its Undo restores all three).
+
+**Decision needed:** none — R1–R4 are §19.2 as recommended in §19.1, R5 and R6 keep §19.1's promises.
+
+## 20. Implementation note — slice 1 (Core), built 2026-12-13
+
+Ordered by Manu 2026-12-13 („Slice 1 in neuer Session bauen“), built after the review of record §19.5 (no deviation from
+§19, so no stop). Baseline `8b8dbcd`. CORE_V1_FREEZE §7.1 entry 2026-12-13.
+
+### 20.1 What was built
+
+- **`core.mesh.GAZE_DRIVER_KINDS`** `("gaze_temporal", "gaze_nasal", "gaze_up", "gaze_down")`, appended to
+  `DRIVER_KINDS` (exported from `core`). `MorphDriver` unchanged otherwise and version-free; `bone` = the eye bone.
+- **`LidControl.upper_follow` / `lower_follow`** (`core.rig`): `(up, down)`, each finite in [0, 1], floats, `-0.0`
+  normalized, default `NO_FOLLOW = (0.0, 0.0)`; the last fields (positional calls unchanged); a non-zero follow needs its
+  lid bone; `without_side` clears it with the bone and the closed rotation (R6). File form: `"upper_follow": [up, down]`
+  / `"lower_follow"` after the closed rotations, only when non-zero; a written `[0, 0]` / `null` is refused (one
+  spelling of „no follow“).
+- **Format 23** (`GAZE_FORMAT_VERSION`, name `PROVISIONAL`): written at the top of the cascade only when a driver has a
+  gaze kind or a lid control a follow; reads 2–23. Gates in the serializer (R3): a gaze kind inside a `"driver"` below
+  23 (version 1 included) and a follow key in a lid control below 23 refuse the file before anything is parsed; the
+  shape is the mesh's / `LidControl`'s to refuse.
+- **App guard** (R5, `mirai.morph_drivers`): a gaze kind is a dead source, „Blick wird noch nicht ausgewertet“, weight
+  0 %; `source_label` names it „Blick Schläfe L“ / „Blick Nase L“ / „Blick hoch L“ / „Blick runter L“ (§4.1). No other
+  app code changed: no panel row offers a gaze source yet (`source_options` lists jaw and lids only), nothing writes a
+  follow.
+
+### 20.2 Tests
+
+`tests/test_gaze_format.py` (new, 98 cases; the list is in the CORE_V1_FREEZE entry). The eleven pins of „23 is the first
+unknown version“ moved to 24 (§6 item 5; `test_goz_format.py` holds none); `test_morph_driver.py`'s kinds assertion
+checks the first three. Targeted: 638 passed (the format files, the drivers, `test_goz_format.py`). Full `tests/`: see
+§20.4.
+
+### 20.3 Open for the next slices (named by the review, not built)
+
+- **Slice 2:** replace the dead-source guard by the per-eye evaluation (§3, §4.2), the „Folgt:“ options, the gaze gate (E6).
+- **Slice 3:** `lid_controls.assigned` and `lid_controls.mirrored_control` build a `LidControl` positionally and drop a
+  follow today — re-assigning the same bone to the same side should keep it, „Rechts aus Links“ should copy it unchanged
+  (§19.5 R4). Until slice 3 a follow exists only in a written file.
+
+### 20.4 Full run
+
+`xvfb-run -a python -m pytest tests -q` started with the build; its result is added in the follow-up commit.
+
+## 21. Review before building — slice 2 (app, part A), 2026-12-13
+
+Ordered by Manu 2026-12-13 („Slice 2 in neuer Session starten“). Verified at `9030fbf` [V]; each point a finding and a
+recommendation. **Every recommendation agrees with §3, §4, §5, §7, §8, §13 and §14 row 2 — so built directly.**
+
+**R1 — Where the per-eye angle is computed.** `ObjectController._gaze_pose` (`objects.py:435-457`) is the one place
+that knows, per driven eye bone, the head-carried eye (`user.get(parent)`, the user pose's parent transform), the target
+and the frame; `bone_links.gaze_channel` (`bone_links.py:160-180`) builds the carried eye as
+`Placed(obj, follow(transform, pivot, parent_skin))` and turns it by `eye_gaze.swing(rest_forward, direction, 50°)`.
+**Recommendation (§3.2 as written):** a pure `eye_gaze.eye_angles(carried_eye, target, temporal_sign)` with the same
+`swing`, called in `_gaze_pose` for each driven bone with the same carried eye and target; the temporal sign per eye is
+`sign((c_e − C)·right)` of the frame `_gaze_pose` already computes (`gaze_frame(user)`), the basis per eye is its own
+head-carried `f`, `u` and `t = ±(u × f)`. The result (`{eye BoneId: (side°, height°)}`) is kept beside `gaze_driven`
+(empty while the gaze drives no bone: every angle 0).
+
+**R2 — The source in `DriverInputs`.** `DriverInputs(rig, lids, jaw)` (`morph_drivers.py:45-51`), filled by the app
+wiring (`application.py:721`). **Recommendation:** a third field `gaze` (a frozen value: the eye bones a drawn eye is
+linked to, whether there are two gaze eyes, the angles of R1); `source_fraction` = `max(±side, 0) / 45°` or
+`max(±height, 0) / 35°` clamped to 1 (§4.1, §5; the constants in `morph_drivers`, not `PAD_DEGREES`). Dead reasons
+(§4.2, §15): „Knochen fehlt“ (as today), „kein Auge am Knochen“ (no drawn eye follows that bone — the gaze cannot turn
+it; the same class as AD-045's „Lider nicht eingerichtet“), „zweites Auge fehlt“ (Schläfe / Nase with fewer than two gaze
+eyes). The placeholder „Blick wird noch nicht ausgewertet“ (§20.1) goes. „Folgt:“ lists per linked eye bone „Blick
+Schläfe / Nase / hoch / runter L / R“ after the lids, Schläfe / Nase only with two eyes (as the lid options list only a
+lid side that has a bone).
+
+**R3 — The gate E6 and S5.** Today nothing counts the gaze as a pose: `SkeletonController.posed()`
+(`skeleton.py:880-883`) = user pose or lid / jaw channels, and every lock reads it — S5 (`posed_text`), the placement
+refusal, the HUD, `Application.posed`; the skin stage and the morph view's pose context (`MorphController.pose_context`)
+read the **shown** pose, which has the eye channels as soon as `_gaze_pose` drives the bones. **Recommendation:** one
+predicate `ObjectController.gaze_poses()` — mode „target“ with a point, and a live gaze follower in the scene (a target
+with a gaze kind whose source is not dead) — added to `_gaze_pose`'s gate and to `SkeletonController.posed()` (wired
+like `pose_filter`). Nothing else changes: every consumer then reads „posed“ as §8.2 Z says. In slice 2 a „follower“ is a
+gaze-driven target only; the lid follow joins the same predicate in slice 3 (its channel does not exist yet — counting it
+now would lock modelling with nothing visible). **Staleness:** the predicate changes without a shown-pose step when a
+link is set, undone or loaded or an eye is linked; `update_driven` therefore re-derives the shown pose first whenever the
+predicate differs from the one the shown pose was built with (one extra pass, then consistent).
+
+**R4 — `6` parks the gaze.** `toggle_rest` (`skeleton.py:1338-1366`) moves pose, lid and jaw values to rest together and
+back. **Recommendation (§8.2, AD-043 §5.2):** while `gaze_poses()`, the gaze also goes to „Ruhe“ (the point kept) and
+comes back to the same point with the pose, only if the mode is still „Ruhe“ then; view state, no Undo step, like the lid
+values. Without a follower `6` leaves the gaze alone (a scene without followers behaves as today). The S5 refusal and
+`6`'s status name it („Blick in Ruhe: 6“, §13). No key changes.
+
+**R5 — Order (E5).** `shown_pose` = user → gaze (eye bones; R1's angles computed here) → lid sliders → jaw
+(`objects.py:423-433`); `_on_pose_shown` → `update_driven` → `follow_pose` → `sync_views` (`application.py:1203-1209`);
+the surface chain morph → skin → SubD. Animation keeps `ORDER = (jaw, lid, morph, gaze)`; each apply re-derives the
+shown pose, so the frame's driven weights are a function of its final control values. **Confirm — no reordering;**
+slice 2's test checks stepping = scrubbing bit-exact.
+
+**R6 — Holding the surface (C1).** Playback: `AnimationController._apply_hold` already holds the morph stage of
+`driven_objects()` (live driven targets) while a posing track runs, and a gaze track is posing with any rig
+(`GazeKind.posing`) — gaze kinds join by the liveness check, nothing to add. Interactive (pad drag, a camera gaze in a
+pose): **new, as §7.3** — the morph provider gets a second hold set `gaze_held` (separate from the animation's `held`,
+so neither releases the other), set by `update_driven` to the objects with a live gaze-driven target while the gaze
+drives bones, empty otherwise (`6`, „Ruhe“, camera / mouse without a pose).
+
+**R7 — Camera / mouse (F-9).** In a pose from another source `sync_gaze` calls `refresh_pose` → `update_driven`; at rest
+no bone is driven, the angles are 0. **Confirm (§7.1's gap is closed by E6);** tested.
+
+**R8 — Panel texts.** The gaze mode „target“ is labelled „Fester Punkt“ in the eye panel (`eye_model.GAZE_LABELS`), not
+„Ziel“. **Recommendation:** the hint uses the visible label: „Fester Punkt = Pose (6 = Ruhe)“ (a `PROVISIONAL` text, not
+a decision). Morph tooltip „‚…‘ folgt Blick Schläfe L (86 %, 38,5° von 45°)“; the pose label of an open view names
+„Blick“ while the gaze drives the eye bones.
+
+**Decision needed:** none.
+
+## 22. Implementation note — slice 2 (app, part A), built 2026-12-13
+
+Ordered by Manu 2026-12-13 („Slice 2 in neuer Session starten“), built after §21 (no deviation, so no stop). Baseline
+`9030fbf`. No Core change, no format change (23), no key, `config/keymap.json` untouched; no lid follow (slice 3).
+
+### 22.1 What was built
+
+| Part | Where | What |
+|---|---|---|
+| Per-eye angle (§3.2) | `eye_gaze.eye_angles`, `eye_gaze.temporal_sign` (pure); called in `ObjectController._gaze_pose` | for each driven eye bone the same head-carried eye, target and clamped `swing` as `bone_links.gaze_channel`; side in the eye's own head-carried frame (+ = temple: away from the eyes' mid point), height (+ = up); kept as `gaze_angles` beside `gaze_driven`, empty while the gaze drives no bone |
+| Source (§4, §5) | `morph_drivers.GazeAngles`, `DriverInputs.gaze`, `source_fraction`, `gaze_degrees`, `gaze_full_scale`, `GAZE_SIDE_FULL = 45`, `GAZE_HEIGHT_FULL = 35` | `max(±side, 0) / 45°`, `max(±height, 0) / 35°`, clamped to 1; the placeholder „Blick wird noch nicht ausgewertet“ is gone |
+| Dead sources | `morph_drivers.dead_reason(driver, rig, gaze)` | „Knochen fehlt“, „kein Auge am Knochen“ (no drawn eye follows the bone), „zweites Auge fehlt“ (Schläfe / Nase with fewer than two gaze eyes) |
+| „Folgt:“ options (§13) | `source_options(rig, gaze)`, `Application.morph_driver_options` | after the lids, per linked eye bone (L before R) „Blick Schläfe / Nase / hoch / runter“; Schläfe / Nase only with two eyes |
+| E6 gate (§8.2 Z) | `ObjectController.gaze_poses` / `gaze_followers` / `gaze_source`; `SkeletonController.gaze_posed` (wired) | mode „target“ with a point **and** a live gaze follower → `_gaze_pose` drives the eye bones and `SkeletonController.posed()` is true, so S5, the placement refusal, the HUD and `Application.posed` lock as in any pose; camera / mouse never on their own |
+| Stale gate (§21 R3) | `MorphController.update_driven` (`gaze_gate_stale`, `reshow_pose`) | a link change, Undo / Redo or a load that flips the gate re-derives the shown pose first |
+| `6` (§8.2, AD-043 §5.2) | `SkeletonController.toggle_rest` (`last_gaze`) | a posing gaze goes to „Ruhe“ (point kept) with pose, lids and jaw, and comes back to the same point — only if still „Ruhe“; status „Rest pose, Blick in Ruhe“ |
+| S5 text (§13) | `SkeletonController.posed_text` | „Loop Insert: the mesh is posed (6 = rest pose) - Blick in Ruhe: 6“ while the gaze poses |
+| Hold (§7.3) | `MorphSurfaceProvider.gaze_held` / `set_gaze_hold`, set in `update_driven` | the objects with a live gaze-driven target keep their mix at 0 % while the gaze drives the eye bones; separate from the animation's `held`; playback needs nothing new (gaze kinds join `driven_objects` by liveness) |
+| Pose label | `SkeletonController.pose_label` | „Blick“ while the gaze poses (the open view's texts: „… in der Pose (Blick)“) |
+| Morph panel (§13) | `MorphController.follows_text` | the tooltip „‚…‘ folgt Blick Schläfe L (86 %, 38,5° von 45°)“; slider „folgt 86 %“ (as AD-045) |
+| Eye panel (§13) | `gui/eye_model.py` (`gaze_followers`, `gaze_posed`, `followers_text`, `pose_text`), `gui/eye_panel.py` | under the pad: „1 Korrektur folgt dem Blick“ and „Fester Punkt = Pose (6 = Ruhe)“ (orange while the gaze poses; grey otherwise) |
+| Probe (§7.4) | `experiments/drag_cost/probe_morph_gl.py --only-gaze` | rows `gaze pad`, `gaze pad entry`, `gaze camera`, `clock gaze`, `gaze weight 87.5k`, `... no hold` |
+
+### 22.2 Decisions taken in the build (`PROVISIONAL`, Manu may overturn in the Praxistest)
+
+- **The hint names the visible mode label** „Fester Punkt“ (the eye panel's name for `target`), not „Ziel“ (§21 R8).
+- **A follower in slice 2 is a live gaze-driven target**; the lid follow joins the same predicate in slice 3 (§21 R3).
+- **„Folgt:“ offers Schläfe / Nase only with two gaze eyes** (a dead option is not offered, as for lids without a bone).
+
+### 22.3 Tests
+
+- `tests/test_gaze_correctives.py` (21, Gollum rigging scene, headless): per-eye angle = the angle the eye bone shows
+  (an independent oracle from the drawn eyes, ≤ 1e-12°) at five pad points, 0 at „Ruhe“, §3.3's 36.9° nasal / 22.9°
+  temporal; the four kinds per eye with temple / nose per side, mirrored; 45° / 35° and the clamp; vergence (focus 3 vs
+  300 = §3.3's 31.9° / 4.1°); „Ruhe“ → 0 %; camera / mouse never pose, S5 silent; a camera orbit inside a lid pose drives
+  temple and nose per frame (F-9); E6: pad + link = pose, S5 text, `6` parks and restores the same point, a mode chosen
+  while parked wins, `6` without a follower leaves the gaze; Undo / Redo of the link flips the pose (stale gate); dead
+  sources and the options; a keyed gaze stepped = random scrubbing = a fresh app (weights, mix, angles bit-exact);
+  playing it builds no surface `RenderMesh`; a pad sweep through 0 % builds none (head as edit object and as entry);
+  the scenario (link → far temple 100 % → Tab, the view in the pose „(Blick)“ → W stroke → Tab: 100 % = the shaped
+  view ≤ 1e-12; pad 0 → 0 %, the rest picture except the 89 points weighted to the left eye bone, the whole picture
+  = the definition, `6` = the rest picture bit for bit; pad edge 86 % = the definition); save → reload with a keyed gaze
+  (same weights and picture); the panel models. **Mutation checks:** pad angles instead of per-eye angles and a world
+  sign instead of temple / nose fail the oracle; without the E6 gate the pad drives 0 % and nothing locks; without the
+  hold the entry sweep rebuilds.
+- `tests/test_gui_morph_follow_window.py` (+1, `xvfb-run`): „Blick Schläfe L“ in the combo links the target; the eye
+  panel draws the gaze lines.
+- Changed pins: `test_morph_follows.py` (the „Folgt:“ list now ends with the eight gaze options of the scene's two
+  eyes), `test_gaze_format.py` (the app guard reads „kein Auge am Knochen“ without gaze inputs).
+
+### 22.4 Measurement (§7.4) — container, not the reference PC
+
+`xvfb-run -a python experiments/drag_cost/probe_morph_gl.py --only-gaze --steps 120 --reps 3` (llvmpipe, 4 cores; the
+draw is software rasterisation): see `experiments/drag_cost/RESULTS_GAZE_CONTAINER_2026-12-13.md`. **Every gaze row
+`rebuilt 0`**; without the hold the 87.5k stand-in rebuilds at every crossing (≈ 1.5 s each). The 16.7 ms / 41.7 ms bars
+are the reference PC's to decide (the container's step + draw is dominated by llvmpipe's draw).
+
+### 22.5 Findings (no decision changed)
+
+- **The scene weights 89 head points to `Bone_Auge_Links`** (up to 0.27; `Bone_Auge_Rechts` none). AD-043 §9 assumes eye
+  bones carry no head weight. In every gaze pose those points ride the turned eye bone (already true in a lid / jaw pose
+  today); with E6 the pad alone now shows it — also straight ahead, since the eyes converge 7.5° at focus 25. The
+  Praxistest asks Manu whether they are meant (step 3).
+- **§10's „less than 100 % on each axis at the pad's corner“ holds for the side only:** at (−45°, 35°) the left eye's
+  temple reads 83 %, its height 100 % (35° fit inside the 50° swing).
+- **The hold is redundant for a bound edit object** (`keep_edit_surface` already keeps its mix while the skin stage
+  reads it); it is what keeps an *entry* object's mix (tested both ways).
+
+### 22.6 Next
+
+Manu's Praxistest (below, steps 1–8 and 10). Then slice 3 (part B: lid follow, the lid frame, the „Lider“ sliders;
+§14 row 3, §20.3 for `lid_controls.assigned` / `mirrored_control`).
+
+### 22.7 Praxistest für Manu — Scheibe 2 (Deutsch, ca. 15 Minuten)
+
+Aus dem Plan unten die Schritte 1–8 und 10 (Schritt 9 ist Scheibe 3). `python src/main.py`,
+`scenes/Gollum_Head_09_rigging_02.mirai.json` laden (vorher eine Kopie speichern). Die Augen sind in dieser Szene schon
+mit ihren Augenknochen verbunden. Im Augen-Panel heißt der Blick-Modus „Ziel“ **„Fester Punkt“** — das Pad stellt ihn ein.
+
+1. **Ohne Folger wie heute:** Augen-Panel → Blick „Kamera“, um den Kopf kreisen → nur die Augäpfel drehen; `1`, ein paar
+   Punkte am Kopf verschieben → geht.
+2. **Target anlegen:** Morph-Panel → „+ Neues Ziel“, umbenennen in „Blick Schläfe L“; darunter „Folgt:“ → „Blick Schläfe
+   L“. Der Regler wird grau. Im Augen-Panel unter dem Pad steht „1 Korrektur folgt dem Blick“ und grau „Fester Punkt =
+   Pose (6 = Ruhe)“.
+3. **Pad zur Schläfe:** im Blick-Pad ganz nach links ziehen (das linke Auge sitzt in dieser Szene links im Bild und
+   schaut dann zur Schläfe). Der Regler zeigt „folgt 86 %“, der Tooltip „… 38,5° von 45°“; die Pad-Zeile wird orange.
+   `W` am Kopf in `1` → abgelehnt mit „… Blick in Ruhe: 6“. **Bitte prüfen:** In dieser Szene hängen 89 Kopf-Punkte am
+   linken Augenknochen (Gewicht bis 0,27; rechts keine). Sobald der Blick eine Pose ist, wandern sie mit dem Auge mit —
+   auch bei „geradeaus“, weil die Augen bei Fokus 25 leicht schielen. Sind diese Gewichte gewollt?
+4. **Formen:** Tab → die Ansicht daneben zeigt den Kopf mit dem Auge zur Schläfe (Status: „… in der Pose (Blick)“).
+   Lid-Bogen über der Hornhaut, Haut am Augenwinkel formen. Tab zurück. Für genau 100 % beim Formen: im Pad über den Rand
+   hinaus ziehen geht nicht — die 86 % am Rand sind der echte Winkel dieses Auges (§3.3).
+5. **Pad bewegen:** langsam zur Mitte und nach rechts → die Korrektur geht weg, ab etwa der Mitte 0 %. Eye Lab → „Blick:
+   Fokus-Abstand“ klein (3) → die Augen schielen stark; mit einem zweiten Target „Blick Nase L“ sieht man es schon bei
+   „geradeaus“ wirken.
+6. **Höhe:** ein weiteres Target „Blick runter L“, „Folgt: Blick runter L“, Pad nach unten, formen. Schräg nach
+   unten-außen → beide wirken zusammen. Sieht die Ecke brauchbar aus?
+7. **`6`:** Ruhe → Blick auf „Eigene Drehung“, Korrekturen weg, Verschieben geht wieder; `6` → Blick genau wieder auf
+   demselben Punkt, Korrekturen wieder da.
+8. **Animieren:** Zeitleiste: Blick bei Bild 1 geradeaus, bei 24 nach links (Schläfe) keyen (Raute links vom Pad),
+   abspielen → die Korrektur läuft mit, flüssig?
+9. **Speichern, neu laden** → „Folgt“ steht noch; Bild 24 anfahren → gleiches Bild wie vor dem Speichern. (Die
+   Blick-Einstellung selbst wird nicht gespeichert; ohne Keys steht der Blick nach dem Laden in Ruhe.)
+10. **Antwort:** „Blick-Korrekturen passen“ oder was stört — besonders: stimmt Schläfe / Nase je Auge; reichen 45° / 35°
+    als 100 %; stört die Sperre bei „Fester Punkt“; sollen die 89 Punkte am linken Augenknochen bleiben?
+
 
 ## Praxistest-Plan für Manu nach dem Bau (Deutsch, ca. 15 Minuten)
 

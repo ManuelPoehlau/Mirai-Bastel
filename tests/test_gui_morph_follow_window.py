@@ -75,3 +75,24 @@ def test_folgt_links_the_target_and_greys_its_slider(env):
     _click(window, _center(layer.item_rects[("morph_follow_option", "—")]))
     _frame(window, 2)
     assert app.morph_driver(lid) is None and len(app.history._undo_stack) == depth + 2
+
+
+def test_folgt_offers_the_gaze_and_the_eye_panel_draws_the_gaze_rule(env):
+    """AD-048 §13: „Blick Schläfe L“ in the combo links the target to the left eye's temple; the eye panel then draws
+    the follower count and „Fester Punkt = Pose (6 = Ruhe)“ (orange while the pad gaze is a pose) without an error."""
+    window, app, layer, eye = env
+    lid = app.create_morph_target("Blick Schläfe L")
+    _frame(window, 3)
+    _click(window, _center(layer.item_rects[("morph_follow", lid)]))
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("morph_follow_option", "Blick Schläfe L")]))
+    _frame(window, 2)
+    driver = app.morph_driver(lid)
+    assert driver is not None and driver.kind == "gaze_temporal" and driver.bone == eye, app.status_message
+    assert app.set_eye_gaze_angles(-45.0, 0.0)
+    assert app.gaze_posed and app.morph.provider.weight(app.scene.edit_object.id, lid) == 86
+    layer.morph_open, layer.eye_open = False, True
+    _frame(window, 3)
+    assert app.set_eye_gaze(mode="camera")
+    _frame(window, 2)
+    assert not app.gaze_posed

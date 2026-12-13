@@ -2,7 +2,7 @@
 
 **Status:** FROZEN (with authorized exceptions; see §7.1)
 **Datum:** 2026-08-27
-**Revidiert:** 2026-12-07 (AD-045 slice 2: `MorphDriver`, `DRIVER_KINDS`, `PointLayerInfo.driver`, format version 22); previously 2026-12-06 (AD-037 Phase 5: `PaintLayer.channel`, `PaintStack.channel_layers` / `channels`, format version 21); previously 2026-12-05 (AD-046: `core.animation` - `Animation`, `Track`, `Key`, `Channel` -, `Scene.animation` checked, format version 20); previously 2026-12-04 (AD-044 slice 1: `JawControl`, `Rig.jaw_controls`, the rotation validator shared with `LidControl`, format version 19); previously 2026-12-03 (AD-043 slice 1: `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`, format version 18); previously 2026-11-24 (AD-039 §9 S6: `RegionLook`, `SceneObject.look_regions`, format version 17); previously 2026-11-24 (AD-039 §10 S7: `LookMaps`, `LookMaterial.maps`, format version 16); previously 2026-11-21 (AD-038 §18 LD-2: `LookMaterial`, `SceneObject.look`, format version 15); previously 2026-11-18 (AD-037 Phase 1d: `PaintLayer`, `PaintStack`, `SceneObject.paint`, format version 14); previously 2026-11-18 (AD-036 slice 1: `SceneObject.bone`, format version 13); previously 2026-11-17 (AD-035 M1: `EyeSpec.sclera_texture`, format version 12); previously 2026-11-16 (Eye LookDev phase 4: `EyeIris`, `EyeLook.iris`, format version 11); previously 2026-11-16 (Eye LookDev phase 3: `EyeLook`, `EyeSpec.look`, format version 10); previously 2026-11-15 (AD-033 eyes: `EyeSpec`, `SceneObject.eye`, format version 9); previously 2026-11-02 (AD-028 skeleton and skinning: the WEIGHTS point-layer kind, `PackedWeights`, `BoneId`, `core.rig`, `Scene.rig: Rig | None`, format version 7); previously 2026-10-29 (AD-026 face-corner UVs on the Mesh, `SceneObject.texture`, format version 6); previously 2026-10-24 (object material: `ObjectMaterial`, `SceneObject.material`, format version 4); previously 2026-10-23 (object mirror pairs: `MirrorPair`, `Scene.mirror_pairs`, format version 3); previously 2026-10-21 (AD-023 §9: Mesh change journal, `MeshDeltaCommand`, vertex → edge index); previously 2026-10-15 (AD-021 M0: Scene objects, `ObjectId`, `Selection.objects`, format version 2); previously 2026-10-14 (AD-SYM-05 SS1: weighted transforms in the Core loop, `params["influence"]`); previously 2026-10-06 (WP Delete/Dissolve: `Mesh.dissolve_vertex/dissolve_edges/dissolve_faces` and `delete_vertices/delete_edges/delete_faces` added); previously 2026-10-01 (AD-017 K1 `Mesh.split_face` extension added, WP-KNIFE-00); previously 2026-09-24 (AD-SYM-02 symmetric Move extension added, WP-SYM-01 Slice 2); previously 2026-09-24 (AD-SYM-01 SymmetryDefinition extension added); previously 2026-09-22 (AD-017 split_edge(t) extension added); previously 2026-09-17 (AP-05 `add_edge()` precedent added; previously 2026-09-04, ADR-001 precedent added)
+**Revidiert:** 2026-12-13 (AD-048 slice 1: the four gaze kinds in `DRIVER_KINDS` / `GAZE_DRIVER_KINDS`, `LidControl.upper_follow` / `lower_follow`, format version 23); previously 2026-12-07 (AD-045 slice 2: `MorphDriver`, `DRIVER_KINDS`, `PointLayerInfo.driver`, format version 22); previously 2026-12-06 (AD-037 Phase 5: `PaintLayer.channel`, `PaintStack.channel_layers` / `channels`, format version 21); previously 2026-12-05 (AD-046: `core.animation` - `Animation`, `Track`, `Key`, `Channel` -, `Scene.animation` checked, format version 20); previously 2026-12-04 (AD-044 slice 1: `JawControl`, `Rig.jaw_controls`, the rotation validator shared with `LidControl`, format version 19); previously 2026-12-03 (AD-043 slice 1: `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`, format version 18); previously 2026-11-24 (AD-039 §9 S6: `RegionLook`, `SceneObject.look_regions`, format version 17); previously 2026-11-24 (AD-039 §10 S7: `LookMaps`, `LookMaterial.maps`, format version 16); previously 2026-11-21 (AD-038 §18 LD-2: `LookMaterial`, `SceneObject.look`, format version 15); previously 2026-11-18 (AD-037 Phase 1d: `PaintLayer`, `PaintStack`, `SceneObject.paint`, format version 14); previously 2026-11-18 (AD-036 slice 1: `SceneObject.bone`, format version 13); previously 2026-11-17 (AD-035 M1: `EyeSpec.sclera_texture`, format version 12); previously 2026-11-16 (Eye LookDev phase 4: `EyeIris`, `EyeLook.iris`, format version 11); previously 2026-11-16 (Eye LookDev phase 3: `EyeLook`, `EyeSpec.look`, format version 10); previously 2026-11-15 (AD-033 eyes: `EyeSpec`, `SceneObject.eye`, format version 9); previously 2026-11-02 (AD-028 skeleton and skinning: the WEIGHTS point-layer kind, `PackedWeights`, `BoneId`, `core.rig`, `Scene.rig: Rig | None`, format version 7); previously 2026-10-29 (AD-026 face-corner UVs on the Mesh, `SceneObject.texture`, format version 6); previously 2026-10-24 (object material: `ObjectMaterial`, `SceneObject.material`, format version 4); previously 2026-10-23 (object mirror pairs: `MirrorPair`, `Scene.mirror_pairs`, format version 3); previously 2026-10-21 (AD-023 §9: Mesh change journal, `MeshDeltaCommand`, vertex → edge index); previously 2026-10-15 (AD-021 M0: Scene objects, `ObjectId`, `Selection.objects`, format version 2); previously 2026-10-14 (AD-SYM-05 SS1: weighted transforms in the Core loop, `params["influence"]`); previously 2026-10-06 (WP Delete/Dissolve: `Mesh.dissolve_vertex/dissolve_edges/dissolve_faces` and `delete_vertices/delete_edges/delete_faces` added); previously 2026-10-01 (AD-017 K1 `Mesh.split_face` extension added, WP-KNIFE-00); previously 2026-09-24 (AD-SYM-02 symmetric Move extension added, WP-SYM-01 Slice 2); previously 2026-09-24 (AD-SYM-01 SymmetryDefinition extension added); previously 2026-09-22 (AD-017 split_edge(t) extension added); previously 2026-09-17 (AP-05 `add_edge()` precedent added; previously 2026-09-04, ADR-001 precedent added)
 **Grundlage:** Hardening-Phasen A–E + Gesamtarchitektur-Review
 
 ## 1. Entscheidung
@@ -455,6 +455,51 @@ untouched: every existing signature's behaviour on a mesh without UVs (export: o
 vertex record shapes, point layers; (5) tests `tests/test_core_face_uvs.py` (every primitive incl. seams, journal
 exactness, file validation, random sequences against U1 and exact Undo), `tests/mesh_invariants.assert_uv_invariants`,
 `tests/test_obj_uvs.py`, `tests/test_point_layers.py` (the pinned export key list now ends with `"face_uvs"`).
+
+**Decision:** AD-048 slice 1, gaze correctives and the lids' gaze follow, Core part (2026-12-13;
+[AD-048](AD-048-GAZE-CORRECTIVES.md) §4 / §5 / §6 / §9.2 / §19 / §20; Manu 2026-12-13: „OK, wie 1-9 wie empfohlen“ - E4
+releases this Core build - and „Slice 1 in neuer Session bauen“; the review of record §19.5 agreed with §19 in every
+point, so it was built directly as ordered)
+
+Freeze rule (§7): (1) requirement - a target follows one eye's gaze direction, and a lid follows the gaze up / down,
+saved with the scene (Manu 2026-12-12; AD-043 §8.2; AD-048 §2); (2) not solvable with the public API: `DRIVER_KINDS` is
+closed (an app-side kind would refuse the file on load), and a per-lid value saved with the scene and carried with the
+lid setup through bone delete, Undo and save / load belongs on `LidControl` (as `upper_closed` / `lower_closed`);
+(3) documented in AD-048 §6 / §19.5; (4) smallest extension, **data only**: `src/core/mesh.py` gains
+`GAZE_DRIVER_KINDS = ("gaze_temporal", "gaze_nasal", "gaze_up", "gaze_down")`, appended to `DRIVER_KINDS`; `MorphDriver`
+is otherwise unchanged and stays version-free (`bone` = the eye bone, opaque to the mesh; a missing bone is a dead source
+that loads). **The kinds' file meaning** (AD-048 §4 / §5, E3; computing it is `src/mirai`'s, slice 2): the angle the gaze
+gives that eye bone relative to the eye's rest forward in the head-carried frame - side away from the eyes' mid point
+(temporal) / toward it (nasal) divided by 45°, up / down divided by 35°, each clamped to [0, 1]; a change of these
+constants is new kinds. `src/core/rig.py`: `LidControl.upper_follow` / `lower_follow` (`Follow = tuple[float, float]`,
+`(up, down)`, each finite in [0, 1], stored as float, `-0.0` normalized, default `NO_FOLLOW = (0.0, 0.0)`; last fields,
+so every positional call stays valid; a non-zero follow without its lid bone refused; `without_side` clears the side's
+follow with its bone and closed rotation, so a bone delete stays one rig value). `to_dict` writes `"upper_follow"` /
+`"lower_follow": [up, down]` after the closed rotations only when non-zero (every existing control is the same text);
+`from_dict` refuses a written `[0, 0]`, `null`, a non-list, not two numbers, out of range. `src/core/serialization.py`
+writes **version 23** (`GAZE_FORMAT_VERSION`) at the top of the cascade only when a driver has a gaze kind or a lid
+control a non-zero follow (else 4-22 as before, byte for byte); reads 2-23; invalid (the file is refused, the input
+untouched): a gaze kind in a layer entry of a file below 23 (version 1 included; below 22 the `"driver"` key itself
+already refuses), a follow key in a lid control of a file below 23, and every malformed value. `GAZE_DRIVER_KINDS`
+exported from `core`. Not touched: `PointLayerInfo`, the journal records (a gaze link is the existing `layer_meta`
+record; a follow change is a rig value swapped by the app's `RigCommand`), `Rig` otherwise, `JawControl`, every existing
+signature; no NumPy in the Core. The Core flips nothing on a mirror (AD-048 §19.5 R4: the kinds are eye-relative and the
+follow values scalars per lid; only the bone changes, the app's). Outside the Core (§19.5 R5, the AD-045 R5 precedent):
+`mirai.morph_drivers` treats a gaze kind as a dead source („Blick wird noch nicht ausgewertet“, 0 %) and names it
+(„Blick Schläfe L“) until slice 2 evaluates it - before, the app read any non-jaw kind as a lid. Existing tests unchanged
+except the eleven pins of „23 is the first unknown version“ (now 24, and 23 read: `test_rig.py`, `test_eye_sclera.py`,
+`test_bone_link_format.py`, `test_paint_format.py`, `test_look_format.py`, `test_look_maps_format.py`,
+`test_look_regions_format.py`, `test_lid_control_format.py`, `test_jaw_control_format.py`, `test_animation_format.py`,
+`test_morph_driver.py`; `test_goz_format.py` holds none) and `test_morph_driver.py`'s kinds assertion (the first three).
+(5) contract tests `tests/test_gaze_format.py` (the kinds: construction, equality / hashing, file form, near misses
+refused, a link as one Undo step with Redo exact and the watch, a mesh state with a gaze kind; the follow: defaults,
+floats, `-0.0`, equality, the positional form, every malformed value, a follow without its lid bone, a lid bone delete
+clearing its follow with the `RigCommand`'s Undo / Redo, a follow change as one `RigCommand`, the file form with key
+order and refusals; the file: the v23 round trip on the JSON text for gaze-only, follow-only and both, the version as
+before without gaze data, a follow set back to zero writing the never-set text, the Gollum rigging scene byte-identical,
+2-23 read and 24 refused, each gaze kind below 23 (2, 5, 18, 21, 22) and in a v1 file refused, each follow key below 23
+(18-22) refused with the input untouched, every malformed follow in a v23 file, a follow without its lid bone, a dead eye
+bone loads; the app's guard).
 
 **Decision:** AD-045 slice 2, a morph target follows a source, Core part (2026-12-07;
 [AD-045](AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md) §4.3 / §14 / §15; Manu 2026-12-04: „K1–K5 wie empfohlen“ - K1 orders

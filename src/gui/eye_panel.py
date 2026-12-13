@@ -466,3 +466,15 @@ def draw_gaze(imgui, app, st: em.EyePanelState, pad_size: tuple[float, float], l
         dl.add_circle_filled(imgui.ImVec2(cx + dot[0] * width / 2, cy - dot[1] * height / 2), 4.0, colour)
     imgui.same_line()
     imgui.text_disabled("Pad ziehen:\nBlick wie von\nvorn gesehen\n(Doppelklick:\ngeradeaus)")
+    # AD-048 §13: what follows the gaze, and the E6 rule (orange while the gaze is a pose now)
+    if st.followers_text:
+        imgui.text_disabled(st.followers_text)
+    if st.pose_text:
+        if st.gaze_posed:
+            imgui.text_colored(imgui.ImVec4(1.0, 0.7, 0.3, 1.0), st.pose_text)
+        else:
+            imgui.text_disabled(st.pose_text)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Folgt ein Morph-Target dem Blick, ist „Fester Punkt“ (Pad, Animation) eine Pose: "
+                              "Verschieben und Topologie gesperrt; 6 nimmt Blick und Pose zusammen weg und wieder her. "
+                              "Kamera / Maus drehen nur die Augäpfel")
