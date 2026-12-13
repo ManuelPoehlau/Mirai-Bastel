@@ -137,6 +137,22 @@ class EyePanelState:
     eyes_shown: bool = True
     isolate: bool = False
     lab_open: bool = False
+    #: AD-048 §13: how many morph targets follow the gaze, and whether the gaze is a pose now (E6)
+    gaze_followers: int = 0
+    gaze_posed: bool = False
+
+    @property
+    def followers_text(self) -> str:
+        """„2 Korrekturen folgen dem Blick“ - "" without a follower."""
+        n = self.gaze_followers
+        if not n:
+            return ""
+        return f"{n} Korrektur{'en' if n != 1 else ''} folg{'en' if n != 1 else 't'} dem Blick"
+
+    @property
+    def pose_text(self) -> str:
+        """AD-048 E6: with a follower, a „Fester Punkt“ gaze is a pose - the rule, shown while a follower exists."""
+        return f"{GAZE_LABELS['target']} = Pose (6 = Ruhe)" if self.gaze_followers else ""
 
     @property
     def gaze_dot(self) -> tuple[float, float] | None:
@@ -200,7 +216,8 @@ def state(app) -> EyePanelState:
     gaze = display.eye_gaze
     return EyePanelState(selected_eyes(app), display.eye_preview, display.eye_reflection, display.eye_refraction,
                          gaze.mode, gaze.focus, app.eye_gaze_angles(), len(app._objects.gaze_eyes()),
-                         display.eye_tier, display.eyes_shown, display.eye_isolate, app.eye_lab_open)
+                         display.eye_tier, display.eyes_shown, display.eye_isolate, app.eye_lab_open,
+                         app.gaze_followers(), app.gaze_posed)
 
 
 def set_gaze(app, **changes) -> bool:

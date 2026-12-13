@@ -176,7 +176,8 @@ def test_the_link_is_refused_on_the_view_and_the_options_name_every_source(d):
     eye, _, lid = _linked(d)
     jaw = _jaw_setup(app)
     labels = [label for label, _ in app.morph_driver_options()]
-    assert labels == ["Kiefer Öffnen", "Oberlid L", "Unterlid L"]
+    # AD-048 §13: then the gaze kinds per linked eye bone
+    assert labels == ["Kiefer Öffnen", "Oberlid L", "Unterlid L"] + [f"{w} {side}" for side in "LR" for w in ("Blick Schläfe", "Blick Nase", "Blick hoch", "Blick runter")]
     app._morph.select_target(lid)
     app.scene.selection.mode = V
     assert app.key_press(TAB)
@@ -284,7 +285,7 @@ def test_the_panel_models_show_the_link(d):
     row = next(r for r in st.rows if r.lid == lid)
     assert row.driven and row.follows == "‚Lid zu L‘ folgt Oberlid L (100 %)"
     assert st.follow_options[0] == ("—", None)
-    assert [label for label, _ in st.follow_options[1:]] == ["Oberlid L", "Unterlid L"]
+    assert [label for label, _ in st.follow_options[1:]] == ["Oberlid L", "Unterlid L"] + [f"{w} {side}" for side in "LR" for w in ("Blick Schläfe", "Blick Nase", "Blick hoch", "Blick runter")]
     app._morph.select_target(lid)
     assert mm.state(app).current_follow == "Oberlid L"
     assert bm.lid_panel_state(app).followers == "1 Korrektur-Target folgt"

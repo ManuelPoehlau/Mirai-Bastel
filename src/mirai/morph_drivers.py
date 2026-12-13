@@ -12,10 +12,13 @@ module gives it its meaning:
   `a = 0`, `b = 1`, so the weight is the source's percent, and a lid opened wider (negative) drives 0 %.
 - **Dead source** (§4.3): the rig lacks the bone, the control is gone, or the lid side has no bone - the target is
   driven to 0 % and the panel names what is missing (`dead_reason`).
-- **Gaze kinds** (AD-048, format 23): the Core stores them since AD-048 slice 1; until slice 2 evaluates the eye's
-  angles, a gaze source is dead with `TEXT_GAZE_NOT_EVALUATED` (weight 0 %) and labelled „Blick Schläfe L“ (§19.5 R5).
-- **Rest toggle** (§4.4): `6` sets the lid and jaw values to zero, so every driven weight is 0 % by the rule - nothing
-  extra here.
+- **Gaze kinds** (AD-048 §3-§5, slice 2): the source is the angle the gaze gives **this** eye (`GazeAngles`, computed
+  where the gaze drives the eye bones, `ObjectController._gaze_pose`): `gaze_temporal` / `gaze_nasal` = the side angle
+  toward the temple / the nose over 45°, `gaze_up` / `gaze_down` = the height over 35° (the kinds' fixed meaning, not
+  the pad's `PAD_DEGREES`), each clamped to 1. While the gaze drives no bone every angle is 0. Dead: no drawn eye follows
+  the bone („kein Auge am Knochen“), or Schläfe / Nase with fewer than two gaze eyes („zweites Auge fehlt“).
+- **Rest toggle** (§4.4): `6` sets the lid and jaw values to zero and parks a posing gaze (AD-048 E6), so every driven
+  weight is 0 % by the rule - nothing extra here.
 
 The driven weights are a derived overlay in `MorphSurfaceProvider.driven` (view state, never saved: the source values
 and the link are); a driven target's own (manual) weight stays stored underneath and comes back when it is unlinked.
@@ -23,7 +26,7 @@ and the link are); a driven target's own (manual) weight stays stored underneath
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from core import GAZE_DRIVER_KINDS, BoneId, MorphDriver
@@ -39,18 +42,44 @@ LID_KINDS = (LID_UPPER, LID_LOWER)
 
 _LID_WORDS = {LID_UPPER: "Oberlid", LID_LOWER: "Unterlid"}
 #: AD-048 §4.1 labels (German, PROVISIONAL), followed by the eye's side label.
-_GAZE_WORDS = {"gaze_temporal": "Blick Schläfe", "gaze_nasal": "Blick Nase", "gaze_up": "Blick hoch",
-               "gaze_down": "Blick runter"}
-TEXT_GAZE_NOT_EVALUATED = "Blick wird noch nicht ausgewertet"
+GAZE_TEMPORAL, GAZE_NASAL, GAZE_UP, GAZE_DOWN = GAZE_DRIVER_KINDS
+_GAZE_WORDS = {GAZE_TEMPORAL: "Blick Schläfe", GAZE_NASAL: "Blick Nase", GAZE_UP: "Blick hoch",
+               GAZE_DOWN: "Blick runter"}
+#: AD-048 §5 (E3): the angle that is 100 % - side 45°, up / down 35°. Part of the kinds' meaning (CORE_V1_FREEZE §7.1):
+#: a change would be new kinds, so they do not follow the pad's `eye_gaze.PAD_DEGREES`.
+GAZE_SIDE_FULL = 45.0
+GAZE_HEIGHT_FULL = 35.0
+_SIDE_KINDS = (GAZE_TEMPORAL, GAZE_NASAL)
+TEXT_NO_EYE = "kein Auge am Knochen"
+TEXT_SECOND_EYE = "zweites Auge fehlt"
+
+
+@dataclass(frozen=True)
+class GazeAngles:
+    """AD-048 §3.2: the gaze as a source - the eye bones a drawn eye follows (`bones`), whether two or more eyes are
+    gazing (`paired`: only then is there a temporal side, §4.2), and per driven eye bone `(side°, height°)` of the turn
+    the gaze gives it now (side + = temple, height + = up; absent = the gaze does not drive that bone: 0)."""
+
+    bones: frozenset = frozenset()
+    paired: bool = False
+    angles: dict = field(default_factory=dict)
+
+    def of(self, bone) -> tuple[float, float]:
+        return self.angles.get(bone, (0.0, 0.0))
+
+
+NO_GAZE = GazeAngles()
 
 
 @dataclass(frozen=True)
 class DriverInputs:
-    """What a driven weight is computed from: the rig and the slider values (all immutable values)."""
+    """What a driven weight is computed from: the rig, the slider values and the gaze's per-eye angles (all
+    immutable values)."""
 
     rig: Optional[Rig]
     lids: lid_controls.LidValues = lid_controls.ZERO
     jaw: jaw_controls.JawValues = jaw_controls.ZERO
+    gaze: GazeAngles = NO_GAZE
 
 
 @dataclass(frozen=True)
@@ -61,14 +90,18 @@ class Driven:
     dead: Optional[str] = None
 
 
-def dead_reason(driver: MorphDriver, rig: Optional[Rig]) -> Optional[str]:
+def dead_reason(driver: MorphDriver, rig: Optional[Rig], gaze: GazeAngles = NO_GAZE) -> Optional[str]:
     """§4.3: why the source is dead (German, for the panel), None = live."""
     if rig is None or not rig.has_bone(driver.bone):
         return "Knochen fehlt"
     if driver.kind == JAW_OPEN:
         return None if rig.jaw_control(driver.bone) is not None else "Kiefer nicht eingerichtet"
     if driver.kind in GAZE_DRIVER_KINDS:
-        return TEXT_GAZE_NOT_EVALUATED
+        if driver.bone not in gaze.bones:
+            return TEXT_NO_EYE
+        if driver.kind in _SIDE_KINDS and not gaze.paired:
+            return TEXT_SECOND_EYE
+        return None
     control = rig.lid_control(driver.bone)
     if control is None:
         return "Lider nicht eingerichtet"
@@ -80,12 +113,32 @@ def dead_reason(driver: MorphDriver, rig: Optional[Rig]) -> Optional[str]:
 
 def source_fraction(driver: MorphDriver, inputs: DriverInputs) -> Optional[float]:
     """§4.1: the source's value now, None = a dead source."""
-    if dead_reason(driver, inputs.rig) is not None:
+    if dead_reason(driver, inputs.rig, inputs.gaze) is not None:
         return None
     if driver.kind == JAW_OPEN:
         return inputs.jaw.fraction(driver.bone)
+    if driver.kind in GAZE_DRIVER_KINDS:
+        return min(gaze_degrees(driver, inputs.gaze) / gaze_full_scale(driver.kind), 1.0)
     upper, lower = inputs.lids.fractions(driver.bone)
     return upper if driver.kind == LID_UPPER else lower
+
+
+def gaze_full_scale(kind: str) -> float:
+    """AD-048 §5: the angle in degrees at which a gaze kind is 100 %."""
+    return GAZE_SIDE_FULL if kind in _SIDE_KINDS else GAZE_HEIGHT_FULL
+
+
+def gaze_degrees(driver: MorphDriver, gaze: GazeAngles) -> float:
+    """AD-048 §4.1: the angle a gaze kind reads now, `>= 0` (its direction only; 0 while the gaze drives no bone)."""
+    side, height = gaze.of(driver.bone)
+    value = {GAZE_TEMPORAL: side, GAZE_NASAL: -side, GAZE_UP: height, GAZE_DOWN: -height}[driver.kind]
+    return max(value, 0.0)
+
+
+def gaze_angle_text(driver: MorphDriver, gaze: GazeAngles) -> str:
+    """AD-048 §13: the angle a gaze kind reads now against its full scale, „38,5° von 45°“ (German decimal comma)."""
+    degrees = f"{gaze_degrees(driver, gaze):.1f}".replace(".", ",")
+    return f"{degrees}° von {gaze_full_scale(driver.kind):g}°"
 
 
 def driven_weight(driver: MorphDriver, f: Optional[float]) -> int:
@@ -103,7 +156,7 @@ def driven_targets(mesh, inputs: DriverInputs) -> dict:
         driver = mesh.point_layer_info(lid).driver
         if driver is None:
             continue
-        reason = dead_reason(driver, inputs.rig)
+        reason = dead_reason(driver, inputs.rig, inputs.gaze)
         out[lid] = Driven(driven_weight(driver, None if reason else source_fraction(driver, inputs)), reason)
     return out
 
@@ -123,9 +176,10 @@ def source_label(driver: MorphDriver, rig: Optional[Rig]) -> str:
     return f"{word} {lid_controls.side_label(rig, driver.bone)}"
 
 
-def source_options(rig: Optional[Rig]) -> list:
+def source_options(rig: Optional[Rig], gaze: GazeAngles = NO_GAZE) -> list:
     """§6: the sources a target can follow now - `[(label, MorphDriver)]`: every jaw control, then per lid control
-    the upper and the lower lid that have a bone (the „Folgt:“ combo; „—“ is the caller's)."""
+    the upper and the lower lid that have a bone, then per eye bone a drawn eye follows its gaze kinds (AD-048 §13:
+    Schläfe / Nase only with two gaze eyes, hoch / runter always) (the „Folgt:“ combo; „—“ is the caller's)."""
     out: list = []
     if rig is None:
         return out
@@ -140,6 +194,14 @@ def source_options(rig: Optional[Rig]) -> list:
             if side is not None and rig.has_bone(side):
                 driver = MorphDriver(kind, BoneId(int(control.eye)))
                 out.append((source_label(driver, rig), driver))
+    for bone in sorted(gaze.bones, key=lambda b: (lid_controls.side_label(rig, b) if rig.has_bone(b) else "", int(b))):
+        if not rig.has_bone(bone):
+            continue
+        for kind in GAZE_DRIVER_KINDS:
+            if kind in _SIDE_KINDS and not gaze.paired:
+                continue
+            driver = MorphDriver(kind, BoneId(int(bone)))
+            out.append((source_label(driver, rig), driver))
     return out
 
 

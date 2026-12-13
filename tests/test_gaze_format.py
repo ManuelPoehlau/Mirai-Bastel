@@ -316,19 +316,19 @@ def test_a_dead_eye_bone_loads():
     assert scene_from_json(scene_to_json(no_rig)).rig is None
 
 
-# -- the app's guard (§19.5 R5) -----------------------------------------------------------------------------------------
+# -- the app's guard (§19.5 R5; since slice 2: dead only without a gaze eye on the bone, §21 R2) ---------------------------
 
 
 @pytest.mark.parametrize("kind, word", [("gaze_temporal", "Blick Schläfe"), ("gaze_nasal", "Blick Nase"),
                                         ("gaze_up", "Blick hoch"), ("gaze_down", "Blick runter")])
-def test_a_gaze_source_is_dead_until_slice_2_and_named(kind, word):
+def test_a_gaze_source_without_an_eye_on_its_bone_is_dead_and_named(kind, word):
     rig = _rig().with_lid_control(LEFT)
     driver = MorphDriver(kind, EYE_L)
-    assert md.dead_reason(driver, rig) == md.TEXT_GAZE_NOT_EVALUATED
+    assert md.dead_reason(driver, rig) == md.TEXT_NO_EYE
     inputs = md.DriverInputs(rig)
     assert md.source_fraction(driver, inputs) is None
     mesh, driven, _ = _driven(2, driver)
-    assert md.driven_targets(mesh, inputs)[driven] == md.Driven(0, md.TEXT_GAZE_NOT_EVALUATED)
+    assert md.driven_targets(mesh, inputs)[driven] == md.Driven(0, md.TEXT_NO_EYE)
     assert md.source_label(driver, rig) == f"{word} L"
     assert md.source_label(MorphDriver(kind, BoneId(999)), rig) == f"{word} (Knochen 999)"
     assert md.dead_reason(MorphDriver(kind, BoneId(999)), rig) == "Knochen fehlt"

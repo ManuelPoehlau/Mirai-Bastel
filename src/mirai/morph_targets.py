@@ -628,6 +628,10 @@ class MorphSurfaceProvider:
         #: AD-046 §14.1 C1 (measured, §15): ObjectIds whose mix stays shown at 0 % while the animation timeline drives
         #: their weights, so a keyed weight through 0 % costs a patch, not a surface rebuild; `set_hold` only
         self.held: frozenset = frozenset()
+        #: AD-048 §7.3: ObjectIds whose mix stays shown at 0 % while the gaze drives the eye bones and a target follows
+        #: the gaze (a pad drag through 0 % patches instead of rebuilding); separate from `held`, so neither releases
+        #: the other (`set_gaze_hold`, set by `MorphController.update_driven`)
+        self.gaze_held: frozenset = frozenset()
         #: AD-045 §4 (slice 3): ObjectId -> {LayerId: driven weight} of every target that follows a lid or the jaw
         #: (0 % included, so a driven target reads as driven at 0 %), and ObjectId -> {LayerId: why its source is dead}.
         #: A derived overlay (`set_driven`, `mirai.morph_drivers`): it wins over the stored (manual) weight, which stays
@@ -645,6 +649,7 @@ class MorphSurfaceProvider:
         self.weights.clear()
         self.current.clear()
         self.driven, self.driven_dead = {}, {}
+        self.gaze_held = frozenset()
         self.surface_mesh = None
         self.entry_surfaces, self.entry_moved = {}, {}
         self._dirty = True
@@ -745,7 +750,7 @@ class MorphSurfaceProvider:
             for oid, obj in scene.objects.items():
                 if obj.mesh is edit_mesh and oid not in out and morph_target_ids(obj.mesh):
                     out[oid] = (obj, {})
-        for oid in self.held:
+        for oid in self.held | self.gaze_held:
             obj = scene.objects.get(oid)
             if obj is not None and oid not in out and morph_target_ids(obj.mesh):
                 out[oid] = (obj, {})
@@ -756,6 +761,13 @@ class MorphSurfaceProvider:
         held = frozenset(object_ids)
         if held != self.held:
             self.held = held
+            self._dirty = True
+
+    def set_gaze_hold(self, object_ids) -> None:
+        """The AD-048 §7.3 hold of the morph stage while the gaze drives a corrective (`gaze_held`)."""
+        held = frozenset(object_ids)
+        if held != self.gaze_held:
+            self.gaze_held = held
             self._dirty = True
 
     def wants_surface(self) -> bool:

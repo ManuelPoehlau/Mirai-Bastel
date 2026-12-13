@@ -182,6 +182,30 @@ def pad_angles(frame: GazeFrame, target: Vec3) -> tuple[float, float] | None:
     return yaw, pitch
 
 
+def temporal_sign(frame: GazeFrame, eye) -> float:
+    """AD-048 §4.2: +1 when `eye`'s temporal side (away from the eyes' mid point) is the frame's `right`, -1 when it is
+    the left, 0 for an eye at the mid point (a single eye: no temporal side)."""
+    offset = _dot(_sub(eye_center(eye), frame.center), frame.right)
+    return 0.0 if abs(offset) < _EPS else math.copysign(1.0, offset)
+
+
+def eye_angles(eye, target: Vec3, temporal: float, max_degrees: float = MAX_GAZE_DEGREES) -> tuple[float, float]:
+    """AD-048 §3.2: (side, height) in degrees of the turn the gaze gives `eye` (its head-carried placement): the aim
+    `d = G·f` with `G` the same clamped `swing` as `aimed_transform` / `bone_links.gaze_channel`, split in the eye's own
+    head-carried rest frame like `pad_angles` - side positive toward the temple (`temporal`, `temporal_sign`), height
+    positive up. (0, 0) for a target at the eye's centre."""
+    direction = _unit(_sub(target, eye_center(eye)))
+    if direction is None:
+        return 0.0, 0.0
+    forward, up = rest_forward(eye), _column(eye.transform.rotation, 1)
+    turn = swing(forward, direction, math.radians(max_degrees))
+    aim = tuple(sum(turn[i][k] * forward[k] for k in range(3)) for i in range(3))
+    side_axis = _scale(_cross(up, forward), temporal)
+    side = math.degrees(math.atan2(_dot(aim, side_axis), _dot(aim, forward))) if temporal else 0.0
+    height = math.degrees(math.asin(max(-1.0, min(1.0, _dot(aim, up)))))
+    return side, height
+
+
 def mouse_target(camera, cursor: tuple[float, float], width: int, height: int, frame: GazeFrame,
                  focus: float) -> Vec3 | None:
     """The point under `cursor` on the plane facing the view `focus` eye radii in front of the eyes (in perspective at

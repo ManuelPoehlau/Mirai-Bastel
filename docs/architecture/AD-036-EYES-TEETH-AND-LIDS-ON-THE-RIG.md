@@ -329,6 +329,10 @@ With `b` the eye bone, `P = S_parent(b)` (the head-carried transform; identity a
 - **"ja" (recommended): only in a pose.** At rest the gaze turns the eye objects only (today, AD-033 §12); the rig stays
   unposed, so modelling the bound head with the eyes on the camera keeps working (S5 refuses edits only while posed).
   The lids follow the gaze as soon as any pose is shown (e.g. the jaw open, or one eye bone turned).
+- *Amended 2026-12-13 ([AD-048](AD-048-GAZE-CORRECTIVES.md) E6, slice 2):* a gaze in mode „target“ („Fester Punkt“: the
+  pad or an animated gaze) **is** a pose while a morph target follows the gaze (a live gaze corrective) — it drives the
+  eye bones, S5 refuses, `6` parks it. „Camera“ / „mouse“ stay as above (never a pose on their own); a scene without gaze
+  followers behaves exactly as before.
 - **Alternative: always.** The gaze writes the eye bones also at rest; with lid weights, the lid points then move with every
   gaze step, so a gaze other than `rest` must count as posed, and every move / topology edit of the head is refused until
   the eyes look straight ahead. (A narrower "posed" — only bones with keys in this mesh — would delay this until the lids

@@ -39,6 +39,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import re
+from collections.abc import Callable
 from typing import Optional
 
 from core import Bone, BoneId, ObjectState, PointLayerInfo, SelectionMode
@@ -841,6 +842,10 @@ class SkeletonController:
         self.pose_filter = lambda pose: pose
         #: called after the shown pose changed (the app re-draws the linked objects)
         self.on_pose_shown = lambda: None
+        #: AD-048 E6: the gaze counts as a pose (mode „target“ with a gaze follower; wired to
+        #: `ObjectController.gaze_poses`), and the gaze `6` parked (an `eye_gaze.GazeState`, None = none; view state)
+        self.gaze_posed: Callable[[], bool] = lambda: False
+        self.last_gaze = None
         #: the three stage-7 policies, in order (AD-028 §8.2)
         self.policies = (self.pose_mode_refusal, self.posed_refusal, self.placement_refusal)
 
@@ -879,8 +884,10 @@ class SkeletonController:
 
     def posed(self) -> bool:
         """AD-043 §5.1 / AD-044 §5: the user's pose has a non-identity channel, a lid control resolves to a non-zero
-        fraction on a lid bone with a closed rotation, or a jaw control with an open pose has a non-zero value."""
-        return is_posed(self.rig, self.pose) or bool(self.lid_channels()) or bool(self.jaw_channels())
+        fraction on a lid bone with a closed rotation, or a jaw control with an open pose has a non-zero value;
+        AD-048 E6: or a „Fester Punkt“ gaze that a morph target follows."""
+        return (is_posed(self.rig, self.pose) or bool(self.lid_channels()) or bool(self.jaw_channels())
+                or self.gaze_posed())
 
     def pose_label(self) -> str:
         """AD-045 §3.3: the shown pose in a few words for the texts of a morph view in the pose - the jaw „Öffnen“
@@ -903,6 +910,8 @@ class SkeletonController:
                 parts.append(f"Oberlid {side} {upper} %")
             if lower:
                 parts.append(f"Unterlid {side} {lower} %")
+        if self.gaze_posed():
+            parts.append("Blick")
         if is_posed(rig, self.pose):
             parts.append("Pose")
         return ", ".join(parts)
@@ -977,6 +986,7 @@ class SkeletonController:
         self.lid_values = self.last_lid_values = lid_controls.ZERO
         self.jaw_values = self.last_jaw_values = jaw_controls.ZERO
         self.jaw_preview = None
+        self.last_gaze = None
         self.current = None
         self.pose_mode = False
         for entry in self._bound.values():
@@ -1338,21 +1348,30 @@ class SkeletonController:
     def toggle_rest(self) -> bool:
         """`POSE_TOGGLE_REST` (§6): the pose <-> rest; from rest back to the last pose."""
         services = self.services
+        display = services.display
         if self.posed():
-            # AD-043 §5.2 (L4) / AD-044 §5: the pose, the lid values and the jaw values go to rest together
+            # AD-043 §5.2 (L4) / AD-044 §5: the pose, the lid values and the jaw values go to rest together;
+            # AD-048 E6: a posing gaze goes to „Ruhe“ with them (its point kept for the way back)
+            gaze = display.eye_gaze
+            self.last_gaze = gaze if self.gaze_posed() else None
+            if self.last_gaze is not None:
+                display.eye_gaze = dataclasses.replace(gaze, mode="rest")
             self.last_pose = dict(self.pose)
             self.last_lid_values = self.lid_values
             self.lid_values = lid_controls.ZERO
             self.last_jaw_values = self.jaw_values
             self.jaw_values = jaw_controls.ZERO
             self.set_pose({})
-            services.status(f"Rest pose ({self.key_text(commands.POSE_TOGGLE_REST)} = back to the pose)")
+            parked = ", Blick in Ruhe" if self.last_gaze is not None else ""
+            services.status(f"Rest pose{parked} ({self.key_text(commands.POSE_TOGGLE_REST)} = back to the pose)")
             return True
         rig = self.rig
         last = {b: p for b, p in self.last_pose.items() if rig is not None and rig.has_bone(b)}
         last_lids = self.last_lid_values
         last_jaws = self.last_jaw_values
-        if not last and last_lids.is_zero and last_jaws.is_zero:
+        # the parked gaze comes back only while the gaze is still at rest (a mode chosen since wins)
+        last_gaze = self.last_gaze if self.last_gaze is not None and display.eye_gaze.mode == "rest" else None
+        if not last and last_lids.is_zero and last_jaws.is_zero and last_gaze is None:
             services.status(
                 f"Pose: no pose yet ({self.key_text(commands.POSE_MODE)}, click the bone,"
                 f" hold {self.key_text(commands.ROTATE)})"
@@ -1362,6 +1381,8 @@ class SkeletonController:
             self.lid_values = last_lids
         if not last_jaws.is_zero:
             self.jaw_values = last_jaws
+        if last_gaze is not None:
+            display.eye_gaze = dataclasses.replace(display.eye_gaze, mode=last_gaze.mode, target=last_gaze.target)
         self.set_pose(last)
         services.status(f"Pose again ({self.key_text(commands.POSE_TOGGLE_REST)} = rest pose)")
         return True
@@ -2610,7 +2631,9 @@ class SkeletonController:
             return None
         if not self.bound(services.scene.mesh) and self.linked(services.scene.edit_object) is None:
             return None  # AD-036 §4.5: a linked edit object is refused like a bound one
-        return f"{command_label(key)}: the mesh is posed ({self.key_text(commands.POSE_TOGGLE_REST)} = rest pose)"
+        rest = self.key_text(commands.POSE_TOGGLE_REST)
+        gaze = f" - Blick in Ruhe: {rest}" if self.gaze_posed() else ""  # AD-048 §13
+        return f"{command_label(key)}: the mesh is posed ({rest} = rest pose){gaze}"
 
     def posed_refusal(self, command: str, ctx: RunContext) -> Refusal | None:
         if self.pose_mode and command in POSE_MODE_ALLOWS:

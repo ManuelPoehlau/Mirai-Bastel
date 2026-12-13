@@ -14,6 +14,7 @@ Usage (from the repo root, Windows and Linux alike; opens a hidden pyglet window
     python experiments/drag_cost/probe_morph_gl.py --only-lids          # AD-043 §7.3: lid slider steps (Gollum_Head_09)
     python experiments/drag_cost/probe_morph_gl.py --only-jaw           # AD-044 §11: jaw slider / curve steps (Gollum_Head_09)
     python experiments/drag_cost/probe_morph_gl.py --only-posed-view    # AD-045 §7: a stroke on the posed view (Gollum_Head_09)
+    python experiments/drag_cost/probe_morph_gl.py --only-gaze          # AD-048 §7.4: gaze correctives (Gollum_Head_09, 87.5k)
 
 Headless container: prefix with `xvfb-run -a`.
 
@@ -110,6 +111,18 @@ offset; the offsets are a smooth bump):
                  scene's left lid with a probe closure) and `clock morph` / `morph no hold` (a keyed weight 0 / 60 / 0 %
                  alone, with and without the morph stage's C1 hold: does a 0 <-> non-zero weight rebuild the mix?).
 
+- `gaze` (AD-048 §7.4, `--only-gaze`; default the Gollum_Head_09 scene and the 87.5k fixture): on the Gollum scene two
+                 gaze correctives on the head („Blick Schläfe L“, „Blick Nase R“, a smooth bump each) - `gaze pad`
+                 (the pad swept -45 … 45 … -45° in 5° steps: each correctives crosses 0 %), the same with the head as
+                 an entry (`gaze pad entry`: the tongue is the edit object, so only the §7.3 hold keeps the head's mix),
+                 `gaze camera` (Blinzeln L at 50 % - a pose from the lids - and a camera gaze while the camera orbits),
+                 `clock gaze` (a keyed gaze 0 / -45 / 30° at 1 / 12 / 24 with the jaw triangle and Blinzeln 0 / 100 / 0 %
+                 through the animation clock). The 87.5k fixture has no eyes: `gaze weight 87.5k` drives the same path
+                 (`show_pose` -> `update_driven` -> the §7.3 hold) with a stand-in gaze source on the probe's jaw bone,
+                 the corrective crossing 0 % every 6 frames; `... no hold` the same without the hold. Each row counts
+                 new surface `RenderMesh` objects (`rebuilt`; acceptance 0). Bars 16.7 ms (a pad / camera step) and
+                 41.7 ms (24 fps).
+
 Numbers from a container must be labelled as such (`docs/architecture/REFERENCE_HARDWARE.md` §4); only
 the reference PC decides the 16.7 ms bar. Output is plain ASCII.
 """
@@ -146,6 +159,7 @@ OCCUPANCIES = (15, 100)
 THRESHOLD_P95_MS = 16.7
 PLAYBACK_P95_MS = 41.7  # one frame at 24 fps (animation audit 2026-12-05, D8)
 REST_CROSS_ASSETS = ("scenes/Gollum_Head_09_rigging_02.mirai.json", "experiments/drag_cost/fixtures/gollum_87k.obj")
+GAZE_ASSETS = REST_CROSS_ASSETS
 SKIN_REGIONS = (5, 15, 100)
 SKIN_VARIANTS = ("plain", "morph 60 %", "SubD L2")
 LIDS_ASSET = "scenes/Gollum_Head_09_rigging_02.mirai.json"
@@ -191,6 +205,9 @@ def build_parser() -> argparse.ArgumentParser:
                              " default the Gollum_Head_09 scene and the 87.5k fixture")
     parser.add_argument("--only-posed-view", action="store_true",
                         help="AD-045: a stroke on the morph view in the pose, the jaw sweep with that view open")
+    parser.add_argument("--only-gaze", action="store_true",
+                        help="AD-048 §7.4: gaze correctives - pad sweep, camera orbit in a pose, keyed gaze on the clock;"
+                             " default the Gollum_Head_09 scene and the 87.5k fixture (stand-in source)")
     parser.add_argument("--memory", action="store_true",
                         help="Phase 4: layer memory and journal cost only (no window; default assets gollum_20k, gollum)")
     return parser
@@ -649,6 +666,9 @@ def _header(args) -> list[str]:
     elif args.only_rest_cross:
         lines.append(f"Rest-cross probe (animation audit C1, 2026-12-05), {args.steps} posed steps, {args.reps} transitions"
                      f" / playback loops per row; bars {THRESHOLD_P95_MS} ms (step), {PLAYBACK_P95_MS} ms (24 fps) incl. draw")
+    elif args.only_gaze:
+        lines.append(f"Gaze probe (AD-048 §7.4), {args.steps} steps per row, {args.reps} clock loops; bars {THRESHOLD_P95_MS} ms"
+                     f" (pad / camera step), {PLAYBACK_P95_MS} ms (24 fps) incl. draw; acceptance rebuilt 0")
     elif args.only_posed_view:
         lines.append(f"Posed view probe (AD-045 §7), {args.reps} strokes per row, {args.steps} jaw steps per row;"
                      f" bar {THRESHOLD_P95_MS} ms p95 incl. draw for the steps")
@@ -1174,6 +1194,151 @@ def posed_view_rows(path: Path, steps: int, reps: int) -> list[str]:
     return lines
 
 
+def _bump(app, lid, centre, radius: float) -> None:
+    """A smooth bump (outward along +Z) of the edit mesh's points within `radius` of `centre` on target `lid`."""
+    mesh = app.scene.mesh
+
+    def write():
+        for v in mesh.all_vertex_ids():
+            r = math.dist(mesh.vertex_position(v), centre) / radius
+            if r < 1.0:
+                mesh.set_layer_value(lid, v, (0.0, 0.0, 0.004 * (1.0 - r * r) + 1e-6))
+
+    app.apply_mesh_change("probe gaze offsets", lambda: write() or set())
+
+
+def gaze_rows(path: Path, steps: int, reps: int) -> list[str]:
+    """AD-048 §7.4 rows (module docstring, `gaze`)."""
+    from pyglet import gl
+
+    from core import MorphDriver
+    from core.animation import Key
+    from mirai import bone_links, eye_gaze
+    from mirai import lid_controls as lc
+    from mirai import morph_drivers as md
+    from mirai.animation.channels import gaze_channels, jaw_channel, lid_channel
+
+    window, app = build_app(path)
+    name, count = path.stem, len(app.scene.mesh.all_vertex_ids())
+    lines: list[str] = []
+
+    def tick(advance: float = 0.0) -> tuple[float, float]:
+        t0 = time.perf_counter()
+        app.update_viewport(advance)
+        mid = time.perf_counter()
+        app.viewport.render()
+        gl.glFinish()
+        return (mid - t0) * 1000.0, (time.perf_counter() - mid) * 1000.0
+
+    def measure(label: str, action, n: int, bar: float, advance: float = 0.0) -> str:
+        setters, ticks, draws, totals, rebuilt = [], [], [], [], 0
+        for i in range(n):
+            before = _surface_render_meshes(app)
+            t0 = time.perf_counter()
+            action(i)
+            setter = (time.perf_counter() - t0) * 1000.0
+            t, dr = tick(advance)
+            rebuilt += len(_surface_render_meshes(app) - before)
+            setters.append(setter)
+            ticks.append(t)
+            draws.append(dr)
+            totals.append(setter + t + dr)
+        total = Stats.of(totals)
+        verdict = "ok" if total.p95 <= bar else "OVER"
+        return (f"{name:<26} {label:<17} n {n:>4}  setter p50 {Stats.of(setters).p50:6.2f}  | tick {Stats.of(ticks).text()}"
+                f"  | draw p50 {Stats.of(draws).p50:6.2f}  | total {total.text()}  rebuilt {rebuilt:>3}  [{verdict} {bar:g} ms]")
+
+    rig = app.scene.rig
+    eyes = {} if rig is None else bone_links.gaze_bones(rig, app._objects.gaze_eyes())
+    sweep = [float(y) for y in list(range(-45, 46, 5)) + list(range(40, -41, -5))]
+    if len(eyes) >= 2:
+        names = {b.name: b.id for b in rig.bones}
+        left, right = names["Bone_Auge_Links"], names["Bone_Auge_Rechts"]
+        head = app.scene.edit_object
+        targets = []
+        for label, kind, bone in (("Blick Schlaefe L", md.GAZE_TEMPORAL, left), ("Blick Nase R", md.GAZE_NASAL, right)):
+            lid = app.create_morph_target(label)
+            centre = eye_gaze.eye_center(eyes[bone])
+            _bump(app, lid, centre, 2.5 * eyes[bone].transform.scale)
+            app.set_morph_driver(MorphDriver(kind, bone), lid)
+            targets.append(lid)
+        lines.append(f"{name:<26} {count:>6} V  two gaze correctives on {head.name!r}; posed by the pad: "
+                     f"{app.set_eye_gaze_angles(0.0, 0.0) and app.gaze_posed}")
+        app.set_eye_gaze_angles(sweep[0], 0.0)
+        tick()
+        lines.append(measure("gaze pad", lambda i: app.set_eye_gaze_angles(sweep[i % len(sweep)], 0.0),
+                             steps, THRESHOLD_P95_MS))
+        tongue = next((o for o in app.scene.objects.values() if o.name == "Tongue ZBrush"), None)
+        if tongue is not None:
+            app._objects.set_edit_object(tongue.id)
+            tick()
+            lines.append(measure("gaze pad entry", lambda i: app.set_eye_gaze_angles(sweep[i % len(sweep)], 0.0),
+                                 steps, THRESHOLD_P95_MS))
+            app._objects.set_edit_object(head.id)
+        # a camera orbit with a gaze in a pose from the lids (Blinzeln L 50 %, the probe closure of `clock blink`)
+        upper = names["Bone_Upper_Lid_Left"]
+        if rig.lid_control(left) is None:
+            from mirai.skinning import BonePose
+
+            app.assign_lid_bones(left, upper, None)
+            app._skeleton.set_pose({upper: BonePose(rotation=lc.rodrigues((1.0, 0.0, 0.0), math.radians(27.0)))})
+            app.capture_lid_closed(left)
+        app.set_lid_value(lc.BLINK, 50, quiet=True)
+        app.set_eye_gaze(mode="camera")
+        orbit = [math.radians(a) for a in list(range(-60, 61, 6)) + list(range(54, -55, -6))]
+        tick()
+        lines.append(measure("gaze camera", lambda i: app.camera.set_view(orbit[i % len(orbit)], 0.1),
+                             steps, THRESHOLD_P95_MS))
+        app.set_lid_value(lc.BLINK, 0, quiet=True)
+        # a keyed gaze with the jaw triangle and Blinzeln through the clock (AD-046 §12.4)
+        jaw, _ = _probe_jaw_setup(app)
+        from core.animation import Animation
+
+        animation = app.scene.animation or Animation(fps=24.0, start=1, end=24, loop=True)
+        yaw, pitch = gaze_channels()
+        for frame_no, (g, j, b) in zip((1, 12, 24), ((0.0, 0, 0), (-45.0, 69, 100), (30.0, 0, 0))):
+            animation = (animation.with_key(yaw, Key(frame_no, g, "linear")).with_key(pitch, Key(frame_no, 0.0, "linear"))
+                         .with_key(jaw_channel(jaw), Key(frame_no, float(j), "linear"))
+                         .with_key(lid_channel(lc.BLINK), Key(frame_no, float(b), "linear")))
+        app.scene.animation = animation
+        app.set_animation_settings(fps=24, start=1, end=24, loop=True)
+        app.set_animation_frame(1)
+        tick()
+        app.play_animation()
+        tick(1.0 / 24.0)
+        lines.append(measure("clock gaze", lambda i: None, reps * 24 - 1, PLAYBACK_P95_MS, advance=1.0 / 24.0))
+        app.pause_animation()
+    else:
+        # the stand-in: a gaze kind on the probe's jaw bone, its angle set per frame (no eyes in this fixture)
+        if rig is None:
+            rig_region(app, 15)
+        jaw, _ = _probe_jaw_setup(app, "Jaw")
+        lid = app.create_morph_target("Probe gaze")
+        fill_target(app, 15, lid)
+        app.set_morph_driver(MorphDriver(md.GAZE_TEMPORAL, jaw), lid)
+        state = {"side": 0.0}
+        objects = app._objects
+        objects.gaze_source = lambda with_angles=True: md.GazeAngles(
+            frozenset({jaw}), True, {jaw: (state["side"], 0.0)} if with_angles else {})
+        objects.gaze_poses = lambda: True
+        sides = [0.0, 0.0, 10.0, 25.0, 40.0, 25.0, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # crosses 0 % every 6 frames
+
+        def drive(i: int) -> None:
+            state["side"] = sides[i % len(sides)]
+            app._skeleton.show_pose()
+
+        lines.append(f"{name:<26} {count:>6} V  stand-in gaze source on the probe jaw (no eyes); corrective on 15 %")
+        drive(2)
+        tick()
+        lines.append(measure("gaze weight 87.5k", drive, steps, PLAYBACK_P95_MS))
+        app.morph.provider.set_gaze_hold(frozenset())
+        provider_hold = app.morph.provider.set_gaze_hold
+        app.morph.provider.set_gaze_hold = lambda objects_: provider_hold(frozenset())
+        lines.append(measure("... no hold", drive, min(steps, 48), PLAYBACK_P95_MS))
+    window.close()
+    return lines
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.memory:
@@ -1187,11 +1352,21 @@ def main(argv=None) -> int:
         args.assets = [LIDS_ASSET]
     if args.only_rest_cross and args.assets == list(DEFAULT_ASSETS):
         args.assets = list(REST_CROSS_ASSETS)
+    if args.only_gaze and args.assets == list(DEFAULT_ASSETS):
+        args.assets = list(GAZE_ASSETS)
     paths = [resolve_mesh(a) for a in args.assets]
     lines = []
     if args.only_rest_cross:
         for path in paths:
             rows = rest_cross_rows(path, args.steps, args.reps)
+            if not lines:
+                lines = _header(args)
+            lines += rows
+        print("\n".join(lines))
+        return 0
+    if args.only_gaze:
+        for path in paths:
+            rows = gaze_rows(path, args.steps, args.reps)
             if not lines:
                 lines = _header(args)
             lines += rows

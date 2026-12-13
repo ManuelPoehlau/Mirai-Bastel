@@ -130,6 +130,11 @@ class MorphController:
         #: AD-045 §4 (slice 3): what driven weights are computed from (wired to the skeleton controller's rig, lid and
         #: jaw values); None = nothing drives
         self.driver_inputs = lambda: None
+        #: AD-048 §21 R3: the E6 gate changed without a pose step (a link, Undo, a load) - True when the shown pose must
+        #: be re-derived first (wired to the object controller), and the call that does it (`SkeletonController.show_pose`;
+        #: it ends in `update_driven` again)
+        self.gaze_gate_stale = lambda: False
+        self.reshow_pose = lambda: None
         # what the open view's pose context was last computed from (rig, shown pose, base placement, weights, target)
         self._follow_key: tuple | None = None
         self.display.after_refresh = self.follow_pose
@@ -228,10 +233,15 @@ class MorphController:
         if driver is None:
             return None
         provider = self.display.provider
-        source = morph_drivers.source_label(driver, self.services.scene.rig)
+        rig = self.services.scene.rig
+        source = morph_drivers.source_label(driver, rig)
         dead = provider.driven_dead.get(obj.id, {}).get(lid)
         name = obj.mesh.point_layer_info(lid).name
         state = f"tot: {dead}" if dead else f"{provider.weight(obj.id, lid)} %"
+        inputs = self.driver_inputs()
+        if not dead and inputs is not None and driver.kind in morph_drivers.GAZE_DRIVER_KINDS:
+            # AD-048 §13: the angle beside the percent („38,5° von 45°“)
+            state += ", " + morph_drivers.gaze_angle_text(driver, inputs.gaze)
         return f"‚{name}‘ folgt {source} ({state})"
 
     def driven_refused(self, lid, label: str = "Morph weight") -> bool:
@@ -244,12 +254,19 @@ class MorphController:
 
     def update_driven(self) -> bool:
         """AD-045 §4.2: re-derive every driven weight of the scene from the source values (after a shown-pose change,
-        a link change, Undo / Redo, a load) and refresh the mix when a shown weight changed. True = changed."""
+        a link change, Undo / Redo, a load) and refresh the mix when a shown weight changed. True = changed.
+        AD-048: when the E6 gate is stale the shown pose is re-derived first (it calls this again, consistent then);
+        the objects with a live gaze-driven target keep their mix at 0 % while the gaze drives the eye bones (§7.3)."""
+        if self.gaze_gate_stale():
+            self.reshow_pose()
+            return True
         inputs = self.driver_inputs()
         driven: dict = {}
         dead: dict = {}
+        gaze_held = set()
         if inputs is not None:
             view_id = None if self.view is None else self.view.view_obj.id
+            gazing = bool(inputs.gaze.angles)
             for oid, obj in self.services.scene.objects.items():
                 if oid == view_id:
                     continue
@@ -259,6 +276,10 @@ class MorphController:
                     reasons = {lid: d.dead for lid, d in found.items() if d.dead is not None}
                     if reasons:
                         dead[oid] = reasons
+                    if gazing and any(d.dead is None and obj.mesh.point_layer_info(lid).driver.kind
+                                      in morph_drivers.GAZE_DRIVER_KINDS for lid, d in found.items()):
+                        gaze_held.add(oid)
+        self.display.provider.set_gaze_hold(gaze_held)
         changed = self.display.provider.set_driven(driven, dead)
         if changed:
             self.display.refresh()

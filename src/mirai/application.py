@@ -717,9 +717,14 @@ class Application:
         self._skeleton.on_pose_shown = self._on_pose_shown
         # AD-045 §3.3: an open morph view in the pose names it in its texts
         self._morph.pose_label = self._skeleton.pose_label
-        # AD-045 §4 (slice 3): driven morph weights follow the lid and jaw slider values
+        # AD-045 §4 (slice 3): driven morph weights follow the lid and jaw slider values; AD-048: and the gaze's per-eye
+        # angles of the shown pose. A „Fester Punkt“ gaze with a follower is a pose (E6); a link change that flips it
+        # re-derives the shown pose before the weights (§21 R3)
         self._morph.driver_inputs = lambda: DriverInputs(
-            self.scene.rig, self._skeleton.lid_values, self._skeleton.jaw_values)
+            self.scene.rig, self._skeleton.lid_values, self._skeleton.jaw_values, self._objects.gaze_source())
+        self._skeleton.gaze_posed = self._objects.gaze_poses
+        self._morph.gaze_gate_stale = lambda: self._objects.gaze_gate != self._objects.gaze_poses()
+        self._morph.reshow_pose = self._skeleton.show_pose
         # AD-045 §3.5: a bound twin beside a morph view in the pose shows its original's posed surface
         self.skin.provider.twin_keys = self._objects.posed_twin_keys
         self._objects.refresh_pose = self._skeleton.show_pose
@@ -2359,6 +2364,15 @@ class Application:
         """(yaw, pitch) in degrees of the point the eyes look at now, as the gaze pad shows it; None in mode "rest" or
         without eyes. See `EyeRoom.gaze_angles`."""
         return self._eyes.gaze_angles()
+
+    def gaze_followers(self) -> int:
+        """AD-048 §13: how many morph targets follow a live gaze source (the eye panel's hint)."""
+        return self._objects.gaze_followers()
+
+    @property
+    def gaze_posed(self) -> bool:
+        """AD-048 E6: the gaze counts as a pose now („Fester Punkt“ and a target follows it; `6` parks it)."""
+        return self._objects.gaze_poses()
 
     def set_eye_iris_image(self, path: str | Path | None) -> bool:
         """The iris image of every selected eye (AD-033 §4.1: the object's texture, AD-026), one Undo step. A JSON beside
@@ -6489,8 +6503,8 @@ class Application:
 
     def morph_driver_options(self) -> list:
         """AD-045 §6: the „Folgt:“ combo's sources now - `[(label, core.MorphDriver)]` (jaw controls, then upper / lower
-        lid per lid control); „—“ (unlink) is `set_morph_driver(None)`."""
-        return morph_drivers.source_options(self.scene.rig)
+        lid per lid control, then the gaze kinds per eye bone, AD-048 §13); „—“ (unlink) is `set_morph_driver(None)`."""
+        return morph_drivers.source_options(self.scene.rig, self._objects.gaze_source(with_angles=False))
 
     def morph_driver(self, lid=None):
         """The `core.MorphDriver` a target of the document edit object follows (default: the current one), None = none."""

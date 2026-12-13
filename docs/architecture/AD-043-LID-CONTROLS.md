@@ -334,6 +334,9 @@ promise ("the mesh is posed (6 = rest pose)"). "Reset bone" clears the user chan
 starts a new pose (the old `last_*` is replaced the next time `6` goes to rest, as today).
 *Amended 2026-12-04 (AD-044 §5, slice 2):* `6` takes the jaw's „Öffnen“ values along (`last_jaw_values`) — pose, lid
 values and jaw values go to rest and come back together; a jaw-only pose toggles too. The lid values behave as above.
+*Amended 2026-12-13 ([AD-048](AD-048-GAZE-CORRECTIVES.md) E6, slice 2):* while the gaze counts as a pose („Fester Punkt“
+with a gaze follower), `6` also sets the gaze to „Ruhe“ (its point kept) and brings it back with the pose — only if the
+gaze is still „Ruhe“ then (a mode chosen meanwhile wins). Without a gaze follower `6` leaves the gaze alone.
 
 ### 5.3 Saving the values (L5)
 
@@ -421,6 +424,8 @@ keys of the manual channel compose by the same "add" rule (§4.4). The panel wou
 - *(2026-12-12)* **Both points above are proposed as [AD-048](AD-048-GAZE-CORRECTIVES.md)** (PROPOSED): part A —
   a target follows one eye's gaze angle (four kinds per eye on the AD-045 record); part B — the lid follow as
   `LidControl.upper_follow` / `lower_follow` `(up, down)`, composed as above, faded by the lid's closing fraction.
+  *(2026-12-13)* **Part A built as AD-048 slice 2** (four gaze kinds per eye, the angle per eye, §22 there); the data of
+  part B is in the Core (slice 1), its channel is slice 3.
 - **DQ skinning** (AD-028 X-4) stays possible on the same weights; for points at 1.0 on a lid bone it changes nothing.
 
 ## 9. Effect on decided documents

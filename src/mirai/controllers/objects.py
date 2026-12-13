@@ -35,7 +35,7 @@ from core.scene import IDENTITY_TRANSFORM
 from viewport.eye_pass import EyeDraw
 from viewport.gl_render_store import DEFAULT_BASE_COLOR
 
-from .. import bone_links, eye_gaze, jaw_controls, lid_controls, object_space, sclera_map
+from .. import bone_links, eye_gaze, jaw_controls, lid_controls, morph_drivers, object_space, sclera_map
 from ..eye_object import (
     DEFAULT_EYE,
     cornea_triangles,
@@ -52,6 +52,7 @@ from ..interaction.dial import PRECISION_GAIN, DialAngle
 from ..interaction.tools.rotate import RotateTool
 from ..interaction.tools.scale import ScaleTool
 from ..interaction.tools.transform import _resolve_space
+from ..morph_targets import morph_target_ids
 from ..object_mirror import PLANES as MIRROR_PLANES, in_sync, mirror_mesh, mirror_placement, mirror_transform
 from ..object_space import ObjectSpaceCamera
 from ..scene_objects import (
@@ -349,6 +350,11 @@ class ObjectController:
         #: gaze), set by `shown_pose`; and the call that re-derives the shown pose (wired to
         #: `SkeletonController.show_pose`; without a rig cluster: redraw only)
         self.gaze_driven: dict = {}
+        #: AD-048 §3.2: per driven eye bone `(side°, height°)` of the turn the gaze gives it in the shown pose ({} while
+        #: the gaze drives no bone), and the E6 gate (`gaze_poses`) the shown pose was built with (§21 R3: a link change
+        #: without a pose step makes it stale, `MorphController.update_driven` re-derives the pose then)
+        self.gaze_angles: dict = {}
+        self.gaze_gate: bool = False
         self.refresh_pose: Callable[[], None] = self.sync_views
         #: AD-043 §4.4: the lid sliders' channels (`{lid BoneId: rotation}`; wired to `SkeletonController.lid_channels`)
         self.lid_channels: Callable[[], dict] = dict
@@ -436,25 +442,70 @@ class ObjectController:
         scene = self.services.scene
         rig = scene.rig
         self.gaze_driven = {}
-        if self.services.display.eye_gaze.mode == "rest" or not (lids_posed or is_posed(rig, pose)):
+        self.gaze_angles = {}
+        # AD-048 E6 (§8.2 Z): a „Fester Punkt“ gaze that something follows is a pose of its own
+        self.gaze_gate = gaze_posed = self.gaze_poses()
+        if self.services.display.eye_gaze.mode == "rest" or not (lids_posed or gaze_posed or is_posed(rig, pose)):
             return pose
         driven = bone_links.gaze_bones(rig, self.gaze_eyes())
         if not driven:
             return pose
         user = skin_transforms(rig, pose)
-        target = self.gaze_target(self.gaze_frame(user))
+        frame = self.gaze_frame(user)
+        target = self.gaze_target(frame)
         if target is None:
             return pose
         shown = dict(pose)
+        angles = {}
         for bone, eye in driven.items():
             parent = rig.bone(bone).parent
-            channel = bone_links.gaze_channel(eye, rig, bone, None if parent is None else user.get(parent), target)
+            skin = None if parent is None else user.get(parent)
+            channel = bone_links.gaze_channel(eye, rig, bone, skin, target)
             if channel.is_identity:
                 shown.pop(bone, None)
             else:
                 shown[bone] = channel
+            # §3.2: the same head-carried eye and target as the channel, so the angle is the one the bone shows
+            carried = eye if skin is None else bone_links.Placed(eye, bone_links.follow(eye.transform, eye.pivot, skin))
+            angles[bone] = eye_gaze.eye_angles(carried, target, eye_gaze.temporal_sign(frame, carried))
         self.gaze_driven = driven
+        self.gaze_angles = angles
         return shown
+
+    def gaze_source(self, with_angles: bool = True) -> morph_drivers.GazeAngles:
+        """AD-048 §3.2 / §4.2: the gaze as a morph source now - the eye bones a drawn eye follows, whether two eyes
+        gaze, and (`with_angles`) the per-eye angles of the shown pose."""
+        eyes = self.gaze_eyes()
+        bones = frozenset(bone_links.gaze_bones(self.services.scene.rig, eyes))
+        angles = {b: a for b, a in self.gaze_angles.items() if b in bones} if with_angles else {}
+        return morph_drivers.GazeAngles(bones, len(eyes) >= 2, angles)
+
+    def gaze_followers(self) -> int:
+        """AD-048 §8.2 / §13: how many morph targets in the scene follow a live gaze source (a gaze kind whose eye
+        bone a drawn eye follows; Schläfe / Nase with two eyes). The lid follow joins in slice 3 (§21 R3)."""
+        scene = self.services.scene
+        rig = scene.rig
+        if rig is None:
+            return 0
+        source = None
+        count = 0
+        for obj in scene.objects.values():
+            mesh = obj.mesh
+            for lid in morph_target_ids(mesh):
+                driver = mesh.point_layer_info(lid).driver
+                if driver is None or driver.kind not in morph_drivers.GAZE_DRIVER_KINDS:
+                    continue
+                if source is None:
+                    source = self.gaze_source(with_angles=False)
+                if morph_drivers.dead_reason(driver, rig, source) is None:
+                    count += 1
+        return count
+
+    def gaze_poses(self) -> bool:
+        """AD-048 E6 (§8.2 Z): the gaze counts as a pose - mode „target“ (the pad, an animated gaze) with a point, and
+        a live gaze follower in the scene. „Camera“ / „mouse“ never on their own (AD-036 E2 as before)."""
+        gaze = self.services.display.eye_gaze
+        return gaze.mode == "target" and gaze.target is not None and self.gaze_followers() > 0
 
     def gaze_changed(self) -> None:
         """The gaze's mode, focus or target changed: re-derive the shown pose (in a pose the gaze drives the eye bones)
