@@ -1294,7 +1294,12 @@ iris table follow one light; asserted per sample). Mean over the 9 sets, error a
   terms (sclera, tear film) and costs a little on the skin.
 - Figures: `docs/research/lookdev_progressive_assets_2026-12-14/` (Q-LD3B-6_*, Q-LD3B-7_*). Details and the side finding
   (the stored frame of Stage 1 had hidden a broken map-only probe) in `experiments/lookdev_progressive/README.md`.
-- Q-LD3B-6 / Q-LD3B-7: open, Manu decides on these images. Stage 3 stays gated on that.
+- **Q-LD3B-6 decided (Manu, 2026-12-14, on the panels): „C: Glanz bleibt in der Mitte“.** In every Stage-3 sample
+  the eye look's soft highlight (`area_key` in `key_reflection`) keeps the central key's direction and frame
+  (`u_key_dir`, `u_ld_key_up` / `u_ld_key_right` of the interactive frame), its radiance divided by the sample's intensity
+  scale, so the refined highlight equals the interactive one; every other key entry moves with the sample as §15.12.2
+  requires. This is the one exception to §15.12.2 item 2 (the experiment's form: `JKF16-mitte`, `eyes.py`).
+- Q-LD3B-7: open. Stage 3 stays gated on it and on Manu's build decision.
 
 #### 15.11.6 Follow-up — the accumulator compiles on the room's entry (2026-12-05)
 
