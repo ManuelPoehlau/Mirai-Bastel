@@ -33,11 +33,12 @@ practical test and the production probe row (§24.4–§24.5) are open. **§26 �
 2026-12-01** (A1; Manu: Q-EYE-2 „The S8 diffuse area-light model should affect both skin and eye diffuse lighting“,
 Q-EYE-1 eye wrap independent, Q-EYE-3 cornea / film unchanged): the eye's diffuse terms take the lights' sizes as the
 skin's do (the skin's `LD_AREA_SRC`), the iris's key table is the mean over the key's disc; effect off = every eye pin;
-the controlled comparison (§26.5) and three remaining differences (§26.6); practical test (§26.8) and the reference-PC
-row open. **§27 built 2026-12-01** (Manu: „crescent fix in new session“; §26.6 point 3): the iris's key is looked up
+the controlled comparison (§26.5) and three remaining differences (§26.6); **practical test passed** (Manu, 2026-12-14 (chat, entered by the agent): „A1 –
+visuelle Abnahme: bestanden“, §26.8); Q-A1-2 decided (own eye wrap, start 0.0, not built yet); the reference-PC row
+open. **§27 built 2026-12-01** (Manu: „crescent fix in new session“; §26.6 point 3): the iris's key is looked up
 where the refracted key enters the cornea, so the eyeball's own shrunk shadow (§25) no longer darkens the crescent under
 a side key; a lid or plate still shadows the iris; only the LD_SHADOW + IRIS sources changed (two pins re-pinned);
-practical test §27.6 open.
+practical test §27.6: „scheint zu passen“ (Manu, 2026-12-14 (chat, entered by the agent)); its reference-PC row (§27.5) open.
 **Why now:** Manu, 2026-11-21: „LookDev P3 vor LD-3 vorziehen“
 ([proposal §0.1](../design/LOOKDEV_P2_ARCHITECTURE_UX_PROPOSAL_2026-11-19.md), [AD-038](AD-038-LOOKDEV-ROOM-M1.md)
 §13.6). P3 needs its own AD before any `src/` change and fixes the order of the P3 items.
@@ -2373,8 +2374,13 @@ LookDev, studio **Dramatic**, Creature Skin as saved, „Schatten“, „Augen-S
 7. **Umschalten** von „Weiches Licht“: höchstens ein Bild mit der Statuszeile, kein Ruckeln danach.
 
 **Open questions for Manu [O]:**
-- **Q-A1-1:** A1 visuell angenommen? (Danach erst AD-040 Stufe 3, §15.12.)
+- **Q-A1-1:** A1 visuell angenommen? (Danach erst AD-040 Stufe 3, §15.12.) **Entschieden (Manu, 2026-12-14 (chat, entered by the agent)): „A1 –
+  visuelle Abnahme: bestanden.“** Damit ist die A1-Bedingung von AD-040 §15.12.2 Punkt 8 erfüllt; Stufe 3 wartet
+  weiter auf E-5 mit Augen (§15.12.4). Die Messzeile auf dem Referenz-PC (§26.7) ist weiter offen.
 - **Q-A1-2 (= Q-EYE-1):** nach Punkt 5 - eigener Wrap für das Auge (ein Augen-Materialwert), oder Wrap 0 lassen?
+  **Entschieden (Manu, 2026-12-14 (chat, entered by the agent)): „Eye Wrap: eigene, unabhängige Einstellung. Startwert bleibt 0.0, später am
+  Gollum-Modell abstimmen.“** Nicht gebaut: heute hat das Auge den festen Wrap 0; ein eigener Augen-Wrap-Wert ist ein
+  späterer kleiner Schritt (Startwert 0.0 = das heutige Bild).
 - **Q-A1-3:** §26.6 Punkt 3 (die Sichel im Eigenschatten) als eigene S2/§25-Korrektur vor Stufe 3?
 
 
@@ -2490,7 +2496,9 @@ LookDev, **Dramatic**, „Schatten“ an.
    obere Iris - jetzt etwas tiefer und kräftiger als vorher (die Iris liegt hinter der Hornhaut). Wirkt das richtig,
    oder zu stark?
 
-**Open question [O]:** **Q-27-1:** Lid-Schatten auf der Iris bei hohem Key so (Punkt 2) angenommen?
+**Open question [O]:** **Q-27-1:** Lid-Schatten auf der Iris bei hohem Key so (Punkt 2) angenommen? **Manu,
+2026-12-14 (chat, entered by the agent): „§27 – Crescent-Fix: scheint zu passen.“** The reference-PC row (§27.5) stays
+open.
 
 ---
 

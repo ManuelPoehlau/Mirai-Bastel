@@ -12,7 +12,9 @@ built 2026-12-01 (§15.10)**; reference-PC run done 2026-12-01 (still LookDev 1.
 §15.10.4), Manu: fan quiet when still. **Stage 2 (§15.3, the linear accumulator) built 2026-12-01 (§15.11)**;
 reference-PC run done 2026-12-05 (§15.11.5: 8 samples in 0.4 / 0.75 s after the wait, framed / close; 10.4 /
 24.4 ms GPU per sample; 60 Hz held, the longest tick 43 ms; converged 1.5–1.7 % GPU busy); the first refinement's
-405 ms compile moved to the room's entry (§15.11.6); Manu's practical test (§15.9 point 3) open, then Stage 3. Q-LD3B-4 (the
+405 ms compile moved to the room's entry (§15.11.6); Manu's practical test (§15.9 point 3) open, then Stage 3. **Stage 3 gate (§15.12), 2026-12-14:** A1 visually
+accepted (Manu, AD-039 §26.8 Q-A1-1); the eye-visible E-5 (§15.12.4) not yet run - Stage 3 stays unbuilt until it is
+evaluated and Manu approves the build. Q-LD3B-4 (the
 highlight, after Stage 3) and Q-LD3B-5 (Worklight, outside LD-3) open.
 Proposed 2026-11-25 (Architecture Gate). The number AD-040 follows
 AD-039. New class, file and panel names stay `PROVISIONAL` until built.
