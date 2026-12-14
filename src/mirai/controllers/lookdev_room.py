@@ -546,7 +546,7 @@ class LookdevRoom:
         viewport.set_lookdev_effects(state.effects, state.studio)
         q = self.quality
         viewport.set_lookdev_reachable(reachable(q.tier, state.effects, viewport.lookdev_features(), q.refine,
-                                                 q.idle_tier, q.drag_updates))
+                                                 q.idle_tier, q.drag_updates, state.key.size))
 
     def quality_step(self, dt: float, held: bool) -> None:
         """AD-040 §3.2 / §4: once per tick while the room shows LookDev, after the refreshes and `Viewport.sync` (the
@@ -576,14 +576,15 @@ class LookdevRoom:
         tier = self.quality_tier()
         features = viewport.lookdev_features()
         signature = viewport.lookdev_signature(self.services.viewport_size, self.quality_key())
+        key_size = self.studio.key.size  # AD-040 §15.4: Maximal's sample count follows the key's size
         idle = resolve(tier, self.studio.effects, features, q.refine, REFINE, q.idle_tier, self.ceiling.drops,
-                       q.drag_updates)
+                       q.drag_updates, key_size)
         done = viewport.lookdev_samples() if idle.samples > 1 else None
         self.activity.samples = idle.samples if done is not None else 1
         was_idle = self.activity.idle
         state = self.activity.step(signature, held, dt, done)
         config = resolve(tier, self.studio.effects, features, q.refine, state, q.idle_tier, self.ceiling.drops,
-                         q.drag_updates)
+                         q.drag_updates, key_size)
         if not self.activity.idle:
             self.refine_clock, self.refine_took = 0.0, None
             self.scheduler.restart()

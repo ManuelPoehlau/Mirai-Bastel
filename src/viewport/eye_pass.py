@@ -232,18 +232,22 @@ class EyePass:
 
     def program_key(self, display: EyeDisplay, level: int, fit: bool, look: bool = False, iris: bool = False,
                     sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False,
-                    area_diffuse: bool = False) -> tuple:
+                    area_diffuse: bool = False, soft_centre: bool = False) -> tuple:
         """The program cache key. AD-038 §5.1: 9 values; `lookdev` sits before `sclera`, which stays the last.
         AD-039 §5: an `LD_SHADOW` program's key has 10, `True` inserted before `sclera`; without it the key is the one
         before S2 (as its sources are). AD-039 §26: an `AREA_DIFFUSE` program's key has the marker `"AREA_DIFFUSE"`
-        inserted before `sclera` as well (after the shadow's `True`); without it the key is the one before."""
+        inserted before `sclera` as well (after the shadow's `True`); without it the key is the one before. AD-040
+        §15.12.4: a `SOFT_CENTRE` program (a Stage-3 sample's, with `lookdev` and `look`) has the marker
+        `"SOFT_CENTRE"` after those; without it the key is the one before."""
         shadow = (True,) if ld_shadow and lookdev else ()
         area = ("AREA_DIFFUSE",) if area_diffuse and lookdev else ()
+        centre = ("SOFT_CENTRE",) if soft_centre and lookdev and look else ()
         return (display.refraction, int(level), display.reflection, bool(fit), self.debug_kind, bool(look),
-                bool(iris and look), bool(lookdev)) + shadow + area + (bool(sclera),)
+                bool(iris and look), bool(lookdev)) + shadow + area + centre + (bool(sclera),)
 
     def program(self, display: EyeDisplay, level: int, fit: bool, look: bool = False, iris: bool = False,
-                sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False, area_diffuse: bool = False):
+                sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False, area_diffuse: bool = False,
+                soft_centre: bool = False):
         from pyglet.graphics.shader import Shader, ShaderProgram
 
         from .gl_render_store import GLRenderStore
@@ -251,7 +255,9 @@ class EyePass:
         iris = bool(iris and look)
         ld_shadow = bool(ld_shadow and lookdev)
         area_diffuse = bool(area_diffuse and lookdev)
-        key = self.program_key(display, level, fit, look, iris, sclera, lookdev, ld_shadow, area_diffuse)
+        soft_centre = bool(soft_centre and lookdev and look)
+        key = self.program_key(display, level, fit, look, iris, sclera, lookdev, ld_shadow, area_diffuse,
+                               soft_centre)
         program = self.programs.get(key)
         if program is None:
             if ld_shadow:
@@ -261,7 +267,7 @@ class EyePass:
             attributes = GLRenderStore.program().attributes
             locations = {"position": attributes["position"]["location"], "normal": attributes["normal"]["location"]}
             sources = es.shell_sources(locations, display.refraction, level, display.reflection, fit, self.debug_kind,
-                                       look, iris, sclera, lookdev, ld_shadow, area_diffuse)
+                                       look, iris, sclera, lookdev, ld_shadow, area_diffuse, soft_centre)
             program = ShaderProgram(*(Shader(src, kind) for src, kind in sources))
             self.programs[key] = program
         return program
@@ -517,14 +523,18 @@ class EyePass:
         return (draw.spec.limbus_level, fit, look, iris, sclera is not None)
 
     def draw(self, render_mesh, draw: EyeDraw, light: dict, display: EyeDisplay, lighting: dict | None = None,
-             shadow=None, area_diffuse: bool = False) -> bool:
+             shadow=None, area_diffuse: bool = False, soft_centre=None) -> bool:
         """Draw one eye entry. False = nothing drawn (no VertexList / camera yet): the caller draws it as usual.
         AD-038 §5.1: `lighting` = a LookDev frame dict (`lookdev_optics.frame_uniforms`) draws the LOOKDEV variant with
         its values - the 7 Worklight names then carry the LookDev key and fill (D2); None is today's call.
         AD-039 §5: `shadow` = a rendered `KeyShadow` (with `lighting`) draws the LOOKDEV + LD_SHADOW variant: the
         head's lids, brow and nose shadow the eye's key; its map on `SHADOW_UNIT` for the draw, freed after it.
         AD-039 §26: `area_diffuse` (with `lighting`, S8 „Weiches Licht“) draws the AREA_DIFFUSE variant: the eye's
-        diffuse light from the lights as finite emitters, as the skin's."""
+        diffuse light from the lights as finite emitters, as the skin's.
+        AD-040 §15.12.4 (Q-LD3B-6): `soft_centre` = (direction, up, right, radiance scale) of the central key, with
+        `lighting` a Stage-3 sample's frame: an eye with a look draws the SOFT_CENTRE variant - its soft highlight on
+        that key, `u_soft_radiance` x the scale (1 / the sample's intensity scale); every other key term follows
+        `lighting`."""
         from pyglet import gl
 
         from .gl_render_store import GLRenderStore
@@ -548,8 +558,9 @@ class EyePass:
             sclera = None  # the base colour, as for a missing file
         lookdev = lighting is not None
         shadow = shadow if lookdev and shadow is not None and shadow.ready else None
+        centred = soft_centre is not None and lookdev and look
         program = self.program(display, draw.spec.limbus_level, "u_fit_lab" in values, look, iris, sclera is not None,
-                               lookdev, shadow is not None, area_diffuse)
+                               lookdev, shadow is not None, area_diffuse, centred)
         model = store.uniform_data("model_uniforms")
         model = list(model) if len(model) == 16 else [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
         if lookdev:
@@ -565,6 +576,10 @@ class EyePass:
             noise = self.noise_texture()
             values.update(look_uniforms(draw))
             values.update({"u_rest": rest_rotation(draw, model), "u_noise_texture": NOISE_UNIT})
+            if centred:
+                direction, up, right, scale = soft_centre
+                values.update({"u_soft_dir": tuple(direction), "u_soft_up": tuple(up), "u_soft_right": tuple(right)})
+                values["u_soft_radiance"] = values["u_soft_radiance"] * float(scale)
         table = None
         if iris:
             values.update(iris_uniforms(draw, model, light["u_key_dir"], texture.width))

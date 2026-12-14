@@ -13,9 +13,10 @@ built 2026-12-01 (§15.10)**; reference-PC run done 2026-12-01 (still LookDev 1.
 reference-PC run done 2026-12-05 (§15.11.5: 8 samples in 0.4 / 0.75 s after the wait, framed / close; 10.4 /
 24.4 ms GPU per sample; 60 Hz held, the longest tick 43 ms; converged 1.5–1.7 % GPU busy); the first refinement's
 405 ms compile moved to the room's entry (§15.11.6); Manu's practical test (§15.9 point 3) open, then Stage 3. **Stage 3 gate (§15.12), 2026-12-14:** A1 visually
-accepted (Manu, AD-039 §26.8 Q-A1-1); the eye-visible E-5 (§15.12.4) not yet run - Stage 3 stays unbuilt until it is
-evaluated and Manu approves the build. Q-LD3B-4 (the
-highlight, after Stage 3) and Q-LD3B-5 (Worklight, outside LD-3) open.
+accepted (Manu, AD-039 §26.8 Q-A1-1); the eye-visible E-5 run (§15.12.4), Q-LD3B-6 = C and Q-LD3B-7 = size 0 decided.
+**Stage 3 (§15.4, the whole jittered key) built 2026-12-14 (§15.13)** on Manu's „los“; reference-PC run and Manu's
+practical test (§15.13.4, folding in Stage 2's) open. Q-LD3B-4 (the highlight, judged in that practical test) and
+Q-LD3B-5 (Worklight, outside LD-3) open.
 Proposed 2026-11-25 (Architecture Gate). The number AD-040 follows
 AD-039. New class, file and panel names stay `PROVISIONAL` until built.
 **Decisions taken into it** (Manu, 2026-11-25, verbatim): „F-R1 bis F-R4 wie vorgeschlagen, F-R5 Bild speichern
@@ -926,7 +927,8 @@ order (AD-039 §26 first, then Stage 3). Where they differ, §15.12 wins.
 3. **After Stage 2 and after Stage 3:** their gates, a reference-PC run of the sample cost, Manu's practical test.
    Stage 2 built 2026-12-01 (§15.11; gates S2-* green in the container); `probe.py --rows s2` on the reference PC
    **done 2026-12-05** (§15.11.5, every expectation met but one first-use hitch, fixed in §15.11.6); Manu's practical
-   test (§15.11.5) open.
+   test (§15.11.5) open. Stage 3 built 2026-12-14 (§15.13; gates S3-1 … S3-4 green in the container); `probe.py --rows
+   s2` on the reference PC and Manu's practical test (§15.13.4, Stage 2's folded in) open.
 
 ### 15.10 Implementation note — Stage 1 built (2026-12-01)
 
@@ -1320,3 +1322,112 @@ iris table follow one light; asserted per sample). Mean over the 9 sets, error a
   Runs (container, 2026-12-05): `test_gl_lookdev_accum.py` 16, `test_gl_lookdev_quality.py` 20,
   `test_gl_lookdev_stored.py` 18 passed (each in its own xvfb process); `test_lookdev_quality.py`,
   `test_lookdev_room.py`, `test_gui_lookdev_model.py` 68 passed.
+
+### 15.13 Implementation note — Stage 3 built (2026-12-14)
+
+**Decision:** Manu, 2026-12-14: „los“ (the go for the Stage-3 build after A1's acceptance and the eye-visible E-5,
+§15.12.4, with Q-LD3B-6 = C and Q-LD3B-7 = size 0). Built on `main` @ `ae4bf0a` (E-5 and both decisions merged),
+branch `claude/ad040-stage3`. Requirements §15.12.2, gates §15.12.3.
+
+**Kurzfassung (Deutsch):**
+- „In Ruhe verfeinern“ mit **Ruhe-Qualität Maximal** rechnet jetzt den **wandernden Key**: Pro Probe steht der ganze Key
+  auf einem Punkt seiner Lichtscheibe (Größe 0, Helligkeit × 2 / (1 + cos σ)), mit eigener scharfer Schattenkarte aus
+  dieser Richtung; Haut und Auge sehen dasselbe Licht. Dazu weiter der Kamera-Versatz (Kantenglättung). **16 Proben**
+  bis Key-Größe 0.45, **32** darüber. Die Statuszeile zeigt „Ruhe – Maximal · Verfeinern 5/16“.
+- Der weiche Schatten S9 ist in diesen Proben aus (die Proben sind der Halbschatten), die 2048²-Karte entfällt
+  (Q-LD3B-3); der 256-Sample-Cube bleibt. **Hoch** in Ruhe bleibt wie Stufe 2 (S9 + 8 Proben Kamera-Versatz).
+- **Augenglanz (Q-LD3B-6 = C):** der weiche Glanzpunkt des Augen-Looks bleibt in jeder Probe am zentralen Key, so wie
+  im Arbeitsbild; Iris, Hornhaut, Sklera und Tränenfilm folgen dem wandernden Key.
+- Die Lastgrenze (50 ms) wirft zuerst den wandernden Key ab (dann ist Maximal wieder wie Stufe 2), dann S9.
+- Das Arbeitsbild (beim Bewegen) ist unverändert; „In Ruhe verfeinern“ aus = wie vorher.
+
+#### 15.13.1 What is built
+
+| Layer | Built |
+|---|---|
+| `viewport/lookdev_optics.py` | `KEY_ENTRIES`; `key_sample_frame(frame, direction, colour_scale, size)` - a new dict with new light lists, the seven key entries from one direction / colour / size (§15.12.2 items 1–3); `frame_uniforms` writes its key through it (bit for bit the values of before); `key_sample_scale(size)` = 2 / (1 + cos σ); `key_cap_directions(key, size, n)` - the Vogel spiral of the E-5 reference (`eye_optics.cap_directions`, sin σ = size × sin 40°) |
+| `viewport/lookdev_quality.py` | `RenderConfig.key_samples`; `KEY_SAMPLES` 16, `KEY_SAMPLES_LARGE` 32, `KEY_SAMPLES_SIZE` 0.45 (`PROVISIONAL`); `resolve(..., key_size)`: Maximal in Ruhe with accumulation = the whole jittered key (N by size, camera jitter, S9 off, 1024 map, 256 cube); `IDLE_DROPS` = („key_samples“, „soft_shadow“, „shadow_size“): the first drop returns Maximal to Stage 2's form; the 2048² map only without accumulation (LD-3a's Maximal); `held_back` names S9 as „in Ruhe (Maximal) ersetzt durch den wandernden Key“ |
+| `viewport/viewport.py` | `_refine_step`: sample k with `key_samples` draws `_key_sample(k, N)` (direction k of the disc around `lookdev_frame()`'s key, cached per key / size / N); `_render_lookdev(..., key_sample)`: one `key_sample_frame` dict for skin and eyes, the samples' map (`sample_shadow`, size 0 from that direction, eyes casting as §25), the eye's soft highlight on the frame's key; `_lookdev_programs` / `prepare_lookdev` / `lookdev_prepare_needed`: the SOFT_CENTRE eye variant, the iris's plain bake and the samples' map compile on the room's entry when Maximal is reachable (I-10, the §15.11.6 lesson) |
+| `viewport/lookdev_pass.py`, `lookdev_shadow.py` | `LookdevPass.sample_shadow()` (a second 1024² `KeyShadow`, deleted in `release()`); `KeyShadow.prepare()` / `prepared` |
+| `viewport/eye_shaders.py`, `eye_pass.py` | `shell_sources(..., soft_centre)`: `SOFT_CENTRE` (with LOOKDEV and LOOK) reads `u_soft_dir` / `u_soft_up` / `u_soft_right` in the soft highlight's `area_key` - the only change; without it every source is the one before, character for character (all eye pins unchanged). `EyePass.draw(..., soft_centre=(dir, up, right, radiance scale))`, program key marker `"SOFT_CENTRE"` |
+| `mirai/controllers/lookdev_room.py` | `quality_step` / `push_effects` pass the key's size to `resolve` / `reachable` |
+| `experiments/lookdev_progressive/probe.py` | row `s2`'s Maximal rows now measure Stage 3; the cycle cap 4 → 6 s (32 samples at a 300 ms interval) |
+
+Not touched: Core, the scene format, `main.py`, `config/keymap.json`, the Worklight path, Auto, the skin shaders and
+every pin, the accumulator and the stored frame, Hoch in Ruhe.
+
+#### 15.13.2 Where the build differs from §15.4 / §15.12, and why
+
+| # | AD | Built | Why |
+|---|---|---|---|
+| T3-1 | §15.12.2 item 8: Stage 3 „needs no shader change (every pin stays)“ | one eye define, `SOFT_CENTRE`, used only by sample draws; every pin unchanged | Q-LD3B-6 = C (decided after item 8 was written) needs the soft highlight on the central key while `u_key_dir` - which the iris's diffuse key and the cornea also read in the same shader - moves with the sample; no uniform-only override can separate them. The decision names the experiment's form (`JKF16-mitte`, a shader patch in `eyes.py`); built the same way behind a define, like every earlier eye variant |
+| T3-2 | §15.12.2 item 2: every key entry describes the sampled light | all seven do; the eye's soft highlight alone reads the extra `u_soft_*` (the central key's `u_key_dir` / `u_ld_key_up` / `u_ld_key_right`) and `u_soft_radiance` × 1 / scale | the exception Q-LD3B-6 records (§15.12.4) |
+| T3-3 | §15.4: N = 16 up to 0.45, 32 above; Q-LD3B-3 drops the 2048² map | as written; without accumulation Maximal keeps LD-3a's 2048² map and S9 | Q-LD3B-3's reason (the samples' maps are full resolution) holds only where samples exist |
+| T3-4 | §15.3: the ceiling drops the jittered key first | `IDLE_DROPS` („key_samples“, „soft_shadow“, „shadow_size“); a drop that does not apply to the configuration changes nothing (the next window drops the next) | one fixed order for both cases (with and without accumulation) |
+| T3-5 | §15.4: the map rendered from the sample's direction | `KeyShadow.update` per sample (its key changes every sample: one depth pass ≈ 2 ms [M-RPC §15.1]); the room's map keeps its key | as written; L-8 |
+| T3-6 | — | the polygon-offset depth retake (T-4) renders the frame's key unjittered (the room's map, cached) | it needs only the depth; no sample map, no extra pass |
+
+#### 15.13.3 Tests (container, llvmpipe, 2026-12-14)
+
+| Gate | Test |
+|---|---|
+| S3-1 | `tests/test_lookdev_key_samples.py::test_a_sample_frame_is_the_frame_of_a_studio_with_the_key_turned[centre / rim / diagonal]` (exactly `KEY_ENTRIES` change, each = `frame_uniforms` of the turned studio; fill, rim, studio as the frame; the frame untouched), `::test_the_frame_writes_its_key_through_the_helper_bit_for_bit`; `tests/test_gl_lookdev_stage3.py::test_every_sample_draws_one_sampled_light_and_the_room_keeps_its_frame_and_map` (16 samples: skin and eye share one dict = `key_sample_frame` of sample k, the samples' map for both, the eye's soft highlight on the frame's key with 1 / scale; the cached dict and its lists the same objects and values; the room's map 0 renders, the samples' map 16) |
+| S3-3 | `test_gl_lookdev_stage3.py::test_one_sample_is_the_interactive_frame_of_the_turned_key[centre / rim / diagonal]` - key size 1, the sample against the studio turned there (size 0, intensity × scale): skin and eyes **pixel-identical** (the eye's look without a soft highlight, which Q-LD3B-6 keeps central) |
+| S3-4 | `::test_the_iris_table_follows_each_sample_and_returns_to_the_central_key` (each sample bakes once, the table = `iris_light_table` of the sample's direction within the half-float tolerance, never the previous one; the next interactive frame's table is the one of before, bit for bit - with „Weiches Licht“ the disc mean) |
+| Q-LD3B-6 | `::test_the_soft_centre_variant_with_the_keys_own_frame_is_the_plain_program` (pixel-identical: the variant only re-routes); `test_lookdev_key_samples.py::test_the_soft_centre_variant_changes_only_the_soft_highlights_arguments` (the source diff) |
+| S3-2 | `::test_the_refined_mean_is_closer_to_the_reference_than_s9[0.45 / 1.0]` - the G-6 scene with the E-5 glossy eye; REF = 64 samples of the whole key (Halton camera offsets 0..63), linear light with the inverse tone; mean luminance error on the skin (eye excluded) [M-C]: **size 0.45: refined (16) 0.51 vs S9 1.01 /255; size 1: refined (32) 0.68 vs S9 1.66 /255**. The E-5 run on Gollum (§15.12.4) is the eye-region evidence |
+| I-10 | `::test_the_samples_programs_and_map_are_prepared_on_entry` (Maximal reachable: SOFT_CENTRE, the plain bake and the samples' map prepared; a refinement compiles and creates nothing; Hoch prepares none of them) |
+| pure | `test_lookdev_quality.py`: `test_the_jittered_key_takes_more_samples_for_a_large_key`, `test_the_ceiling_drops_the_jittered_key_then_s9_then_the_large_map`, `test_the_disc_and_the_intensity_scale` (in `test_lookdev_key_samples.py`) |
+
+Changed by Stage 3 (the behaviour they pinned changed): `test_lookdev_quality.py` - `test_resolve_never_draws_an_effect_
+that_is_not_allowed`, `test_resolve_follows_the_tier_table`, `test_reachable_holds_every_tier_...`,
+`test_held_back_says_where_an_effect_is_drawn`, `test_the_configuration_holds_render_fields_only_...` (the new field),
+`test_auto_reason_and_status_lines`, `test_the_idle_ceiling_drops_one_knob_per_measured_window`,
+`test_only_the_idle_configuration_with_refinement_accumulates`, `test_the_app_settles_refines_and_returns_on_a_change`;
+`test_gl_lookdev_quality.py` - `test_with_refinement_the_idle_tier_appears_after_the_wait_...[hoch / maximal]` (was
+`…s9_appears…`, Maximal only), the capture texts („verfeinert 16/16“), `test_the_worklight_creates_no_timer_...` (the
+samples' map instead of the 2048² map); `test_gl_lookdev_stored.py::test_settling_and_converged_composite_in_the_room
+[refine-maximal]` (16 samples).
+
+Runs: see §15.13.5. **Container probe (function check, no valid times):** `xvfb-run -a python
+experiments/lookdev_progressive/probe.py --quick --rows s2` - Hoch converges with 8 samples, Maximal with 16
+(„Ruhe – Maximal · Fertig – 16 Samples“, S9 False, map 1024, cube 256), `glGetError` 0.
+
+#### 15.13.4 Reference-PC run and practical test (§15.9 point 3)
+
+Reference-PC run (about 1 minute): NVIDIA „Maximale Leistung bevorzugen“, repository root, `.venv312`:
+
+```
+python experiments\lookdev_progressive\probe.py --rows s2 | Tee-Object -FilePath lookdev_stage3.txt
+```
+
+Expected: the Hoch rows as §15.11.5; the Maximal rows with **16 samples**, a sample's GPU time about 2 ms above Hoch's
+(the sample's depth pass [M-RPC §15.1]), the tick while refining at most one sample (≤ 50 ms; above it the ceiling drops
+the jittered key and the status line says „ohne Wandernder Key“), to Converged about 16 × sample ms / 0.25 + the 0.3 s
+wait, converged GPU busy ≈ 1.5 % as before.
+
+Practical test (`scenes/Gollum_Head_08.mirai.json`, about 15 minutes; it covers Stage 2's open test, §15.11.5, as
+well): LookDev, Dramatic, SubD 1, „Weicher Schatten“ an, Augen sichtbar, „In Ruhe verfeinern“ an.
+1. **Ruhe-Qualität Hoch** (Stufe 2): Kanten glatt nach etwa einer halben Sekunde, „Verfeinern n/8“, dann „Fertig – 8
+   Samples“; Überblendung weich; Bewegen mitten in der Verfeinerung sofort zurück zum Arbeitsbild.
+2. **Ruhe-Qualität Maximal** (Stufe 3): nach dem Stillstand „Verfeinern n/16“, dann „Fertig – 16 Samples, … s“.
+   Schatten unter Nase, Lidern, Kinn: weicher, natürlicher Halbschatten statt des S9-Saums; keine Treppen, keine
+   einzelnen Schattenkopien.
+3. **„Weichheit“ des Key** im Studio-Panel auf 1.0: „…/32“; der Halbschatten breiter, ohne sichtbare Stufen. Zurück auf den
+   Preset-Wert.
+4. **Augen in Ruhe (Maximal):** der weiche Glanzpunkt sitzt und wirkt wie im Arbeitsbild (Q-LD3B-6); Iris, Lidschatten
+   auf dem Auge und Tränenfilm werden weicher. Nichts flackert beim Übergang.
+5. **Glänzendes Material** (Q-LD3B-4): ein Material mit klar sichtbarem Glanz (z. B. Rauheit herunter) - der Key-Glanz
+   in Ruhe als weicher Flächenglanz statt eines Punkts; ist das als Glanz der Lichtscheibe in Ordnung?
+6. **„Bild speichern“** in Ruhe: „Ruhe (Maximal, verfeinert 16/16)“, das Bild wie gezeigt.
+7. **Lüfter / Last:** während der Verfeinerung hörbar wie Stufe 2, nach „Fertig“ wieder Ruhe.
+
+#### 15.13.5 Runs
+
+| Command | Result |
+|---|---|
+| `xvfb-run -a python -m pytest tests/test_gl_lookdev_stage3.py -q` | 9 passed |
+| `python -m pytest tests/test_lookdev_key_samples.py tests/test_lookdev_quality.py -q` | 6 / 47 passed |
+| every `tests/test_gl_*.py` in its own xvfb process (39 files, `test_gl_eye_pass.py` included: every eye pin unchanged) | 547 passed, 0 failed |
+| `xvfb-run -a python -m pytest <the other 355 files of tests/>` in 3 parallel shards | 9,211 passed, 8 skipped, 0 failed |
+| `xvfb-run -a python -m pytest experiments/lookdev_progressive/tests -q` | 47 passed |

@@ -3,10 +3,10 @@ state and Auto - pure, no GL, no Core.
 
 - `RenderConfig`: render fields only (Q1) - the effects a frame draws (a subset of the artist's allowed effects, Q2),
   the key map's size and its update policy while Interactive, the cube's sample count, and LD-3b's `samples` / `jitter`
-  (1 / False in LD-3a).
-- `resolve(tier, allowed, features, refine, state, idle_tier, drops, drag_updates)`: the one function that maps the
-  tier, the allowed effects, the context's features, „In Ruhe verfeinern“ and the activity state to a `RenderConfig`
-  (AD-040 §2.2 / §2.3). It can only switch an allowed effect off or raise a size / sample count; it never switches on an
+  (1 / False in LD-3a) / `key_samples` (Stage 3: each sample moves the whole key over its disc, AD-040 §15.4).
+- `resolve(tier, allowed, features, refine, state, idle_tier, drops, drag_updates, key_size)`: the one function that
+  maps the tier, the allowed effects, the context's features, „In Ruhe verfeinern“ and the activity state to a
+  `RenderConfig` (AD-040 §2.2 / §2.3). It can only switch an allowed effect off or raise a size / sample count; it never switches on an
   effect the artist switched off.
 - `ActivityTracker`: Interactive → Settling → Refine(n) → Converged from the frame signature (`Viewport.
   lookdev_signature`), a held hint and the tick's dt (AD-040 §3.2). N = 1 in LD-3a; with LD-3b's accumulation (§15.3)
@@ -70,11 +70,13 @@ AUTO_DOWN_WINDOW = 30
 AUTO_UP_WINDOW = 60
 AUTO_PACE_S = 2.0
 
-#: The idle frame's ceiling (AD-040 §4.2) and the knobs it drops, in order (LD-3b adds the jittered key in front).
+#: The idle frame's ceiling (AD-040 §4.2) and the knobs it drops, in order (LD-3b Stage 3 puts the jittered key in
+#: front, §15.3). A knob the idle configuration does not use is dropped without effect (the 2048² map exists only
+#: without accumulation since Stage 3, Q-LD3B-3).
 IDLE_CEILING_MS = 50.0
 IDLE_CEILING_FRAMES = 5
-IDLE_DROPS = ("soft_shadow", "shadow_size")
-IDLE_DROP_LABELS = {"soft_shadow": "Weicher Schatten", "shadow_size": "Schatten 2048²"}
+IDLE_DROPS = ("key_samples", "soft_shadow", "shadow_size")
+IDLE_DROP_LABELS = {"key_samples": "Wandernder Key", "soft_shadow": "Weicher Schatten", "shadow_size": "Schatten 2048²"}
 
 #: LD-3b Stage 2 (AD-040 §15.3, `PROVISIONAL`): the samples of a refinement with the camera jitter alone, the GPU duty
 #: share of the refinement, the longest wait between two samples (s) and the crossfade from the last frame (F-R4, s).
@@ -84,6 +86,11 @@ REFINE_MAX_INTERVAL_S = 0.3
 REFINE_TICK_S = 1.0 / 60.0
 REFINE_WINDOW = 5
 CROSSFADE_S = 0.2
+#: LD-3b Stage 3 (AD-040 §15.3 / §15.4, `PROVISIONAL`): the samples of Maximal's whole jittered key - 16 up to key size
+#: `KEY_SAMPLES_SIZE`, 32 above (the 16-sample steps at size 1 are visible, reassessment §13).
+KEY_SAMPLES = 16
+KEY_SAMPLES_LARGE = 32
+KEY_SAMPLES_SIZE = 0.45
 
 #: The effects Entwurf switches off, and the ones Mittel does (AD-040 §2.2).
 _ENTWURF_OFF = ("shadow", "eye_shadow", "thickness", "dual_lobe", "area_diffuse", "soft_shadow")
@@ -102,12 +109,17 @@ class RenderConfig:
     cube_samples: int = CUBE_SAMPLES
     samples: int = 1
     jitter: bool = False
+    #: AD-040 §15.4 (Stage 3): sample k of `samples` moves the whole key to direction k of its disc (size 0, its own
+    #: map); only in the idle configuration with refinement, Maximal.
+    key_samples: bool = False
 
     def __post_init__(self) -> None:
         if self.shadow_updates not in SHADOW_UPDATES:
             raise ValueError(f"RenderConfig: shadow_updates one of {SHADOW_UPDATES}")
         if self.samples < 1:
             raise ValueError("RenderConfig: samples >= 1")
+        if self.key_samples and self.samples < 2:
+            raise ValueError("RenderConfig: key_samples needs samples > 1")
 
     @property
     def shadow_defer(self) -> int | None:
@@ -131,7 +143,8 @@ def subset(a: LookdevEffects, b: LookdevEffects) -> bool:
 
 
 def resolve(tier: str, allowed: LookdevEffects, features=None, refine: bool = False, state: str = INTERACTIVE,
-            idle_tier: str = "hoch", drops=(), drag_updates: str = DEFAULT_DRAG_UPDATES) -> RenderConfig:
+            idle_tier: str = "hoch", drops=(), drag_updates: str = DEFAULT_DRAG_UPDATES,
+            key_size: float = 0.0) -> RenderConfig:
     """AD-040 §2.2 / §2.3: the configuration for the interactive `tier` ("hoch" / "mittel" / "entwurf"; Auto's current
     one, never "auto"), the artist's `allowed` effects, the context's `features` (None = nothing known missing),
     „In Ruhe verfeinern“, the activity `state`, the idle tier and the idle knobs the ceiling dropped (`IDLE_DROPS`).
@@ -141,6 +154,11 @@ def resolve(tier: str, allowed: LookdevEffects, features=None, refine: bool = Fa
       draw the idle tier (Hoch: as allowed; Maximal: the 2048² map, 256 cube samples) minus the dropped knobs, and
       LD-3b Stage 2 (AD-040 §15.3, Q-LD3B-2) accumulates `REFINE_SAMPLES` camera-jittered samples of it - when the
       context has `accum_rgba16f` (missing: one sample, LD-3a's idle frame, §6.6).
+    - LD-3b Stage 3 (AD-040 §15.4, Q-LD3B-2 / Q-LD3B-3): with accumulation Maximal moves the whole key per sample
+      (`key_samples`, `KEY_SAMPLES` / `KEY_SAMPLES_LARGE` by `key_size`, camera jitter as well): S9 off in it (the
+      samples are the penumbra), no 2048² map (each sample has its own full-resolution map). The ceiling's first drop
+      („key_samples“) returns Maximal to Stage 2's form (S9, `REFINE_SAMPLES`). Without accumulation Maximal stays
+      LD-3a's (S9, the 2048² map).
     - `shadow_updates` is the tier's policy while Interactive only (Entwurf frozen, else `drag_updates`); "every" in
       every other state, so the first Settling frame brings the map up to date."""
     if tier not in AUTO_TIERS:
@@ -154,12 +172,15 @@ def resolve(tier: str, allowed: LookdevEffects, features=None, refine: bool = Fa
     base = effective(allowed, features)
     idle = refine and state in (REFINE, CONVERGED)
     if idle:
-        effects = masked(base, ("soft_shadow",)) if "soft_shadow" in drops else base
         maximal = idle_tier == "maximal"
-        size = SHADOW_SIZE_MAX if maximal and "shadow_size" not in drops else SHADOW_SIZE
         accumulate = accumulation_available(features)
-        return RenderConfig(effects, size, "every", CUBE_SAMPLES_MAX if maximal else CUBE_SAMPLES,
-                            REFINE_SAMPLES if accumulate else 1, accumulate)
+        cube = CUBE_SAMPLES_MAX if maximal else CUBE_SAMPLES
+        if maximal and accumulate and "key_samples" not in drops:
+            count = KEY_SAMPLES_LARGE if float(key_size) > KEY_SAMPLES_SIZE else KEY_SAMPLES
+            return RenderConfig(masked(base, ("soft_shadow",)), SHADOW_SIZE, "every", cube, count, True, True)
+        effects = masked(base, ("soft_shadow",)) if "soft_shadow" in drops else base
+        size = SHADOW_SIZE_MAX if maximal and not accumulate and "shadow_size" not in drops else SHADOW_SIZE
+        return RenderConfig(effects, size, "every", cube, REFINE_SAMPLES if accumulate else 1, accumulate)
     off = {"entwurf": _ENTWURF_OFF, "mittel": _MITTEL_OFF, "hoch": ()}[tier]
     if refine:
         off = tuple(off) + ("soft_shadow",)
@@ -177,7 +198,7 @@ def accumulation_available(features) -> bool:
 
 
 def reachable(tier: str, allowed: LookdevEffects, features=None, refine: bool = False, idle_tier: str = "hoch",
-              drag_updates: str = DEFAULT_DRAG_UPDATES) -> tuple[RenderConfig, ...]:
+              drag_updates: str = DEFAULT_DRAG_UPDATES, key_size: float = 0.0) -> tuple[RenderConfig, ...]:
     """AD-040 §5: every configuration the room can draw with these settings (with Auto every interactive tier, with
     refinement the idle tier and its drops) - the union `prepare_lookdev` compiles."""
     tiers = AUTO_TIERS if tier == "auto" else (tier,)
@@ -188,7 +209,7 @@ def reachable(tier: str, allowed: LookdevEffects, features=None, refine: bool = 
     if refine:
         for n in range(len(IDLE_DROPS) + 1):
             out.append(resolve(AUTO_TIERS[0], allowed, features, True, REFINE, idle_tier, IDLE_DROPS[:n],
-                               drag_updates))
+                               drag_updates, key_size))
     seen, unique = set(), []
     for config in out:
         if config not in seen:
@@ -496,8 +517,13 @@ def held_back(config: RenderConfig, allowed: LookdevEffects, features=None, tier
     keiner Stufe“ (a dropped idle knob)."""
     base = effective(allowed, features)
     out: dict[str, str] = {}
+    idle_config = resolve(AUTO_TIERS[0], allowed, features, refine, REFINE, idle_tier) if refine else None
     for name in LookdevEffects.names():
         if not getattr(base, name) or getattr(config.effects, name):
+            continue
+        if name == "soft_shadow" and idle_config is not None and idle_config.key_samples:
+            # AD-040 §15.4: in Ruhe the whole jittered key draws the penumbra S9 approximates
+            out[name] = f"in Ruhe ({TIER_LABELS[idle_tier]}) ersetzt durch den wandernden Key"
             continue
         tiers = [t for t in (AUTO_TIERS if tier == "auto" else (tier,))
                  if getattr(resolve(t, allowed, features, refine, INTERACTIVE, idle_tier).effects, name)]

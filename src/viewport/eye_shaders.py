@@ -764,14 +764,30 @@ vec3 film_sample(vec3 p) {
     return vec3(t.xy * NOISE_GRADIENT_MAX, t.z);
 }
 
+#ifdef SOFT_CENTRE
+// AD-040 §15.12.4 (Q-LD3B-6, Manu 2026-12-14: „C: Glanz bleibt in der Mitte“): in a refinement sample of the whole
+// jittered key the soft highlight keeps the central key's direction and area frame; its radiance arrives divided by
+// the sample's intensity scale (`u_soft_radiance`), so it equals the interactive highlight.
+uniform vec3 u_soft_dir;
+uniform vec3 u_soft_up;
+uniform vec3 u_soft_right;
+#endif
 // The key's highlight: the point highlight as before, or (I-8) the soft area highlight of the same energy.
 vec3 key_reflection(vec3 n, vec3 v, float roughness) {
     if (u_soft_radiance > 0.0) {
 #ifdef LOOKDEV
+#ifdef SOFT_CENTRE
+#ifdef LD_SHADOW
+        float w = ld_key_vis * area_key(reflect(-v, n), u_soft_dir, u_soft_up, u_soft_right, roughness);
+#else
+        float w = area_key(reflect(-v, n), u_soft_dir, u_soft_up, u_soft_right, roughness);
+#endif
+#else
 #ifdef LD_SHADOW
         float w = ld_key_vis * area_key(reflect(-v, n), u_key_dir, u_ld_key_up, u_ld_key_right, roughness);
 #else
         float w = area_key(reflect(-v, n), u_key_dir, u_ld_key_up, u_ld_key_right, roughness);
+#endif
 #endif
 #else
         mat3 view_t = transpose(mat3(u_view));
@@ -1227,7 +1243,7 @@ def _header(**defines) -> str:
 def shell_sources(locations: dict[str, int], variant: str, level: int, reflection: str, fit: bool,
                   debug_kind: bool = False, look: bool = False, iris: bool = False,
                   sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False,
-                  area_diffuse: bool = False) -> list[tuple[str, str]]:
+                  area_diffuse: bool = False, soft_centre: bool = False) -> list[tuple[str, str]]:
     """The shell program's sources. Without `look` the fragment source is the one before phase 3, character for
     character (`test_gl_eye_pass.py` pins that), so the "fast" tier and an eye without a look draw and cost as before;
     without `iris` it is the one of phase 3. `iris` needs `look` (the iris values live in the look). Without `sclera`
@@ -1241,21 +1257,27 @@ def shell_sources(locations: dict[str, int], variant: str, level: int, reflectio
     With `area_diffuse` (AD-039 §26, S8 „Weiches Licht“ on the eye, needs `lookdev`) the skin's
     `lookdev_shaders.LD_AREA_SRC` follows `LD_COMMON_SRC` and the eye's diffuse terms (`lit`, `iris_lit`) treat the
     three lights as finite emitters; without it every source is the one before, character for character (all pins
-    above)."""
+    above). With `soft_centre` (AD-040 §15.12.4, Q-LD3B-6; needs `lookdev` and `look`) the look's soft key highlight
+    reads its own direction and frame (`u_soft_dir` / `u_soft_up` / `u_soft_right`) instead of the key's - the program
+    of a refinement sample of the whole jittered key; without it every source is the one before, character for
+    character (all pins above)."""
     iris = bool(iris and look)
     ld_shadow = bool(ld_shadow and lookdev)
     area_diffuse = bool(area_diffuse and lookdev)
+    soft_centre = bool(soft_centre and lookdev and look)
     header = _header(VARIANT=VARIANT_IDS[variant], LIMBUS_LEVEL=int(level), REFLECTION=REFLECTIONS[reflection],
                      IRIS_FIT=1 if fit else None, DEBUG_KIND=1 if debug_kind else None, LOOK=1 if look else None,
                      IRIS=1 if iris else None, SCLERA_MAP=1 if sclera else None, LOOKDEV=1 if lookdev else None,
-                     LD_SHADOW=1 if ld_shadow else None, AREA_DIFFUSE=1 if area_diffuse else None)
+                     LD_SHADOW=1 if ld_shadow else None, AREA_DIFFUSE=1 if area_diffuse else None,
+                     SOFT_CENTRE=1 if soft_centre else None)
     library = (EYE_LIB_SRC + (LOOK_LIB_SRC if look else "") + (IRIS_LIB_SRC if iris else "")
                + (SCLERA_LIB_SRC if sclera else ""))
     if lookdev:
         from .lookdev_shaders import LD_AREA_SRC, LD_COMMON_SRC, LD_SHADOW_SRC
 
         library += LD_COMMON_SRC + (LD_AREA_SRC if area_diffuse else "") + (LD_SHADOW_SRC if ld_shadow else "")
-    body = SHELL_FRAGMENT_BODY if iris else _without(SHELL_FRAGMENT_BODY, "IRIS")
+    body = SHELL_FRAGMENT_BODY if soft_centre else _without(SHELL_FRAGMENT_BODY, "SOFT_CENTRE")
+    body = body if iris else _without(body, "IRIS")
     body = body if area_diffuse else _without(body, "AREA_DIFFUSE")
     body = body if look else _without(body, "LOOK")
     body = body if sclera else _without(body, "SCLERA_MAP")

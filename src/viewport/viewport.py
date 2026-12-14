@@ -266,6 +266,7 @@ class Viewport:
         self._edit_look: LookDraw | None = None
         self._entry_looks: dict = {}
         self._lookdev_frame_cache = None  # (studio state, camera basis with "Licht folgt Kamera"), its frame dict
+        self._key_sample_cache = None  # AD-040 §15.4: ((key, size, count), the disc's directions, intensity scale)
         # AD-039 §2.1: the P3 effects the next LookDev frame draws (the room sets them before its programs compile).
         self._lookdev_effects = None
         # AD-039 §8: the studio content the next frame's environment cube shows (set with the effects by the room, so a
@@ -588,7 +589,8 @@ class Viewport:
     def _lookdev_programs(self) -> tuple[list, list]:
         """The programs the next LookDev frame draws: ([skin program keys (albedo map, env spec, shadow, dual lobe,
         thickness[, roughness map, normal map, translucency map[, cube env[, regions]]])], [eye program arguments +
-        (ld_shadow, area_diffuse)]).
+        (ld_shadow, area_diffuse, soft_centre)]). AD-040 §15.12.4: a reachable configuration with the whole jittered
+        key (`key_samples`) adds the SOFT_CENTRE variant of every eye with a look (its samples' program).
         AD-039 §5:
         the eyes receive the key's shadow when `shadow` and `eye_shadow` are in force and something casts it. AD-039
         §10: a LookDraw's maps with `maps` in force on a mesh with UVs."""
@@ -605,6 +607,7 @@ class Viewport:
             drawn.append((self.entry_surface_render_meshes.get(key, self.object_entries[key]),
                           self._entry_looks.get(key)))
         casts = any(self._casts_key_shadow(rm, look) for rm, look in drawn)
+        sampled = self._lookdev_key_sample_masks()
         # AD-040 §5: the union over every configuration the room can reach (each a mask of the effects in force)
         for effects in self._lookdev_masks():
             cube = effects.cube and env_spec
@@ -620,8 +623,17 @@ class Viewport:
                                                         cube, regions, effects.area_diffuse, effects.soft_shadow,
                                                         "specular" in maps, "relief" in maps, self.flat))
             eye_shadow = shadow and effects.eye_shadow and casts
-            eye_keys.extend(e + (eye_shadow, effects.area_diffuse) for e in eyes)
+            eye_keys.extend(e + (eye_shadow, effects.area_diffuse, False) for e in eyes)
+            if effects in sampled:
+                eye_keys.extend(e + (eye_shadow, effects.area_diffuse, True) for e in eyes if e[2])
         return sorted(set(skin)), sorted(set(eye_keys))
+
+    def _lookdev_key_sample_masks(self) -> list:
+        """AD-040 §15.4: the effect masks of the reachable configurations that move the whole key per sample."""
+        from .lookdev_quality import intersect
+
+        wanted = self.lookdev_effects()
+        return [intersect(wanted, c.effects) for c in (self._lookdev_reachable or ()) if c.key_samples]
 
     def _lookdev_masks(self) -> list:
         """AD-040 §5: the effects of each configuration the room can reach (`set_lookdev_config`'s `reachable`), each
@@ -789,7 +801,8 @@ class Viewport:
         hold this step's signature and configuration (a change since the tick: sample 0 again). Sample 0 is unjittered;
         its depth replaces the stored frame's (whose colour, the last frame the room showed, starts the crossfade). A
         change of the stores' polygon offsets alone (the wire, an edge highlight: they move the depth, not the colour)
-        takes the depth again with one unjittered render and keeps the mean."""
+        takes the depth again with one unjittered render and keeps the mean. AD-040 §15.4 (Stage 3): with
+        `config.key_samples` sample k also moves the whole key to direction k of its disc (`_key_sample`)."""
         from .lookdev_quality import sample_offset
 
         config = self._lookdev_config
@@ -808,8 +821,9 @@ class Viewport:
         if not holds:
             accum.start(mean_key, rect)
         index = accum.n
+        key_sample = self._key_sample(index, config.samples) if config.key_samples else None
         with self._jittered(sample_offset(index) if config.jitter else (0.0, 0.0), rect):
-            self._timed_lookdev(drawn, light)
+            self._timed_lookdev(drawn, light, key_sample)
         if index == 0:
             self._take_depth(stored, key, rect)
             accum.depth_key = offsets
@@ -817,12 +831,26 @@ class Viewport:
         self._lookdev_sample_due = False
         accum.composite(stored, self._lookdev_fade, untone)
 
-    def _timed_lookdev(self, drawn, light) -> None:
+    def _key_sample(self, index: int, count: int) -> tuple:
+        """AD-040 §15.4 / §15.12: sample `index` of `count`'s key - (its direction on the key's disc, the intensity
+        scale 2 / (1 + cos sigma)) - around the frame's key (`lookdev_frame()`, never changed by a sample). The disc's
+        directions are computed once per key and count."""
+        from .lookdev_optics import key_cap_directions, key_sample_scale
+
+        frame = self.lookdev_frame()
+        centre, size = tuple(frame["u_ld_light_dir"][0]), float(frame["u_ld_light_size"][0])
+        cache = self._key_sample_cache
+        if cache is None or cache[0] != (centre, size, count):
+            cache = self._key_sample_cache = ((centre, size, count), key_cap_directions(centre, size, count),
+                                              key_sample_scale(size))
+        return cache[1][index % count], cache[2]
+
+    def _timed_lookdev(self, drawn, light, key_sample=None) -> None:
         """`_render_lookdev` inside the room's GPU timer (AD-040 §4.1), tagged with the room's state."""
         timer = self.lookdev_pass.timer() if self.lookdev_timing and not self._capturing else None
         timed = timer is not None and timer.begin(self._lookdev_tag)
         try:
-            self._render_lookdev(drawn, light)
+            self._render_lookdev(drawn, light, key_sample)
         finally:
             if timed:
                 timer.end()
@@ -869,13 +897,17 @@ class Viewport:
         eye_cache = self._eye_pass.programs if self._eye_pass is not None else {}
         display = self.eye_display
         return (any(k not in cached for k in skin)
-                or any(self.eye_pass.program_key(display, *e[:5], lookdev=True, ld_shadow=e[5], area_diffuse=e[6])
+                or any(self.eye_pass.program_key(display, *e[:5], lookdev=True, ld_shadow=e[5], area_diffuse=e[6],
+                                                 soft_centre=e[7])
                        not in eye_cache
                        for e in eyes)
                 or (any(e[3] and e[6] for e in eyes)  # AD-039 §26: the iris's disc-mean bake
                     and (self._eye_pass is None or self._eye_pass._table_area_program is None))
+                or (any(e[3] and e[7] for e in eyes)  # AD-040 §15.4: a point sample's plain bake
+                    and (self._eye_pass is None or self._eye_pass._table_program is None))
                 or self._lookdev_cube_studio(skin) is not None
-                or self._lookdev_accum_unprepared())
+                or self._lookdev_accum_unprepared()
+                or self._lookdev_sample_map_unprepared())
 
     def _lookdev_accum_unprepared(self) -> bool:
         """AD-040 §5 / §15.3: the room can refine with samples (a reachable configuration has `samples > 1`) and the
@@ -888,6 +920,14 @@ class Viewport:
         if not (passes.features.accum_rgba16f and passes.features.stored_frame):
             return False
         return passes.accum is None or not passes.accum.compiled
+
+    def _lookdev_sample_map_unprepared(self) -> bool:
+        """AD-040 §5 / §15.4: a reachable configuration moves the whole key per sample, the shadow is in force, and the
+        samples' map (its depth program and texture) does not exist yet."""
+        if not any(effects.shadow for effects in self._lookdev_key_sample_masks()):
+            return False
+        passes = self._lookdev_pass
+        return passes is None or passes.sample_map is None or not passes.sample_map.prepared
 
     def lookdev_cube_needed(self) -> bool:
         """AD-039 §8: the next LookDev frame would prefilter the environment cube first (a GL viewport only)."""
@@ -919,12 +959,16 @@ class Viewport:
             passes.env_cube().update(studio)
         for key in skin:
             passes.program(*key)
-        for level, fit, look, iris, sclera, ld_shadow, area_diffuse in eyes:
+        for level, fit, look, iris, sclera, ld_shadow, area_diffuse, soft_centre in eyes:
             self.eye_pass.program(self.eye_display, level, fit, look, iris, sclera, lookdev=True, ld_shadow=ld_shadow,
-                                  area_diffuse=area_diffuse)
+                                  area_diffuse=area_diffuse, soft_centre=soft_centre)
             if iris and area_diffuse:  # AD-039 §26: the iris's disc-mean bake, before the frame
                 self.eye_pass.table_program(area=True)
+            if iris and soft_centre:  # AD-040 §15.4: a point sample (size 0) bakes the plain table
+                self.eye_pass.table_program(area=False)
         compiled = 0
+        if self._lookdev_sample_map_unprepared():  # AD-040 §15.4: the samples' map and its depth program
+            compiled += 1 if passes.sample_shadow().prepare() else 0
         accum_due = self._lookdev_accum_unprepared()
         # AD-040 §15.3, never with a cube rebuild in the same call (AD-039 §28 addendum, 2026-12-07): a studio preset's
         # first rebuild and the accumulator's first compile landed in one call once the two conditions could both be
@@ -935,7 +979,7 @@ class Viewport:
         if accum_due and studio is None:
             passes.feature_report()
             accum = passes.accumulator() if passes.features.stored_frame else None
-            compiled = 2 if accum is not None and accum.prepare() else 0
+            compiled += 2 if accum is not None and accum.prepare() else 0
         return len(passes.programs) + len(self.eye_pass.programs) - before + compiled
 
     def lookdev_accum_deferred(self) -> bool:
@@ -1833,7 +1877,7 @@ class Viewport:
         if self.point_overlay is not None:
             self.point_overlay.draw(camera_uniforms)
 
-    def _render_lookdev(self, drawn: RenderMesh, light: dict) -> None:
+    def _render_lookdev(self, drawn: RenderMesh, light: dict, key_sample=None) -> None:
         """AD-038 §3.1: `render()`'s loop and order with three steps changed - the background first, every mesh with a
         LookDraw through the LookDev pass, the eyes through the eye pass's LOOKDEV variant. Entries without a LookDraw
         (References, LD-D15 open) keep the Worklight draw. AD-039 S1: with the shadow on, the key's map is brought up
@@ -1848,9 +1892,21 @@ class Viewport:
         term on the skin as finite emitters, and since §26 on the eyes as well. AD-039 S9: `soft_shadow` gives the skin's key
         lookups the penumbra of the key's disc and keeps the map at full resolution (the eyes keep their lookup on it).
         AD-040 (LD-3a): with the room's `RenderConfig` the frame draws its effects (within the ones in force), its map
-        size and update policy and its cube's sample count - existing defines and instances only."""
+        size and update policy and its cube's sample count - existing defines and instances only.
+        AD-040 §15.4 / §15.12 (Stage 3): `key_sample` = (direction, intensity scale) draws one sample of the whole
+        jittered key - skin and eyes read one new frame dict whose seven key entries describe that point light
+        (`key_sample_frame`, size 0; the cached frame is not touched), the key's map is the samples' own
+        (`sample_shadow`, full resolution from that direction; the room's map is not rendered), and the eye's soft
+        highlight stays on the frame's key (Q-LD3B-6, the SOFT_CENTRE variant)."""
         camera = self.render_mesh.camera
-        frame = self.lookdev_frame()
+        central = frame = self.lookdev_frame()
+        soft_centre = None
+        if key_sample is not None:
+            from .lookdev_optics import key_sample_frame
+
+            direction, scale = key_sample
+            frame = key_sample_frame(central, direction, scale, 0.0)
+            soft_centre = (central["u_key_dir"], central["u_ld_key_up"], central["u_ld_key_right"], 1.0 / scale)
         passes = self.lookdev_pass
         skins = []  # in draw order: (drawn RenderMesh, its LookDraw, None) or (None, the EyeDraw, the eye entry key)
         if self.show_faces:
@@ -1877,13 +1933,17 @@ class Viewport:
             eyes = [self.object_entries[eye_key] for _rm, _look, eye_key in skins
                     if eye_key is not None and getattr(self.object_entries[eye_key].store, "alpha", 1.0) >= 1.0
                     ] if casters else []
-            shadow = passes.key_shadow(config.shadow_size if config is not None else None)
-            # AD-039 §24: the soft shadow keeps the map at full resolution (its penumbra comes from the blocker
-            # distance, not from fewer texels): the key's size 0 for the map. AD-040 §2.2: while Interactive a
-            # caster-only change may keep the last map (`shadow_updates`)
-            shadow.update(casters, frame["u_ld_light_dir"][0],
-                          0.0 if effects.soft_shadow else frame["u_ld_light_size"][0],
-                          config.shadow_defer if config is not None else 0, eyes=eyes)
+            if key_sample is not None:  # AD-040 §15.4: the sample's own map, full resolution (a point key)
+                shadow = passes.sample_shadow()
+                shadow.update(casters, frame["u_ld_light_dir"][0], 0.0, 0, eyes=eyes)
+            else:
+                shadow = passes.key_shadow(config.shadow_size if config is not None else None)
+                # AD-039 §24: the soft shadow keeps the map at full resolution (its penumbra comes from the blocker
+                # distance, not from fewer texels): the key's size 0 for the map. AD-040 §2.2: while Interactive a
+                # caster-only change may keep the last map (`shadow_updates`)
+                shadow.update(casters, frame["u_ld_light_dir"][0],
+                              0.0 if effects.soft_shadow else frame["u_ld_light_size"][0],
+                              config.shadow_defer if config is not None else 0, eyes=eyes)
             if effects.eye_shadow and casters:
                 eye_shadow = shadow
         cube = None
@@ -1899,7 +1959,7 @@ class Viewport:
         for rm, look, eye_key in skins:
             if eye_key is not None:
                 if self.eye_pass.draw(self.object_entries[eye_key], look, light, self.eye_display, lighting=frame,
-                                      shadow=eye_shadow, area_diffuse=effects.area_diffuse):
+                                      shadow=eye_shadow, area_diffuse=effects.area_diffuse, soft_centre=soft_centre):
                     continue
                 rm = self.entry_surface_render_meshes.get(eye_key, self.object_entries[eye_key])
                 look = self._entry_looks.get(eye_key)

@@ -364,13 +364,15 @@ def test_entwurf_draws_no_shadow_and_a_tier_change_compiles_nothing(gl_window, h
 
 # -- refinement in the app ---------------------------------------------------------------------------------------------
 
-def test_with_refinement_s9_appears_after_the_wait_and_leaves_on_a_change(gl_window, head_app):
-    """F-R3 / §12.1 practical test: with „In Ruhe verfeinern“ (Maximal) the working frame has no S9; after 0.3 s the
-    room refines with S9, the 2048² map and the 256-sample cube - crossfading from the working frame (F-R4: the first
-    Refine frame is still the working frame, AD-040 §15.3) to the mean of `REFINE_SAMPLES` samples; at rest nothing is
-    re-rendered; an orbit returns to the working frame in that tick."""
+@pytest.mark.parametrize("idle", ["hoch", "maximal"])
+def test_with_refinement_the_idle_tier_appears_after_the_wait_and_leaves_on_a_change(gl_window, head_app, idle):
+    """F-R3 / §12.1 practical test: with „In Ruhe verfeinern“ the working frame has no S9; after 0.3 s the room refines
+    - Hoch with S9 and `REFINE_SAMPLES` camera-jittered samples, Maximal (AD-040 §15.4, Stage 3) with the whole jittered
+    key (S9 off, the samples' own map, no 2048² map) and the 256-sample cube - crossfading from the working frame (F-R4:
+    the first Refine frame is still the working frame, AD-040 §15.3) to the mean; at rest nothing is re-rendered; an
+    orbit returns to the working frame in that tick."""
     app = head_app
-    _open(gl_window, app, ALL, tier="hoch", refine=True, idle_tier="maximal")
+    _open(gl_window, app, ALL, tier="hoch", refine=True, idle_tier=idle)
     app.jaw(12.0)
     working = _tick(gl_window, app)
     assert app.lookdev_activity == lq.INTERACTIVE and not app.viewport.lookdev_config.effects.soft_shadow
@@ -381,19 +383,33 @@ def test_with_refinement_s9_appears_after_the_wait_and_leaves_on_a_change(gl_win
     _tick(gl_window, app, 0.1)
     _tick(gl_window, app, 0.1)
     assert app.lookdev_activity == lq.SETTLING
+    room_map = passes.shadow.renders
     first = _tick(gl_window, app, 0.1)  # 0.3 s quiet
     assert app.lookdev_activity == lq.REFINE
-    assert passes.shadow_max is not None and passes.shadow_max.ready and passes.cube_max.ready
+    config = app.viewport.lookdev_config
+    n = lq.KEY_SAMPLES if idle == "maximal" else lq.REFINE_SAMPLES
+    assert config.samples == n and config.key_samples == (idle == "maximal")
+    assert config.effects.soft_shadow == (idle == "hoch")
+    sampled = passes.sample_map if idle == "maximal" else passes.shadow
+    assert sampled is not None and sampled.ready
+    assert passes.shadow_max is None  # Q-LD3B-3: no 2048² map with accumulation
+    if idle == "maximal":
+        assert passes.cube_max.ready
     assert np.array_equal(first, working)  # the crossfade starts at the working frame
-    assert app.lookdev_quality_status() == "Ruhe – Maximal · Verfeinern 1/8"
+    label = lq.TIER_LABELS[idle]
+    assert app.lookdev_quality_status() == f"Ruhe – {label} · Verfeinern 1/{n}"
     refined = _settle(gl_window, app)
     assert not np.array_equal(refined, working)
-    assert passes.accum.n == lq.REFINE_SAMPLES
-    assert app.lookdev_quality_status().startswith("Ruhe – Maximal · Fertig – 8 Samples, ")
-    renders = passes.shadow_max.renders
+    assert passes.accum.n == n
+    assert app.lookdev_quality_status().startswith(f"Ruhe – {label} · Fertig – {n} Samples, ")
+    if idle == "maximal":  # S3-1: the room's map is not rendered during the refinement
+        assert passes.shadow.renders == room_map
+    renders = sampled.renders
     for _ in range(3):
         assert np.array_equal(_tick(gl_window, app, 0.1), refined)
-    assert passes.shadow_max.renders == renders and passes.cube_max.prefilters == 1  # nothing re-rendered at rest
+    assert sampled.renders == renders  # nothing re-rendered at rest
+    if idle == "maximal":
+        assert passes.cube_max.prefilters == 1
     app.camera.orbit(0.0, 0.0)  # unchanged view: no change
     app.camera.set_view(app.camera.yaw + 0.05, app.camera.pitch)
     app._camera_changed()
@@ -432,8 +448,9 @@ def test_the_capture_saves_what_the_room_shows_in_each_state(gl_window, head_app
         assert app.lookdev_activity == (lq.SETTLING if state == lq.INTERACTIVE else lq.CONVERGED)
         images[state] = image
         app.lookdev.quality_frame = (state, app.lookdev.quality_tier())
+        n = lq.KEY_SAMPLES  # AD-040 §15.4: Maximal's whole jittered key
         assert app.lookdev._capture_state_text() == ("interaktiv (Mittel)" if state == lq.INTERACTIVE
-                                             else "Ruhe (Maximal, verfeinert 8/8)")  # §15.5: the mean, read back
+                                             else f"Ruhe (Maximal, verfeinert {n}/{n})")  # §15.5: the mean, read back
     assert not np.array_equal(images[lq.INTERACTIVE], images[lq.CONVERGED])
 
 
@@ -444,7 +461,8 @@ def test_save_lookdev_image_names_the_state(gl_window, head_app, tmp_path):
     assert app.save_lookdev_image(tmp_path / "x.png")
     _tick(gl_window, app, 0.1)
     assert (tmp_path / "x.png").exists()
-    assert app.status_message.endswith("– Ruhe (Maximal, verfeinert 8/8)"), app.status_message
+    n = lq.KEY_SAMPLES  # AD-040 §15.4: Maximal's whole jittered key
+    assert app.status_message.endswith(f"– Ruhe (Maximal, verfeinert {n}/{n})"), app.status_message
     assert app.lookdev_activity == lq.CONVERGED
 
 
@@ -508,7 +526,7 @@ def test_the_worklight_creates_no_timer_or_second_instance(gl_window, head_app):
     _open(gl_window, app, ALL, tier="hoch", refine=True, idle_tier="maximal")
     _settle(gl_window, app)
     passes = app.viewport.lookdev_pass
-    assert passes.shadow_max is not None and passes.gpu_timer is not None
+    assert passes.sample_map is not None and passes.gpu_timer is not None  # AD-040 §15.4: Maximal's samples' map
     app.close_lookdev()
     _tick(gl_window, app, 1 / 60)
     assert app.lookdev_activity is None and app.viewport.lookdev_config is None

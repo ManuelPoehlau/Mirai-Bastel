@@ -52,14 +52,22 @@ def test_resolve_never_draws_an_effect_that_is_not_allowed(features):
                                                               range(len(lq.IDLE_DROPS) + 1)):
             config = resolve(tier, allowed, features, refine, state, idle, lq.IDLE_DROPS[:n])
             assert lq.subset(config.effects, base), (tier, refine, state, idle, allowed)
-            # AD-040 §15.3: only the idle configuration with refinement accumulates, and only with the feature
+            # AD-040 §15.3: only the idle configuration with refinement accumulates, and only with the feature;
+            # §15.4 (Stage 3): Maximal's whole jittered key until the ceiling drops it
             accumulates = refine and state in (lq.REFINE, lq.CONVERGED) and lq.accumulation_available(features)
-            assert (config.samples, config.jitter) == ((lq.REFINE_SAMPLES, True) if accumulates else (1, False))
+            keyed = accumulates and idle == "maximal" and "key_samples" not in lq.IDLE_DROPS[:n]
+            want = ((lq.KEY_SAMPLES, True, True) if keyed else (lq.REFINE_SAMPLES, True, False) if accumulates
+                    else (1, False, False))
+            assert (config.samples, config.jitter, config.key_samples) == want
+            if keyed:  # the samples are the penumbra: S9 off in them
+                assert not config.effects.soft_shadow
 
 
 def test_resolve_follows_the_tier_table():
     """AD-040 §2.2: Entwurf drops shadow, eye shadow, thickness, dual lobe, S8 and S9 (cube, regions and maps stay:
-    Q1 - artist-authored); Mittel drops S9; Hoch draws everything allowed; Maximal adds the 2048² map and 256 samples."""
+    Q1 - artist-authored); Mittel drops S9; Hoch draws everything allowed; Maximal adds 256 samples and (§15.4, Stage
+    3) the whole jittered key without S9 and without the 2048² map (Q-LD3B-3) - the 2048² map only without
+    accumulation (LD-3a's Maximal)."""
     entwurf = resolve("entwurf", ALL).effects
     assert entwurf == LookdevEffects(shadow=False, eye_shadow=False, thickness=False, dual_lobe=False,
                                      area_diffuse=False, soft_shadow=False, cube=True, regions=True, maps=True)
@@ -69,7 +77,9 @@ def test_resolve_follows_the_tier_table():
         config = resolve(tier, ALL)
         assert (config.shadow_size, config.cube_samples) == (1024, 64)
     maximal = resolve("hoch", ALL, refine=True, state=REFINE, idle_tier="maximal")
-    assert (maximal.effects, maximal.shadow_size, maximal.cube_samples) == (ALL, 2048, 256)
+    assert (maximal.effects, maximal.shadow_size, maximal.cube_samples) == \
+        (dataclasses.replace(ALL, soft_shadow=False), 1024, 256)
+    assert (maximal.samples, maximal.jitter, maximal.key_samples) == (lq.KEY_SAMPLES, True, True)
     idle_hoch = resolve("entwurf", ALL, refine=True, state=CONVERGED, idle_tier="hoch")
     assert (idle_hoch.effects, idle_hoch.shadow_size, idle_hoch.cube_samples) == (ALL, 1024, 64)
 
@@ -107,11 +117,31 @@ def test_the_shadow_updates_apply_while_interactive_only():
     assert [lq.SHADOW_DEFER[p] for p in lq.SHADOW_UPDATES] == [0, 1, None]
 
 
-def test_the_ceiling_drops_s9_then_the_large_map():
-    first = resolve("hoch", ALL, None, True, REFINE, "maximal", ("soft_shadow",))
-    assert not first.effects.soft_shadow and first.shadow_size == 2048
-    both = resolve("hoch", ALL, None, True, REFINE, "maximal", lq.IDLE_DROPS)
-    assert not both.effects.soft_shadow and both.shadow_size == 1024 and both.cube_samples == 256
+def test_the_ceiling_drops_the_jittered_key_then_s9_then_the_large_map():
+    """§4.2 / §15.3: the jittered key first (Maximal returns to Stage 2's form: S9, camera jitter, `REFINE_SAMPLES`),
+    then S9; the 2048² map is LD-3a's without accumulation and is the last drop there."""
+    assert lq.IDLE_DROPS == ("key_samples", "soft_shadow", "shadow_size")
+    first = resolve("hoch", ALL, None, True, REFINE, "maximal", lq.IDLE_DROPS[:1])
+    assert first.effects == ALL and (first.samples, first.key_samples, first.shadow_size) == \
+        (lq.REFINE_SAMPLES, False, 1024)
+    second = resolve("hoch", ALL, None, True, REFINE, "maximal", lq.IDLE_DROPS[:2])
+    assert not second.effects.soft_shadow and second.shadow_size == 1024 and second.cube_samples == 256
+    missing = FeatureReport(accum_rgba16f=False)
+    ld3a = resolve("hoch", ALL, missing, True, REFINE, "maximal", lq.IDLE_DROPS[:2])
+    assert not ld3a.effects.soft_shadow and ld3a.shadow_size == 2048 and ld3a.samples == 1
+    all_dropped = resolve("hoch", ALL, missing, True, REFINE, "maximal", lq.IDLE_DROPS)
+    assert all_dropped.shadow_size == 1024 and all_dropped.cube_samples == 256
+
+
+def test_the_jittered_key_takes_more_samples_for_a_large_key():
+    """§15.3 / §15.4: N = 16 up to key size 0.45, 32 above (`PROVISIONAL`); Hoch keeps the camera jitter's 8."""
+    for size, n in ((0.0, 16), (0.25, 16), (0.45, 16), (0.46, 32), (1.0, 32)):
+        config = resolve("hoch", ALL, None, True, REFINE, "maximal", key_size=size)
+        assert (config.samples, config.key_samples) == (n, True), size
+        hoch = resolve("hoch", ALL, None, True, REFINE, "hoch", key_size=size)
+        assert (hoch.samples, hoch.key_samples) == (lq.REFINE_SAMPLES, False)
+    with pytest.raises(ValueError):
+        RenderConfig(ALL, key_samples=True)
 
 
 def test_resolve_refuses_unknown_names():
@@ -130,8 +160,9 @@ def test_reachable_holds_every_tier_with_auto_and_the_idle_tier_with_refinement(
     auto = lq.reachable("auto", ALL, None, True, "maximal")
     effects = {c.effects for c in auto}
     assert resolve("entwurf", ALL).effects in effects and resolve("mittel", ALL).effects in effects
-    assert ALL in effects  # the idle tier (S9)
-    assert {c.shadow_size for c in auto} == {1024, 2048}
+    assert ALL in effects  # the ceiling's first drop: Maximal with S9 (Stage 2's form)
+    assert {c.shadow_size for c in auto} == {1024}  # Q-LD3B-3: no 2048² map with accumulation
+    assert any(c.key_samples for c in auto)
     fixed = lq.reachable("mittel", ALL)
     assert {c.effects for c in fixed} == {resolve("mittel", ALL).effects}
 
@@ -139,7 +170,9 @@ def test_reachable_holds_every_tier_with_auto_and_the_idle_tier_with_refinement(
 def test_held_back_says_where_an_effect_is_drawn():
     config = resolve("hoch", ALL, None, True, INTERACTIVE, "maximal")
     held = lq.held_back(config, ALL, None, "auto", True, "maximal")
-    assert held == {"soft_shadow": "in Ruhe (Maximal)"}
+    assert held == {"soft_shadow": "in Ruhe (Maximal) ersetzt durch den wandernden Key"}  # §15.4
+    config = resolve("hoch", ALL, None, True, INTERACTIVE, "hoch")
+    assert lq.held_back(config, ALL, None, "auto", True, "hoch") == {"soft_shadow": "in Ruhe (Hoch)"}
     config = resolve("entwurf", ALL)
     held = lq.held_back(config, ALL, None, "auto", False, "hoch")
     assert held["shadow"] == "aktiv in: Hoch, Mittel" and held["soft_shadow"] == "aktiv in: Hoch"
@@ -194,7 +227,8 @@ def test_the_wait_is_bounded():
 def test_the_configuration_holds_render_fields_only_and_the_module_imports_no_core():
     """Q1 structurally: the fields are render fields; the module imports nothing of Core, the mesh, morph, pose or
     material modules (it cannot reach them)."""
-    assert lq.config_fields() == ("effects", "shadow_size", "shadow_updates", "cube_samples", "samples", "jitter")
+    assert lq.config_fields() == ("effects", "shadow_size", "shadow_updates", "cube_samples", "samples", "jitter",
+                                  "key_samples")
     source = Path(lq.__file__).read_text(encoding="utf-8")
     imported = set()
     for node in ast.walk(ast.parse(source)):
@@ -279,7 +313,11 @@ def test_auto_reason_and_status_lines():
     for _ in range(lq.IDLE_CEILING_FRAMES):
         ceiling.feed(63.0)
     assert lq.status_line(CONVERGED, "hoch", None, True, "maximal", ceiling) == \
-        "Ruhe – Maximal (ohne Weicher Schatten: 63 ms > 50 ms)"
+        "Ruhe – Maximal (ohne Wandernder Key: 63 ms > 50 ms)"
+    for _ in range(lq.IDLE_CEILING_FRAMES):
+        ceiling.feed(63.0)
+    assert lq.status_line(CONVERGED, "hoch", None, True, "maximal", ceiling) == \
+        "Ruhe – Maximal (ohne Wandernder Key, Weicher Schatten: 63 ms > 50 ms)"
 
 
 def test_the_idle_ceiling_drops_one_knob_per_measured_window():
@@ -288,7 +326,7 @@ def test_the_idle_ceiling_drops_one_knob_per_measured_window():
         ceiling.feed(30.0)
     assert ceiling.drops == ()
     dropped = [ceiling.feed(80.0) for _ in range(lq.IDLE_CEILING_FRAMES)]
-    assert dropped[-1] and ceiling.drops == ("soft_shadow",)
+    assert dropped[-1] and ceiling.drops == ("key_samples",)  # AD-040 §15.3: the jittered key first
     for _ in range(3 * lq.IDLE_CEILING_FRAMES):
         ceiling.feed(80.0)
     assert ceiling.drops == lq.IDLE_DROPS  # nothing more to drop
@@ -394,7 +432,9 @@ def test_the_app_settles_refines_and_returns_on_a_change(app):
         app.update_viewport(0.1)
     assert app.lookdev_activity in (REFINE, CONVERGED)
     config = app.viewport.lookdev_config
-    assert config.effects.soft_shadow and config.shadow_size == 2048 and config.cube_samples == 256
+    # AD-040 §15.4: Maximal in Ruhe is the whole jittered key (S9 off in its samples, no 2048² map)
+    assert config.key_samples and not config.effects.soft_shadow and config.shadow_size == 1024
+    assert config.cube_samples == 256
     assert app.lookdev_quality_status() == "Ruhe – Maximal"
     app.camera.orbit(0.1, 0.0)
     app._camera_changed()
@@ -437,11 +477,12 @@ def test_hover_the_status_line_and_the_wire_do_not_change_the_signature(app):
 # -- LD-3b Stage 2 (AD-040 §15.3) ---------------------------------------------------------------------------------------
 
 def test_only_the_idle_configuration_with_refinement_accumulates():
-    """Q-LD3B-2: Hoch and Maximal in Ruhe accumulate `REFINE_SAMPLES` camera-jittered samples; the working tiers, the
-    idle state without refinement and a context without `accum_rgba16f` or `stored_frame` draw one."""
-    for idle in lq.IDLE_TIERS:
+    """Q-LD3B-2: Hoch in Ruhe accumulates `REFINE_SAMPLES` camera-jittered samples, Maximal (§15.4, Stage 3) the whole
+    jittered key's `KEY_SAMPLES`; the working tiers, the idle state without refinement and a context without
+    `accum_rgba16f` or `stored_frame` draw one."""
+    for idle, want in (("hoch", (lq.REFINE_SAMPLES, True, False)), ("maximal", (lq.KEY_SAMPLES, True, True))):
         config = resolve("mittel", ALL, None, True, REFINE, idle)
-        assert (config.samples, config.jitter) == (lq.REFINE_SAMPLES, True)
+        assert (config.samples, config.jitter, config.key_samples) == want
         assert resolve("mittel", ALL, None, True, CONVERGED, idle) == config
     assert resolve("hoch", ALL, None, False, REFINE).samples == 1
     for missing in (FeatureReport(accum_rgba16f=False), FeatureReport(stored_frame=False)):

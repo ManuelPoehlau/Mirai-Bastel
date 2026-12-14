@@ -30,7 +30,9 @@ terminator or at the corneal bulge).
   measures them (`probe_lookdev_room.py`, rows `lookdev +shadow drag ...`).
 - **Postponed updates** (AD-040 §2.2, LD-3a): `update(..., defer)` lets the quality manager keep the last map for a
   caster-only change while the room is Interactive (`shadow_updates` "every_2nd" / "frozen"); the first call without
-  `defer` renders it. Maximal (idle) uses a second instance of 2048² (`LookdevPass.key_shadow(size)`).
+  `defer` renders it. Maximal (idle) uses a second instance of 2048² (`LookdevPass.key_shadow(size)`) when the
+  context cannot accumulate; with accumulation (AD-040 §15.4, Stage 3) its samples use a second 1024² instance
+  (`LookdevPass.sample_shadow()`) rendered from each sample's direction.
 
 S4 (AD-039 §7): `bind_raw` binds the same map on `SHADOW_RAW_UNIT` (7) through a sampler object without compare mode
 (GL_LINEAR, CLAMP_TO_EDGE; created on first use, deleted in `release()`), so the skin pass reads its raw depth for the
@@ -155,6 +157,16 @@ class KeyShadow:
         self._current = target
         self._key = key
         return True
+
+    @property
+    def prepared(self) -> bool:
+        """The depth program and the map exist (`prepare`)."""
+        return self._program is not None and bool(self._targets)
+
+    def prepare(self) -> bool:
+        """Compile the depth program and create the map without rendering (AD-040 §5 / I-10: the room's entry compiles
+        what it can reach - the Stage-3 sample map, §15.4). True = ready to render."""
+        return self._ensure()
 
     def _ensure(self) -> bool:
         import ctypes

@@ -32,6 +32,8 @@
   when the room's quality manager first hands a key and the context has `stored_frame`, deleted in `release()`.
   AD-040 §15.3 (Stage 2): the refinement's accumulator (`accumulator()`, `viewport.lookdev_accum.Accumulator`), created
   when the room first refines and the context has `accum_rgba16f`, deleted in `release()`.
+  AD-040 §15.4 (Stage 3): the samples' own key map (`sample_shadow()`, a second 1024² `KeyShadow` rendered from each
+  sample's direction at full resolution) - the room's map stays cached through a refinement; deleted in `release()`.
 - The background (§8): a full-screen triangle (one empty VAO), depth test and write off, the colours as picked; the
   depth test, depth mask and program are left as found.
 
@@ -183,6 +185,8 @@ class LookdevPass:
         self.stored = None
         #: AD-040 §15.3: the refinement's accumulator, created when the room first refines (`accumulator()`).
         self.accum = None
+        #: AD-040 §15.4: the whole jittered key's per-sample map, created when the room first prepares or draws one.
+        self.sample_map = None
 
     def feature_report(self):
         """The context's P3 features, probed once (AD-039 §2.2); a missing one queues its status line once."""
@@ -211,6 +215,15 @@ class LookdevPass:
 
             self.shadow = KeyShadow()
         return self.shadow
+
+    def sample_shadow(self):
+        """AD-040 §15.4 (Stage 3): the key map of the whole jittered key's samples - its own 1024² instance (the room's
+        map keeps its key and is not re-rendered during a refinement), created on first use."""
+        if self.sample_map is None:
+            from .lookdev_shadow import KeyShadow
+
+            self.sample_map = KeyShadow()
+        return self.sample_map
 
     def env_cube(self, samples: int | None = None):
         """S5's cube (AD-039 §8), created on first use. AD-040 §5: `samples` above the P3 cube's (Maximal's 256) is a
@@ -476,7 +489,8 @@ class LookdevPass:
         if self.cube is not None:
             self.cube.release()
             self.cube = None
-        for name in ("shadow_max", "cube_max", "gpu_timer", "stored", "accum"):  # AD-040 §5 / §4.1 / §15.2 / §15.3
+        # AD-040 §5 / §4.1 / §15.2 / §15.3 / §15.4
+        for name in ("shadow_max", "cube_max", "gpu_timer", "stored", "accum", "sample_map"):
             resource = getattr(self, name)
             if resource is not None:
                 resource.release()

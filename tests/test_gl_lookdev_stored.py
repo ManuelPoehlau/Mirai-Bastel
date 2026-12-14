@@ -303,7 +303,8 @@ def test_settling_and_converged_composite_in_the_room(gl_window, head_app, refin
         assert not any(rendered[lq.CONVERGED])
         if refine:
             # the scheduler spaces the samples (the frames between composite the mean so far)
-            assert sum(rendered[lq.REFINE]) == lq.REFINE_SAMPLES == viewport.lookdev_pass.accum.n
+            n = viewport.lookdev_config.samples  # AD-040 §15.4: Maximal's whole jittered key, `KEY_SAMPLES`
+            assert sum(rendered[lq.REFINE]) == n == lq.KEY_SAMPLES == viewport.lookdev_pass.accum.n
     finally:
         app.close_lookdev()
 

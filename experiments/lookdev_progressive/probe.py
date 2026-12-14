@@ -38,7 +38,8 @@ Rows:
   depth pass inside it and the overhead (R-4: the bubble = the key frame's growth beyond its depth pass); the wall ms
   against the 50 ms ceiling; the room's own map renders during and after (L-8: it stays cached).
 
-- **S-2 the production refinement** (AD-040 §15.3, LD-3b Stage 2 as built in `src/`; `--rows s2`, not in the default
+- **S-2 the production refinement** (AD-040 §15.3, LD-3b Stage 2 as built in `src/`; since Stage 3, §15.4 / §15.13, the
+  Maximal rows are the whole jittered key - 16 or 32 samples, each with its own key map; `--rows s2`, not in the default
   run; `--loop-surface`, SubD 1): „In Ruhe verfeinern“ with the idle tier Hoch and Maximal, per view; for
   `--loop-seconds` cycles of a camera step and the ticks until the room is Converged (at most 4 s each), at the app's
   60 Hz clock: the time from the step to Converged, the samples in the mean, the room's own GPU ms per sample (its
@@ -356,7 +357,7 @@ def e1(room: Room, args) -> None:
 
 # -- S-2: the production refinement (AD-040 §15.3) --------------------------------------------------------------------
 
-REFINE_CAP_SECONDS = 4.0
+REFINE_CAP_SECONDS = 6.0  # Stage 3's 32 samples (key size > 0.45) at a 300 ms interval fit
 STILL_SECONDS = 2.0
 
 

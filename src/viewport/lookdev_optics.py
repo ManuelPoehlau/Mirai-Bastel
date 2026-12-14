@@ -926,25 +926,74 @@ def studio_uniforms(studio: Studio) -> dict:
 def frame_uniforms(state: LookdevState, camera=None) -> dict:
     """Everything both LookDev passes read in one frame (resolved once per frame). The 7 Worklight names
     (`u_key_*`, `u_fill_*`, `u_ambient`) carry the LookDev key and fill with ambient 0 for the eye's LOOKDEV variant
-    (D2, C5): its iris key table follows the LookDev key; diffuse wrap 0 (the eye's lit is Lambert + SH9)."""
+    (D2, C5): its iris key table follows the LookDev key; diffuse wrap 0 (the eye's lit is Lambert + SH9). The key's
+    entries are written by `key_sample_frame` (AD-040 §15.12.2 item 2), so a refinement sample and the frame cannot
+    describe the key with diverging names."""
     frame = studio_frame(state, camera)
     dirs = light_directions(state, camera)
-    colours = [light.colour() for light in state.lights()]
-    key_up, key_right = key_frame(dirs[0])
+    lights = state.lights()
+    colours = [light.colour() for light in lights]
     values = {
         "u_ld_light_dir": [_vec(d) for d in dirs],
         "u_ld_light_color": [_vec(c) for c in colours],
-        "u_ld_light_size": [float(light.size) for light in state.lights()],
+        "u_ld_light_size": [float(light.size) for light in lights],
         "u_ld_sh": [_vec(row) for row in project_cached(state.studio)],
         "u_ld_env_rot": _vec(frame.reshape(-1)),  # column-major of frame^T (world -> studio) = row-major of frame
         "u_ld_env_intensity": float(state.env_intensity),
         "u_ld_exposure": float(2.0 ** state.exposure),
         "u_ld_tone": TONE_CURVES[state.tone_curve],
-        "u_ld_key_up": _vec(key_up), "u_ld_key_right": _vec(key_right),
-        "u_key_dir": _vec(dirs[0]), "u_key_color": _vec(colours[0]), "u_key_wrap": 0.0,
+        "u_key_wrap": 0.0,
         "u_fill_dir": _vec(dirs[1]), "u_fill_color": _vec(colours[1]), "u_fill_wrap": 0.0,
         "u_ambient": 0.0,
     }
     values.update(studio_uniforms(state.studio))
-    return values
+    return key_sample_frame(values, dirs[0], 1.0, float(lights[0].size))
+
+
+# -- AD-040 §15.4 / §15.12 (LD-3b Stage 3): the whole jittered key ------------------------------------------------------
+
+#: The seven entries that describe the key (AD-040 §15.12.2 item 2): the shared light arrays' element 0, the eye's
+#: aliases and the key's area frame.
+KEY_ENTRIES = ("u_ld_light_dir[0]", "u_ld_light_color[0]", "u_ld_light_size[0]", "u_key_dir", "u_key_color",
+               "u_ld_key_up", "u_ld_key_right")
+
+
+def key_sample_frame(frame: dict, direction, colour_scale: float, size: float) -> dict:
+    """AD-040 §15.12.2: a **new** frame dict whose key is the light along `direction` (world, toward the light) of
+    `size`, its colour `colour_scale` x the frame's key colour - every key entry (`KEY_ENTRIES`) set from the same three
+    values, every other entry as in `frame`. Never mutates `frame` or its lists: the light arrays are new lists (their
+    fill and rim elements the frame's own tuples). `direction` is taken as given (a unit vector: `light_directions`,
+    `key_cap_directions`), so `frame_uniforms` writes the values it wrote before this helper existed, bit for bit."""
+    d = np.asarray(direction, dtype=np.float64)
+    up, right = key_frame(d)
+    colour = _vec(float(colour_scale) * c for c in frame["u_ld_light_color"][0])
+    out = dict(frame)
+    out["u_ld_light_dir"] = [_vec(d)] + list(frame["u_ld_light_dir"][1:])
+    out["u_ld_light_color"] = [colour] + list(frame["u_ld_light_color"][1:])
+    out["u_ld_light_size"] = [float(size)] + list(frame["u_ld_light_size"][1:])
+    out["u_key_dir"] = _vec(d)
+    out["u_key_color"] = colour
+    out["u_ld_key_up"] = _vec(up)
+    out["u_ld_key_right"] = _vec(right)
+    return out
+
+
+def key_sample_scale(size: float) -> float:
+    """AD-040 §15.4: the intensity factor 2 / (1 + cos sigma) of a point sample of the key's disc (sin sigma = size x
+    `AREA_SIN_MAX`, the S8 mapping) - the disc's mean cosine is the centre's x (1 + cos sigma) / 2, so the samples' mean
+    keeps the lit side's Lambert level (`area_math.area_samples`)."""
+    from .lookdev_shaders import AREA_SIN_MAX
+
+    s = min(max(float(size), 0.0), 1.0) * AREA_SIN_MAX
+    return 2.0 / (1.0 + math.sqrt(1.0 - s * s))
+
+
+def key_cap_directions(key_dir, size: float, count: int) -> np.ndarray:
+    """AD-040 §15.4: (count, 3) world directions on the key's disc (half angle asin(size x `AREA_SIN_MAX`)) - the Vogel
+    spiral of the E-5 reference (`eye_optics.cap_directions`, the twin of `area_math.cap_directions`); size 0 = the key
+    itself `count` times."""
+    from .lookdev_shaders import AREA_SIN_MAX
+
+    s = min(max(float(size), 0.0), 1.0) * AREA_SIN_MAX
+    return eo.cap_directions(np.asarray(key_dir, dtype=np.float64), s, int(count))
 
