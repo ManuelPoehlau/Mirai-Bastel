@@ -1299,7 +1299,8 @@ iris table follow one light; asserted per sample). Mean over the 9 sets, error a
   (`u_key_dir`, `u_ld_key_up` / `u_ld_key_right` of the interactive frame), its radiance divided by the sample's intensity
   scale, so the refined highlight equals the interactive one; every other key entry moves with the sample as §15.12.2
   requires. This is the one exception to §15.12.2 item 2 (the experiment's form: `JKF16-mitte`, `eyes.py`).
-- Q-LD3B-7: open. Stage 3 stays gated on it and on Manu's build decision.
+- **Q-LD3B-7 decided (Manu, 2026-12-14): „Größe 0 lassen (wie geplant)“.** Each sample is a point key (size 0), as
+  §15.4; no per-sample cell size. Stage 3's build itself still needs Manu's go.
 
 #### 15.11.6 Follow-up — the accumulator compiles on the room's entry (2026-12-05)
 
