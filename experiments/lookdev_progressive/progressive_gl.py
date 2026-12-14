@@ -646,9 +646,9 @@ class KeyJitter:
         shadow = KeyShadow()
         update, render = shadow.update, shadow._render
 
-        def jittered_update(casters, key_dir, key_size=0.0, defer=0):
+        def jittered_update(casters, key_dir, key_size=0.0, defer=0, **kw):  # kw: AD-039 §25's `eyes`
             d = key_dir if self.direction is None else tuple(float(v) for v in self.direction)
-            return update(casters, d, 0.0, 0)
+            return update(casters, d, 0.0, 0, **kw)
 
         def marked_render(casters, fbo):
             if self.stamps is not None:

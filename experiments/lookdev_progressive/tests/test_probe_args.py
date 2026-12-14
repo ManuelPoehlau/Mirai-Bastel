@@ -48,11 +48,24 @@ def test_probe_synthetic_frames_are_deterministic_opposites():
     assert abs(int(a[..., :3].astype(int).mean()) + int(b[..., :3].astype(int).mean()) - 255) < 6
 
 
-def test_images_defaults_match_the_pcss_study():
-    args = images.parse_args([])
+def test_images_no_eyes_defaults_match_the_pcss_study():
+    args = images.parse_args(["--no-eyes"])
+    assert not args.eyes and args.map_only
     assert args.scenes == ("gollum", "shapes") and args.views is None
     assert args.sizes == (0.25, 0.45, 1.0) and args.counts == (8, 16, 32) and args.ref == 32
-    assert args.materials == ("Neutral", "Creature Skin*") and not args.camera_jitter
+    assert args.materials == ("Neutral", "Creature Skin*") and not args.camera_jitter and not args.spec
+
+
+def test_images_defaults_are_the_eye_run_of_ad040_15_12_4():
+    args = images.parse_args([])
+    assert args.eyes and args.spec and not args.map_only
+    assert args.scenes == ("gollum",) and args.materials == ("Creature Skin*",)
+    assert args.sizes == (0.25, 0.45, 1.0) and args.counts == (8, 16) and args.ref == 32
+
+
+def test_images_eyes_refuse_the_shapes():
+    with pytest.raises(SystemExit):
+        images.parse_args(["--scene", "shapes"])
 
 
 def test_images_quick_keeps_the_whole_key_below_the_reference():

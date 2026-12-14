@@ -1271,6 +1271,31 @@ Beleg gilt.
 - Q-LD3B-6 (the eye look's soft highlight per sample) and Q-LD3B-7 (a per-sample „cell size“ instead of 0 against
   glints on the glossy eye) are decided on these results, not before.
 
+**Run (container, 2026-12-14) [M-C]:** `images.py` now runs this by default (`--no-eyes` keeps the earlier run); the
+in-process eye patches and the region masks are `experiments/lookdev_progressive/eyes.py`. Gollum_Head_08, the eye look
+as saved (wet film 0.34, sclera roughness 0.112, soft highlight 0.45), Creature Skin*, views manu / face / framed, key
+sizes 0.25 / 0.45 / 1 (9 sets), highlight on, the key turned through the studio (every key entry, the eye's map and the
+iris table follow one light; asserted per sample). Mean over the 9 sets, error against REF (luminance /255, mean):
+
+| | skin | sclera | iris | cornea reflex | tear-film highlight |
+|---|---:|---:|---:|---:|---:|
+| P | 3.83 | 4.23 | 3.77 | 67.0 | 13.0 |
+| S9 | 2.60 | 3.94 | 2.29 | 67.0 | 12.5 |
+| JKF16 (-inv 0.74 skin) | 0.73 | 1.20 | 1.09 | 25.4 | 10.3 |
+| JKF16 cell size (Q-LD3B-7) | 0.93 | 0.92 | 1.11 | 25.3 | 9.3 |
+| JKF16, eye's soft highlight on the central key (Q-LD3B-6) | 0.73 | 1.17 | 0.71 | 66.6 | 12.5 |
+
+- S3-2's skin condition holds: JKF16 below S9 on the skin in 9 / 9 sets.
+- The eye look's soft highlight (I-8) does not read the key's size, so moved per sample (JKF16, REF) it becomes a larger
+  patch and breaks into separate stamps at size 1 (in REF with 32 keys as well); P's 67/255 against REF is that change
+  of look, not noise. Keeping it on the central key keeps the interactive highlight while skin and the rest of the eye
+  follow the soft key.
+- The cell size leaves the cornea's highlight unchanged (it does not read the size); it only smooths the size-dependent
+  terms (sclera, tear film) and costs a little on the skin.
+- Figures: `docs/research/lookdev_progressive_assets_2026-12-14/` (Q-LD3B-6_*, Q-LD3B-7_*). Details and the side finding
+  (the stored frame of Stage 1 had hidden a broken map-only probe) in `experiments/lookdev_progressive/README.md`.
+- Q-LD3B-6 / Q-LD3B-7: open, Manu decides on these images. Stage 3 stays gated on that.
+
 #### 15.11.6 Follow-up — the accumulator compiles on the room's entry (2026-12-05)
 
 - **Why:** §15.11.5's 405 ms tick: `Accumulator._program` compiled the add and composite programs on the first sample

@@ -4,6 +4,9 @@
 [Neubewertung](../../docs/research/LOOKDEV_PROGRESSIVE_RENDERING_GPU_CPU_REASSESSMENT_2026-12-01.md) (§10.1, Zeilen
 E-1 bis E-5). **Kein Eingriff in `src/`, `tests/`, `config/` oder Szenen:** Standbild, Akkumulator, Kamera-Jitter und
 wandernder Key existieren nur im eigenen Prozess.
+**E-5 mit Augen (2026-12-14, AD-040 §15.12.4):** jetzt der Standardlauf von `images.py`; Ergebnis im Abschnitt
+„Container-Ergebnis mit Augen“. Haut: der ganze wandernde Key schlägt S9 auch mit Augen (9 von 9 Sätzen); am Auge
+verändert er den weichen Glanz des Augen-Looks sichtbar (Q-LD3B-6 / Q-LD3B-7 offen, Manus Urteil).
 **Container-Lauf erledigt (2026-12-01):** E-5 vollständig (24 Bildsätze): **der ganze wandernde Key (JKF16) schlägt
 S9 in 24 von 24 Sätzen, die Karte allein (JK) nicht**; gemittelt werden muss mit rückgängig gemachter Tonkurve. E-1
 bis E-4 als Funktionsprüfung. Ergebnis unten. **Referenz-PC gelaufen (2026-12-01):** alle Schwellen erreicht -
@@ -34,6 +37,7 @@ Verfeinerung (§15.9 Punkt 3); sie läuft nicht im Standardlauf mit. Bei „In R
 | `probe.py` | E-1 bis E-4 für den Referenz-PC (Zeilen und Messweise im Docstring); seit AD-040 §15.11 auch `--rows s2`: die gebaute Verfeinerung (Stufe 2) aus `src/` |
 | `images.py` | E-5 im Container: P, S9, `JK<n>` (nur die Karte wandert), `JKF<n>` (der ganze Key wandert), jeweils linear gemittelt, `-post` (8 Bit, sRGB dekodiert gemittelt), `-inv` (8 Bit, zusätzlich die Tonkurve rückgängig: der empfohlene Akkumulator, braucht RGBA16F) und `-enc` (kodiert gemittelt: L-1), gegen REF; `--spec` mit Glanz. Baut auf `lookdev_pcss/compare.py` und `lookdev_diffuse_area/run_compare.py` auf; Bildnamen wie dort, also liest `lookdev_pcss/analyze.py` sie |
 | `progressive_gl.py` | GL-Bausteine: `StoredFrame` (Farbe + Tiefe, `copytex` oder `blit`), `Accumulator` (RGBA16 / RGBA16F, `blend` / `pingpong`, `post` / `inv`, Mittel in linearem Licht), `Stamps` (`GL_TIMESTAMP`), `timed`; Prozess-Haken `CameraJitter` (Projektion) und `KeyJitter` (eigene 1024²-Karte) |
+| `eyes.py` | E-5 mit Augen: Patches des Augen-Programms nur in diesem Prozess (lineare Ausgabe, Key-Reflexe aus für die Masken, weicher Glanz in der Mitte für `JKF16-mitte`), Regionsmasken (Haut, Sklera, Iris, Hornhaut-Reflex, Tränenfilm-Glanz) und ihre Kennzahlen |
 | `progressive_math.py` | reine Helfer: Halton, Projektionsversatz, sRGB, Mittelungsarten, Kappe der Key-Richtungen (dieselbe wie REF), Schwellen |
 | `tests/` | kopflos (Mathematik, Kommandozeilen) und GL unter xvfb (Standbild bitgleich, Akkumulator = NumPy-Mittel in allen vier Formen, GL-Zustand unverändert) |
 | `out/` | gitignored: Bilder, Sheets, `metrics.json`, `log.txt` von `images.py` |
@@ -50,7 +54,8 @@ xvfb-run -a python experiments/lookdev_progressive/probe.py --quick
 ```
 
 ```bash
-xvfb-run -a python experiments/lookdev_progressive/images.py
+xvfb-run -a python experiments/lookdev_progressive/images.py --out experiments/lookdev_progressive/out_eyes   # mit Augen, ~3 min
+xvfb-run -a python experiments/lookdev_progressive/images.py --no-eyes     # der Lauf von 2026-11-30 (Augen aus)
 python experiments/lookdev_pcss/analyze.py experiments/lookdev_progressive/out
 ```
 
@@ -121,6 +126,57 @@ Bild kein Unterschied zu sehen; ein deutlich glänzendes Material ist nicht dabe
   eine Frage an die 9800 GTX).
 - E-4: Die Karte des Raums wurde von den Proben mit wanderndem Key nie neu gerechnet (L-8).
 
+## Container-Ergebnis mit Augen (2026-12-14, llvmpipe)
+
+**Aufbau (AD-040 §15.12.4):** `scenes/Gollum_Head_08.mirai.json` (der Augen-Look wie gespeichert: Tränenfilm 0,34,
+Sklera-Rauheit 0,112, weicher Glanz 0,45 - kein Augenwert geändert), Ansichten manu / face / framed, Haut
+„Creature Skin*“, Augen an, „Augen-Schatten“ an, Glanz in jedem Bild, Key-Größen 0,25 / 0,45 / 1 = 9 Sätze,
+1024 × 768. Der Key wird über das Studio gedreht, also folgen alle sieben Key-Einträge, die Karte des Auges und die
+Iris-Tabelle demselben Licht (`check_frame` prüft es pro Probe; das ist die Bedingung, die §15.12.2s
+`key_sample_frame` erfüllen muss). REF = 32 harte Keys. Quelle `e1335b7` + Experiment.
+
+Neu: `JKF16-zelle` (Q-LD3B-7: jede Probe ein Key mit der Größe ihrer Zelle, Größe / √16, Karte in voller Auflösung)
+und `JKF16-mitte` (Q-LD3B-6: der weiche Glanz des Augen-Looks bleibt in jeder Probe am zentralen Key, alles andere
+wandert). Die Glanz-Regionen sind die Pixel, an denen die Key-Reflexe in P oder REF mehr als 8/255 beitragen.
+
+Mittel über 9 Sätze, Fehler gegen REF (Luminanz 0–255, Mittel / p99):
+
+| | Haut | Sklera | Iris | Hornhaut-Reflex¹ | Tränenfilm-Glanz | ganzes Objekt |
+|---|---:|---:|---:|---:|---:|---:|
+| P (interaktiv) | 3.83 / 29.6 | 4.23 / 38.1 | 3.77 / 38.7 | 67.0 / 151 | 13.0 / 46 | 3.95 |
+| S9 | 2.60 / 19.0 | 3.94 / 31.1 | 2.29 / 20.2 | 67.0 / 151 | 12.5 / 37 | 2.77 |
+| JKF8 | 1.46 / 10.4 | 2.22 / 11.2 | 1.72 / 15.1 | 34.8 / 118 | 9.7 / 35 | 1.59 |
+| **JKF16** | **0.73 / 5.6** | 1.20 / 6.9 | 1.09 / 20.5 | 25.4 / 89 | 10.3 / 33 | **0.85** |
+| JKF16-inv | 0.74 / 5.6 | 1.19 / 6.8 | 1.06 / 18.3 | 26.4 / 89 | 10.1 / 31 | 0.85 |
+| JKF16-post | 1.25 / 8.2 | 4.06 / 21.2 | 1.62 / 6.6 | 52.5 / 106 | 16.2 / 38 | 1.49 |
+| JKF16-zelle | 0.93 / 6.7 | 0.92 / 5.8 | 1.11 / 20.6 | 25.3 / 89 | 9.3 / 29 | 1.02 |
+| JKF16-mitte | 0.73 / 5.6 | 1.17 / 6.6 | 0.71 / 3.3 | 66.6 / 150 | 12.5 / 35 | 0.91 |
+
+¹ in 7 von 9 Sätzen vorhanden (in „framed“ bei 0,25 / 0,45 ist der Reflex unter 8/255).
+
+- **Haut:** JKF16 schlägt S9 in **9 von 9** Sätzen (0.73 gegen 2.60; bei Größe 1 z. B. 2.29 gegen 5.60) - das
+  Ergebnis von 2026-12-01 hält mit sichtbaren Augen. JKF16-inv = JKF16 (der RGBA16F-Akkumulator reicht).
+- **Hornhaut-Reflex (Q-LD3B-6):** Der weiche Glanz des Augen-Looks (I-8) hängt nicht an der Key-Größe; interaktiv ist er
+  ein kleiner Fleck. Wandert er mit jeder Probe über die Key-Scheibe (JKF16, REF), wird er zu einer größeren Fläche
+  und zerfällt bei Größe 1 in einzelne Stempel - auch in REF mit 32 Keys. Darum ist P „falsch“ gegen REF (67/255):
+  das ist ein anderer Look, kein Rauschen. `JKF16-mitte` behält den interaktiven Glanz (dieselben 67 gegen REF),
+  der Rest des Auges und die Haut folgen dem weichen Key wie JKF16 (Iris sogar besser: 0.71 / p99 3.3 gegen 1.09 / 20.5,
+  weil kein Glanzstempel in die Iris wandert). [Bilder](../../docs/research/lookdev_progressive_assets_2026-12-14/Q-LD3B-6_face.png),
+  [manu](../../docs/research/lookdev_progressive_assets_2026-12-14/Q-LD3B-6_manu.png).
+- **Zellgröße (Q-LD3B-7):** ändert am Hornhaut-Glanz nichts (25.3 gegen 25.4; im Bild gleich), weil dieser Glanz die
+  Key-Größe nicht liest. Sie glättet nur die größenabhängigen Teile: Sklera 0.92 statt 1.20, Tränenfilm 9.3 statt
+  10.3; die Haut wird dafür etwas schlechter (0.93 statt 0.73). [Bilder](../../docs/research/lookdev_progressive_assets_2026-12-14/Q-LD3B-7_face.png),
+  [manu](../../docs/research/lookdev_progressive_assets_2026-12-14/Q-LD3B-7_manu.png).
+- **Konvergenz am Auge:** bei Größe 1 sind 16 Proben für den wandernden Glanz zu wenig (Hornhaut 40–50 gegen REF,
+  sichtbare Stempel); bei 0,25 / 0,45 liegt JKF16 bei 11–23.
+
+**Nebenbefund (2026-12-14):** Seit Stufe 1 (§15.10) beantwortete das gespeicherte Standbild jede Aufnahme mit
+unveränderter Signatur; der nur-Karte-Key (`JK`), die Patches und das Umschalten des Effekts davor sind nicht in der
+Signatur. Im Schnelllauf war deshalb JK = P (und P ein älteres Bild). `JitteredCapture` verwirft jetzt vor jeder
+Aufnahme Standbild und Akkumulator; `KeyJitter` nimmt das `eyes`-Argument von AD-039 §25 an (es war seitdem
+kaputt, nur verdeckt). Ob der `--spec`-Lauf von 2026-12-01 schon betroffen war, ist nicht geprüft; ein erneuter
+`--no-eyes`-Lauf würde es zeigen.
+
 ## Grenzen
 
 - **Auto (LD-3a) verfälscht Bildvergleiche in llvmpipe.** Die Maschinen-Einstellung steht ab Werk auf „Auto“; Auto
@@ -137,5 +193,10 @@ Bild kein Unterschied zu sehen; ein deutlich glänzendes Material ist nicht dabe
   bewegt sich in E-1 also nicht; jede Stufe ist fest gesetzt.
 - **1920 × 1080 nur in E-3** (offscreen). Das versteckte Fenster ließ sich unter Windows nicht vergrößern (AD-040
   §14.6 Befund 9).
-- **E-5 misst nur den diffusen Anteil** wie die PCSS-Studie (ohne Glanz). Der Glanz des ganzen wandernden Keys (`JKF`)
-  wäre ein Flächenlicht-Glanz, nicht der heutige; das zeigt erst ein Bild mit Glanz.
+- **E-5 ohne Augen (`--no-eyes`) misst nur den diffusen Anteil** wie die PCSS-Studie (ohne Glanz); der Lauf mit
+  Augen hat den Glanz immer an.
+- **Zellgröße mit Karte in voller Auflösung:** `JKF16-zelle` ersetzt dafür `lookdev_optics.shadow_resolution` in diesem
+  Prozess (Stufe 3s Probenkarte ist immer voll aufgelöst).
+- **Nur ein Augen-Look:** alle gespeicherten Gollum-Augen haben den weichen Glanz 0,45; ein Auge mit dem harten
+  Hornhaut-Glanz (Weichheit 0) ist nicht gemessen, weil kein gespeicherter Wert es so hat (§15.12.4: keine neuen
+  Augenwerte).
