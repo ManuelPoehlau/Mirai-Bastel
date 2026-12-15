@@ -1,0 +1,470 @@
+{
+ "manu/gespeichert/size 0.25": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.4117244369371653,
+   "p99_skin": 4.2034,
+   "spec_rmse_pct": 0.767588984612647,
+   "spec_p99_pct": 2.129416883983646,
+   "spec_energy": 1.0030908385998965
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.40527964497689345,
+   "p99_skin": 4.2034,
+   "spec_rmse_pct": 0.6321499607229395,
+   "spec_p99_pct": 1.6857317391648083,
+   "spec_energy": 0.9984157266602709
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.4163502574262244,
+   "p99_skin": 4.1719,
+   "spec_rmse_pct": 0.767588984612647,
+   "spec_p99_pct": 2.129416883983646,
+   "spec_energy": 1.0030908385998965
+  }
+ },
+ "manu/gespeichert/size 0.45": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.7806154236734794,
+   "p99_skin": 6.5656,
+   "spec_rmse_pct": 1.296248726881137,
+   "spec_p99_pct": 3.681159111256379,
+   "spec_energy": 1.0057597917046235
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.77151012691853,
+   "p99_skin": 6.5656,
+   "spec_rmse_pct": 1.331649958696865,
+   "spec_p99_pct": 3.057431374085604,
+   "spec_energy": 0.9928571131968943
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.7847738424944896,
+   "p99_skin": 6.5656,
+   "spec_rmse_pct": 1.296248726881137,
+   "spec_p99_pct": 3.681159111256379,
+   "spec_energy": 1.0057597917046235
+  }
+ },
+ "manu/gespeichert/size 1": {
+  "Stufe3": {
+   "renders": 32,
+   "mae_skin": 0.566304076033507,
+   "p99_skin": 2.9278,
+   "spec_rmse_pct": 2.4517085794344613,
+   "spec_p99_pct": 9.873367703593848,
+   "spec_energy": 1.0056379820285526
+  },
+  "B-M4-lokal+D": {
+   "renders": 32,
+   "mae_skin": 0.5713238496930961,
+   "p99_skin": 2.9278,
+   "spec_rmse_pct": 2.0983296350778433,
+   "spec_p99_pct": 8.170615398951014,
+   "spec_energy": 0.983265962626795
+  },
+  "Stufe3-acc": {
+   "renders": 32,
+   "mae_skin": 0.5699233151712153,
+   "p99_skin": 2.9278,
+   "spec_rmse_pct": 2.4517085794344613,
+   "spec_p99_pct": 9.873367703593848,
+   "spec_energy": 1.0056379820285526
+  }
+ },
+ "manu/glaenzend/size 0.25": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.4411860537644657,
+   "p99_skin": 4.2808,
+   "spec_rmse_pct": 2.7213013998822615,
+   "spec_p99_pct": 8.455252509442131,
+   "spec_energy": 1.0032800814352196
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.4487576506992787,
+   "p99_skin": 4.2126,
+   "spec_rmse_pct": 2.7555536065262536,
+   "spec_p99_pct": 6.7057495804146185,
+   "spec_energy": 0.9943140668940043
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.4454982932205349,
+   "p99_skin": 4.2126,
+   "spec_rmse_pct": 2.7213013998822615,
+   "spec_p99_pct": 8.455252509442131,
+   "spec_energy": 1.0032800814352196
+  }
+ },
+ "manu/glaenzend/size 0.45": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.8691949747643217,
+   "p99_skin": 7.1312,
+   "spec_rmse_pct": 10.623743401459205,
+   "spec_p99_pct": 44.49042844111918,
+   "spec_energy": 1.0228628919403173
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.8498898665925851,
+   "p99_skin": 6.706,
+   "spec_rmse_pct": 5.192524189583095,
+   "spec_p99_pct": 15.933065522534013,
+   "spec_energy": 0.9812296732718581
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.8687451202572843,
+   "p99_skin": 6.9868,
+   "spec_rmse_pct": 10.623743401459205,
+   "spec_p99_pct": 44.49042844111918,
+   "spec_energy": 1.0228628919403173
+  }
+ },
+ "manu/glaenzend/size 1": {
+  "Stufe3": {
+   "renders": 32,
+   "mae_skin": 0.7378559739309055,
+   "p99_skin": 4.5748,
+   "spec_rmse_pct": 16.463806911951256,
+   "spec_p99_pct": 66.18094055872668,
+   "spec_energy": 0.9898137614018047
+  },
+  "B-M4-lokal+D": {
+   "renders": 32,
+   "mae_skin": 0.6246531751938047,
+   "p99_skin": 3.1404,
+   "spec_rmse_pct": 4.956593857427259,
+   "spec_p99_pct": 24.135965580893455,
+   "spec_energy": 0.9746054366128355
+  },
+  "Stufe3-acc": {
+   "renders": 32,
+   "mae_skin": 0.7309607694195084,
+   "p99_skin": 4.5026,
+   "spec_rmse_pct": 16.463806911951256,
+   "spec_p99_pct": 66.18094055872668,
+   "spec_energy": 0.9898137614018047
+  }
+ },
+ "manu/unregelmaessig/size 0.25": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.45484711660323107,
+   "p99_skin": 4.353,
+   "spec_rmse_pct": 5.598177006637987,
+   "spec_p99_pct": 23.181687686135078,
+   "spec_energy": 0.9982307515389053
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.45877959083526143,
+   "p99_skin": 4.353,
+   "spec_rmse_pct": 3.886651434467888,
+   "spec_p99_pct": 12.429018528705893,
+   "spec_energy": 0.9936480322633456
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.45778971917323497,
+   "p99_skin": 4.353,
+   "spec_rmse_pct": 5.598177006637987,
+   "spec_p99_pct": 23.181687686135078,
+   "spec_energy": 0.9982307515389053
+  }
+ },
+ "manu/unregelmaessig/size 0.45": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.9300511218673388,
+   "p99_skin": 8.0682,
+   "spec_rmse_pct": 20.064683131856732,
+   "spec_p99_pct": 90.06567944750631,
+   "spec_energy": 1.025551176413356
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.8635364283961707,
+   "p99_skin": 6.8464,
+   "spec_rmse_pct": 6.1442844775119,
+   "spec_p99_pct": 20.846175919787875,
+   "spec_energy": 0.9726376576255709
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.9159541345348585,
+   "p99_skin": 7.776199999999999,
+   "spec_rmse_pct": 20.064683131856732,
+   "spec_p99_pct": 90.06567944750631,
+   "spec_energy": 1.025551176413356
+  }
+ },
+ "manu/unregelmaessig/size 1": {
+  "Stufe3": {
+   "renders": 32,
+   "mae_skin": 0.7976953922834994,
+   "p99_skin": 6.0682,
+   "spec_rmse_pct": 25.146728079627668,
+   "spec_p99_pct": 93.93836657188324,
+   "spec_energy": 0.988569024219858
+  },
+  "B-M4-lokal+D": {
+   "renders": 32,
+   "mae_skin": 0.637496294644034,
+   "p99_skin": 3.353,
+   "spec_rmse_pct": 6.320374404392384,
+   "spec_p99_pct": 22.713124335838362,
+   "spec_energy": 0.9783177338537706
+  },
+  "Stufe3-acc": {
+   "renders": 32,
+   "mae_skin": 0.7805537683184257,
+   "p99_skin": 5.574800000000001,
+   "spec_rmse_pct": 25.146728079627668,
+   "spec_p99_pct": 93.93836657188324,
+   "spec_energy": 0.988569024219858
+  }
+ },
+ "face/gespeichert/size 0.25": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.3990546305823054,
+   "p99_skin": 3.353,
+   "spec_rmse_pct": 0.5580812863240838,
+   "spec_p99_pct": 1.7995426981754203,
+   "spec_energy": 1.007612959287396
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.3945546344358254,
+   "p99_skin": 3.353,
+   "spec_rmse_pct": 0.4841128602337119,
+   "spec_p99_pct": 1.5496326833918193,
+   "spec_energy": 1.0026971495406176
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.4072429393879839,
+   "p99_skin": 3.353,
+   "spec_rmse_pct": 0.5580812863240838,
+   "spec_p99_pct": 1.7995426981754203,
+   "spec_energy": 1.007612959287396
+  }
+ },
+ "face/gespeichert/size 0.45": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.6298850333136804,
+   "p99_skin": 3.4252000000000002,
+   "spec_rmse_pct": 0.9410875853448392,
+   "spec_p99_pct": 2.889487110235461,
+   "spec_energy": 1.0125065723480615
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.6224698165339129,
+   "p99_skin": 3.4252000000000002,
+   "spec_rmse_pct": 0.9977274630482607,
+   "spec_p99_pct": 3.240792719956079,
+   "spec_energy": 1.0040268613275392
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.6350226024361952,
+   "p99_skin": 3.4252000000000002,
+   "spec_rmse_pct": 0.9410875853448392,
+   "spec_p99_pct": 2.889487110235461,
+   "spec_energy": 1.0125065723480615
+  }
+ },
+ "face/gespeichert/size 1": {
+  "Stufe3": {
+   "renders": 32,
+   "mae_skin": 0.4274436476649595,
+   "p99_skin": 2.0,
+   "spec_rmse_pct": 1.471244641019552,
+   "spec_p99_pct": 4.83088196478399,
+   "spec_energy": 1.0108217400404054
+  },
+  "B-M4-lokal+D": {
+   "renders": 32,
+   "mae_skin": 0.4250653425971954,
+   "p99_skin": 2.0,
+   "spec_rmse_pct": 1.749078912129608,
+   "spec_p99_pct": 4.868651196207194,
+   "spec_energy": 0.999335760193812
+  },
+  "Stufe3-acc": {
+   "renders": 32,
+   "mae_skin": 0.4309933415027957,
+   "p99_skin": 2.0,
+   "spec_rmse_pct": 1.471244641019552,
+   "spec_p99_pct": 4.83088196478399,
+   "spec_energy": 1.0108217400404054
+  }
+ },
+ "face/glaenzend/size 0.25": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.4098523003587627,
+   "p99_skin": 3.416,
+   "spec_rmse_pct": 2.4133899156287217,
+   "spec_p99_pct": 6.95503921340623,
+   "spec_energy": 1.017978105082955
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.41828926370793407,
+   "p99_skin": 3.416,
+   "spec_rmse_pct": 2.779568621342067,
+   "spec_p99_pct": 7.984960969014844,
+   "spec_energy": 1.0097783006363292
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.4176501470117879,
+   "p99_skin": 3.4252000000000002,
+   "spec_rmse_pct": 2.4133899156287217,
+   "spec_p99_pct": 6.95503921340623,
+   "spec_energy": 1.017978105082955
+  }
+ },
+ "face/glaenzend/size 0.45": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.6480540618027537,
+   "p99_skin": 3.4974000000000003,
+   "spec_rmse_pct": 5.185962801349738,
+   "spec_p99_pct": 16.899222875666748,
+   "spec_energy": 1.014865760559075
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.6659154707267353,
+   "p99_skin": 3.4252000000000002,
+   "spec_rmse_pct": 5.122453009776265,
+   "spec_p99_pct": 12.315116324720433,
+   "spec_energy": 1.0089802594748112
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.6522436553719995,
+   "p99_skin": 3.5025999999999997,
+   "spec_rmse_pct": 5.185962801349738,
+   "spec_p99_pct": 16.899222875666748,
+   "spec_energy": 1.014865760559075
+  }
+ },
+ "face/glaenzend/size 1": {
+  "Stufe3": {
+   "renders": 32,
+   "mae_skin": 0.5064673059656343,
+   "p99_skin": 2.5748,
+   "spec_rmse_pct": 11.742792213387172,
+   "spec_p99_pct": 40.29602296134628,
+   "spec_energy": 1.0231486447704137
+  },
+  "B-M4-lokal+D": {
+   "renders": 32,
+   "mae_skin": 0.4759341996046289,
+   "p99_skin": 2.0682,
+   "spec_rmse_pct": 5.386666136890322,
+   "spec_p99_pct": 15.385528805018673,
+   "spec_energy": 1.016238079963503
+  },
+  "Stufe3-acc": {
+   "renders": 32,
+   "mae_skin": 0.5087061999283246,
+   "p99_skin": 2.5748,
+   "spec_rmse_pct": 11.742792213387172,
+   "spec_p99_pct": 40.29602296134628,
+   "spec_energy": 1.0231486447704137
+  }
+ },
+ "face/unregelmaessig/size 0.25": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.4140423270636563,
+   "p99_skin": 3.4252000000000002,
+   "spec_rmse_pct": 3.8610552986015763,
+   "spec_p99_pct": 15.567380645813646,
+   "spec_energy": 1.0190436920051433
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.42244277368662403,
+   "p99_skin": 3.4252000000000002,
+   "spec_rmse_pct": 3.890729982065125,
+   "spec_p99_pct": 12.28933480627407,
+   "spec_energy": 1.0018760615587001
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.42111596474799906,
+   "p99_skin": 3.4252000000000002,
+   "spec_rmse_pct": 3.8610552986015763,
+   "spec_p99_pct": 15.567380645813646,
+   "spec_energy": 1.0190436920051433
+  }
+ },
+ "face/unregelmaessig/size 0.45": {
+  "Stufe3": {
+   "renders": 16,
+   "mae_skin": 0.6595279075771764,
+   "p99_skin": 3.7152,
+   "spec_rmse_pct": 9.438511905687449,
+   "spec_p99_pct": 40.45248609079432,
+   "spec_energy": 1.0053066679424445
+  },
+  "B-M4-lokal+D": {
+   "renders": 16,
+   "mae_skin": 0.6693633052411726,
+   "p99_skin": 3.5656,
+   "spec_rmse_pct": 5.670268111873134,
+   "spec_p99_pct": 19.29100455589613,
+   "spec_energy": 0.9980827821067492
+  },
+  "Stufe3-acc": {
+   "renders": 16,
+   "mae_skin": 0.6627597110630705,
+   "p99_skin": 3.7782,
+   "spec_rmse_pct": 9.438511905687449,
+   "spec_p99_pct": 40.45248609079432,
+   "spec_energy": 1.0053066679424445
+  }
+ },
+ "face/unregelmaessig/size 1": {
+  "Stufe3": {
+   "renders": 32,
+   "mae_skin": 0.5422275341710885,
+   "p99_skin": 3.5747999999999998,
+   "spec_rmse_pct": 21.558755913040017,
+   "spec_p99_pct": 84.28102945032389,
+   "spec_energy": 1.0217509100543778
+  },
+  "B-M4-lokal+D": {
+   "renders": 32,
+   "mae_skin": 0.48448147266120234,
+   "p99_skin": 2.1404,
+   "spec_rmse_pct": 5.729173015040737,
+   "spec_p99_pct": 19.551996602483044,
+   "spec_energy": 1.0188592460869044
+  },
+  "Stufe3-acc": {
+   "renders": 32,
+   "mae_skin": 0.5409040342500857,
+   "p99_skin": 3.5747999999999998,
+   "spec_rmse_pct": 21.558755913040017,
+   "spec_p99_pct": 84.28102945032389,
+   "spec_energy": 1.0217509100543778
+  }
+ }
+}
