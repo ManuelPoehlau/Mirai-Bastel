@@ -77,6 +77,9 @@ AUTO_PACE_S = 2.0
 #: front, §15.3). A knob the idle configuration does not use is dropped without effect (the 2048² map exists only
 #: without accumulation since Stage 3, Q-LD3B-3).
 IDLE_CEILING_MS = 50.0
+#: AD-040 §15.14.6 (Manu 2026-12-15, „Grenze 100 ms bei Maximal“): the ceiling of the jittered-key idle tiers (Maximal,
+#: Maximal 64 / 128) - a maximised window close up passes 50 ms per sample even without the highlight sets
+IDLE_CEILING_KEY_MS = 100.0
 IDLE_CEILING_FRAMES = 5
 IDLE_DROPS = ("key_samples", "soft_shadow", "shadow_size")
 IDLE_DROP_LABELS = {"key_samples": "Wandernder Key", "soft_shadow": "Weicher Schatten", "shadow_size": "Schatten 2048²"}
@@ -194,6 +197,11 @@ def resolve(tier: str, allowed: LookdevEffects, features=None, refine: bool = Fa
     if state == INTERACTIVE:
         updates = "frozen" if tier == "entwurf" else drag_updates
     return RenderConfig(masked(base, off), SHADOW_SIZE, updates, CUBE_SAMPLES)
+
+
+def ceiling_ms(idle_tier: str) -> float:
+    """AD-040 §4.2 / §15.14.6: the idle ceiling of `idle_tier` - 100 ms for the jittered-key tiers, 50 ms for Hoch."""
+    return IDLE_CEILING_MS if idle_tier == "hoch" else IDLE_CEILING_KEY_MS
 
 
 def key_sample_count(idle_tier: str, key_size: float) -> int:
