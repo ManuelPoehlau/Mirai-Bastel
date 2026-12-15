@@ -50,6 +50,14 @@ liegt in der zweiten Spalte. Die zweite Spalte nimmt die Anhebung ganz weg. Am T
 sie deshalb auch das Wrap-Band ab (das Problem, für das es die Anhebung gibt, AD-039 §16.7, z. B. die dunklen Flecken
 an der Wange). Sie zeigt, wie viel Licht die Anhebung höchstens bringt. Sie ist kein Vorschlag für den Shader.
 
+**Urteil Manu (2026-12-15, Chat zu R-2 des [Renderer-Audits](../../docs/research/RENDERER_STRATEGY_AUDIT_2026-12-13.md#113-offene-entscheidungen-für-manu-deutsch)):**
+„Spalte 3 und 4 sind wahrscheinlich das, was am ehesten helfen würde?! Dort sieht man zB, dass das Rimlight , das von
+hinten kommt, nicht durch den Kopf auf den Nasenflügel trifft. Auch wichtig für das Mundinnere, denn aktuell beleuchten
+Rim und Fill zB noch das Mundinnere“
+Spalte 3 = „mit Verdeckung (Referenz)“, Spalte 4 = „Kandidat a (pro Vertex)“. *Hinweis (Agent, kein Urteil):* Das
+Mundinnere ist keine Region dieser Tafeln (gemessen ist nur der Mundwinkel); Augenhöhle, inneres Ohr und die Umgebung
+nennt das Urteil nicht.
+
 **Nasenloch** (Nahansicht „face“)
 ![Nasenloch](../../docs/research/lookdev_occlusion_assets_2026-12-02/board_nostril.jpg)
 
