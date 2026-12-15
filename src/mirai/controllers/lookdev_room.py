@@ -470,10 +470,11 @@ class LookdevRoom:
 
     def set_quality(self, **changes) -> bool:
         """AD-040 §8.1: the block „Qualität“ - `tier` (auto / hoch / mittel / entwurf), `refine` („In Ruhe
-        verfeinern“), `idle_tier` (hoch / maximal), `wait` (0.1-2 s), `drag_updates` (every / every_2nd / frozen, the
-        key map while a caster is dragged, Q-LD3-1). A machine setting: written to the settings file, never to the
-        scene, `view.lookdev` or Undo. Refused while an interaction owns the input. A setting whose programs are not
-        compiled yet takes the I-10 path (the frame before stays with the status line). True = changed."""
+        verfeinern“), `idle_tier` (hoch / maximal / maximal64 / maximal128, §15.14), `wait` (0.1-2 s), `drag_updates`
+        (every / every_2nd / frozen, the key map while a caster is dragged, Q-LD3-1). A machine setting: written to the
+        settings file, never to the scene, `view.lookdev` or Undo. Refused while an interaction owns the input. A
+        setting whose programs are not compiled yet takes the I-10 path (the frame before stays with the status line).
+        True = changed."""
         from .. import lookdev_quality_settings
 
         refusal = self.material_refusal()

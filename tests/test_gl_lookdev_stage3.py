@@ -8,6 +8,8 @@
 - S3-4: the iris table after each sample is `eye_optics.iris_light_table` of the sample's direction; after the return to
   Interactive it is the central key's table again;
 - Q-LD3B-6: the SOFT_CENTRE variant with the key's own direction and frame draws the plain program's pixels;
+- §15.14 (B, Manu 2026-12-15): a sample's skin highlight set of its own direction four times draws the point sample's
+  pixels; its real set changes skin pixels only (the eyes keep theirs); the KEY_SPEC_SET program is compiled on entry;
 - S3-2: the E-5 metric on a container scene - the refinement's mean against a 64-sample reference of the same light
   (linear light, the inverse tone): on the skin below S9's error (key sizes 0.45 and 1).
 
@@ -137,6 +139,7 @@ def test_every_sample_draws_one_sampled_light_and_the_room_keeps_its_frame_and_m
         passes.draw, eyes.draw = skin_spy, eye_spy
         size = central["u_ld_light_size"][0]
         dirs = lo.key_cap_directions(central["u_ld_light_dir"][0], size, lq.KEY_SAMPLES)
+        sets = lo.key_spec_sets(central["u_ld_light_dir"][0], size, lq.KEY_SAMPLES)  # §15.14: the skin highlight's
         scale = lo.key_sample_scale(size)
         for k in range(lq.KEY_SAMPLES):
             seen.clear()
@@ -147,7 +150,7 @@ def test_every_sample_draws_one_sampled_light_and_the_room_keeps_its_frame_and_m
             assert len({entry[1] for entry in seen}) == 1, k  # one dict for every draw of the sample
             frame = seen[0][2]
             assert frame is not central
-            want = lo.key_sample_frame(central, dirs[k], scale, 0.0)
+            want = lo.key_sample_frame(central, dirs[k], scale, 0.0, sets[k])
             assert frame == want, k
             assert all(entry[3] is passes.sample_map for entry in seen), k  # skin and eye: the samples' map
             (soft,) = {entry[4] for entry in seen if entry[0] == "eye"}
@@ -267,6 +270,41 @@ def test_the_soft_centre_variant_with_the_keys_own_frame_is_the_plain_program(gl
         _release(viewport)
 
 
+# -- AD-040 §15.14 (B) -------------------------------------------------------------------------------------------------
+
+def test_the_highlight_set_changes_only_the_skins_key_highlight(gl_window):
+    """§15.14: a sample whose highlight set is its own direction four times (the KEY_SPEC_SET program) draws the point
+    sample's pixels (within one step: the mean of four equal terms); a set at the box top's mirror direction (the
+    camera's reflection about the top's normal) puts the key's highlight on the (glossy) top - and
+    the eyes keep their pixels: the set reaches only the skin's key highlight, the sample's light stays where it was."""
+    from viewport.lookdev_pass import LookDraw
+
+    size = 1.0
+    viewport = _stage3_scene(gl_window, size)
+    try:
+        glossy = LookDraw((0.5, 0.5, 0.5), roughness=0.35, specular=1.0)  # the scene's box is matte (GREY)
+        viewport.set_object_entry("box", viewport.object_entries["box"].mesh, (0.5, 0.5, 0.5), look=glossy)
+        central = viewport.lookdev_frame()
+        key = np.asarray(central["u_ld_light_dir"][0])
+        dirs = lo.key_cap_directions(key, size, lq.KEY_SAMPLES_LARGE)
+        scale = lo.key_sample_scale(size)
+        k = 5
+        point = _plain(gl_window, viewport, STAGE3, (dirs[k], scale))
+        same = _plain(gl_window, viewport, STAGE3, (dirs[k], scale, np.repeat(dirs[k][None], 4, axis=0)))
+        assert any(len(p) == 16 and p[-1] for p in viewport.lookdev_pass.programs)  # the KEY_SPEC_SET variant drawn
+        assert int(np.abs(same.astype(int) - point.astype(int)).max()) <= 1
+        top = np.array([0.0, 1.2, 0.0])
+        view = np.asarray(viewport.render_mesh.camera.eye()) - top
+        view /= np.linalg.norm(view)
+        mirror = 2.0 * view[1] * np.array([0.0, 1.0, 0.0]) - view
+        lit = _plain(gl_window, viewport, STAGE3, (dirs[k], scale, np.repeat(mirror[None], 4, axis=0)))
+        brighter = lit.astype(int).sum(-1) - point.astype(int).sum(-1)
+        assert brighter.max() > 100 and (brighter > 10).sum() >= 10, (int(brighter.max()), int((brighter > 10).sum()))
+        assert not np.any(lit != point, axis=-1)[_eye_mask(gl_window, viewport)].any()
+    finally:
+        _release(viewport)
+
+
 # -- S3-2 ---------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("size", [0.45, 1.0])
@@ -338,6 +376,7 @@ def test_the_samples_programs_and_map_are_prepared_on_entry(gl_window):
         assert passes.accum.n == lq.KEY_SAMPLES
         assert eyes.programs == programs and passes.sample_map is sample_map and sample_map._program is depth_program
         assert passes.programs == skin_programs
+        assert any(len(p) == 16 and p[-1] for p in skin_programs)  # §15.14: the KEY_SPEC_SET skin program, on entry
     finally:
         _release(viewport)
 

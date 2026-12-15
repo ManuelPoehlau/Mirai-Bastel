@@ -35,9 +35,12 @@ from .lookdev_optics import LookdevEffects, effective
 #: The interactive tier's choices (the panel's „Qualität (beim Arbeiten)“) and the tiers Auto moves between.
 TIERS = ("auto", "hoch", "mittel", "entwurf")
 AUTO_TIERS = ("hoch", "mittel", "entwurf")
-#: The idle tier's choices („Ruhe-Qualität“, only with „In Ruhe verfeinern“).
-IDLE_TIERS = ("hoch", "maximal")
-TIER_LABELS = {"auto": "Auto", "hoch": "Hoch", "mittel": "Mittel", "entwurf": "Entwurf", "maximal": "Maximal"}
+#: The idle tier's choices („Ruhe-Qualität“, only with „In Ruhe verfeinern“). AD-040 §15.14 (Manu 2026-12-15): Maximal
+#: is the jittered key with the highlight sets (B, the efficient default); „Maximal 64“ / „Maximal 128“ are the higher
+#: tiers the artist switches on deliberately - the same, with 64 / 128 key samples at every key size (A).
+IDLE_TIERS = ("hoch", "maximal", "maximal64", "maximal128")
+TIER_LABELS = {"auto": "Auto", "hoch": "Hoch", "mittel": "Mittel", "entwurf": "Entwurf", "maximal": "Maximal",
+               "maximal64": "Maximal 64", "maximal128": "Maximal 128"}
 
 #: The activity states (AD-040 §3.2).
 INTERACTIVE, SETTLING, REFINE, CONVERGED = "interactive", "settling", "refine", "converged"
@@ -91,6 +94,8 @@ CROSSFADE_S = 0.2
 KEY_SAMPLES = 16
 KEY_SAMPLES_LARGE = 32
 KEY_SAMPLES_SIZE = 0.45
+#: AD-040 §15.14 (Manu 2026-12-15): the key samples of the higher idle tiers, at every key size.
+KEY_SAMPLES_TIER = {"maximal64": 64, "maximal128": 128}
 
 #: The effects Entwurf switches off, and the ones Mittel does (AD-040 §2.2).
 _ENTWURF_OFF = ("shadow", "eye_shadow", "thickness", "dual_lobe", "area_diffuse", "soft_shadow")
@@ -155,7 +160,8 @@ def resolve(tier: str, allowed: LookdevEffects, features=None, refine: bool = Fa
       LD-3b Stage 2 (AD-040 §15.3, Q-LD3B-2) accumulates `REFINE_SAMPLES` camera-jittered samples of it - when the
       context has `accum_rgba16f` (missing: one sample, LD-3a's idle frame, §6.6).
     - LD-3b Stage 3 (AD-040 §15.4, Q-LD3B-2 / Q-LD3B-3): with accumulation Maximal moves the whole key per sample
-      (`key_samples`, `KEY_SAMPLES` / `KEY_SAMPLES_LARGE` by `key_size`, camera jitter as well): S9 off in it (the
+      (`key_samples`, `KEY_SAMPLES` / `KEY_SAMPLES_LARGE` by `key_size`, camera jitter as well; §15.14: Maximal 64 /
+      128 the same with `KEY_SAMPLES_TIER` samples, `key_sample_count`): S9 off in it (the
       samples are the penumbra), no 2048² map (each sample has its own full-resolution map). The ceiling's first drop
       („key_samples“) returns Maximal to Stage 2's form (S9, `REFINE_SAMPLES`). Without accumulation Maximal stays
       LD-3a's (S9, the 2048² map).
@@ -172,11 +178,11 @@ def resolve(tier: str, allowed: LookdevEffects, features=None, refine: bool = Fa
     base = effective(allowed, features)
     idle = refine and state in (REFINE, CONVERGED)
     if idle:
-        maximal = idle_tier == "maximal"
+        maximal = idle_tier != "hoch"
         accumulate = accumulation_available(features)
         cube = CUBE_SAMPLES_MAX if maximal else CUBE_SAMPLES
         if maximal and accumulate and "key_samples" not in drops:
-            count = KEY_SAMPLES_LARGE if float(key_size) > KEY_SAMPLES_SIZE else KEY_SAMPLES
+            count = key_sample_count(idle_tier, key_size)
             return RenderConfig(masked(base, ("soft_shadow",)), SHADOW_SIZE, "every", cube, count, True, True)
         effects = masked(base, ("soft_shadow",)) if "soft_shadow" in drops else base
         size = SHADOW_SIZE_MAX if maximal and not accumulate and "shadow_size" not in drops else SHADOW_SIZE
@@ -188,6 +194,14 @@ def resolve(tier: str, allowed: LookdevEffects, features=None, refine: bool = Fa
     if state == INTERACTIVE:
         updates = "frozen" if tier == "entwurf" else drag_updates
     return RenderConfig(masked(base, off), SHADOW_SIZE, updates, CUBE_SAMPLES)
+
+
+def key_sample_count(idle_tier: str, key_size: float) -> int:
+    """AD-040 §15.4 / §15.14: the jittered key's samples of an idle tier - Maximal 16 up to `KEY_SAMPLES_SIZE`, 32
+    above; Maximal 64 / 128 that many at every size."""
+    if idle_tier in KEY_SAMPLES_TIER:
+        return KEY_SAMPLES_TIER[idle_tier]
+    return KEY_SAMPLES_LARGE if float(key_size) > KEY_SAMPLES_SIZE else KEY_SAMPLES
 
 
 def accumulation_available(features) -> bool:

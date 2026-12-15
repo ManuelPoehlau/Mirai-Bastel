@@ -137,3 +137,66 @@ def test_the_soft_centre_variant_changes_only_the_soft_highlights_arguments():
     assert es.shell_sources(*off, soft_centre=True) == es.shell_sources(*off)
     worklight = (locations, "V3", 0, "studio", False, False, True, True, False, False, False, False)
     assert es.shell_sources(*worklight, soft_centre=True) == es.shell_sources(*worklight)
+
+
+# -- AD-040 §15.14: the skin highlight's direction sets (B, Manu 2026-12-15) ------------------------------------------
+
+@pytest.mark.parametrize("size, count", [(0.25, 16), (0.45, 16), (1.0, 32), (0.45, 64), (1.0, 128)])
+def test_the_highlight_sets_are_the_fine_vogel_set_split_near_each_sample(size, count):
+    """§15.14: `key_spec_sets` gives every sample `KEY_SPEC_DIRECTIONS` directions; together exactly the Vogel set of
+    count x 4 (no direction twice, none missing), each near its own sample (local: within two cells of the fine set's
+    spacing), deterministic."""
+    from viewport.lookdev_shaders import KEY_SPEC_DIRECTIONS
+
+    key = np.array([0.3, 0.6, 0.7]) / np.linalg.norm([0.3, 0.6, 0.7])
+    sets = lo.key_spec_sets(key, size, count)
+    m = KEY_SPEC_DIRECTIONS
+    assert m == 4 and sets.shape == (count, m, 3)
+    fine = lo.key_cap_directions(key, size, count * m)
+    got = sorted(tuple(np.round(d, 9)) for d in sets.reshape(-1, 3))
+    assert got == sorted(tuple(np.round(d, 9)) for d in fine)
+    centres = lo.key_cap_directions(key, size, count)
+    half = math.asin(size * AREA_SIN_MAX)
+    cell = half / math.sqrt(count)  # a sample's cell radius on the disc
+    for k in range(count):
+        angles = np.arccos(np.clip(sets[k] @ centres[k], -1.0, 1.0))
+        assert angles.max() < 2.0 * cell, (k, np.degrees(angles.max()), np.degrees(cell))
+    assert np.array_equal(sets, lo.key_spec_sets(key, size, count))
+    assert np.allclose(lo.key_spec_sets(key, 0.0, 8), key)
+
+
+def test_a_sample_frame_carries_its_highlight_set_only_when_given():
+    """§15.14: `key_sample_frame(..., spec_dirs)` adds `u_ld_key_spec_dirs` (the set, as tuples) and changes nothing
+    else; without it the frame is the one before (Stage 3's point key)."""
+    state = _state()
+    frame = lo.frame_uniforms(state)
+    d = lo.light_directions(state)[0]
+    sets = lo.key_spec_sets(d, 0.45, 16)
+    plain = lo.key_sample_frame(frame, d, 1.1, 0.0)
+    assert "u_ld_key_spec_dirs" not in plain
+    withset = lo.key_sample_frame(frame, d, 1.1, 0.0, sets[3])
+    assert withset.pop("u_ld_key_spec_dirs") == [tuple(float(c) for c in v) for v in sets[3]]
+    assert withset == plain
+
+
+def test_the_key_spec_set_variant_changes_only_the_key_highlight():
+    """§15.14: KEY_SPEC_SET is a flag of the skin program (last in its key); without it every skin source is the one
+    before (the pins in `test_lookdev_shaders.py` hold); with it the source declares the set and the key's highlight
+    is `ld_key_spec_set`, the shadowed copy too."""
+    from viewport import lookdev_shaders as ls
+
+    locations = {"position": 0, "normal": 1}
+    for kw in ({}, {"shadow": True}, {"shadow": True, "dual_lobe": True, "soft_shadow": True}):
+        plain = ls.skin_sources(locations, True, True, **kw)
+        assert plain == ls.skin_sources(locations, True, True, key_spec=False, **kw)
+        assert "KEY_SPEC_SET" not in plain[2][1] + plain[2][0] and "u_ld_key_spec_dirs" not in plain[2][0]
+        spec = ls.skin_sources(locations, True, True, key_spec=True, **kw)
+        assert spec[:2] == plain[:2]
+        fragment = spec[2][0]
+        assert "#define KEY_SPEC_SET 1" in fragment
+        assert "uniform vec3 u_ld_key_spec_dirs[LD_KEY_SPEC_N];" in fragment
+        assert "float ld_key_spec = ld_key_spec_set(n, v, rough, u_f0);" in fragment
+        # every line of the plain source stays
+        assert [line for line in plain[2][0].splitlines() if line not in fragment.splitlines()] == []
+        if kw.get("shadow"):
+            assert "+ (1.0 - vis) * ld_key_spec);" in fragment

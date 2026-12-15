@@ -65,7 +65,8 @@ def _open(gl_window, app, effects=ALL, **quality) -> None:
 
 
 def _settle(gl_window, app, until=lq.CONVERGED) -> np.ndarray:
-    for _ in range(40):
+    """Ticks until `until` (at most 160: Maximal 128 converges in about 130, AD-040 §15.14)."""
+    for _ in range(160):
         frame = _tick(gl_window, app, 0.1)
         if app.lookdev_activity == until:
             return frame
@@ -364,13 +365,13 @@ def test_entwurf_draws_no_shadow_and_a_tier_change_compiles_nothing(gl_window, h
 
 # -- refinement in the app ---------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("idle", ["hoch", "maximal"])
+@pytest.mark.parametrize("idle", ["hoch", "maximal", "maximal64"])
 def test_with_refinement_the_idle_tier_appears_after_the_wait_and_leaves_on_a_change(gl_window, head_app, idle):
     """F-R3 / §12.1 practical test: with „In Ruhe verfeinern“ the working frame has no S9; after 0.3 s the room refines
     - Hoch with S9 and `REFINE_SAMPLES` camera-jittered samples, Maximal (AD-040 §15.4, Stage 3) with the whole jittered
     key (S9 off, the samples' own map, no 2048² map) and the 256-sample cube - crossfading from the working frame (F-R4:
     the first Refine frame is still the working frame, AD-040 §15.3) to the mean; at rest nothing is re-rendered; an
-    orbit returns to the working frame in that tick."""
+    orbit returns to the working frame in that tick. §15.14: Maximal 64 is Maximal with 64 key samples."""
     app = head_app
     _open(gl_window, app, ALL, tier="hoch", refine=True, idle_tier=idle)
     app.jaw(12.0)
@@ -387,13 +388,14 @@ def test_with_refinement_the_idle_tier_appears_after_the_wait_and_leaves_on_a_ch
     first = _tick(gl_window, app, 0.1)  # 0.3 s quiet
     assert app.lookdev_activity == lq.REFINE
     config = app.viewport.lookdev_config
-    n = lq.KEY_SAMPLES if idle == "maximal" else lq.REFINE_SAMPLES
-    assert config.samples == n and config.key_samples == (idle == "maximal")
+    keyed = idle != "hoch"
+    n = lq.KEY_SAMPLES_TIER.get(idle, lq.KEY_SAMPLES) if keyed else lq.REFINE_SAMPLES
+    assert config.samples == n and config.key_samples == keyed
     assert config.effects.soft_shadow == (idle == "hoch")
-    sampled = passes.sample_map if idle == "maximal" else passes.shadow
+    sampled = passes.sample_map if keyed else passes.shadow
     assert sampled is not None and sampled.ready
     assert passes.shadow_max is None  # Q-LD3B-3: no 2048² map with accumulation
-    if idle == "maximal":
+    if keyed:
         assert passes.cube_max.ready
     assert np.array_equal(first, working)  # the crossfade starts at the working frame
     label = lq.TIER_LABELS[idle]
@@ -402,13 +404,13 @@ def test_with_refinement_the_idle_tier_appears_after_the_wait_and_leaves_on_a_ch
     assert not np.array_equal(refined, working)
     assert passes.accum.n == n
     assert app.lookdev_quality_status().startswith(f"Ruhe – {label} · Fertig – {n} Samples, ")
-    if idle == "maximal":  # S3-1: the room's map is not rendered during the refinement
+    if keyed:  # S3-1: the room's map is not rendered during the refinement
         assert passes.shadow.renders == room_map
     renders = sampled.renders
     for _ in range(3):
         assert np.array_equal(_tick(gl_window, app, 0.1), refined)
     assert sampled.renders == renders  # nothing re-rendered at rest
-    if idle == "maximal":
+    if keyed:
         assert passes.cube_max.prefilters == 1
     app.camera.orbit(0.0, 0.0)  # unchanged view: no change
     app.camera.set_view(app.camera.yaw + 0.05, app.camera.pitch)

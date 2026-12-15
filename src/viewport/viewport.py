@@ -266,7 +266,8 @@ class Viewport:
         self._edit_look: LookDraw | None = None
         self._entry_looks: dict = {}
         self._lookdev_frame_cache = None  # (studio state, camera basis with "Licht folgt Kamera"), its frame dict
-        self._key_sample_cache = None  # AD-040 §15.4: ((key, size, count), the disc's directions, intensity scale)
+        # AD-040 §15.4 / §15.14: ((key, size, count), the disc's directions, intensity scale, the highlight's sets)
+        self._key_sample_cache = None
         # AD-039 §2.1: the P3 effects the next LookDev frame draws (the room sets them before its programs compile).
         self._lookdev_effects = None
         # AD-039 §8: the studio content the next frame's environment cube shows (set with the effects by the room, so a
@@ -590,7 +591,8 @@ class Viewport:
         """The programs the next LookDev frame draws: ([skin program keys (albedo map, env spec, shadow, dual lobe,
         thickness[, roughness map, normal map, translucency map[, cube env[, regions]]])], [eye program arguments +
         (ld_shadow, area_diffuse, soft_centre)]). AD-040 §15.12.4: a reachable configuration with the whole jittered
-        key (`key_samples`) adds the SOFT_CENTRE variant of every eye with a look (its samples' program).
+        key (`key_samples`) adds the SOFT_CENTRE variant of every eye with a look (its samples' program), and §15.14
+        the skin's KEY_SPEC_SET variant.
         AD-039 §5:
         the eyes receive the key's shadow when `shadow` and `eye_shadow` are in force and something casts it. AD-039
         §10: a LookDraw's maps with `maps` in force on a mesh with UVs."""
@@ -622,6 +624,13 @@ class Viewport:
                                                         "roughness" in maps, "normal" in maps, "translucency" in maps,
                                                         cube, regions, effects.area_diffuse, effects.soft_shadow,
                                                         "specular" in maps, "relief" in maps, self.flat))
+                    if effects in sampled:  # AD-040 §15.14: the samples' skin program (KEY_SPEC_SET)
+                        skin.append(LookdevPass.program_key(look.albedo_source(regions) is not None and uvs,
+                                                            env_spec, shadow, effects.dual_lobe, effects.thickness,
+                                                            "roughness" in maps, "normal" in maps,
+                                                            "translucency" in maps, cube, regions,
+                                                            effects.area_diffuse, effects.soft_shadow,
+                                                            "specular" in maps, "relief" in maps, self.flat, True))
             eye_shadow = shadow and effects.eye_shadow and casts
             eye_keys.extend(e + (eye_shadow, effects.area_diffuse, False) for e in eyes)
             if effects in sampled:
@@ -832,18 +841,19 @@ class Viewport:
         accum.composite(stored, self._lookdev_fade, untone)
 
     def _key_sample(self, index: int, count: int) -> tuple:
-        """AD-040 §15.4 / §15.12: sample `index` of `count`'s key - (its direction on the key's disc, the intensity
-        scale 2 / (1 + cos sigma)) - around the frame's key (`lookdev_frame()`, never changed by a sample). The disc's
-        directions are computed once per key and count."""
-        from .lookdev_optics import key_cap_directions, key_sample_scale
+        """AD-040 §15.4 / §15.12 / §15.14: sample `index` of `count`'s key - (its direction on the key's disc, the
+        intensity scale 2 / (1 + cos sigma), the directions its skin highlight averages: row `index` of
+        `key_spec_sets`) - around the frame's key (`lookdev_frame()`, never changed by a sample). The disc's directions
+        and sets are computed once per key, size and count."""
+        from .lookdev_optics import key_cap_directions, key_sample_scale, key_spec_sets
 
         frame = self.lookdev_frame()
         centre, size = tuple(frame["u_ld_light_dir"][0]), float(frame["u_ld_light_size"][0])
         cache = self._key_sample_cache
         if cache is None or cache[0] != (centre, size, count):
             cache = self._key_sample_cache = ((centre, size, count), key_cap_directions(centre, size, count),
-                                              key_sample_scale(size))
-        return cache[1][index % count], cache[2]
+                                              key_sample_scale(size), key_spec_sets(centre, size, count))
+        return cache[1][index % count], cache[2], cache[3][index % count]
 
     def _timed_lookdev(self, drawn, light, key_sample=None) -> None:
         """`_render_lookdev` inside the room's GPU timer (AD-040 §4.1), tagged with the room's state."""
@@ -1893,19 +1903,24 @@ class Viewport:
         lookups the penumbra of the key's disc and keeps the map at full resolution (the eyes keep their lookup on it).
         AD-040 (LD-3a): with the room's `RenderConfig` the frame draws its effects (within the ones in force), its map
         size and update policy and its cube's sample count - existing defines and instances only.
-        AD-040 §15.4 / §15.12 (Stage 3): `key_sample` = (direction, intensity scale) draws one sample of the whole
-        jittered key - skin and eyes read one new frame dict whose seven key entries describe that point light
-        (`key_sample_frame`, size 0; the cached frame is not touched), the key's map is the samples' own
+        AD-040 §15.4 / §15.12 (Stage 3): `key_sample` = (direction, intensity scale[, highlight directions]) draws one
+        sample of the whole jittered key - skin and eyes read one new frame dict whose seven key entries describe that
+        point light (`key_sample_frame`, size 0; the cached frame is not touched), the key's map is the samples' own
         (`sample_shadow`, full resolution from that direction; the room's map is not rendered), and the eye's soft
-        highlight stays on the frame's key (Q-LD3B-6, the SOFT_CENTRE variant)."""
+        highlight stays on the frame's key (Q-LD3B-6, the SOFT_CENTRE variant). AD-040 §15.14: with the third element
+        the skin draws the `KEY_SPEC_SET` variant - the key's highlight as the mean over those directions of the disc,
+        diffuse and shadow the sample's point key (the eyes are unchanged)."""
         camera = self.render_mesh.camera
         central = frame = self.lookdev_frame()
         soft_centre = None
+        key_spec = False
         if key_sample is not None:
             from .lookdev_optics import key_sample_frame
 
-            direction, scale = key_sample
-            frame = key_sample_frame(central, direction, scale, 0.0)
+            direction, scale = key_sample[:2]
+            spec_dirs = key_sample[2] if len(key_sample) > 2 else None
+            key_spec = spec_dirs is not None
+            frame = key_sample_frame(central, direction, scale, 0.0, spec_dirs)
             soft_centre = (central["u_key_dir"], central["u_ld_key_up"], central["u_ld_key_right"], 1.0 / scale)
         passes = self.lookdev_pass
         skins = []  # in draw order: (drawn RenderMesh, its LookDraw, None) or (None, the EyeDraw, the eye entry key)
@@ -1965,7 +1980,7 @@ class Viewport:
                 look = self._entry_looks.get(eye_key)
             if look is None or not passes.draw(rm, look, frame, shadow, effects.dual_lobe, effects.thickness,
                                                effects.maps, cube, effects.regions, effects.area_diffuse,
-                                               effects.soft_shadow, self.flat):
+                                               effects.soft_shadow, self.flat, key_spec):
                 rm.render(camera)
 
     def wire_drawn(self) -> bool:

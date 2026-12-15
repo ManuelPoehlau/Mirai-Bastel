@@ -55,9 +55,9 @@ def test_resolve_never_draws_an_effect_that_is_not_allowed(features):
             # AD-040 §15.3: only the idle configuration with refinement accumulates, and only with the feature;
             # §15.4 (Stage 3): Maximal's whole jittered key until the ceiling drops it
             accumulates = refine and state in (lq.REFINE, lq.CONVERGED) and lq.accumulation_available(features)
-            keyed = accumulates and idle == "maximal" and "key_samples" not in lq.IDLE_DROPS[:n]
-            want = ((lq.KEY_SAMPLES, True, True) if keyed else (lq.REFINE_SAMPLES, True, False) if accumulates
-                    else (1, False, False))
+            keyed = accumulates and idle != "hoch" and "key_samples" not in lq.IDLE_DROPS[:n]
+            want = ((lq.key_sample_count(idle, 0.0), True, True) if keyed
+                    else (lq.REFINE_SAMPLES, True, False) if accumulates else (1, False, False))
             assert (config.samples, config.jitter, config.key_samples) == want
             if keyed:  # the samples are the penumbra: S9 off in them
                 assert not config.effects.soft_shadow
@@ -142,6 +142,21 @@ def test_the_jittered_key_takes_more_samples_for_a_large_key():
         assert (hoch.samples, hoch.key_samples) == (lq.REFINE_SAMPLES, False)
     with pytest.raises(ValueError):
         RenderConfig(ALL, key_samples=True)
+
+
+def test_the_higher_idle_tiers_take_64_and_128_key_samples():
+    """AD-040 §15.14 (Manu 2026-12-15): „Maximal 64“ / „Maximal 128“ are Maximal with 64 / 128 key samples at every key
+    size; the ceiling drops them like Maximal's (`key_samples` first)."""
+    for idle, n in (("maximal64", 64), ("maximal128", 128)):
+        for size in (0.0, 0.45, 1.0):
+            config = resolve("hoch", ALL, None, True, REFINE, idle, key_size=size)
+            maximal = resolve("hoch", ALL, None, True, REFINE, "maximal", key_size=size)
+            assert (config.samples, config.key_samples, config.jitter) == (n, True, True), (idle, size)
+            assert config.effects == maximal.effects and config.cube_samples == maximal.cube_samples
+            assert config.shadow_size == maximal.shadow_size
+        dropped = resolve("hoch", ALL, None, True, REFINE, idle, lq.IDLE_DROPS[:1])
+        assert not dropped.key_samples and dropped.samples == lq.REFINE_SAMPLES
+        assert lq.TIER_LABELS[idle] == f"Maximal {n}"
 
 
 def test_resolve_refuses_unknown_names():

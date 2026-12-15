@@ -175,6 +175,27 @@ Separately, for Manu (not part of the patchiness): should the working frame's hi
 refined disc highlight, so the skin does not visibly brighten when „Fertig“ arrives? That is an Intent question; this
 study changes nothing there.
 
+### Run 4 - the build's assigned sets (2026-12-15, after Manu's decision)
+
+Manu, 2026-12-15: „Wir geben beide Varianten frei – B als effizienten Standard und A64/A128 als bewusst zuschaltbare
+höhere Qualitätsstufen“ - built as AD-040 §15.14. The build splits the Vogel set of N × 4 directions into N sets of 4
+near each sample (`lookdev_optics.key_spec_sets`, „assigned“): every direction once, like spread subsets, but local,
+like local ones. Variant `B-M4-zugeordnet` here (the experiment's in-process patch with the production sets), both
+views, all three materials, against REF 256 / 512 [M-C, llvmpipe]
+([metrics](assets_2026-12-15/metrics_run4_zugeordnet.json),
+[zoom glossy](assets_2026-12-15/zugeordnet_zoom_manu_glaenzend.png),
+[zoom irregular](assets_2026-12-15/zugeordnet_zoom_face_unregelmaessig.png)):
+
+| Key-spec RMSE % of peak (mean of views) | key 0.25 | key 0.45 | key 1 |
+|---|---|---|---|
+| saved (0.65): Stufe3 → B-M4-zugeordnet | 0.7 → 0.2 | 1.1 → 0.4 | 2.0 → 0.9 |
+| glossy (0.35) | 2.5 → 0.6 | 7.9 → 1.4 | 14.1 → 3.8 |
+| irregular | 4.8 → 1.1 | 14.8 → 2.7 | 23.4 → 8.9 |
+
+Energy 0.998–1.005 in every case (spread subsets: 0.90–0.96 at key 1). On glossy skin that is about A128's accuracy
+(0.4 / 0.8 / 4.0 %) at 16 / 32 samples. Command: `xvfb-run -a python experiments/lookdev_skin_specular/compare_gl.py
+--views manu,face --variants Stufe3,B-M4-zugeordnet --out <dir>` (about 25 min in the container).
+
 ## Commands (container)
 
 ```bash

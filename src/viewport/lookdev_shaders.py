@@ -138,6 +138,9 @@ SHADOW_WRAP_LIFT = 4.0
 #: share (`PROVISIONAL`, the common real-time skin default; twin `lookdev_optics.ld_specular_dual`).
 DUAL_LOBE_SCALES = (0.75, 1.3)
 DUAL_LOBE_MIX = 0.85
+#: AD-040 §15.14 (Manu 2026-12-15): the directions of the key's disc one Stage-3 sample's skin highlight averages
+#: (`LD_KEY_SPEC_SRC`, `lookdev_optics.key_spec_sets`); `PROVISIONAL` - the skin-specular study: 4 ≈ 64 whole samples.
+KEY_SPEC_DIRECTIONS = 4
 #: S4 (AD-039 §7 / §19.2): the key light's path inside the mesh over which the transmission falls to 1/e, in world
 #: units (`PROVISIONAL`; the AD's "0.6 cm" assumed 1 unit = 1 cm, which `Gollum_Head_05` does not follow). 0.05 until
 #: 2026-11-24; 0.02 since §19.8: at 0.05 the 0.02-0.1 chords through the face's front (nose / cheek) washed the shadow
@@ -493,19 +496,40 @@ void main() {{
     }}
 #endif
     albedo = srgb_decode(albedo);
+#ifdef KEY_SPEC_SET
+    // AD-040 §15.14: this Stage-3 sample's key highlight - the mean over its set of disc directions, once (the key's
+    // shadow block reuses it)
+    float ld_key_spec = ld_key_spec_set(n, v, rough, u_f0);
+#endif
 #ifdef DUAL_LOBE
     // AD-039 §6: the lights' highlight as two lobes, a sharp one and a broad tail
 #ifdef AREA_DIFFUSE
     // AD-039 §23: the lights' diffuse term as finite emitters (each light's size softens its terminator)
+#ifdef KEY_SPEC_SET
+    vec3 colour = albedo * ld_diffuse_area(n, u_wrap) + ld_specular_set(n, v, rough, u_f0, ld_key_spec);
+#else
     vec3 colour = albedo * ld_diffuse_area(n, u_wrap) + ld_specular_dual(n, v, rough, u_f0);
+#endif
+#else
+#ifdef KEY_SPEC_SET
+    vec3 colour = albedo * ld_diffuse(n, u_wrap) + ld_specular_set(n, v, rough, u_f0, ld_key_spec);
 #else
     vec3 colour = albedo * ld_diffuse(n, u_wrap) + ld_specular_dual(n, v, rough, u_f0);
 #endif
+#endif
 #else
 #ifdef AREA_DIFFUSE
+#ifdef KEY_SPEC_SET
+    vec3 colour = albedo * ld_diffuse_area(n, u_wrap) + ld_specular_set(n, v, rough, u_f0, ld_key_spec);
+#else
     vec3 colour = albedo * ld_diffuse_area(n, u_wrap) + ld_specular(n, v, rough, u_f0);
+#endif
+#else
+#ifdef KEY_SPEC_SET
+    vec3 colour = albedo * ld_diffuse(n, u_wrap) + ld_specular_set(n, v, rough, u_f0, ld_key_spec);
 #else
     vec3 colour = albedo * ld_diffuse(n, u_wrap) + ld_specular(n, v, rough, u_f0);
+#endif
 #endif
 #endif
 #ifdef SHADOW
@@ -546,7 +570,11 @@ void main() {{
 #else
                 * (albedo * ((1.0 - vis) * lambert + (1.0 - vis_wrap) * (ld_wrap(ndl, u_wrap) - lambert))
 #endif
+#ifdef KEY_SPEC_SET
+                   + (1.0 - vis) * ld_key_spec);
+#else
                    + (1.0 - vis) * ld_direct_dual(n, v, u_ld_light_dir[0], rough, u_ld_light_size[0], u_f0));
+#endif
 #else
         colour -= u_ld_light_color[0]
 #ifdef AREA_DIFFUSE
@@ -556,7 +584,11 @@ void main() {{
 #else
                 * (albedo * ((1.0 - vis) * lambert + (1.0 - vis_wrap) * (ld_wrap(ndl, u_wrap) - lambert))
 #endif
+#ifdef KEY_SPEC_SET
+                   + (1.0 - vis) * ld_key_spec);
+#else
                    + (1.0 - vis) * direct_specular(n, v, u_ld_light_dir[0], ld_lobe(rough, u_ld_light_size[0]), u_f0));
+#endif
 #endif
     }}
 #endif
@@ -692,6 +724,37 @@ vec3 ld_specular_dual(vec3 n, vec3 v, float roughness, float f0) {{
     vec3 c = vec3(0.0);
     for (int i = 0; i < LD_LIGHTS; ++i)
         c += u_ld_light_color[i] * ld_direct_dual(n, v, u_ld_light_dir[i], roughness, u_ld_light_size[i], f0);
+    return c;
+}}
+"""
+
+#: AD-040 §15.14 (Manu 2026-12-15, the skin-specular study's option B): in a Stage-3 sample the key's highlight on the
+#: skin is the mean of `KEY_SPEC_DIRECTIONS` directions of the key's disc (`lookdev_optics.key_spec_sets`: the sample's
+#: share of a finer Vogel set) - computed once and reused by the key's shadow block; diffuse and shadow stay the
+#: sample's point key. Only the samples' programs carry it (`KEY_SPEC_SET`); every other source is unchanged.
+LD_KEY_SPEC_SRC = f"""
+// -- AD-040 §15.14: the key's highlight of a Stage-3 sample as the mean over its set of disc directions
+const int LD_KEY_SPEC_N = {KEY_SPEC_DIRECTIONS};
+uniform vec3 u_ld_key_spec_dirs[LD_KEY_SPEC_N];
+float ld_key_spec_set(vec3 n, vec3 v, float roughness, float f0) {{
+    float s = 0.0;
+    for (int j = 0; j < LD_KEY_SPEC_N; ++j)
+#ifdef DUAL_LOBE
+        s += ld_direct_dual(n, v, u_ld_key_spec_dirs[j], roughness, u_ld_light_size[0], f0);
+#else
+        s += direct_specular(n, v, u_ld_key_spec_dirs[j], ld_lobe(roughness, u_ld_light_size[0]), f0);
+#endif
+    return s / float(LD_KEY_SPEC_N);
+}}
+// the lights' highlights with the key's given (`ld_specular` / `ld_specular_dual` for fill and rim)
+vec3 ld_specular_set(vec3 n, vec3 v, float roughness, float f0, float key) {{
+    vec3 c = u_ld_light_color[0] * key;
+    for (int i = 1; i < LD_LIGHTS; ++i)
+#ifdef DUAL_LOBE
+        c += u_ld_light_color[i] * ld_direct_dual(n, v, u_ld_light_dir[i], roughness, u_ld_light_size[i], f0);
+#else
+        c += u_ld_light_color[i] * direct_specular(n, v, u_ld_light_dir[i], ld_lobe(roughness, u_ld_light_size[i]), f0);
+#endif
     return c;
 }}
 """
@@ -963,7 +1026,7 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
                  normal_map: bool = False, translucency_map: bool = False,
                  cube_env: bool = False, regions: bool = False,
                  area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
-                 relief_map: bool = False, flat: bool = False) -> list[tuple[str, str]]:
+                 relief_map: bool = False, flat: bool = False, key_spec: bool = False) -> list[tuple[str, str]]:
     """The skin program (AD-038 §3.2): the textured Worklight program's vertex and geometry sources formatted with the
     Worklight program's attribute locations, the LookDev fragment source. Variants: `ALBEDO_MAP`, `ENV_SPEC`; P3
     (AD-039 §2.3): `SHADOW` (S1), `DUAL_LOBE` (S3), `THICKNESS` (S4, needs `shadow`); S7 (§10): `ROUGHNESS_MAP`,
@@ -971,7 +1034,8 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
     `REGIONS` (the material per triangle from its slot); S8 (§23): `AREA_DIFFUSE` (the lights' diffuse term as finite
     emitters); S9 (§24): `SOFT_SHADOW` (the key's penumbra from the blocker distance; needs `shadow`); AD-037 §15 (painted
     channels): `SPECULAR_MAP`, `RELIEF_MAP` (`LD_GEO_NORMAL` with a normal or relief map); `FLAT` (the display mode
-    Flat: one normal per polygon from the store's face normals). An effect that is
+    Flat: one normal per polygon from the store's face normals); AD-040 §15.14: `KEY_SPEC_SET` (a Stage-3 sample's
+    skin: the key's highlight as the mean over `u_ld_key_spec_dirs`, `LD_KEY_SPEC_SRC`). An effect that is
     off leaves no text behind
     (its library string is not appended, its body blocks are resolved away), so every effect off = M1's sources."""
     from .eye_shaders import _without
@@ -989,7 +1053,7 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
              ("TRANSLUCENCY_MAP", translucency_map), ("LD_MAP_UV", maps), ("CUBE_ENV", cube_env),
              ("REGIONS", regions), ("AREA_DIFFUSE", area_diffuse), ("SOFT_SHADOW", soft_shadow),
              ("SPECULAR_MAP", specular_map), ("RELIEF_MAP", relief_map),
-             ("LD_GEO_NORMAL", normal_map or relief_map), ("FLAT", flat))
+             ("LD_GEO_NORMAL", normal_map or relief_map), ("FLAT", flat), ("KEY_SPEC_SET", key_spec))
     defines = "".join(f"#define {name} 1\n" for name, on in flags if on)
     body = SKIN_BODY
     for name, on in flags[2:]:
@@ -1000,7 +1064,8 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
                + (LD_THICKNESS_SRC if thickness else "")
                + (LD_SOFT_SHADOW_DEPTH_SRC if soft_shadow and not thickness else "")
                + (LD_SOFT_SHADOW_SRC if soft_shadow else "")
-               + (LD_NORMAL_MAP_SRC if normal_map or relief_map else "") + (LD_CUBE_SRC if cube_env else ""))
+               + (LD_NORMAL_MAP_SRC if normal_map or relief_map else "") + (LD_CUBE_SRC if cube_env else "")
+               + (LD_KEY_SPEC_SRC if key_spec else ""))
     fragment = "#version 330 core\n" + defines + library + body
     return [(TEXTURED_VERTEX_SRC.format(**locations), "vertex"), (TEXTURED_GEOMETRY_SRC, "geometry"),
             (fragment, "fragment")]

@@ -958,12 +958,14 @@ KEY_ENTRIES = ("u_ld_light_dir[0]", "u_ld_light_color[0]", "u_ld_light_size[0]",
                "u_ld_key_up", "u_ld_key_right")
 
 
-def key_sample_frame(frame: dict, direction, colour_scale: float, size: float) -> dict:
+def key_sample_frame(frame: dict, direction, colour_scale: float, size: float, spec_dirs=None) -> dict:
     """AD-040 §15.12.2: a **new** frame dict whose key is the light along `direction` (world, toward the light) of
     `size`, its colour `colour_scale` x the frame's key colour - every key entry (`KEY_ENTRIES`) set from the same three
     values, every other entry as in `frame`. Never mutates `frame` or its lists: the light arrays are new lists (their
     fill and rim elements the frame's own tuples). `direction` is taken as given (a unit vector: `light_directions`,
-    `key_cap_directions`), so `frame_uniforms` writes the values it wrote before this helper existed, bit for bit."""
+    `key_cap_directions`), so `frame_uniforms` writes the values it wrote before this helper existed, bit for bit.
+    AD-040 §15.14: `spec_dirs` (the sample's row of `key_spec_sets`) adds `u_ld_key_spec_dirs`, the directions the
+    skin's `KEY_SPEC_SET` variant averages the key's highlight over."""
     d = np.asarray(direction, dtype=np.float64)
     up, right = key_frame(d)
     colour = _vec(float(colour_scale) * c for c in frame["u_ld_light_color"][0])
@@ -975,6 +977,8 @@ def key_sample_frame(frame: dict, direction, colour_scale: float, size: float) -
     out["u_key_color"] = colour
     out["u_ld_key_up"] = _vec(up)
     out["u_ld_key_right"] = _vec(right)
+    if spec_dirs is not None:
+        out["u_ld_key_spec_dirs"] = [_vec(x) for x in np.asarray(spec_dirs, dtype=np.float64)]
     return out
 
 
@@ -986,6 +990,57 @@ def key_sample_scale(size: float) -> float:
 
     s = min(max(float(size), 0.0), 1.0) * AREA_SIN_MAX
     return 2.0 / (1.0 + math.sqrt(1.0 - s * s))
+
+
+def key_spec_sets(key_dir, size: float, count: int, per_sample: int | None = None) -> np.ndarray:
+    """AD-040 §15.14: (count, per_sample, 3), per_sample by default `KEY_SPEC_DIRECTIONS` - for each of the `count`
+    Stage-3 samples (`key_cap_directions(key_dir, size, count)`) the directions its key highlight is the mean of.
+    Together they are exactly the Vogel set of count x per_sample directions (so the samples' mean highlight converges
+    like that many whole samples), and each sample gets ones near its own direction (balanced, per_sample each: greedy
+    by angle, then pairwise swaps), so a sample's highlight stays where its shadow map's light is - spread subsets
+    decorrelate highlight and shadow (-4 ... -10 % energy at key size 1 in `experiments/lookdev_skin_specular`).
+    Deterministic; computed once per key / size / count (the viewport caches it; about 80 ms for 128 samples)."""
+    from .lookdev_shaders import KEY_SPEC_DIRECTIONS
+
+    count = int(count)
+    per_sample = KEY_SPEC_DIRECTIONS if per_sample is None else int(per_sample)
+    centres = key_cap_directions(key_dir, size, count)
+    fine = key_cap_directions(key_dir, size, count * per_sample)
+    if per_sample <= 1:
+        return centres[:, None, :].copy()
+    cost = 1.0 - fine @ centres.T  # (count * per_sample, count): 1 - cos of the angle
+    # greedy: the closest pairs first, per_sample per sample
+    owner = np.full(len(fine), -1, dtype=np.int64)
+    filled = np.zeros(count, dtype=np.int64)
+    for flat in np.argsort(cost, axis=None, kind="stable"):
+        i, k = divmod(int(flat), count)
+        if owner[i] < 0 and filled[k] < per_sample:
+            owner[i] = k
+            filled[k] += 1
+    # then pairwise swaps while one lowers the total cost (the greedy's last points land far away)
+    near = np.argsort(cost, axis=1, kind="stable")[:, :6]
+    for _ in range(50):
+        improved = False
+        for i in np.argsort(-cost[np.arange(len(fine)), owner], kind="stable"):
+            a = owner[i]
+            best, swap = 1e-12, None
+            for b in near[i]:
+                if b == a:
+                    continue
+                members = np.flatnonzero(owner == b)
+                gain = cost[i, a] + cost[members, b] - cost[i, b] - cost[members, a]
+                j = int(np.argmax(gain))
+                if gain[j] > best:
+                    best, swap = float(gain[j]), int(members[j])
+            if swap is not None:
+                owner[i], owner[swap] = owner[swap], a
+                improved = True
+        if not improved:
+            break
+    out = np.empty((count, per_sample, 3), dtype=np.float64)
+    for k in range(count):
+        out[k] = fine[np.flatnonzero(owner == k)]
+    return out
 
 
 def key_cap_directions(key_dir, size: float, count: int) -> np.ndarray:

@@ -16,8 +16,10 @@ reference-PC run done 2026-12-05 (§15.11.5: 8 samples in 0.4 / 0.75 s after the
 accepted (Manu, AD-039 §26.8 Q-A1-1); the eye-visible E-5 run (§15.12.4), Q-LD3B-6 = C and Q-LD3B-7 = size 0 decided.
 **Stage 3 (§15.4, the whole jittered key) built 2026-12-14 (§15.13)** on Manu's „los“; reference-PC run done
 2026-12-15 (§15.13.4: 16 samples in 1.6 / 2.2 s, 60 Hz held, converged 1.5 / 1.7 % GPU busy; a sample costs 19.2 / 29.1
-ms, more than estimated); Manu's practical test (§15.13.4, folding in Stage 2's) open. Q-LD3B-4 (the highlight, judged in that practical test) and
-Q-LD3B-5 (Worklight, outside LD-3) open.
+ms, more than estimated); Manu's practical test (§15.13.4, folding in Stage 2's) open. **Skin highlight (§15.14),
+2026-12-15:** after the skin-specular audit Manu approved B as the default and A64 / A128 as higher idle tiers; built
+(§15.14: four highlight directions per sample, „Maximal 64“ / „Maximal 128“); reference-PC run and practical test
+(§15.14.4) open. Q-LD3B-4 (the highlight, judged in that practical test) and Q-LD3B-5 (Worklight, outside LD-3) open.
 Proposed 2026-11-25 (Architecture Gate). The number AD-040 follows
 AD-039. New class, file and panel names stay `PROVISIONAL` until built.
 **Decisions taken into it** (Manu, 2026-11-25, verbatim): „F-R1 bis F-R4 wie vorgeschlagen, F-R5 Bild speichern
@@ -1433,7 +1435,9 @@ Entry: 2 programs compiled in 6 ms behind the status line, first LookDev frame 3
   timer brackets the whole sample: the depth pass from the new direction, the frame that samples the just-written map,
   the eyes' table re-bake). It costs time, not budget: Maximal takes ≈ 1.6 / 2.2 s to „Fertig“ instead of ≈ 0.9 / 1.9 s
   estimated. A split of the sample's GPU time (depth pass vs frame) would show where it goes, if Manu wants Maximal
-  faster., §15.11.5, as
+  faster.
+
+Practical test (`scenes/Gollum_Head_08.mirai.json`, about 15 minutes; it covers Stage 2's open test, §15.11.5, as
 well): LookDev, Dramatic, SubD 1, „Weicher Schatten“ an, Augen sichtbar, „In Ruhe verfeinern“ an.
 1. **Ruhe-Qualität Hoch** (Stufe 2): Kanten glatt nach etwa einer halben Sekunde, „Verfeinern n/8“, dann „Fertig – 8
    Samples“; Überblendung weich; Bewegen mitten in der Verfeinerung sofort zurück zum Arbeitsbild.
@@ -1458,3 +1462,95 @@ well): LookDev, Dramatic, SubD 1, „Weicher Schatten“ an, Augen sichtbar, „
 | every `tests/test_gl_*.py` in its own xvfb process (39 files, `test_gl_eye_pass.py` included: every eye pin unchanged) | 547 passed, 0 failed |
 | `xvfb-run -a python -m pytest <the other 355 files of tests/>` in 3 parallel shards | 9,211 passed, 8 skipped, 0 failed |
 | `xvfb-run -a python -m pytest experiments/lookdev_progressive/tests -q` | 47 passed |
+
+### 15.14 Implementation note — Stage 3 skin highlight: B as default, A64 / A128 as higher idle tiers (2026-12-15)
+
+**Decision:** Manu, 2026-12-15, after the skin-specular audit (`experiments/lookdev_skin_specular/README.md`, merged
+as `f0d71d4`), verbatim: „Wir geben beide Varianten frei – B als effizienten Standard und A64/A128 als bewusst
+zuschaltbare höhere Qualitätsstufen“. Built on `main` @ `f0d71d4` plus `686a88a` (the reference-PC record of
+§15.13.4), branch `claude/skin-specular-b`. Q-LD3B-4 stays open: Manu judges the highlight in the practical test
+below.
+
+**Kurzfassung (Deutsch):**
+- **Maximal** (Standard, B): Jede Probe des wandernden Keys rechnet den Key-Glanz der Haut jetzt aus **4 Richtungen**
+  ihres Stücks der Lichtscheibe statt aus einem Punkt. Schatten, Diffus, Augen und Probenzahl (16 / 32) bleiben wie
+  Stufe 3. Der Glanz auf glatter, glänzender Haut zerfällt nicht mehr in Einzelflecken; die Wartezeit bis „Fertig“
+  steigt nur wenig (geschätzt +2–8 % pro Probe, nicht gemessen).
+- **Maximal 64 / Maximal 128** (A, neu in „Ruhe-Qualität“): dasselbe mit 64 / 128 Proben bei jeder Key-Weichheit -
+  noch glatter, Halbschatten und Glanz, aber entsprechend länger bis „Fertig“ (geschätzt etwa 5 / 10 s im Gesamtbild,
+  7 / 15 s nah, auf deinem PC). Bewusst zuschaltbar, Standard bleibt Maximal.
+- Das Arbeitsbild, Hoch, die Augen (Q-LD3B-6), Fill / Rim / Umgebung und alle Materialwerte sind unverändert.
+
+#### 15.14.1 What is built
+
+| Layer | Built |
+|---|---|
+| `viewport/lookdev_shaders.py` | `KEY_SPEC_DIRECTIONS = 4` (`PROVISIONAL`); `LD_KEY_SPEC_SRC`: `u_ld_key_spec_dirs[4]`, `ld_key_spec_set` (the key's highlight as the mean of `ld_direct_dual` - or the single lobe without DUAL_LOBE - over the four directions, the key's size as before) and `ld_specular_set` (fill and rim as `ld_specular`, the key's term given); skin variant `KEY_SPEC_SET`: the key's highlight computed once and used in the colour line and the shadow block's subtraction. `skin_sources(..., key_spec)`; without it every skin source is the one before, character for character (all pins unchanged) |
+| `viewport/lookdev_optics.py` | `key_spec_sets(key, size, count)` - the Vogel set of count × 4 directions on the key's disc, split into count sets of 4 near each sample's direction (greedy by angle, then pairwise swaps); together exactly the fine set; `key_sample_frame(..., spec_dirs)` adds `u_ld_key_spec_dirs` |
+| `viewport/lookdev_pass.py` | `program_key(..., key_spec)` (16 values: the full 15-value key plus the flag, so every other key stays), `program` / `draw(..., key_spec)` |
+| `viewport/viewport.py` | `_key_sample` returns (direction, scale, set), the sets cached with the disc per key / size / count; `_render_lookdev` draws the skin with `KEY_SPEC_SET` when the sample carries a set; `_lookdev_programs` adds the variant to the programs compiled on the room's entry when the jittered key is reachable (I-10) |
+| `viewport/lookdev_quality.py` | `IDLE_TIERS` + „maximal64“, „maximal128“ (labels „Maximal 64“, „Maximal 128“); `KEY_SAMPLES_TIER` {64, 128}; `key_sample_count(idle_tier, key_size)`; `resolve`: every idle tier other than Hoch is Maximal's configuration, only N differs; the ceiling drops the jittered key first, as for Maximal |
+| `gui/lookdev_model.py` | `QUALITY_IDLE_CHOICES` / `QUALITY_TIER_LABELS` with the two tiers; the hint of „Ruhe-Qualität“ rewritten (it still described LD-3a's Maximal) |
+
+The machine setting (`lookdev_quality_settings.py`) validates against `IDLE_TIERS` and needs no change; a settings
+file with „maximal64“ is refused by an older build (falls back to the default, as for any invalid value).
+
+#### 15.14.2 Choices made here (`PROVISIONAL`) and where the build differs from the audit
+
+| # | Audit / decision | Built | Why |
+|---|---|---|---|
+| B-1 | B = M directions per sample; the audit measured „spread“ (every N-th of the fine set) and „local“ subsets | **M = 4, assigned local sets** (`key_spec_sets`) | spread sets lose 4–10 % energy at key size 1 (highlight decorrelated from the sample's shadow); purely local ones were less accurate at small keys. The assigned sets are the fine Vogel set split near each sample: on Gollum glossy (rough 0.35) key-spec RMSE **0.6 / 1.4 / 3.8 %** at key 0.25 / 0.45 / 1 against Stage 3's 2.5 / 7.9 / 14.1 % (mean of both views; irregular roughness 1.1 / 2.7 / 8.9 vs 4.8 / 14.8 / 23.4 %), energy 1.00 ± 0.005 - about A128's accuracy at 16 / 32 samples (run 4, experiment README) |
+| B-2 | — | B is on in **every** jittered-key tier, Maximal 64 / 128 included | B costs little and makes 64 / 128 behave like 256 / 512 directions for the highlight; the decision names B the default and A the higher tiers, not A instead of B (assumption, stated for Manu) |
+| B-3 | A64 / A128 = 64 / 128 samples | at **every** key size (Maximal keeps 16 / 32 by size) | a deliberate higher tier should not fall below Maximal's 32; 64 / 128 are the audit's measured counts |
+| B-4 | — | the sets are the fine set split by angle in Python (≈ 80 ms for 128 samples, once per key / size / count, on the first sample) | deterministic, no texture; the cost is one frame's hitch when the key changes in Maximal 128 |
+| B-5 | — | the RGBA16F mean over 128 samples | a NumPy model of the blend (fp16 store, fp32 blend) stays ≤ 0.4 / 255 after the tone curve; not measured on the 9800 GTX |
+
+Not touched: Core, scene format, `main.py`, keymap, the eye shaders and pins (Q-LD3B-6's SOFT_CENTRE), the sampling of
+the diffuse and the shadow, Fill / Rim / env, artist material values, Worklight, Modelling Room, the interactive frame.
+
+#### 15.14.3 Tests (container, llvmpipe, 2026-12-15)
+
+| What | Test |
+|---|---|
+| the sets | `tests/test_lookdev_key_samples.py::test_the_highlight_sets_are_the_fine_vogel_set_split_near_each_sample[5 cases]` (exactly the Vogel set of N × 4, each within two cell radii of its sample, deterministic), `::test_a_sample_frame_carries_its_highlight_set_only_when_given` |
+| the variant as source | `::test_the_key_spec_set_variant_changes_only_the_key_highlight` (without the flag the source is the one before; with it every plain line stays); `tests/test_lookdev_shaders.py` (pins unchanged) |
+| GL | `tests/test_gl_lookdev_stage3.py::test_the_highlight_set_changes_only_the_skins_key_highlight` (a set of the sample's own direction × 4 = the point sample within 1 / 255; a set at the mirror direction moves the highlight on a glossy box; eye pixels unchanged); S3-1 now expects the sample's set in the frame; I-10 expects the KEY_SPEC_SET program compiled on entry |
+| tiers | `tests/test_lookdev_quality.py::test_the_higher_idle_tiers_take_64_and_128_key_samples`; `test_resolve_never_draws_an_effect_that_is_not_allowed` over the four idle tiers; `tests/test_gl_lookdev_quality.py::test_with_refinement_the_idle_tier_appears_after_the_wait_...[maximal64]` („Verfeinern 1/64“, „Fertig – 64 Samples“) |
+
+#### 15.14.4 Reference-PC run and practical test
+
+Reference-PC run (about 1 minute; Maximal's rows now include B): NVIDIA „Maximale Leistung bevorzugen“, repository
+root, `.venv312`:
+
+```
+python experiments\lookdev_progressive\probe.py --rows s2 | Tee-Object -FilePath lookdev_stage3_b.txt
+```
+
+Expected: Maximal's GPU time per sample at most ≈ 1.5 ms above §15.13.4's (19.15 / 29.05 ms), the same 16 samples, the
+tick ≤ 50 ms. Maximal 64 / 128 have no probe row; their time to „Fertig“ is about N × Maximal's sample wall time
+(≈ 77 / 116 ms framed / close at the 25 % duty): ≈ 5 / 10 s framed, ≈ 7.5 / 15 s close.
+
+Praxistest (`scenes/Gollum_Head_08.mirai.json`, etwa 15 Minuten): LookDev, Dramatic, SubD 1, Augen sichtbar,
+„In Ruhe verfeinern“ an.
+1. **Maximal, gespeichertes Material:** nach „Fertig – 16 Samples“ sieht die Haut aus wie vorher (der gespeicherte
+   Glanz war schon fast glatt). Nichts flackert, die Augen wie bisher.
+2. **Maximal, glänzende Haut:** Rauheit der Haut herunter (etwa 0.35), Key-„Weichheit“ 0.45: der Glanz auf Stirn,
+   Wangen, Nasenrücken ist eine zusammenhängende, weiche Fläche - keine einzelnen Flecken mehr. Dann „Weichheit“ 1.0
+   („…/32“): breiter, weiterhin ohne Fleckenmuster (ein leichtes Rauschen am Rand ist möglich).
+3. **Maximal 64** und **Maximal 128** in „Ruhe-Qualität“: „Verfeinern n/64“ bzw. „n/128“, spürbar längere Zeit bis
+   „Fertig“; Glanz und Halbschatten noch ruhiger. Bewegen mitten in der Verfeinerung springt sofort ins Arbeitsbild.
+4. **Ist der Glanz jetzt als Glanz der Lichtscheibe in Ordnung (Q-LD3B-4)?** Und reicht Maximal als Standard, oder
+   brauchst du 64 / 128 regelmäßig?
+5. **„Bild speichern“** in Ruhe mit Maximal 128: „Ruhe (Maximal 128, verfeinert 128/128)“.
+6. Zurück auf **Maximal**, Material-Rauheit zurück auf den gespeicherten Wert (nicht speichern).
+
+#### 15.14.5 Runs
+
+| Command | Result |
+|---|---|
+| `xvfb-run -a python -m pytest tests/test_gl_lookdev_stage3.py -q` | 10 passed |
+| `python -m pytest tests/test_lookdev_key_samples.py tests/test_lookdev_quality.py tests/test_lookdev_shaders.py -q` | all passed (shader pins unchanged) |
+| every `tests/test_gl_*.py` in its own xvfb process (39 files) | 550 passed, 0 failed |
+| `xvfb-run -a python -m pytest <the other 355 files of tests/>` in 3 parallel shards | 9,219 passed, 8 skipped, 0 failed |
+| `xvfb-run -a python -m pytest experiments/lookdev_progressive/tests -q` | 47 passed |
+| `experiments/lookdev_skin_specular/compare_gl.py --variants Stufe3,B-M4-zugeordnet` | run 4 in the experiment README |

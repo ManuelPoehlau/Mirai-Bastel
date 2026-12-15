@@ -41,7 +41,7 @@ VIEWS = ("manu", "framed")
 #: the sheet's columns, in order (name -> how it is drawn); N = production's count for the size
 VARIANTS = ("Stufe3", "A64", "A128", "D-Zelle", "B-M4", "B-M8", "B-M4+D", "C-RP", "Interaktiv")
 #: added after the first run (B's spread subsets lose 5-10 % at key size 1: visibility and highlight decorrelate)
-LOCAL = ("B-M4-lokal", "B-M8-lokal", "B-M4-lokal+D")
+LOCAL = ("B-M4-lokal", "B-M8-lokal", "B-M4-lokal+D", "B-M4-zugeordnet")
 
 
 def prod_n(size: float) -> int:
@@ -153,6 +153,8 @@ def render_variant(window, app, capture, key0, size: float, variant: str, ref_n:
         count = ref_n
     elif variant == "D-Zelle":
         widen = math.tan(cell_rho(size, n))
+    elif variant == "B-M4-zugeordnet":  # production's `key_spec_sets` (AD-040 §15.14)
+        m = 4
     elif variant in ("B-M4-lokal", "B-M8-lokal", "B-M4-lokal+D"):
         m = 8 if variant.startswith("B-M8") else 4
         if variant.endswith("+D"):  # each sub-point prefiltered over its share (1/(N M) of the disc)
@@ -171,7 +173,9 @@ def render_variant(window, app, capture, key0, size: float, variant: str, ref_n:
     sc = lo.key_sample_scale(size)
     dirs = lo.key_cap_directions(key0, size, count)
     local = "-lokal" in variant
-    fine = lo.key_cap_directions(key0, size, count * m) if m > 1 and not local else None
+    assigned = lo.key_spec_sets(key0, size, count, m) if variant == "B-M4-zugeordnet" else None
+    fine = (lo.key_cap_directions(key0, size, count * m) if m > 1 and not local and variant != "B-M4-zugeordnet"
+            else None)
     f = app.viewport.lookdev_frame()
     base_int = app.lookdev.studio.key.intensity
     eyes.state.update(centre=(tuple(f["u_key_dir"]), tuple(f["u_ld_key_up"]), tuple(f["u_ld_key_right"]), 1.0 / sc))
@@ -186,7 +190,10 @@ def render_variant(window, app, capture, key0, size: float, variant: str, ref_n:
             got = np.asarray(app.viewport.lookdev_frame()["u_ld_light_dir"][0])
             if not np.allclose(got, d, atol=1e-5):
                 raise RuntimeError(f"key aimed at {d}, frame has {got}")
-            if local:  # M directions on the render's own cell (a cap of 1/N of the disc around its direction)
+            if assigned is not None:
+                sub = assigned[k]
+                st["u_xs_dirs"] = [tuple(x) for x in sub] + [(0.0, 0.0, 1.0)] * (spec_glsl.MAX_DIRS - len(sub))
+            elif local:  # M directions on the render's own cell (a cap of 1/N of the disc around its direction)
                 from viewport import eye_optics as eo
 
                 sub = eo.cap_directions(d, math.sin(cell_rho(size, count)), m)

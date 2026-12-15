@@ -274,18 +274,22 @@ class LookdevPass:
                     thickness: bool = False, roughness_map: bool = False, normal_map: bool = False,
                     translucency_map: bool = False, cube_env: bool = False, regions: bool = False,
                     area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
-                    relief_map: bool = False, flat: bool = False) -> tuple:
+                    relief_map: bool = False, flat: bool = False, key_spec: bool = False) -> tuple:
         """The skin program's cache key: the 5 values of S4, plus the three map flags when a map is drawn (S7), plus
         those and `CUBE_ENV` when the cube is (S5; only with `env_spec`), plus those, the cube flag and `REGIONS` when
         region materials are (S6), plus all of those and `AREA_DIFFUSE` when the soft light is on (S8), plus all of
         those and `SOFT_SHADOW` when the soft shadow is (S9; only with `shadow`) - 5, 8, 9, 10, 11 or 12 values, so every
         key of a frame without the cube, regions, the soft light or the soft shadow stays as it was. The key is
         `skin_sources`' positional arguments after the locations. `flat` (the display mode Flat) appends one more value
-        to the full 14-value key (15 values), so every key without it stays as it was."""
+        to the full 14-value key (15 values), so every key without it stays as it was. AD-040 §15.14: `key_spec` (a
+        Stage-3 sample's skin, `KEY_SPEC_SET`) appends one more to the full 15-value key (16 values)."""
         key = (bool(albedo_map), bool(env_spec), bool(shadow), bool(dual_lobe), bool(thickness) and bool(shadow))
         maps = (bool(roughness_map), bool(normal_map), bool(translucency_map))
         cube = bool(cube_env) and bool(env_spec)
         painted = (bool(specular_map), bool(relief_map))
+        if key_spec:
+            return key + maps + (cube, bool(regions), bool(area_diffuse), bool(soft_shadow) and bool(shadow)) + painted \
+                + (bool(flat), True)
         if flat:
             return key + maps + (cube, bool(regions), bool(area_diffuse), bool(soft_shadow) and bool(shadow)) + painted \
                 + (True,)
@@ -305,14 +309,14 @@ class LookdevPass:
                 thickness: bool = False, roughness_map: bool = False, normal_map: bool = False,
                 translucency_map: bool = False, cube_env: bool = False, regions: bool = False,
                 area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
-                relief_map: bool = False, flat: bool = False):
+                relief_map: bool = False, flat: bool = False, key_spec: bool = False):
         from pyglet.graphics.shader import Shader, ShaderProgram
 
         from .gl_render_store import GLRenderStore, _register_sampler_buffer_uniform
 
         key = self.program_key(albedo_map, env_spec, shadow, dual_lobe, thickness, roughness_map, normal_map,
                                translucency_map, cube_env, regions, area_diffuse, soft_shadow, specular_map,
-                               relief_map, flat)
+                               relief_map, flat, key_spec)
         program = self.programs.get(key)
         if program is None:
             _register_sampler_buffer_uniform()
@@ -328,7 +332,7 @@ class LookdevPass:
 
     def draw(self, render_mesh, look: LookDraw, frame: dict, shadow=None, dual_lobe: bool = False,
              thickness: bool = False, maps: bool = False, cube=None, regions: bool = False,
-             area_diffuse: bool = False, soft_shadow: bool = False, flat: bool = False) -> bool:
+             area_diffuse: bool = False, soft_shadow: bool = False, flat: bool = False, key_spec: bool = False) -> bool:
         """Draw one object. False = nothing drawn (no VertexList / camera yet, or a Ghost): the caller draws it with the
         Worklight. `shadow` (AD-039 S1): a rendered `KeyShadow` the object receives (the `SHADOW` variant), else None;
         `dual_lobe` (S3): the `DUAL_LOBE` variant; `thickness` (S4): the `THICKNESS` variant, only with a shadow;
@@ -339,7 +343,8 @@ class LookdevPass:
         `area_diffuse` (S8): the `AREA_DIFFUSE` variant (the lights' diffuse term as finite emitters); `soft_shadow`
         (S9): the `SOFT_SHADOW` variant, only with a shadow (the key's penumbra from the blocker distance; it reads the
         map's raw depth on `SHADOW_RAW_UNIT` as the thickness does); `flat`: the `FLAT` variant (the display mode Flat,
-        one normal per polygon from the store's face normals, else the facets' own)."""
+        one normal per polygon from the store's face normals, else the facets' own); `key_spec` (AD-040 §15.14): the
+        `KEY_SPEC_SET` variant - a Stage-3 sample's skin highlight from the frame's `u_ld_key_spec_dirs`."""
         from pyglet import gl
 
         from .gl_render_store import GLRenderStore
@@ -370,7 +375,7 @@ class LookdevPass:
         program = self.program(texture is not None, self.env_spec, shadow is not None, dual_lobe, thickness,
                                "roughness" in bound_maps, "normal" in bound_maps, "translucency" in bound_maps,
                                cube is not None, regions, area_diffuse, soft_shadow, "specular" in bound_maps,
-                               "relief" in bound_maps, flat)
+                               "relief" in bound_maps, flat, key_spec)
         faces = bool(flat) and hasattr(store, "bind_face_normals") \
             and store.bind_face_normals(FACE_NORMALS_UNIT, TRIANGLE_FACES_UNIT)
         program.use()

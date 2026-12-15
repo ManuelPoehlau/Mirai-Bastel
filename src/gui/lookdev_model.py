@@ -94,15 +94,18 @@ QUALITY_HINTS = {
             "Entwurf: ohne Schatten, Doppel-Glanz, Durchleuchtung und Weiches Licht; Mittel: ohne Weicher Schatten",
     "refine": "Nach der Wartezeit ohne Änderung zeichnet der Raum die Ruhe-Qualität (Weicher Schatten nur dann). "
               "Wird auf diesem Rechner gespeichert, nicht in der Szene",
-    "idle_tier": "Hoch: wie beim Arbeiten plus Weicher Schatten. Maximal: dazu Schattenkarte 2048² und eine genauer "
-                 "gefilterte Umgebung (256 Samples) - kostet einen kurzen Moment beim ersten Mal",
+    "idle_tier": "Hoch: wie beim Arbeiten plus Weicher Schatten. Maximal: das Key-Licht als echte Lichtscheibe "
+                 "(16 Proben, ab Weichheit 0.45 32), weicher Halbschatten und Flächenglanz, Umgebung genauer gefiltert. "
+                 "Maximal 64 / 128: dasselbe mit 64 / 128 Proben - noch glatter auf glänzender Haut, braucht "
+                 "entsprechend länger bis „Fertig“",
     "wait": "So lange muss das Bild unverändert sein, bevor die Ruhe beginnt",
     "drag": "Schattenkarte, während eine Pose, ein Morph oder ein Sculpt-Strich das Modell ändert (Q-LD3-1, offen bis "
             "zum Referenz-PC-Lauf): eingefroren holt den Schatten beim Loslassen nach",
 }
 QUALITY_TIER_CHOICES = ("auto", "hoch", "mittel", "entwurf")
-QUALITY_IDLE_CHOICES = ("hoch", "maximal")
-QUALITY_TIER_LABELS = {"auto": "Auto", "hoch": "Hoch", "mittel": "Mittel", "entwurf": "Entwurf", "maximal": "Maximal"}
+QUALITY_IDLE_CHOICES = ("hoch", "maximal", "maximal64", "maximal128")
+QUALITY_TIER_LABELS = {"auto": "Auto", "hoch": "Hoch", "mittel": "Mittel", "entwurf": "Entwurf", "maximal": "Maximal",
+                       "maximal64": "Maximal 64", "maximal128": "Maximal 128"}
 QUALITY_DRAG_CHOICES = ("every", "every_2nd", "frozen")
 QUALITY_DRAG_LABELS = {"every": "jedes Frame", "every_2nd": "jedes 2. Frame", "frozen": "eingefroren"}
 
