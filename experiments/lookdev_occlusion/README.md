@@ -58,6 +58,10 @@ Spalte 3 = „mit Verdeckung (Referenz)“, Spalte 4 = „Kandidat a (pro Vertex
 Mundinnere ist keine Region dieser Tafeln (gemessen ist nur der Mundwinkel); Augenhöhle, inneres Ohr und die Umgebung
 nennt das Urteil nicht.
 
+**Entscheidung Manu (2026-12-15, Karte „Wann soll die Verdeckung von Fill und Rim sichtbar sein?“): „Nur in Ruhe“** –
+die Verdeckung von Fill und Rim kommt in die Ruhe-Verfeinerung (Proben wie AD-040 Stufe 3), nicht ins Arbeitsbild.
+Der Bau in `src/` wartet auf Manus ausdrückliches „los“.
+
 **Nasenloch** (Nahansicht „face“)
 ![Nasenloch](../../docs/research/lookdev_occlusion_assets_2026-12-02/board_nostril.jpg)
 
