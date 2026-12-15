@@ -466,10 +466,12 @@ class IdleCeiling:
     limit_ms: float = IDLE_CEILING_MS
     drops: tuple = ()
     last_p50: float | None = None
+    #: the p50 that dropped the last knob (the status line names it; `last_p50` is the newest window's, after the drop)
+    drop_p50: float | None = None
     _times: list = field(default_factory=list)
 
     def reset(self) -> None:
-        self.drops, self.last_p50, self._times = (), None, []
+        self.drops, self.last_p50, self.drop_p50, self._times = (), None, None, []
 
     def feed(self, ms: float) -> bool:
         """One idle frame's GPU time. True = a knob was dropped."""
@@ -480,6 +482,7 @@ class IdleCeiling:
         self._times = []
         if self.last_p50 > self.limit_ms and len(self.drops) < len(IDLE_DROPS):
             self.drops = IDLE_DROPS[:len(self.drops) + 1]
+            self.drop_p50 = self.last_p50
             return True
         return False
 
@@ -487,7 +490,7 @@ class IdleCeiling:
         if not self.drops:
             return ""
         names = ", ".join(IDLE_DROP_LABELS[d] for d in self.drops)
-        return f"ohne {names}: {self.last_p50:.0f} ms > {self.limit_ms:.0f} ms"
+        return f"ohne {names}: {self.drop_p50:.0f} ms > {self.limit_ms:.0f} ms"
 
 
 # -- the status line ------------------------------------------------------------------------------------------------

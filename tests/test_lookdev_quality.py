@@ -342,6 +342,10 @@ def test_the_idle_ceiling_drops_one_knob_per_measured_window():
     assert ceiling.drops == ()
     dropped = [ceiling.feed(80.0) for _ in range(lq.IDLE_CEILING_FRAMES)]
     assert dropped[-1] and ceiling.drops == ("key_samples",)  # AD-040 §15.3: the jittered key first
+    for _ in range(lq.IDLE_CEILING_FRAMES):  # the cheaper frames after the drop: the note keeps the drop's p50
+        ceiling.feed(40.0)
+    assert ceiling.drops == ("key_samples",) and ceiling.last_p50 == 40.0
+    assert ceiling.note() == "ohne Wandernder Key: 80 ms > 50 ms"
     for _ in range(3 * lq.IDLE_CEILING_FRAMES):
         ceiling.feed(80.0)
     assert ceiling.drops == lq.IDLE_DROPS  # nothing more to drop
