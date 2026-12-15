@@ -1576,3 +1576,50 @@ knob. Cost accepted: the first frame after a move during the refinement may take
 Practical test: as §15.14.4, maximised window, close up on the glossy skin - the status line stays without
 „ohne Wandernder Key“, the highlight stays to „Fertig“; a move during the refinement returns to the working frame
 without a noticeable hang. If the note still appears, its number now says by how much.
+
+### 15.15 Working-frame skin highlight: the light's size widens the lobe like its disc (2026-12-15)
+
+**Asked:** Manu, 2026-12-15: „beim Arbeitsbild ist momentan überhaupt kein Glanz erkennbar, oder so schwach, dass man
+ihn nicht wahrnimmt, das sollte behoben werden“ (after §15.14.6; the side finding of the skin-specular study).
+
+**Kurzfassung (Deutsch):** Die „Weichheit“ eines Lichts machte den Glanz im Arbeitsbild viel zu breit: Bei Weichheit
+0.35 war die Glanzspitze nur etwa ein Zehntel so hell wie die der echten Lichtscheibe (Ruhe Maximal). Jetzt verbreitert
+die Weichheit den Glanz so, wie die Lichtscheibe es tut: Glanz im Arbeitsbild sichtbar und nah am Ruhe-Bild. Gilt für
+Key, Fill und Rim auf der Haut, in jeder Stufe; Augen unverändert.
+
+**Cause [M-C, NumPy]:** `ld_lobe` (LD-2) widened each lobe as alpha' = alpha + size (size 0–1, not an angle). For size
+0.35 that adds 0.35 to alpha: on roughness 0.17 / 0.35 / 0.65 the peak was **0.10 / 0.11 / 0.20** of the disc's and
+the energy 0.52–0.73 (`experiments/lookdev_skin_specular/lobe_fit.py`, reference = the disc's mean over 512 point
+lobes with Stage 3's intensity scale). When Stage 3's ceiling dropped the jittered key (§15.14.6) this was the
+highlight left over.
+
+**Built:** `lookdev_shaders.LD_LOBE_DISC_SRC`: alpha' = sqrt(alpha² + (k tan(σ/2))²), sin σ = size × sin 40° (the disc of
+S8 and Stage 3), **k = 0.85** (`LOBE_DISC_K`, `PROVISIONAL`, best mean RMSE over a grid of k and of the power 1–4).
+`LD_COMMON_SKIN_SRC` = `LD_COMMON_SRC` with that `ld_lobe`; the skin library uses it, the eye's programs and the cube
+prefilter keep `LD_COMMON_SRC` (every eye source and pin unchanged). NumPy twins: `lookdev_optics.ld_lobe` is the skin's;
+`ld_lobe_alpha_size` the eye's (`eye_sclera_shadowed`). Stage-3 samples (size 0) are unchanged; B (§15.14) unchanged.
+
+| roughness (size 0.1 / 0.35 / 1.0) | RMSE % of the disc's peak | energy | peak ratio |
+|---|---|---|---|
+| 0.17 | 2.0 / 9.4 / 17.4 (LD-2: 7.3 / 20.1 / 28.6) | 1.00 / 0.99 / 0.95 | 1.34 / 1.46 / 0.84 (LD-2: 0.10–0.11) |
+| 0.35 | 0.6 / 4.4 / 17.0 (LD-2: 9.4 / 18.1 / 35.3) | 1.00 / 0.97 / 0.91 | 1.07 / 1.31 / 1.16 |
+| 0.65 | 0.2 / 1.5 / 9.4 (LD-2: 15.2 / 23.9 / 31.0) | 1.00 / 0.97 / 0.85 | 1.00 / 1.05 / 1.03 |
+
+What is left is shape: a GGX lobe is peaked where the disc's highlight is flat-topped, so a glossy skin's working
+highlight is somewhat brighter in its centre than the refined one. Image: Gollum_Head_08, roughness 0.17, key 0.35,
+working frame before / after / Ruhe Maximal
+([assets](../../experiments/lookdev_skin_specular/assets_2026-12-15/arbeitsbild_glanz_vorher_nachher.png)).
+
+**Tests:** the skin pins hold with the lobe text put back (`tests/test_lookdev_shaders.py::_pinned_lobe`: everything but
+`ld_lobe` unchanged, character for character), `::test_the_skin_lobe_is_the_discs_and_the_eye_keeps_alpha_plus_size`;
+GPU parity `tests/test_gl_lookdev_parity.py` against the new twin; `tests/test_lookdev_optics.py` twins updated; every
+eye test unchanged.
+
+Practical test (Gollum_Head_08, LookDev, Dramatic, about 5 minutes): „In Ruhe verfeinern“ aus. Haut-Rauheit 0.17 und
+gespeicherter Wert, Key-Weichheit 0.1 / 0.35 / 1.0: der Glanz ist **beim Bewegen** sichtbar, an derselben Stelle wie in
+Ruhe Maximal und ungefähr so groß; bei kleiner Weichheit in der Mitte etwas heller als in Ruhe. Dann „In Ruhe
+verfeinern“ an (Maximal): beim Übergang springt der Glanz nicht mehr von „unsichtbar“ auf „da“. Fill- und Rim-Glanz
+sind ebenfalls etwas kräftiger als vorher - passt das?
+
+Runs (container, llvmpipe): every `tests/test_gl_*.py` in its own xvfb process (39 files, the eye pins included) 550
+passed; the other 355 files in 3 shards 9,221 passed, 8 skipped; `experiments/lookdev_progressive/tests` 47 passed.

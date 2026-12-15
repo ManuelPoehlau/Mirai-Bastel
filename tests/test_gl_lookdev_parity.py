@@ -77,7 +77,7 @@ class _Parity:
 
         _register_sampler_buffer_uniform()
         self.gl = gl
-        fragment = ("#version 330 core\n" + ls.LD_BRDF_SRC + ls.LD_COMMON_SRC + ls.LD_AREA_SRC + ls.LD_DUAL_LOBE_SRC
+        fragment = ("#version 330 core\n" + ls.LD_BRDF_SRC + ls.LD_COMMON_SKIN_SRC + ls.LD_AREA_SRC + ls.LD_DUAL_LOBE_SRC
                     + BODY)
         self.program = ShaderProgram(Shader(es.FULLSCREEN_VERTEX_SRC, "vertex"), Shader(fragment, "fragment"))
 

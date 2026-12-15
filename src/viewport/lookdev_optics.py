@@ -407,14 +407,27 @@ def direct_specular(n, v, l, roughness, f0) -> np.ndarray:
 
 
 def ld_lobe(roughness, size):
+    """GLSL `ld_lobe` of the skin (AD-040 §15.15, `lookdev_shaders.LD_LOBE_DISC_SRC`): the light's disc widens the lobe,
+    alpha' = sqrt(alpha^2 + (k tan(sigma / 2))^2), sin sigma = size x `AREA_SIN_MAX`. The eye keeps `alpha + size`
+    (`ld_lobe_alpha_size`)."""
+    from .lookdev_shaders import AREA_SIN_MAX, LOBE_DISC_K
+
+    s = np.clip(np.asarray(size, dtype=np.float64), 0.0, 1.0) * AREA_SIN_MAX
+    t = LOBE_DISC_K * s / (1.0 + np.sqrt(1.0 - s * s))
+    a = np.asarray(roughness, dtype=np.float64) ** 2
+    return np.sqrt(np.minimum(np.sqrt(a * a + t * t), 1.0))
+
+
+def ld_lobe_alpha_size(roughness, size):
+    """The eye's `ld_lobe` (`lookdev_shaders.LD_COMMON_SRC`, LD-2): alpha + size."""
     return np.sqrt(np.minimum(np.asarray(roughness) ** 2 + size, 1.0))
 
 
-def ld_specular(n, v, roughness, f0, values: dict) -> np.ndarray:
+def ld_specular(n, v, roughness, f0, values: dict, lobe=None) -> np.ndarray:
     """GLSL `ld_specular`: the three lights' GGX highlights, each lobe widened by the light's size."""
     out = 0.0
     for d, c, s in zip(values["u_ld_light_dir"], values["u_ld_light_color"], values["u_ld_light_size"]):
-        out = out + np.asarray(c) * direct_specular(n, v, d, ld_lobe(roughness, s), f0)[..., None]
+        out = out + np.asarray(c) * direct_specular(n, v, d, (ld_lobe if lobe is None else lobe)(roughness, s), f0)[..., None]
     return out
 
 
@@ -897,8 +910,9 @@ def eye_sclera_shadowed(albedo, n, v, roughness, f0, values: dict, visibility, a
     else:
         lambert = np.maximum(ndl, 0.0)[..., None]
         diffuse = ld_diffuse(n, 0.0, values) - (1.0 - vis) * np.asarray(c) * lambert
-    key = np.asarray(c) * direct_specular(n, v, d, ld_lobe(roughness, s), f0)[..., None]
-    return albedo * diffuse + ld_specular(n, v, roughness, f0, values) - (1.0 - vis) * key
+    # the eye's lobe stays LD-2's alpha + size (AD-040 §15.15 changed the skin's only)
+    key = np.asarray(c) * direct_specular(n, v, d, ld_lobe_alpha_size(roughness, s), f0)[..., None]
+    return albedo * diffuse + ld_specular(n, v, roughness, f0, values, ld_lobe_alpha_size) - (1.0 - vis) * key
 
 
 # -- the frame dict ----------------------------------------------------------------------------------------------------

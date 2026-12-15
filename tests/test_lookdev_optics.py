@@ -12,6 +12,7 @@ import tests._bootstrap  # noqa: F401
 
 from viewport import eye_optics as eo
 from viewport import lookdev_optics as lo
+from viewport.lookdev_shaders import AREA_SIN_MAX, LOBE_DISC_K
 from viewport import lookdev_shaders as ls
 
 
@@ -117,7 +118,8 @@ def test_ld_diffuse_and_specular_twins():
     fill = np.asarray(values["u_ld_light_color"][1]) * max(float(n[0] @ np.asarray(values["u_ld_light_dir"][1])), 0)
     assert np.allclose(lambert[0], key + fill)
     spec = lo.ld_specular(n, n, 0.5, 0.04, values)
-    alpha = 0.25 + 0.1
+    s = 0.1 * AREA_SIN_MAX  # AD-040 §15.15: the key's disc (size 0.1) widens alpha = 0.25 in quadrature
+    alpha = math.sqrt(0.25 ** 2 + (LOBE_DISC_K * s / (1.0 + math.sqrt(1.0 - s * s))) ** 2)
     peak = 1.0 / (math.pi * alpha * alpha) * (0.5 / (2 * 1.0)) * 1.0 * 0.04  # D(1) x V(1, 1) x N.L x F0
     assert np.allclose(spec[0], key * peak + np.asarray(values["u_ld_light_color"][1])
                        * lo.direct_specular(n, n, np.asarray(values["u_ld_light_dir"][1]),
@@ -502,7 +504,7 @@ def test_the_eyes_sclera_twin_with_the_soft_light():
     ones, zeros = np.ones(256), np.zeros(256)
     lit = lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, values, ones, area=True)
     want = (lo.srgb_decode(albedo) * lo.ld_diffuse_area(n, 0.0, values)
-            + lo.ld_specular(n, v, 0.08, 0.025, values))
+            + lo.ld_specular(n, v, 0.08, 0.025, values, lo.ld_lobe_alpha_size))  # the eye keeps LD-2's lobe
     assert np.allclose(lit, want)
     assert np.array_equal(lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, values, ones),
                           lo.eye_sclera_shadowed(albedo, n, v, 0.08, 0.025, values, ones, area=False))

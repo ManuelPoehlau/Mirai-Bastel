@@ -59,6 +59,14 @@ def test_skin_sources_are_the_worklight_vertex_and_geometry_stages():
 PINNED_SKIN_SOURCES_SHA256 = "a71bd9740763a4c20d5a4703153acb317a477ceacb4f43b7439eed66007f4c38"
 
 
+def _pinned_lobe(src: str) -> str:
+    """AD-040 §15.15: the skin's `ld_lobe` (the disc's widening) put back to the pinned LD-2 text (alpha + size), so
+    every pin below still proves the rest of each source unchanged, character for character; the new lobe text itself
+    is checked in `test_the_skin_lobe_is_the_discs_and_the_eye_keeps_alpha_plus_size`."""
+    assert src.count(ls.LD_LOBE_ALPHA_SIZE_SRC) == 0 or ls.LD_LOBE_DISC_SRC not in src
+    return src.replace(ls.LD_LOBE_DISC_SRC, ls.LD_LOBE_ALPHA_SIZE_SRC)
+
+
 def skin_sources_digest(**effects) -> tuple[int, str]:
     import hashlib
     import itertools
@@ -66,7 +74,7 @@ def skin_sources_digest(**effects) -> tuple[int, str]:
     digest, count = hashlib.sha256(), 0
     for albedo_map, env_spec in itertools.product((False, True), (False, True)):
         for src, kind in ls.skin_sources({"position": 0, "normal": 1}, albedo_map, env_spec, **effects):
-            digest.update(kind.encode() + b"\0" + src.encode() + b"\0")
+            digest.update(kind.encode() + b"\0" + _pinned_lobe(src).encode() + b"\0")
             count += 1
     return count, digest.hexdigest()
 
@@ -97,7 +105,7 @@ def test_the_dual_lobe_variant_calls_the_dual_twins_for_the_lights_and_the_shado
     for shadow in (False, True):
         fs = ls.skin_sources(locations, True, True, shadow, True)[2][0]
         assert fs.count("#define DUAL_LOBE 1\n") == 1 and fs.count(ls.LD_DUAL_LOBE_SRC) == 1
-        assert fs.index(ls.LD_COMMON_SRC) < fs.index(ls.LD_DUAL_LOBE_SRC)
+        assert fs.index(ls.LD_COMMON_SKIN_SRC) < fs.index(ls.LD_DUAL_LOBE_SRC)
         assert ("#define SHADOW 1\n" in fs) == shadow
         body = fs[fs.index("void main()"):]
         assert "ld_specular_dual(n, v, rough, u_f0)" in body
@@ -300,7 +308,7 @@ def s5_skin_sources_digest(**effects) -> tuple[int, str]:
     for albedo_map, env_spec in itertools.product((False, True), (False, True)):
         for src, kind in ls.skin_sources({"position": 0, "normal": 1}, albedo_map, env_spec, cube_env=env_spec,
                                          **effects):
-            digest.update(kind.encode() + b"\0" + src.encode() + b"\0")
+            digest.update(kind.encode() + b"\0" + _pinned_lobe(src).encode() + b"\0")
             count += 1
     return count, digest.hexdigest()
 
@@ -381,7 +389,7 @@ def test_the_soft_light_variant_calls_the_area_term_for_the_lights_and_the_shado
     for albedo, env, shadow, dual, regions in itertools.product((False, True), repeat=5):
         fs = ls.skin_sources(locations, albedo, env, shadow, dual, shadow, regions=regions, area_diffuse=True)[2][0]
         assert fs.count("#define AREA_DIFFUSE 1\n") == 1 and fs.count(ls.LD_AREA_SRC) == 1
-        assert fs.index(ls.LD_COMMON_SRC) + len(ls.LD_COMMON_SRC) == fs.index(ls.LD_AREA_SRC)
+        assert fs.index(ls.LD_COMMON_SKIN_SRC) + len(ls.LD_COMMON_SKIN_SRC) == fs.index(ls.LD_AREA_SRC)
         body = fs[fs.index("void main()"):]
         area = body.split("#ifdef AREA_DIFFUSE")[1:]
         assert len(area) == (2 if dual else 1) + ((2 if dual else 1) if shadow else 0)
@@ -472,3 +480,15 @@ def test_flat_off_keeps_every_pin_and_the_flat_variant_reads_the_face_normals():
     assert LookdevPass.program_key(False, True) == LookdevPass.program_key(False, True, flat=False)
     key = LookdevPass.program_key(False, True, cube_env=True, flat=True)
     assert len(key) == 15 and key[8] and key[-1]
+
+
+def test_the_skin_lobe_is_the_discs_and_the_eye_keeps_alpha_plus_size():
+    """AD-040 §15.15: every skin fragment source holds the disc's `ld_lobe` once and never LD-2's; the shared library
+    (`LD_COMMON_SRC`, the eye's) keeps alpha + size (the eye pins in `test_gl_eye_pass.py` hold)."""
+    import itertools
+
+    assert ls.LD_LOBE_ALPHA_SIZE_SRC in ls.LD_COMMON_SRC and ls.LD_LOBE_DISC_SRC not in ls.LD_COMMON_SRC
+    assert ls.LD_COMMON_SKIN_SRC == ls.LD_COMMON_SRC.replace(ls.LD_LOBE_ALPHA_SIZE_SRC, ls.LD_LOBE_DISC_SRC)
+    for albedo, env, shadow, dual in itertools.product((False, True), repeat=4):
+        fs = ls.skin_sources({"position": 0, "normal": 1}, albedo, env, shadow, dual)[2][0]
+        assert fs.count(ls.LD_LOBE_DISC_SRC) == 1 and ls.LD_LOBE_ALPHA_SIZE_SRC not in fs

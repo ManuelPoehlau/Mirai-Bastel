@@ -313,6 +313,30 @@ vec3 ld_tone(vec3 c) {{
 vec3 lookdev_output(vec3 c) {{ return srgb_encode(ld_tone(max(c, 0.0) * u_ld_exposure)); }}
 """
 
+#: AD-040 §15.15 (Manu 2026-12-15: the working frame's skin highlight is too weak to see): the skin's lobe widening for a
+#: light's size. `alpha + size` (LD-2) left a glossy skin's highlight at about 10 % of the disc's peak; the disc of
+#: angular radius sigma (sin sigma = size x `AREA_SIN_MAX`, as S8 and Stage 3) spreads the half vector by sigma / 2, so
+#: alpha' = sqrt(alpha^2 + (k tan(sigma / 2))^2). k = 0.85 (`PROVISIONAL`) fits the disc's mean over 512 directions on
+#: a curved patch (roughness 0.17 / 0.35 / 0.65, size 0.1-1, dual lobe): energy 0.85-1.00, peak 0.84-1.46 of the
+#: disc's (`experiments/lookdev_skin_specular/lobe_fit.py`). The eye's programs keep `alpha + size` (`LD_COMMON_SRC`
+#: unchanged, every eye pin holds).
+LOBE_DISC_K = 0.85
+LD_LOBE_ALPHA_SIZE_SRC = """// the lights' GGX highlights; a light's size widens the lobe (alpha + size)
+float ld_lobe(float roughness, float size) { return sqrt(min(roughness * roughness + size, 1.0)); }
+"""
+LD_LOBE_DISC_SRC = f"""// the lights' GGX highlights; a light's size widens the lobe like the disc it stands for (AD-040 §15.15):
+// alpha' = sqrt(alpha^2 + (k tan(sigma / 2))^2), sin sigma = size x sin 40°
+float ld_lobe(float roughness, float size) {{
+    float s = clamp(size, 0.0, 1.0) * {AREA_SIN_MAX!r};
+    float t = {LOBE_DISC_K!r} * s / (1.0 + sqrt(1.0 - s * s));
+    float a = roughness * roughness;
+    return sqrt(min(sqrt(a * a + t * t), 1.0));
+}}
+"""
+assert LD_LOBE_ALPHA_SIZE_SRC in LD_COMMON_SRC
+#: The skin's copy of `LD_COMMON_SRC`: the same text with the disc's lobe widening.
+LD_COMMON_SKIN_SRC = LD_COMMON_SRC.replace(LD_LOBE_ALPHA_SIZE_SRC, LD_LOBE_DISC_SRC)
+
 SKIN_BODY = f"""
 in vec3 v_normal;
 in vec3 v_world_pos;
@@ -1059,7 +1083,7 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
     for name, on in flags[2:]:
         if not on:
             body = _without(body, name)
-    library = (LD_BRDF_SRC + LD_COMMON_SRC + (LD_AREA_SRC if area_diffuse else "")
+    library = (LD_BRDF_SRC + LD_COMMON_SKIN_SRC + (LD_AREA_SRC if area_diffuse else "")
                + (LD_SHADOW_SRC if shadow else "") + (LD_DUAL_LOBE_SRC if dual_lobe else "")
                + (LD_THICKNESS_SRC if thickness else "")
                + (LD_SOFT_SHADOW_DEPTH_SRC if soft_shadow and not thickness else "")
