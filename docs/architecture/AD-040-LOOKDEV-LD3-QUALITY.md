@@ -14,8 +14,9 @@ reference-PC run done 2026-12-05 (§15.11.5: 8 samples in 0.4 / 0.75 s after the
 24.4 ms GPU per sample; 60 Hz held, the longest tick 43 ms; converged 1.5–1.7 % GPU busy); the first refinement's
 405 ms compile moved to the room's entry (§15.11.6); Manu's practical test (§15.9 point 3) open, then Stage 3. **Stage 3 gate (§15.12), 2026-12-14:** A1 visually
 accepted (Manu, AD-039 §26.8 Q-A1-1); the eye-visible E-5 run (§15.12.4), Q-LD3B-6 = C and Q-LD3B-7 = size 0 decided.
-**Stage 3 (§15.4, the whole jittered key) built 2026-12-14 (§15.13)** on Manu's „los“; reference-PC run and Manu's
-practical test (§15.13.4, folding in Stage 2's) open. Q-LD3B-4 (the highlight, judged in that practical test) and
+**Stage 3 (§15.4, the whole jittered key) built 2026-12-14 (§15.13)** on Manu's „los“; reference-PC run done
+2026-12-15 (§15.13.4: 16 samples in 1.6 / 2.2 s, 60 Hz held, converged 1.5 / 1.7 % GPU busy; a sample costs 19.2 / 29.1
+ms, more than estimated); Manu's practical test (§15.13.4, folding in Stage 2's) open. Q-LD3B-4 (the highlight, judged in that practical test) and
 Q-LD3B-5 (Worklight, outside LD-3) open.
 Proposed 2026-11-25 (Architecture Gate). The number AD-040 follows
 AD-039. New class, file and panel names stay `PROVISIONAL` until built.
@@ -928,7 +929,8 @@ order (AD-039 §26 first, then Stage 3). Where they differ, §15.12 wins.
    Stage 2 built 2026-12-01 (§15.11; gates S2-* green in the container); `probe.py --rows s2` on the reference PC
    **done 2026-12-05** (§15.11.5, every expectation met but one first-use hitch, fixed in §15.11.6); Manu's practical
    test (§15.11.5) open. Stage 3 built 2026-12-14 (§15.13; gates S3-1 … S3-4 green in the container); `probe.py --rows
-   s2` on the reference PC and Manu's practical test (§15.13.4, Stage 2's folded in) open.
+   s2` on the reference PC **done 2026-12-15** (§15.13.4: every expectation met but the sample's cost, +8.8 / +4.7 ms
+   instead of ≈ 2 ms; within budget); Manu's practical test (§15.13.4, Stage 2's folded in) open.
 
 ### 15.10 Implementation note — Stage 1 built (2026-12-01)
 
@@ -1406,7 +1408,32 @@ Expected: the Hoch rows as §15.11.5; the Maximal rows with **16 samples**, a sa
 the jittered key and the status line says „ohne Wandernder Key“), to Converged about 16 × sample ms / 0.25 + the 0.3 s
 wait, converged GPU busy ≈ 1.5 % as before.
 
-Practical test (`scenes/Gollum_Head_08.mirai.json`, about 15 minutes; it covers Stage 2's open test, §15.11.5, as
+**Reference-PC run done (Manu, 2026-12-15; `probe.py --rows s2`, source `f0d71d4` with a modified working tree, `src/`
+tree `00c1834318` = Stage 3 as built (§15.13, the container probe's tree); Gollum_Head_05, SubD 1, 1024×768, GeForce
+9800 GTX+, Q9550, vsync on) [M-RPC]:**
+
+| Row (8 s of cycles) | cycles (not converged) | step → Converged p50 | samples | GPU / sample p50 | tick while refining p50 · max | samples' GPU share | converged GPU busy |
+|---|---|---|---|---|---|---|---|
+| Hoch, framed | 12 (0) | 698 ms | 8 | 10.37 ms | 17.0 · 47.8 ms | 13.4 % | 1.4 % |
+| Hoch, close | 8 (0) | 1057 ms | 8 | 24.37 ms | 17.0 · 22.3 ms | 19.5 % | 1.7 % |
+| Maximal, framed | 6 (0) | 1594 ms | 16 | 19.15 ms | 17.0 · 21.3 ms | 19.2 % | 1.5 % |
+| Maximal, close | 4 (0) | 2226 ms | 16 | 29.05 ms | 17.0 · 36.3 ms | 21.0 % | 1.7 % |
+
+Entry: 2 programs compiled in 6 ms behind the status line, first LookDev frame 33.7 ms GPU; `glGetError` 0; VRAM free
+378 → 305 MiB over the run.
+
+- **Met:** Hoch as §15.11.5 (10.4 / 24.4 ms per sample, the same times to Converged; §15.11.5's 405 ms first-use tick
+  is gone, §15.11.6). Maximal converges with 16 samples in every cycle; the time to Converged is the estimate
+  (framed 16 × 19.15 / 0.25 + 300 = 1526 ms, measured 1594; close 2159, measured 2226); 60 Hz held while refining, the
+  longest tick 36 ms (≤ 50 ms: the ceiling never dropped the jittered key); the samples' share 19–21 % (duty 25 %);
+  converged 1.5 / 1.7 % GPU busy as Stage 1 / 2. No compile during the refinement (the SOFT_CENTRE variant and the
+  samples' map prepared on entry).
+- **Not met: the sample's cost.** Expected ≈ 2 ms above Hoch's; measured **+8.8 ms framed** (19.15 vs 10.37) and
+  +4.7 ms close (29.05 vs 24.37), although a Maximal sample drops S9. The run does not separate the parts (the room's
+  timer brackets the whole sample: the depth pass from the new direction, the frame that samples the just-written map,
+  the eyes' table re-bake). It costs time, not budget: Maximal takes ≈ 1.6 / 2.2 s to „Fertig“ instead of ≈ 0.9 / 1.9 s
+  estimated. A split of the sample's GPU time (depth pass vs frame) would show where it goes, if Manu wants Maximal
+  faster., §15.11.5, as
 well): LookDev, Dramatic, SubD 1, „Weicher Schatten“ an, Augen sichtbar, „In Ruhe verfeinern“ an.
 1. **Ruhe-Qualität Hoch** (Stufe 2): Kanten glatt nach etwa einer halben Sekunde, „Verfeinern n/8“, dann „Fertig – 8
    Samples“; Überblendung weich; Bewegen mitten in der Verfeinerung sofort zurück zum Arbeitsbild.
