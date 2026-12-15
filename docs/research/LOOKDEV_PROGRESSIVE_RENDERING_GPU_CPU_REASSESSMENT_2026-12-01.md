@@ -630,7 +630,7 @@ E-1 … E-4 fit in one reference-PC run of ≈ 5 minutes [E]; E-5 needs no refer
 | Q-PR-3 | The duty budget D: an internal constant (0.25) or a panel control? | constant first; a control only after the practical test |
 | Q-PR-4 | Keep Maximal's 2048² map once the jittered key exists? | drop it (memory, first-frame hitch); keep the 256-sample cube |
 | Q-PR-5 | R-1 … R-4 (AD-040 §14.6) | decide them with Stage 1; **R-4 answered by E-4 (§14.4): no bubble - drop R-4** |
-| Q-PR-6 | Fill / environment occlusion (§8.3): worth an image experiment after Stage 3? | yes, as research. **Run 2026-12-02 (§8.3.1):** in Manu's own setting the key (its lifted lookup) dominates the cavities, occlusion matters for the lit presets; per-vertex matches, SSAO does not. Open: Manu's boards |
+| Q-PR-6 | Fill / environment occlusion (§8.3): worth an image experiment after Stage 3? | yes, as research. **Run 2026-12-02 (§8.3.1):** in Manu's own setting the key (its lifted lookup) dominates the cavities, occlusion matters for the lit presets; per-vertex matches, SSAO does not. Manu's boards answered 2026-12-15: columns 3 and 4 (experiment README) |
 
 ---
 
