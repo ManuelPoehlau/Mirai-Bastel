@@ -1554,3 +1554,25 @@ Praxistest (`scenes/Gollum_Head_08.mirai.json`, etwa 15 Minuten): LookDev, Drama
 | `xvfb-run -a python -m pytest <the other 355 files of tests/>` in 3 parallel shards | 9,219 passed, 8 skipped, 0 failed |
 | `xvfb-run -a python -m pytest experiments/lookdev_progressive/tests -q` | 47 passed |
 | `experiments/lookdev_skin_specular/compare_gl.py --variants Stufe3,B-M4-zugeordnet` | run 4 in the experiment README |
+
+#### 15.14.6 Follow-up — the idle ceiling of the jittered-key tiers (2026-12-15)
+
+**Observed (Manu, 2026-12-15, maximised window on the reference PC):** close up, refinement in Maximal / Maximal 64 /
+128 stopped with „ohne Wandernder Key“, and the skin's highlight vanished - after the drop the idle frame is Stage 2's
+form, whose highlight is the working frame's (`ld_lobe`, 14–50 % of the disc's energy, the side finding of the
+skin-specular study). The window's 3D view is ≈ 1.6× the probe's 1024×768; §15.13.4 measured 29 ms per sample close up
+there, so close up a sample passes 50 ms even without B. The note showed the first window after the drop (40 ms), not
+the trigger.
+
+**Decision:** Manu, 2026-12-15, on the card „Wie soll Maximal reagieren, wenn eine Probe über 50 ms braucht?“: „Grenze
+100 ms bei Maximal“.
+
+**Built:** `IDLE_CEILING_KEY_MS = 100`, `ceiling_ms(idle_tier)` (Hoch 50 ms, every jittered-key tier 100 ms); the room
+sets the ceiling's limit from the idle tier each tick. `IdleCeiling.drop_p50`: the note names the p50 that dropped the
+knob. Cost accepted: the first frame after a move during the refinement may take up to ≈ 0.1 s. Tests:
+`test_lookdev_quality.py::test_the_jittered_key_tiers_have_a_100_ms_ceiling`,
+`::test_the_idle_ceiling_drops_one_knob_per_measured_window` (the note keeps the drop's p50).
+
+Practical test: as §15.14.4, maximised window, close up on the glossy skin - the status line stays without
+„ohne Wandernder Key“, the highlight stays to „Fertig“; a move during the refinement returns to the working frame
+without a noticeable hang. If the note still appears, its number now says by how much.

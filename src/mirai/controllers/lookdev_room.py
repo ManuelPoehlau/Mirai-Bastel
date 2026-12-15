@@ -556,13 +556,14 @@ class LookdevRoom:
         AD-040 §15.3 (LD-3b Stage 2): with refinement the tracker counts the samples the viewport accumulated, the
         scheduler says when the next one is due (the Refine times feed it), and the crossfade runs from the tick that
         entered Refine. `held` (`Application._quality_held`): something outside the room holds it Interactive."""
-        from viewport.lookdev_quality import CONVERGED, INTERACTIVE, REFINE, crossfade, resolve
+        from viewport.lookdev_quality import CONVERGED, INTERACTIVE, REFINE, ceiling_ms, crossfade, resolve
 
         viewport, q = self.services.viewport, self.quality
         if self.activity is None:
             self.start_quality()
         self.quality_clock += max(0.0, float(dt))
         viewport.lookdev_timing = True
+        self.ceiling.limit_ms = ceiling_ms(q.idle_tier)  # AD-040 §15.14.6: 100 ms for the jittered-key tiers
         for tag, ms in viewport.take_lookdev_gpu_times():
             if not isinstance(tag, tuple):
                 continue  # a frame drawn without the room's configuration

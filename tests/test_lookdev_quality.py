@@ -342,11 +342,29 @@ def test_the_idle_ceiling_drops_one_knob_per_measured_window():
     assert ceiling.drops == ()
     dropped = [ceiling.feed(80.0) for _ in range(lq.IDLE_CEILING_FRAMES)]
     assert dropped[-1] and ceiling.drops == ("key_samples",)  # AD-040 §15.3: the jittered key first
+    for _ in range(lq.IDLE_CEILING_FRAMES):  # the cheaper frames after the drop: the note keeps the drop's p50
+        ceiling.feed(40.0)
+    assert ceiling.drops == ("key_samples",) and ceiling.last_p50 == 40.0
+    assert ceiling.note() == "ohne Wandernder Key: 80 ms > 50 ms"
     for _ in range(3 * lq.IDLE_CEILING_FRAMES):
         ceiling.feed(80.0)
     assert ceiling.drops == lq.IDLE_DROPS  # nothing more to drop
     ceiling.reset()
     assert ceiling.drops == () and ceiling.note() == ""
+
+
+def test_the_jittered_key_tiers_have_a_100_ms_ceiling():
+    """AD-040 §15.14.6 (Manu 2026-12-15): Maximal, Maximal 64 / 128 drop only above 100 ms; Hoch keeps 50 ms."""
+    assert lq.ceiling_ms("hoch") == 50.0
+    for idle in ("maximal", "maximal64", "maximal128"):
+        assert lq.ceiling_ms(idle) == 100.0
+        ceiling = IdleCeiling(limit_ms=lq.ceiling_ms(idle))
+        for _ in range(lq.IDLE_CEILING_FRAMES):
+            ceiling.feed(80.0)
+        assert ceiling.drops == ()
+        for _ in range(lq.IDLE_CEILING_FRAMES):
+            ceiling.feed(120.0)
+        assert ceiling.drops == ("key_samples",) and ceiling.note() == "ohne Wandernder Key: 120 ms > 100 ms"
 
 
 # -- G-12: the machine setting ----------------------------------------------------------------------------------------
