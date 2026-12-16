@@ -9,7 +9,8 @@ control's manual value stays until the next frame change, D2); a manual change o
 gaze keying is refused in mode „Ruhe“; a removed lid control, a deleted morph target and a deleted object leave dead
 tracks (D7) and Undo makes them live again; save → reload keeps every track, remaps the morph track's object and opens
 the same picture; a keyed weight through 0 % while playing builds no new surface `RenderMesh` (the morph stage's C1
-hold, §15). Headless."""
+hold, §15); the timeline poses the rig beside the open Weight Room, time standing during a stroke (AD-041 §4).
+Headless."""
 
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import tests._bootstrap  # noqa: F401
 from core.selection import SelectionMode
 from mirai import lid_controls as lc
 from mirai.animation import channels as kinds
-from tests.interaction_trace import CTRL_Z, key
+from tests.interaction_trace import CTRL_Z, HEIGHT, WIDTH, key
 from tests.test_application_animation import SCENE, _jaw_setup, _load, _render_meshes
 
 pytestmark = pytest.mark.skipif(not SCENE.exists(), reason="the Gollum rigging scene is not in this checkout")
@@ -146,6 +147,45 @@ def test_a_key_edit_leaves_other_manual_values_until_the_next_frame(d):
     app.set_animation_frame(24)
     assert app.lid_value(lc.BLINK) == 60  # the next frame change re-evaluates (D2)
     assert app._morph.display.provider.weight(app.scene.edit_object.id, lid) == 40
+
+
+def test_the_timeline_poses_the_rig_beside_the_weight_room(d):
+    """Manu 2026-12-16: the jaw's deformation is checked while its weights are painted - scrubbing and playing in the
+    open Weight Room show the same picture as outside it; during a stroke time stands (its surface is frozen at the
+    press) and the jaw stays, after the release playback goes on."""
+    app = d.app
+    eye, lid, jaw = _all_keyed(d)
+    shown = {}
+    for f in (12, 24, 1):
+        app.set_animation_frame(f)
+        shown[f] = _state(app, eye, lid, jaw)
+    assert app.open_weight_room(), app.status_message
+    assert app.interaction_owner == "weight"
+    for f in (24, 12, 1):
+        assert app.set_animation_frame(f)
+        assert _state(app, eye, lid, jaw) == shown[f]
+    assert app.play_animation()
+    app.update_viewport(0.5)  # 12 frames at 24 FPS
+    assert app.animation_frame == 13 and 0 < app.jaw_value(jaw) < 70
+    d.motion(WIDTH / 2, HEIGHT / 2)
+    d.press()
+    d.motion(WIDTH / 2 + 4, HEIGHT / 2)
+    assert app.weight_stroking
+    opening = app.jaw_value(jaw)
+    app.update_viewport(0.25)
+    assert app.animation_frame == 13 and app.jaw_value(jaw) == opening and app.animation_playing
+    d.release()
+    assert not app.weight_stroking, app.status_message
+    assert app.animation_playing, app.status_message
+    app.update_viewport(0.25)
+    assert app.animation_frame == 19 and app.jaw_value(jaw) > opening
+    app.pause_animation()
+    d.motion(WIDTH / 2, HEIGHT / 2)
+    d.press()
+    d.motion(WIDTH / 2 + 4, HEIGHT / 2)
+    assert not app.set_jaw_value(jaw, 0) and "Strich" in app.status_message  # the slider beside the room, not mid-stroke
+    d.release()
+    assert app.set_jaw_value(jaw, 0) and app.jaw_value(jaw) == 0
 
 
 @pytest.mark.parametrize("control", ["lid", "gaze", "morph"])

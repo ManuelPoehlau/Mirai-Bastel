@@ -179,6 +179,13 @@ Deine Entscheidungen brauche ich zu W-1 … W-12 in §10. Die Empfehlung steht j
   - Rule R-1 of AD-038 holds: open and close never reset pose, morph, gaze or SubD.
 - **Gate.** The room's commands are class `RIG` in `layer_declarations.py` (the enumeration test enforces this). They join `POSE_MODE_ALLOWS` (W-10).
 - **Pose.** The room keeps the pose and the pose-mode toggle (key 6 / panel). While posed, `SkinSurface` patches only the painted vertices (F-5).
+- **Timeline** (Manu 2026-12-16: the jaw could not be moved over the timeline while painting, so its deformation
+  could not be checked). The jaw's and lids' „Öffnen“ values are view state like `6`: the timeline's scrub, step
+  and playback (AD-046) set them beside the room (`SkeletonController._busy_reason(beside_room=True)`), the
+  picture equals the one outside the room. Not during a stroke - its surface is frozen at the press: the slider
+  is refused and playback time stands until the release. Key edits and the timeline's settings stay refused while
+  the room is open (History steps beside an exclusive session). Test:
+  `test_application_animation_kinds.py::test_the_timeline_poses_the_rig_beside_the_weight_room`.
 - **Symmetry.** The room uses the edit mesh's symmetry toggle as every edit does. §6 gives the write rule.
 
 ## 5. Display

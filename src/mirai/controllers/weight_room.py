@@ -30,7 +30,8 @@ never reset (AD-038 R-1). While it is open one **exclusive session** runs (`Weig
 
 **Allowed while the room is open** (`WEIGHT_ALLOWS`): Undo / Redo (one step per stroke; not while a stroke runs), Esc,
 the views and display state, the SubD keys, the symmetry cycle, rest <-> pose (`6`, Alt+`6`) and the bone keys (next /
-previous). Everything else is silent.
+previous). Everything else is silent. Beside the room (not during a stroke) the timeline scrubs and plays: the jaw and lid
+values follow it, so the painted deformation can be checked (AD-041 §4 „Timeline“, Manu 2026-12-16).
 """
 
 from __future__ import annotations

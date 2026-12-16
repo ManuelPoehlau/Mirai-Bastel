@@ -11,6 +11,9 @@
 - **D8.** Real-time playback with frame skipping: frame = the frame play started at + floor(elapsed · fps); at the end
   it stops (or wraps with `loop`, E2).
 - **D12.** Playback is refused while a morph target's editing view is open, and pauses if one opens.
+- **Beside the Weight Room** (Manu 2026-12-16): the timeline scrubs and plays while the room is open - the jaw and the
+  lids move, so the painted deformation can be checked (`SkeletonController._busy_reason`). During a stroke time stands
+  (its surface is frozen at the press) and goes on after the release.
 - **C1 surface retention** (decision 11, RESULTS_REST_CROSS_REFERENCE_PC_2026-12-05): while the timeline drives the
   frame (play, scrub, step, jump) and a live posing track exists, the skin stage keeps its posed surfaces at rest
   (`hold_surfaces(True)`), so a 0 % crossing costs a posed step, not a rebuild. The same for keyed morph weights
@@ -218,6 +221,8 @@ class AnimationController:
         if self.targets.morph_view_open():
             self.pause(TEXT_MORPH_VIEW)  # D12: a view opened while playing
             return
+        if self.services.weight_stroking:
+            return  # a Weight Room stroke's surface is frozen at its press: time stands until the release
         settings = self.settings()
         self._elapsed += max(0.0, float(delta_t))
         frame = self._origin + math.floor(self._elapsed * settings.fps + 1e-9)

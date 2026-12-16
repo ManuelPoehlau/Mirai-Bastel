@@ -1057,10 +1057,21 @@ class SkeletonController:
             return self.reset_bone()
         return False
 
-    def _busy(self, label: str) -> bool:
-        owner = self.services.interaction_owner
-        if owner is not None:
-            self.services.status(f"{label}: not while the {owner} interaction runs")
+    def _busy_reason(self, beside_room: bool = False) -> Optional[str]:
+        """Why a rig edit or pose value is refused now (None = it may run): an interaction runs. `beside_room`: a pose
+        value (jaw / lid „Öffnen“, view state like `6`) may change beside the Weight Room - the timeline drives the jaw
+        while its deformation is painted (Manu 2026-12-16) - but not during a stroke, whose surface is frozen at its
+        press."""
+        services = self.services
+        owner = services.interaction_owner
+        if beside_room and owner == "weight":
+            return "nicht während eines Strichs" if services.weight_stroking else None
+        return None if owner is None else f"not while the {owner} interaction runs"
+
+    def _busy(self, label: str, beside_room: bool = False) -> bool:
+        reason = self._busy_reason(beside_room)
+        if reason is not None:
+            self.services.status(f"{label}: {reason}")
             return True
         return False
 
@@ -1433,7 +1444,7 @@ class SkeletonController:
         if isinstance(percent, bool) or not isinstance(percent, (int, float)) or not math.isfinite(percent):
             services.status(f"{label}: kein Prozentwert {percent!r}")
             return False
-        if self._busy(label):
+        if self._busy(label, beside_room=True):
             return False
         eye, kind = slot
         rig = self.rig
@@ -1449,7 +1460,7 @@ class SkeletonController:
     def set_lid_values(self, values) -> bool:
         """The animation evaluator (AD-046 §14.1): several lid sliders `{slot: percent}` of one frame with one pose
         update; no status line. Refused like `set_lid_value` (an interaction, an eye without a control)."""
-        if not values or self.services.interaction_owner is not None:
+        if not values or self._busy_reason(beside_room=True) is not None:
             return False
         rig = self.rig
         lid_values = self.lid_values
@@ -1768,10 +1779,10 @@ class SkeletonController:
 
     # -- AD-044 slice 2: jaw controls (no keys; names and texts PROVISIONAL) -----------------------------------------
 
-    def _jaw_known(self, label: str, bone) -> Optional[Rig]:
-        """The rig when `bone` has a jaw control and no interaction runs, else None (status set)."""
+    def _jaw_known(self, label: str, bone, beside_room: bool = False) -> Optional[Rig]:
+        """The rig when `bone` has a jaw control and no interaction runs (`_busy`), else None (status set)."""
         services = self.services
-        if self._busy(label):
+        if self._busy(label, beside_room):
             return None
         rig = self.rig
         if rig is None or bone is None or not rig.has_bone(bone) or rig.jaw_control(bone) is None:
@@ -1787,7 +1798,7 @@ class SkeletonController:
         if isinstance(percent, bool) or not isinstance(percent, (int, float)) or not math.isfinite(percent):
             services.status(f"{label}: kein Prozentwert {percent!r}")
             return False
-        rig = self._jaw_known(label, bone)
+        rig = self._jaw_known(label, bone, beside_room=True)
         if rig is None:
             return False
         self.jaw_values = self.jaw_values.with_value(bone, int(round(percent)))
