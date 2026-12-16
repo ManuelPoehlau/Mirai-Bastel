@@ -192,7 +192,7 @@ class LookdevPanel:
         if imgui.is_item_hovered():
             imgui.set_tooltip(lm.SAVE_IMAGE_HINT)
         # -- Mehr
-        changed, self.more = imgui.checkbox("Mehr", self.more)
+        changed, self.more = imgui.checkbox("Mehr##lookdev_more", self.more)
         if self.more:
             imgui.set_next_item_width(self.WIDTH)
             if imgui.begin_combo("Tonkurve", lm.TONE_LABELS[st.tone_curve]):
