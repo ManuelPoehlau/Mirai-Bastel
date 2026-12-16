@@ -20,7 +20,7 @@ try:
 except Exception as exc:  # kein Display
     pytest.skip(f"kein GL/Display: {exc}", allow_module_level=True)
 
-from tests.test_gui_imgui_window import _center, _click, _frame, run  # noqa: E402
+from tests.test_gui_imgui_window import _center, _click, _frame, _scroll_into_view, run  # noqa: E402
 
 
 @pytest.fixture()
@@ -162,10 +162,8 @@ def test_the_marks_section_places_a_mark_and_the_frame_draws_it(env, tmp_path):
     assert (px[..., :3].min(axis=2) > 230).any()
     _frame(window, 2)
     # the panel works while the tool runs: a click on a name row chooses it and places nothing
-    bottom = max(r[1] + r[3] for r in layer.panel_rects)
-    pick = next(n.name for n in app.likeness.mark_names[2:]
-                if layer.item_rects[("likeness_mark", n.name)][1] + 20 < bottom)  # a row the panel shows unscrolled
-    rx, ry, _rw, rh = layer.item_rects[("likeness_mark", pick)]
+    pick = app.likeness.mark_names[2].name
+    rx, ry, _rw, rh = _scroll_into_view(window, layer, ("likeness_mark", pick))
     _click(window, (rx + 20, ry + rh / 2))
     assert app.likeness.mark_current == pick and list(app.likeness.cameras[0].marks) == [first]
     _frame(window, 2)

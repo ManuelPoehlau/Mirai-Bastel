@@ -133,6 +133,11 @@ Unterschied. (Ein früherer Lauf zeigte +7 ms; Ursache war die ungleiche Szene �
    bis dahin der Knopf.
 6. **Artist-Abnahme** von Optik, Schrift (Latin-1/Umlaute ok, CJK nicht ohne Glyph-Bereich), Skalierung/HiDPI (`font_scale_dpi`
    gesetzt, auf echter HiDPI-Hardware ungeprüft) und Farben nach dem Screenshot.
+   **Ruhiges Theme (Manu 2026-12-16, „laut / unruhig / gedrängt“):** Farben und Abstände stehen zentral in `src/gui/theme.py`
+   (Panels setzen keine eigenen Stilwerte). Entsättigte Schiefertöne, Akzentblau nur für aktive Zustände, keine Rahmen,
+   Trenner als Hauch, mehr Zeilenabstand (vertikal; horizontal bleibt es knapp, weil Panels auf 244/319 px Zonenbreite gebaut
+   sind). Folge: Bone/Kamera sind in einem 768-px-Fenster länger und scrollen früher; die Fenstertests scrollen jetzt
+   (`_scroll_into_view`). Zustand: Vorschlag, Artist-Abnahme steht aus.
 7. **Messung** auf dem Referenz-PC (§3.3): → **Gemessen 2026-11-07** ([`experiments/drag_cost/RESULTS_SKIN_IMGUI_REFERENCE_PC_2026-11-07.md`](../../experiments/drag_cost/RESULTS_SKIN_IMGUI_REFERENCE_PC_2026-11-07.md)) — imgui CPU 0.78/0.37 ms (offen/zu); Orbit p95 ≤ 12 ms (plain 10 ms). Die hier gemessenen Zahlen kamen aus Software-GL.
 
 ## 7. Migrationsplan (nur einordnen, nichts umgesetzt)

@@ -23,7 +23,7 @@ except Exception as exc:  # kein Display
 from core import Rig  # noqa: E402
 from pyglet.window import mouse  # noqa: E402
 
-from tests.test_gui_imgui_window import _center, _click, _frame, run  # noqa: E402
+from tests.test_gui_imgui_window import _center, _click, _frame, _scroll_into_view, run  # noqa: E402
 
 
 @pytest.fixture()
@@ -71,7 +71,7 @@ def test_the_bone_panel_opens_the_room_its_panel_works_and_a_stroke_paints(env):
     assert ("bone_weight_room", 0) in layer.item_rects
     # AD-041 slice 4: the Bone panel's "Knochen spiegeln" and the two "Gewichte spiegeln" buttons are drawn
     assert all((kind, 0) in layer.item_rects for kind in ("bone_mirror", "bone_weights_mirror", "bone_weights_mirror_all"))
-    _click(window, _center(layer.item_rects[("bone_weight_room", 0)]))
+    _click(window, _center(_scroll_into_view(window, layer, ("bone_weight_room", 0))))
     assert app.weight_room_open, app.status_message
     _frame(window, 3)
     assert ("weight_op", "smooth") in layer.item_rects and ("weight_clean", 0) in layer.item_rects

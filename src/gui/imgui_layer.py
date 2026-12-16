@@ -18,6 +18,7 @@ import time
 from typing import Callable
 
 from . import outliner_model as om
+from . import theme
 from . import timeline_model as tm
 from . import video_lane_model as vlm
 from . import zone_layout as zl
@@ -316,21 +317,7 @@ class ImguiLayer:
             st.font_scale_dpi = fw / w  # HiDPI: ungeprüft auf echter HiDPI-Hardware (Artist-Frage)
 
     def _style(self) -> None:
-        imgui = self._imgui
-        imgui.style_colors_dark()
-        st = imgui.get_style()
-        st.window_rounding = 4.0
-        st.frame_rounding = 3.0
-        st.window_border_size = 0.0
-        c = imgui.Col_
-        v = lambda r, g, b, a=255: imgui.ImVec4(r / 255, g / 255, b / 255, a / 255)  # noqa: E731
-        st.set_color_(c.window_bg, v(18, 20, 26, 215))  # HUD `_BG`
-        st.set_color_(c.title_bg, v(18, 20, 26, 230))
-        st.set_color_(c.title_bg_active, v(28, 32, 42, 240))
-        st.set_color_(c.header, v(60, 80, 110, 160))
-        st.set_color_(c.header_hovered, v(70, 95, 130, 200))
-        st.set_color_(c.header_active, v(80, 110, 150, 230))
-        st.set_color_(c.text, v(225, 230, 240))  # HUD `_VALUE`
+        theme.apply(self._imgui)
 
     def attach(self, blocked: Callable[[], bool] | None = None) -> None:
         """Eingabe-Handler oben auf den Stack (laufen vor denen aus `install_handlers`)."""
@@ -678,7 +665,7 @@ class ImguiLayer:
 
     def _left_zone(self) -> None:
         imgui = self._imgui
-        imgui.text_colored(imgui.ImVec4(0.55, 0.7, 0.95, 1.0), "Outliner")
+        imgui.text_colored(imgui.ImVec4(*theme.HEADING_RGBA), "Outliner")
         imgui.same_line(imgui.get_window_width() - 36.0)
         if imgui.small_button("[-]##left"):
             self.open_panel = False
@@ -688,12 +675,12 @@ class ImguiLayer:
 
     def _right_zone(self, view: zl.View) -> None:
         imgui = self._imgui
-        imgui.text_colored(imgui.ImVec4(0.55, 0.7, 0.95, 1.0), "Properties")
+        imgui.text_colored(imgui.ImVec4(*theme.HEADING_RGBA), "Properties")
         for variant in zl.VARIANTS:
             imgui.same_line()
             on = self.zone.variant == variant
             if on:
-                imgui.push_style_color(imgui.Col_.button, imgui.ImVec4(0.27, 0.4, 0.58, 1.0))
+                imgui.push_style_color(imgui.Col_.button, imgui.ImVec4(*theme.CHIP_ON_RGBA))
             if imgui.small_button(f"{zl.VARIANT_LABELS[variant]}##variant") and not on:
                 self.zone.set_variant(variant)
             if on:

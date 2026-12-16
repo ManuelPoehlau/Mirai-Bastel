@@ -91,6 +91,20 @@ def _center(rect):
     return x + w / 2, y + h / 2
 
 
+def _scroll_into_view(window, layer, item, zone="right"):
+    """Mouse wheel over the zone until `item`'s middle is inside its visible part (a taller theme pushes rows below the fold)."""
+    zx, zy, zw, zh = layer.zone_rect_now[zone]
+    for _ in range(60):
+        rect = layer.item_rects[item]
+        cy = rect[1] + rect[3] / 2
+        if zy + 70.0 < cy < zy + zh - 24.0:
+            return rect
+        window.dispatch_event("on_mouse_motion", zx + 40.0, window.height - (zy + 150.0), 0, 0)
+        window.dispatch_event("on_mouse_scroll", zx + 40.0, window.height - (zy + 150.0), 0, -1 if cy > zy + zh / 2 else 1)
+        _frame(window, 2)
+    raise AssertionError(f"{item} not in view: {layer.item_rects.get(item)}")
+
+
 def _to_pyglet(window, pos):
     return pos[0], window.height - pos[1]
 

@@ -195,10 +195,10 @@ def _reveal(window, layer, item, left=False):
         rect = layer.item_rects.get(item)
         if rect is not None:
             cx, cy = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
-            if zy + 70.0 < cy < zy + zh - 24.0 and zx + 4.0 < cx < zx + zw - 40.0 and (not left or rect[0] > zx + 4.0):
+            if zy + 70.0 < cy < zy + zh - 24.0 and zx + 16.0 < cx < zx + zw - 40.0 and (not left or rect[0] > zx + 4.0):
                 return rect
         dy = 0 if rect is None else (-1 if cy >= zy + zh - 24.0 else 1 if cy <= zy + 70.0 else 0)
-        dx = 0 if rect is None else (-1 if cx >= zx + zw - 40.0 else 1 if cx <= zx + 4.0 or (left and rect[0] <= zx + 4.0) else 0)
+        dx = 0 if rect is None else (-1 if cx >= zx + zw - 40.0 else 1 if cx <= zx + 16.0 or (left and rect[0] <= zx + 4.0) else 0)
         if rect is None:
             dy = -1
         window.dispatch_event("on_mouse_motion", mx, window.height - 300, 0, 0)
