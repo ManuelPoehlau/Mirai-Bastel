@@ -131,8 +131,9 @@ and to state hypotheses for the Q9550 run.
 One CSV row per frame (`t_ms`, `frame`, `face`, `gaze_valid`, `gaze_x/y`, per eye `side/height/closure`, `blink`,
 `squint`, `wide`, blendshape gaze, `jaw_open`, `head_yaw/pitch/roll`, translation, raw ratios, `eye_width_px`,
 `iris_px`, `infer_ms`) plus `<name>.meta.json` (schema, source, resolution, model, mode, calibration, all sign
-conventions, validity thresholds, frame count, duration). Video analysis uses frame number / file fps as time, so it
-aligns with AD-047's frame grid. Example: [`example/synthetic_motion_example.csv`](../../experiments/face_tracking_mediapipe/example/synthetic_motion_example.csv).
+conventions, validity thresholds, frame count, duration). Video analysis uses each frame's container time (since
+2026-12-17, [phone-camera audit](PHONE_CAMERA_MEDIAPIPE_SOURCE_AUDIT_2026-12-17.md) Phase 1); on a CFR file that equals
+AD-047's frame grid, on a variable-rate phone recording it keeps the real timing (`--time grid` = old behaviour). Example: [`example/synthetic_motion_example.csv`](../../experiments/face_tracking_mediapipe/example/synthetic_motion_example.csv).
 Reading needs only `csv` + `json` (`export.read_track`); a future Mirai reader would map `L_side/L_height` to AD-048's
 per-eye angles via a gain and `closure`/`blink` to lid controls. That mapping is not designed here (no integration).
 

@@ -379,3 +379,23 @@ Manu übernimmt die Empfehlungen zu E1–E4 („wir nehmen deine Empfehlungen", 
   echten `session.mkv`.
 
 Fakt (Manu, 2026-12-17): Die Darts-App ist auf dem Q9550-PC gebaut, getestet und läuft.
+
+## 12. Phase 0 results (Manu, Q9550, 2026-12-17) and E4
+
+Measured by Manu on the reference PC (Task Manager, whole machine = 4 cores), `rbe_capture_service.exe` with the ring
+buffer set to 1 s (`bufferSeconds`, built by Manu in the Darts repo), 60-s recording:
+
+| Camera size | CPU | RAM |
+|---|---|---|
+| 640×480 | ≈ 30 % (≈ 1.2 cores) | ≈ 54 MB |
+| 1280×720 | ≈ 40 % (≈ 1.6 cores) | ≈ 110 MB |
+
+Higher than the §4 estimate (~1 core at 720p); the small difference between the sizes points to size-independent
+costs (viewer, adb, recorder) *(inferred)*. RAM matches 1 s of buffer.
+
+`session.mkv` packet times (`ffprobe`, 65.7 s, 1 966 frames, 29.9 fps mean): frame delta p50 33 ms, p5 25 ms,
+p95 42 ms, p99 47 ms, max 85 ms; 7 frames arrived as bursts (< 5 ms apart) in two USB stalls (≈ 10 s and ≈ 64.5 s).
+Frame number / 30 fps would be ≈ 200 ms off at the end.
+
+**E4 (Manu, 2026-12-17, „ok"):** no device timestamps for now (Phase 5 not built); revisit if later recordings show
+markedly more stalls. **Phase 1 started** the same day.

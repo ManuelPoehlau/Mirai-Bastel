@@ -76,6 +76,9 @@ Die Videos in `recordings\` bleiben auf deinem PC (dein Gesicht); sie sind nur f
 **Optional:**
 
 - Eigenes Video analysieren (offline, jedes Bild): `python analyze_video.py mein_video.mp4 --calib results\calibration_<zeit>.json`
+- Handy-Aufnahme aus dem Darts-Programm analysieren: `python analyze_video.py <Pfad>\session.mkv --res 640x480 --calib results\calibration_<zeit>.json`.
+  Jedes Bild bekommt seine echte Zeit aus der Datei (nicht Bildnummer/fps). Die letzte Ausgabezeile sagt, wie gleichmäßig die
+  Bilder kamen (Median, gebündelte Bilder, Lücken) und wie weit die alte Rechnung daneben gelegen hätte.
 - Aufnahme ohne MediaPipe abspielen (zwei Comic-Augen folgen den Daten): `python replay.py recordings\<datei>.csv`
 - Unit-Tests: `pip install pytest`, dann `python -m pytest tests -q`
 
@@ -89,7 +92,7 @@ Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst
 | `tracker.py` | the prototype: webcam or video, VIDEO / LIVE_STREAM / IMAGE mode, overlay + value panel, resolution keys, neutral calibration, recording |
 | `benchmark.py` | resolutions × modes × duration; capture / convert / inference / post / draw split, FPS (mean, 1-s min/max), latency, CPU, RSS, face rate, jitter, degradation (thirds, 30-s windows), `--soak`; JSON + Markdown |
 | `eye_test.py` | guided protocol (20 steps), the same frames at 640×480 / 480×360 / 320×240; separability d', blink count, wink side check, head-sweep coupling; writes the per-person calibration; `--video` re-analyses a recorded protocol |
-| `analyze_video.py` | offline video file → export, every frame, reports speed relative to real time |
+| `analyze_video.py` | offline video file → export, every frame, each frame's own container time (`--time grid` = frame number / fps), timing regularity in the meta file, reports speed relative to real time |
 | `replay.py` | plays an export without MediaPipe (proves recorded data stand alone) |
 | `gaze.py` | this spike's maths: iris position in the eye frame, calibration, lid closure, blendshape gaze, head angles from the matrix (pure NumPy) |
 | `export.py` | the proposed `mirai-face-track/0` CSV + `.meta.json` format, writer and reader |
@@ -97,6 +100,7 @@ Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst
 | `common.py`, `overlay.py` | model download (pinned, SHA-256 checked), camera, meters, statistics; drawing |
 | `example/` | example export (90 frames of a synthetic clip of MediaPipe's test portrait: eyes do not move, uncalibrated – format example only) |
 | `tests/test_gaze_export.py` | conventions, resolution/roll invariance, calibration, head-angle round trip, export round trip (no MediaPipe) |
+| `tests/test_video_timing.py` | `analyze_video.py` frame times on a variable-rate MKV built like the Darts `session.mkv` (`tests/data/vfr_gaps.mkv`, 6 KB; needs OpenCV) |
 
 `models/`, `results/`, `recordings/` are git-ignored. Tests: `pytest experiments/face_tracking_mediapipe/tests -q`
-(only when this folder changed; needs only NumPy).
+(only when this folder changed; NumPy, plus OpenCV for the video-timing test).
