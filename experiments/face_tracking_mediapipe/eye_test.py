@@ -837,7 +837,7 @@ def reanalyse(a, header, stamp, geometry) -> int:
                 main_key = f"{frame.shape[1]}x{frame.shape[0]}"
                 pipes = {main_key: FacePipeline("video")}
                 if not a.no_multi_res:
-                    for k in ("480x360", "320x240"):
+                    for k in ("640x480", "480x360", "320x240")  # a 1280x720 recording also yields 640x480:
                         sz = common.oriented(common.RESOLUTIONS[k], frame.shape)
                         if sz[0] < frame.shape[1]:
                             extra[f"{sz[0]}x{sz[1]}"] = sz

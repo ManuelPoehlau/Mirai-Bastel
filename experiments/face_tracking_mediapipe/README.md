@@ -160,7 +160,7 @@ Frontkamera hochkant, etwa auf Augenhöhe direkt über/unter dem Bildschirm, ca.
    ```
 7. Dauertest, 10 Minuten (ruhig sitzen, darf auch mal wegschauen):
    ```powershell
-   python benchmark.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 --soak 600 --res 640x480
+   python benchmark.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 --soak 600 --res 640x480 --modes live_stream
    ```
    War in Schritt 2 „480x360 video“ um mehr als 3 FPS schneller als „640x480 video“, dann hier `--res 480x360`.
 
@@ -171,17 +171,22 @@ Frontkamera hochkant, etwa auf Augenhöhe direkt über/unter dem Bildschirm, ca.
 2. Augen-Test, ca. 3 Minuten. Das Fenster sagt jeden Schritt an; ein **Piepton** = jetzt wird aufgenommen. „Links“
    heißt immer deine eigene linke Seite. Bei „weißer Punkt“ wird der Bildschirm schwarz: immer den Punkt ansehen, nur
    die Augen bewegen.
+   Erster Lauf mit 1280×720 (die Nachauswertung rechnet daraus auch 640×480, 480×360 und 320×240 mit denselben
+   Augenbewegungen):
+   ```powershell
+   python eye_test.py --phone-start --camera-id 1 --orientation 270 --size 1280x720 --serial b88e1d73 --screen-cm 52 --distance-cm 60
+   ```
+3. Kurz aufstehen, wieder hinsetzen, **zweiter Lauf mit 640×480** (zeigt, ob die Werte von Sitzung zu Sitzung gleich
+   bleiben, und wie das Handy-eigene 640×480 abschneidet):
    ```powershell
    python eye_test.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 --screen-cm 52 --distance-cm 60
    ```
-3. Kurz aufstehen, wieder hinsetzen, Schritt 2 **noch einmal** (zeigt, ob die Werte von Sitzung zu Sitzung gleich
-   bleiben).
 4. Nachauswertung jedes Bildes (offline, du musst nicht dabeisitzen; je Lauf ca. 10–15 Minuten). Am Ende von Schritt 2
    steht die fertige Zeile, etwa:
    ```powershell
    python eye_test.py --video recordings\eye_test_<zeit>.avi
    ```
-   Für beide Aufnahmen. Vergleicht live gegen offline und drei Auflösungen mit denselben Augenbewegungen.
+   Für beide Aufnahmen (die 1280×720-Aufnahme braucht ca. 20 Minuten). Vergleicht live gegen offline und mehrere Auflösungen mit denselben Augenbewegungen.
 5. Eigener Eindruck, 3–5 Minuten (optional, aber wertvoll): Tracker mit deiner Kalibrierung, frei umherschauen,
    blinzeln, zwinkern, Kopf drehen. Notiere in 2–3 Sätzen, was dir auffällt (folgen die Punkte? zittern sie? springt
    etwas beim Blinzeln?). Das ist dein Eindruck und wird im Bericht auch so genannt.
