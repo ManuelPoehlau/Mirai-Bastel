@@ -7,7 +7,7 @@ in ``seq``. Audit: docs/research/PHONE_CAMERA_MEDIAPIPE_SOURCE_AUDIT_2026-12-17.
 NumPy, no new dependency. No MediaPipe here.
 
     python phone_source.py --probe 60                       # service already started (AHK F7 or --start)
-    python phone_source.py --probe 60 --start --facing front --size 640x480
+    python phone_source.py --probe 60 --start --facing front --size 640x480   # starts the service itself if needed
     python phone_source.py --probe 60 --sleep-ms 200        # pretend MediaPipe needs 200 ms: age must not grow
 
 Writes ``results/phone_probe_<time>.json`` (numbers) and ``.png`` (first frame: is the face upright, is text readable
@@ -131,6 +131,168 @@ def start_command(facing: str, size: str, fps: int, orientation: int, buffer_s: 
     return " ".join(parts)
 
 
+# Defaults as in ScrcpyTrainer/Core/CaptureIpc.ahk (CAPTURE_SERVER_EXE etc.) on Manu's PC; override per option.
+SERVICE_EXE = r"C:\Users\Manuel\Projects\ringbuffer_engine\build\rbe_capture_service.exe"
+SCRCPY_SERVER = r"C:\Users\Manuel\scrcpy\scrcpy-server"
+SCRCPY_VERSION = "3.3.3"  # must match the scrcpy-server file exactly
+MSYS_BIN = r"C:\msys64\ucrt64\bin"  # libgcc_s_seh-1.dll & co. for the MSYS2 build of the service
+TIME_SOURCE = "capture_service_steady_clock_post_decode"
+
+
+def service_ready(path: str = CONTROL_PIPE, wait_ms: int = 200) -> bool:
+    """True if the control pipe exists, without connecting (a connection would use up the single pipe instance).
+    Same test as CaptureIpcIsServerReady() in the AHK (WaitNamedPipe)."""
+    if not sys.platform.startswith("win"):
+        return False
+    import ctypes
+    return bool(ctypes.windll.kernel32.WaitNamedPipeW(path, int(wait_ms)))
+
+
+def service_env(msys_bin: str = MSYS_BIN, base: Optional[dict] = None) -> dict:
+    """Environment for the service process: MSYS2's runtime DLL folder in front of PATH."""
+    env = dict(os.environ if base is None else base)
+    path = env.get("PATH", "")
+    if msys_bin and msys_bin.lower() not in [p.lower() for p in path.split(os.pathsep)]:
+        env["PATH"] = msys_bin + (os.pathsep + path if path else "")
+    return env
+
+
+def launch_service(exe: str = SERVICE_EXE, server: str = SCRCPY_SERVER, version: str = SCRCPY_VERSION,
+                   msys_bin: str = MSYS_BIN, wait_s: float = 15.0):
+    """Start rbe_capture_service.exe like the AHK does (exe, scrcpy-server path, version) in its own console window,
+    wait until its control pipe is there. -> the Popen object."""
+    import subprocess
+    for what, path in (("Dienst", exe), ("scrcpy-server", server)):
+        if not os.path.isfile(path):
+            raise SystemExit(f"{what} nicht gefunden: {path}")
+    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+    proc = subprocess.Popen([exe, server, version], env=service_env(msys_bin), creationflags=flags,
+                            cwd=os.path.dirname(exe))
+    t_end = time.monotonic() + wait_s
+    while time.monotonic() < t_end:
+        if service_ready(wait_ms=200):
+            return proc
+        if proc.poll() is not None:
+            raise SystemExit(f"Dienst hat sich sofort beendet (Code {proc.returncode}). Fehlt eine DLL? "
+                             f"MSYS2-Ordner: {msys_bin}")
+        time.sleep(0.3)
+    proc.terminate()
+    raise SystemExit("Dienst gestartet, aber die Steuer-Pipe kam nicht innerhalb von 15 s.")
+
+
+class PhoneSession:
+    """--phone-start: make sure the service runs (start it if needed), CONFIGURE + START; on close STOP what we
+    started and end the service process if we launched it. If a session was already running (AHK viewer), its
+    settings stay and we leave it alone."""
+
+    def __init__(self, facing="front", size="640x480", fps=30, orientation=0, buffer_s=1.0, serial="",
+                 exe=SERVICE_EXE, server=SCRCPY_SERVER, version=SCRCPY_VERSION, msys_bin=MSYS_BIN, control=None):
+        self.config = start_command(facing, size, fps, orientation, buffer_s, serial)
+        self._control = control or send_control
+        self.proc = None
+        if control is None and not service_ready():
+            print("Starte rbe_capture_service.exe ...")
+            self.proc = launch_service(exe, server, version, msys_bin)
+        self.configure_answer = self._control(self.config)
+        self.start_answer = self._control("START")
+        self.already_running = "ALREADY_RUNNING" in self.start_answer
+        self.started = self.start_answer.startswith("OK") and not self.already_running
+        if not self.start_answer.startswith("OK"):
+            raise SystemExit(f"Dienst: {self.configure_answer} / {self.start_answer}")
+
+    def describe(self) -> dict:
+        return dict(config=self.config, start_answer=self.start_answer, already_running=self.already_running,
+                    service_launched=self.proc is not None)
+
+    def close(self):
+        if self.started:
+            try:
+                print(self._control("STOP"))
+            except SystemExit as e:
+                print(e)
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+
+
+class PhoneSource:
+    """Frame source for tracker.py, same read() contract as its webcam Source: -> (frame or None, ts ms, wait ms).
+
+    ``ts`` is the service's capture time (steady clock right after decode) relative to the first frame: real frame
+    spacing, jitter and gaps included, never a resampled grid. ``frame_id`` = the service's seq (gaps = frames we
+    skipped because MediaPipe was busy). None with ``waiting`` True = no new frame this time (timeout, service
+    stopped, viewer paused, phone unplugged): the caller keeps its window open and asks again; the pipe is
+    reconnected by itself."""
+
+    video = None
+
+    def __init__(self, timeout_ms: int = 500, connect=None):
+        self.timeout_ms = timeout_ms
+        self._connect = connect or (lambda: FeedClient.connect(wait_s=0.0))
+        self.client = None
+        self.waiting = False
+        self.wait_reason = ""
+        self.size = None
+        self.native = None
+        self.frame_id = 0
+        self.frames = 0
+        self.skipped = 0
+        self.timeouts = 0
+        self.last_age_ms = 0.0
+        self._t_origin = None
+        self._last_seq = None
+        self._cap_times = []
+
+    scaled_from = None
+
+    @property
+    def fps(self) -> float:
+        """Service frame rate from the last capture times (what the phone delivers, not what we process)."""
+        c = self._cap_times
+        return (len(c) - 1) * 1000.0 / (c[-1] - c[0]) if len(c) > 2 and c[-1] > c[0] else 0.0
+
+    def set_res(self, key: str):
+        pass  # the phone's size is set on the phone side (--size with --phone-start, or the AHK tool)
+
+    def _wait(self, reason: str):
+        self.waiting = True
+        self.wait_reason = reason
+        self.timeouts += 1
+        return None, 0, 0
+
+    def read(self):
+        t0 = time.perf_counter()
+        try:
+            if self.client is None:
+                self.client = self._connect()
+            f = self.client.next_frame(self.timeout_ms)
+        except (OSError, ConnectionError) as e:
+            if self.client is not None:
+                self.client.close()
+            self.client = None
+            time.sleep(0.2)
+            return self._wait(f"Bild-Pipe nicht erreichbar ({type(e).__name__}): laeuft der Dienst?")
+        if f is None:
+            return self._wait(f"kein Bild seit {self.timeout_ms} ms (Dienst gestoppt, Viewer pausiert, Handy getrennt?)")
+        t1 = time.perf_counter()
+        self.waiting = False
+        if self._last_seq is not None and f.seq > self._last_seq:
+            self.skipped += f.seq - self._last_seq - 1
+        self._last_seq = f.seq
+        if self._t_origin is None:
+            self._t_origin = f.capture_ms
+        self._cap_times = (self._cap_times + [f.capture_ms])[-60:]
+        self.frames += 1
+        self.frame_id = f.seq
+        self.last_age_ms = f.age_ms
+        self.size = self.native = (f.image.shape[1], f.image.shape[0])
+        return f.image, f.capture_ms - self._t_origin, (t1 - t0) * 1000.0
+
+    def release(self):
+        if self.client is not None:
+            self.client.close()
+            self.client = None
+
+
 class ProbeStats:
     """Counts for --probe; pure, so the tests can feed it."""
 
@@ -174,9 +336,11 @@ class ProbeStats:
 def probe(a) -> int:
     import cv2
     import common
+    session = None
     if a.start:
-        print(send_control(start_command(a.facing, a.size, a.fps, a.orientation, a.buffer, a.serial)))
-        print(send_control("START"))
+        session = PhoneSession(a.facing, a.size, a.fps, a.orientation, a.buffer, a.serial)
+        print(session.configure_answer)
+        print(session.start_answer)
     client = FeedClient.connect(wait_s=15.0)
     st = ProbeStats()
     first_png = None
@@ -205,9 +369,10 @@ def probe(a) -> int:
                 time.sleep(a.sleep_ms / 1000.0)
     finally:
         client.close()
-        if a.start:
-            print(send_control("STOP"))
+        if session:
+            session.close()
     out = dict(machine=common.machine_header(), args=vars(a), first_frame_png=first_png,
+               session=session.describe() if session else None,
                **st.summary(time.perf_counter() - t0))
     path = os.path.join(common.RESULTS_DIR, f"phone_probe_{stamp}.json")
     with open(path, "w", encoding="utf-8") as fh:
@@ -225,7 +390,8 @@ def probe(a) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--probe", type=float, default=60.0, help="seconds to pull frames (no MediaPipe)")
-    ap.add_argument("--start", action="store_true", help="send CONFIGURE + START first and STOP at the end")
+    ap.add_argument("--start", action="store_true",
+                    help="start the service if needed, CONFIGURE + START first and STOP at the end")
     ap.add_argument("--facing", default="front", choices=["front", "back"])
     ap.add_argument("--size", default="640x480", help="camera size the phone supports (scrcpy --list-camera-sizes)")
     ap.add_argument("--fps", type=int, default=30)

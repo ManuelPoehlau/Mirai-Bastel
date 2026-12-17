@@ -8,7 +8,9 @@ venv, nichts in `src/`, keine neue Abhängigkeit in Mirais `requirements*.txt`, 
 - Referenz-PC: [`docs/architecture/REFERENCE_HARDWARE.md`](../../docs/architecture/REFERENCE_HARDWARE.md)
 - Status: Prototyp fertig und im Container durchgelaufen. **Referenz-PC offen** (Starttest, Benchmark, Augen-Test).
 - Handykamera als Quelle ([Audit](../../docs/research/PHONE_CAMERA_MEDIAPIPE_SOURCE_AUDIT_2026-12-17.md)): Phase 1
-  (`analyze_video.py` mit echten Bildzeiten) und Phase 2 (`phone_source.py --probe`) gebaut, **Test auf dem Referenz-PC offen**.
+  (`analyze_video.py` mit echten Bildzeiten) gebaut; Phase 2 (`phone_source.py --probe`) auf dem Referenz-PC getestet
+  (2026-12-17: 29,3 von 29,4 Bildern/s abgeholt, Alter p95 < 1 ms, nicht gespiegelt). Phase 3 (`tracker.py --phone`)
+  gebaut, **Test auf dem Referenz-PC offen**.
   Zeiten aus dem Container stehen nicht für den Q9550.
 
 ## Anleitung für Manu (Windows 10, Python 3.12.10)
@@ -77,8 +79,9 @@ Die Videos in `recordings\` bleiben auf deinem PC (dein Gesicht); sie sind nur f
 
 **Handykamera über das Darts-Programm (Phase 2, ohne MediaPipe)**
 
-Voraussetzung: `rbe_capture_service.exe` aus dem Darts-Repo (Branch `claude/frame-feed-pipe`) ist neu gebaut und läuft
-(das Fenster „Scrcpy Dart Trainer - Live“ ist offen, die Konsole zeigt `Bild-Pipe bereit`). Das Darts-AHK muss nicht laufen.
+Voraussetzung: `rbe_capture_service.exe` aus dem Darts-Repo (Branch `master`, ab PR #4) ist neu gebaut. Mit `--start`
+startet der Probe den Dienst selbst, wenn er noch nicht läuft (wie das Darts-AHK: Pfade wie in `CaptureIpc.ahk`, MSYS2-DLLs
+aus `C:\msys64\ucrt64\bin`). Läuft schon eine Sitzung aus dem AHK-Tool, gelten deren Einstellungen (Größe usw.).
 
 ```powershell
 python phone_source.py --probe 60 --start --facing front --size 640x480
@@ -93,6 +96,23 @@ python phone_source.py --probe 60 --start --facing front --size 1280x720
 - Mit `--sleep-ms 200` tut der Probe so, als bräuchte MediaPipe 200 ms pro Bild. Dann muss „p95-Alter je Drittel“ in
   allen drei Dritteln gleich bleiben (keine Warteschlange), und „übersprungen“ steigt.
 - Mehrere Geräte an adb: `--serial <id>` (aus `adb devices`).
+
+**Face-Tracking live mit der Handykamera (Phase 3)**
+
+```powershell
+python tracker.py --phone-start --facing front --size 640x480     # Tracker startet Dienst und Sitzung selbst
+python tracker.py --phone                                          # Sitzung läuft schon (AHK-Tool)
+```
+
+- Das Fenster ist dasselbe wie bei der Webcam. Zusatzzeile „Handy: Alter … verworfen … Warten …“: verworfen = Bilder,
+  die MediaPipe nicht geschafft hat (das Handy wartet nie auf uns), Warten = Momente ohne neues Bild.
+- Kommt kein Bild (Handy getrennt, Viewer pausiert), bleibt das Fenster offen und zeigt „WARTE AUF BILD“; danach geht es
+  von selbst weiter. Q beendet; mit `--phone-start` wird die Sitzung gestoppt und ein selbst gestarteter Dienst beendet.
+- Aufnahme (R): `t_ms` = Aufnahmezeit im Dienst (echte Abstände, Lücken sichtbar), `frame` = Bildnummer des Dienstes
+  (Sprünge = verworfene Bilder). Die `.meta.json` nennt Quelle, Zeitbasis und `phone.frames_skipped`.
+- Die Tasten 1–4 wirken hier nicht: die Größe kommt vom Handy (`--size`, oder im AHK-Tool). Hochformat (720×1280) wird
+  nur kleiner angezeigt, MediaPipe bekommt das volle Bild.
+- Abweichende Pfade: `--service-exe`, `--scrcpy-server`, `--scrcpy-version`, `--msys-bin`; mehrere Geräte: `--serial`.
 
 **Optional:**
 
@@ -110,11 +130,11 @@ Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst
 | File | What it is |
 |---|---|
 | `smoke_test.py` | step 0: import, model load, one IMAGE-mode inference (test portrait or one webcam frame); proves the build runs on this CPU |
-| `tracker.py` | the prototype: webcam or video, VIDEO / LIVE_STREAM / IMAGE mode, overlay + value panel, resolution keys, neutral calibration, recording |
+| `tracker.py` | the prototype: webcam, video or phone (`--phone`, `--phone-start`), VIDEO / LIVE_STREAM / IMAGE mode, overlay + value panel, resolution keys, neutral calibration, recording |
 | `benchmark.py` | resolutions × modes × duration; capture / convert / inference / post / draw split, FPS (mean, 1-s min/max), latency, CPU, RSS, face rate, jitter, degradation (thirds, 30-s windows), `--soak`; JSON + Markdown |
 | `eye_test.py` | guided protocol (20 steps), the same frames at 640×480 / 480×360 / 320×240; separability d', blink count, wink side check, head-sweep coupling; writes the per-person calibration; `--video` re-analyses a recorded protocol |
 | `analyze_video.py` | offline video file → export, every frame, each frame's own container time (`--time grid` = frame number / fps), timing regularity in the meta file, reports speed relative to real time |
-| `phone_source.py` | phone camera via the Darts capture service: pulls the newest frame from `\\.\pipe\ScrcpyDartTrainerFrames` (`FrameFeedServer.hpp`), `--probe` measures delivery without MediaPipe; `--start` sends CONFIGURE/START like the Darts AHK |
+| `phone_source.py` | phone camera via the Darts capture service: pulls the newest frame from `\\.\pipe\ScrcpyDartTrainerFrames` (`FrameFeedServer.hpp`), `--probe` measures delivery without MediaPipe; `--start` starts the service if needed (MSYS2 DLL path) and sends CONFIGURE/START like the Darts AHK; `PhoneSource` is the `tracker.py --phone` source (capture-time timestamps, frame = seq, waits and reconnects instead of ending) |
 | `replay.py` | plays an export without MediaPipe (proves recorded data stand alone) |
 | `gaze.py` | this spike's maths: iris position in the eye frame, calibration, lid closure, blendshape gaze, head angles from the matrix (pure NumPy) |
 | `export.py` | the proposed `mirai-face-track/0` CSV + `.meta.json` format, writer and reader |
@@ -123,7 +143,7 @@ Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst
 | `example/` | example export (90 frames of a synthetic clip of MediaPipe's test portrait: eyes do not move, uncalibrated – format example only) |
 | `tests/test_gaze_export.py` | conventions, resolution/roll invariance, calibration, head-angle round trip, export round trip (no MediaPipe) |
 | `tests/test_video_timing.py` | `analyze_video.py` frame times on a variable-rate MKV built like the Darts `session.mkv` (`tests/data/vfr_gaps.mkv`, 6 KB; needs OpenCV) |
-| `tests/test_phone_source.py` | frame-pipe protocol (64-byte header, partial reads, padded stride, timeouts), skip/size counting, CONFIGURE line – against an in-process fake server |
+| `tests/test_phone_source.py` | frame-pipe protocol (64-byte header, partial reads, padded stride, timeouts), skip/size counting, CONFIGURE line, tracker source (times, seq, timeouts, reconnect), session STOP only when it started one – against an in-process fake server |
 
 `models/`, `results/`, `recordings/` are git-ignored. Tests: `pytest experiments/face_tracking_mediapipe/tests -q`
 (only when this folder changed; NumPy, plus OpenCV for the video-timing test).

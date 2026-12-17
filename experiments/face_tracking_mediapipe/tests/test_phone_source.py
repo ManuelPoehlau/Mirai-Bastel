@@ -110,3 +110,79 @@ def test_start_command_matches_capture_service_keys():
     cmd = ps.start_command("front", "640x480", 30, 90, 1.0, "R58X")
     assert cmd == ("CONFIGURE source=camera cameraFacing=front cameraSize=640x480 cameraFps=30 "
                    "captureOrientation=90 bufferSeconds=1 record=0 deviceSerial=R58X")
+
+
+# -- tracker source (Phase 3) --
+
+def test_phone_source_times_are_capture_times_and_frame_id_is_seq():
+    a, b, c = img(8, 4, 10), img(8, 4, 20), img(8, 4, 30)
+    # seq 3 at 1000 ms, a timeout, seq 4 at 1041 ms, seq 7 at 1140 ms (two skipped)
+    fake = FakeFeed([(3, 1_000_000, a), (3, 0, None), (4, 1_041_000, b), (7, 1_140_000, c)])
+    src = ps.PhoneSource(timeout_ms=500, connect=lambda: ps.FeedClient(fake))
+    f, ts, _ = src.read()
+    assert np.array_equal(f, a) and ts == 0.0 and src.frame_id == 3 and not src.waiting
+    assert src.size == (8, 4)
+    f, ts, _ = src.read()
+    assert f is None and src.waiting and "500 ms" in src.wait_reason and src.timeouts == 1
+    f, ts, _ = src.read()
+    assert ts == 41.0 and src.frame_id == 4 and not src.waiting
+    f, ts, _ = src.read()
+    assert ts == 140.0 and src.frame_id == 7 and src.skipped == 2 and src.frames == 3
+    assert src.last_age_ms == 2.5
+    assert abs(src.fps - 2 * 1000.0 / 140.0) < 1e-9
+
+
+def test_phone_source_reconnects_after_the_pipe_breaks():
+    feeds = []
+
+    def connect():
+        if len(feeds) == 1:
+            feeds.append(None)
+            raise FileNotFoundError("service restarting")
+        fake = FakeFeed([(1, 5_000_000, img(4, 2, 1))] if not feeds else [(1, 9_000_000, img(4, 2, 2))])
+        feeds.append(fake)
+        return ps.FeedClient(fake)
+
+    src = ps.PhoneSource(connect=connect)
+    assert src.read()[0] is not None
+    # the first feed has nothing left -> its stream reports closed -> source drops it
+    feeds[0].write = lambda data: len(data)
+    ps.time.sleep, real_sleep = (lambda s: None), ps.time.sleep
+    try:
+        assert src.read()[0] is None and src.waiting and src.client is None
+        assert src.read()[0] is None and "nicht erreichbar" in src.wait_reason  # connect fails once
+        f, ts, _ = src.read()
+    finally:
+        ps.time.sleep = real_sleep
+    assert f is not None and ts == 4000.0  # same service clock, so time keeps running across the restart
+    assert src.skipped == 0  # seq restarted at 1: not counted as skipped
+
+
+def test_phone_session_stops_only_what_it_started():
+    sent = []
+
+    def control(answers):
+        def send(cmd):
+            sent.append(cmd)
+            return answers.pop(0)
+        return send
+
+    s = ps.PhoneSession(size="640x480", control=control(["OK CONFIGURED", "OK STARTED", "OK STOPPED"]))
+    assert s.started and not s.already_running and sent[0].startswith("CONFIGURE ") and sent[1] == "START"
+    s.close()
+    assert sent[-1] == "STOP"
+
+    sent.clear()
+    s = ps.PhoneSession(control=control(["OK CONFIGURED", "OK ALREADY_RUNNING"]))
+    assert s.already_running and not s.started
+    s.close()
+    assert sent == [sent[0], "START"]  # the AHK's running session is left alone
+    assert s.describe()["already_running"] is True
+
+
+def test_service_env_puts_msys_bin_first_once():
+    # no drive letters here: os.pathsep is ':' on the Linux test machine, ';' on Windows
+    env = ps.service_env("/msys64/ucrt64/bin", {"PATH": "/windows"})
+    assert env["PATH"].split(ps.os.pathsep) == ["/msys64/ucrt64/bin", "/windows"]
+    again = ps.service_env("/msys64/ucrt64/bin", env)
+    assert again["PATH"] == env["PATH"]
