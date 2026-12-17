@@ -298,3 +298,39 @@ animation; the live tracker for checking the setup and rough control. Reasons to
 ~16 fps with ~43 ms inference while the phone's decoding also costs CPU; offline needs no budget and gives every frame
 time-aligned with AD-047. It becomes **A** if §12.3's live rows hold, **C** if horizontal d' per eye stays below 2 at
 640×480 or L/R assignment fails.
+
+### 12.7 Q9550 results, session 1 (Manu, 2026-12-17/18) – measured
+
+Phone front camera portrait (480×640 or 720×1280), Darts service started by the tools, blendshapes on unless stated.
+Darts preview window open in the main run, minimized from the "no window" run on (it costs the service ≈ 12 % CPU:
+19 % → 6.5 %). CPU in % of the whole machine (4 cores); "total" = tracker process + capture service.
+
+| Run | Results/s | Inference ms (mean) | PC latency p50 / p95 ms | Tracker CPU | Service CPU | Total | System | Eye width px |
+|---|---|---|---|---|---|---|---|---|
+| 640, VIDEO, window | 17.1 | 44.1 | 64 / 80 | 26 | 19 (preview open) | 45 | 66 | 21.6 |
+| 480×360 (PC scaled), VIDEO | 16.1 | 44.0 | 63 / 79 | 24 | 19 | 44 | 57 | 16.2 |
+| 320×240 (PC scaled), VIDEO | 16.1 | 43.9 | 61 / 78 | 20 | 19 | 39 | 51 | 10.8 |
+| 640, LIVE_STREAM | 26.0 | (async) | 62 / 80 | 41 | 21 | 61 | 79 | 21.5 |
+| 640, VIDEO, no window | 21.0 | 44.0 | 62 / 80 | 27 | 6.5 | 33 | 47 | 20.0 |
+| 640, VIDEO, blendshapes off | 16.7 | 42.1 | 61 / 78 | 27 | 6.4 | 33 | 48 | 21.3 |
+| 1280×720, VIDEO | 14.5 | 43.2 | 69 / 84 | 28 | 16 | 45 | 56 | 47.6 |
+| 1280×720, LIVE_STREAM | 24.6 | (async) | 65 / 83 | 55 | 18 | 73 | 86 | 47.6 |
+| 640, phone 15 fps, VIDEO | 15.0 (2 % drops) | 41.7 | 43 / 47 | 21 | 4.4 | 26 | 35 | 21.7 |
+| **Soak 10 min**, 640, LIVE_STREAM | 28.1 | (async) | 58 / 75 | 42 | 6.7 | 49 | 60 | 22.2 |
+
+- **Camera latency (flash test, 640 @ 30 fps):** screen → frame on the PC median 156 ms, p95 192 ms (23 of 24 toggles;
+  includes monitor and half a frame interval). The service's capture clock and Python's `perf_counter` are the same
+  clock (offset −1.5 ms, spread 0.45 ms). Live total ≈ 156 + 60 ≈ **220 ms** behind the face.
+- **Size:** inference is fixed at ≈ 44 ms (fixed face crop); smaller images only lose eye pixels (below the 18 px
+  validity at 480×360 and 320×240 with this camera distance). 1280×720 doubles the eye width at the same inference
+  cost; it costs ≈ 9 ms of capture/convert per frame and ≈ 14 points CPU in LIVE_STREAM.
+- **Mode:** LIVE_STREAM gives 26–28 results/s instead of 17 at the same PC latency (MediaPipe pipelines internally),
+  for ≈ +15 points CPU. The tracker window costs ≈ 10 ms per frame in VIDEO (17 → 21 /s).
+- **Blendshapes** cost 2 ms per frame: keep them.
+- **Phone at 15 fps:** every frame processed, lowest CPU (26 % total), PC latency 43 ms; but a blink (≈ 100–150 ms)
+  spans only 1–2 frames, and the camera latency at 15 fps was not measured.
+- **Soak:** no slowdown over 10 min (every 30-s window 29.8–29.9 fps, results 28.1/s, inference submit cost flat),
+  face found in 99.8 % of frames, 26 phone frames dropped of ≈ 17 950. Tracker RSS 140 → 164 MB (max) during the run –
+  small; to watch in longer recordings, not a problem at this size.
+- Live budget with the preview minimized: 640 LIVE_STREAM leaves ≈ 40 % of the machine; whether that is enough for
+  Mirai at the same time is not measured.
