@@ -466,3 +466,28 @@ def test_jaw_ctrl_click_types_a_number_and_it_is_clamped(jaw_env):
     _tap(window, key.RETURN)
     _frame(window, 2)
     assert app.jaw_value(jaw) == 100, app.status_message
+
+
+def test_jaw_slider_moves_beside_the_weight_room_but_its_key_and_setup_stay_locked(jaw_env):
+    """AD-041 §4 „Timeline“ (Manu 2026-12-17): in the open Weight Room the „Öffnen“ slider and „Kiefer auf 0“ work
+    through the panel (view state); the key diamond and „Entfernen“ (History steps) stay greyed."""
+    window, app, layer, ids = jaw_env
+    jaw = ids["Kiefer"]
+    assert app.assign_jaw_bone(jaw)
+    _open_by_hand(app, jaw)
+    assert app.capture_jaw_open(jaw)
+    assert app.open_weight_room(), app.status_message
+    _frame(window, 3)
+    _click(window, _center(layer.item_rects[("zone_tab", "bone")]))  # the room's tab came to the front
+    _frame(window, 3)
+    depth = len(app.history)
+    x, y, w, h = _reveal(window, layer, ("bone_jaw_slider", int(jaw)), left=True)
+    _click(window, (x + w * 0.5, y + h / 2))
+    _frame(window, 2)
+    assert 0 < app.jaw_value(jaw) < 100 and len(app.history) == depth and app.weight_room_open
+    _click(window, _center(_reveal(window, layer, ("bone_jaw_key", int(jaw)))))
+    assert app.scene.animation is None and len(app.history) == depth
+    _click(window, _center(_reveal(window, layer, ("bone_jaw_clear", int(jaw)))))
+    assert app.scene.rig.jaw_control(jaw) is not None and len(app.history) == depth
+    _click(window, _center(_reveal(window, layer, ("bone_jaw_zero", 0))))
+    assert app.jaw_values.is_zero and app.weight_room_open

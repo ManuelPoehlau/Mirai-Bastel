@@ -422,3 +422,31 @@ def test_jaw_off_the_symmetry_plane_is_a_warning() -> None:
     bone = app.scene.rig.bone(jaw)
     assert app.edit_bone(jaw, head=(bone.head[0] + 0.02, bone.head[1], bone.head[2])), app.status_message
     assert bm.state(app).jaw.jaws[0].warnings == (f"'Kiefer': {bm.TEXT_OFF_PLANE}",)
+
+
+def test_jaw_and_lid_sliders_move_beside_the_weight_room_but_not_during_its_stroke() -> None:
+    """AD-041 §4 „Timeline“ (Manu 2026-12-17: „bitte auch im Panel freischalten“): in the open Weight Room the „Öffnen“
+    and lid sliders and „auf 0“ stay free (`value_busy`); set-up, keys and „Gleit-Verlauf“ stay locked (`busy`); during
+    a stroke the sliders lock too."""
+    from tests.interaction_trace import HEIGHT, WIDTH
+
+    d, jaw, ids = _gollum_jaw()
+    app = d.app
+    assert app.assign_jaw_bone(jaw), app.status_message
+    _opened(app, jaw)
+    assert app.capture_jaw_open(jaw), app.status_message
+    assert app.open_weight_room(), app.status_message
+    st = bm.state(app)
+    assert st.jaw.busy is not None and st.lids.busy is not None
+    assert st.jaw.value_busy is None and st.lids.value_busy is None
+    assert bm.set_jaw(app, jaw, 40) and app.jaw_value(jaw) == 40
+    assert bm.jaw_to_zero(app) and app.jaw_value(jaw) == 0
+    assert bm.set_lid(app, st.lids.sliders[0].slot, 30) and bm.lids_to_zero(app)
+    d.motion(WIDTH / 2, HEIGHT / 2)
+    d.press()
+    d.motion(WIDTH / 2 + 4, HEIGHT / 2)
+    assert app.weight_stroking
+    st = bm.state(app)
+    assert st.jaw.value_busy and st.lids.value_busy
+    d.release()
+    assert bm.state(app).jaw.value_busy is None

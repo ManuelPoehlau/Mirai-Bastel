@@ -186,6 +186,10 @@ Deine Entscheidungen brauche ich zu W-1 … W-12 in §10. Die Empfehlung steht j
   is refused and playback time stands until the release. Key edits and the timeline's settings stay refused while
   the room is open (History steps beside an exclusive session). Test:
   `test_application_animation_kinds.py::test_the_timeline_poses_the_rig_beside_the_weight_room`.
+  The Bone panel likewise (Manu 2026-12-17): the „Öffnen“ and lid sliders and „Kiefer / Lider auf 0“ read
+  `value_busy` (`Application.pose_value_blocker`) and move beside the room; set-up, „Gleit-Verlauf“, lid follow and
+  the key diamonds keep `busy` (History steps). Tests: `test_gui_bone_panel_model.py`, `test_gui_bone_panel_window.py`
+  (`…beside_the_weight_room…`).
 - **Symmetry.** The room uses the edit mesh's symmetry toggle as every edit does. §6 gives the write rule.
 
 ## 5. Display
