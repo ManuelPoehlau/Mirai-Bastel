@@ -304,12 +304,12 @@ class BonePanel:
                                   "zusammen weg und wieder her")
         if ls.followers:  # AD-045 §6: nur Anzeige
             imgui.text_disabled(ls.followers)
-        imgui.begin_disabled(ls.busy is not None)
+        imgui.begin_disabled(ls.value_busy is not None)
         for slider in ls.sliders:
-            self._lid_slider(slider)
+            self._lid_slider(slider, ls.busy)
         imgui.end_disabled()
-        self._button("Lider auf 0", ls.any_value and ls.busy is None, "lids_zero", 0,
-                     ls.busy or "Alle Lid-Regler auf 0 (Ansichtswerte, kein Undo-Schritt)", lambda: bm.lids_to_zero(app))
+        self._button("Lider auf 0", ls.any_value and ls.value_busy is None, "lids_zero", 0,
+                     ls.value_busy or "Alle Lid-Regler auf 0 (Ansichtswerte, kein Undo-Schritt)", lambda: bm.lids_to_zero(app))
         if imgui.tree_node_ex("Einrichten##lids", imgui.TreeNodeFlags_.default_open):
             for row in ls.eyes:
                 imgui.push_id(f"lid{int(row.eye)}")
@@ -319,11 +319,14 @@ class BonePanel:
             imgui.tree_pop()
         self.layer._remember("bone_lids_setup", 0)
 
-    def _lid_slider(self, slider: bm.LidSlider) -> None:
+    def _lid_slider(self, slider: bm.LidSlider, busy: str | None) -> None:
         imgui, app = self.imgui, self.app
         eye, kind = slider.slot
         key = ("all" if eye is None else int(eye), kind)
-        if key_diamond.draw(imgui, f"lidkey{key[0]}{kind}", slider.key_state):  # AD-046 §14.2
+        imgui.begin_disabled(busy is not None)  # a key is a History step: locked beside the Weight Room too
+        pressed = key_diamond.draw(imgui, f"lidkey{key[0]}{kind}", slider.key_state)  # AD-046 §14.2
+        imgui.end_disabled()
+        if pressed:
             tm.channel_click(app, app.lid_channel(slider.slot), imgui.get_io().key_shift)
             self.layer.last_note = app.status_message
         self.layer._remember("bone_lid_key", key)
@@ -463,12 +466,12 @@ class BonePanel:
             imgui.text_disabled("Noch kein Kiefer: unter „Einrichten“ den Kieferknochen wählen")
         if js.followers:  # AD-045 §6: nur Anzeige
             imgui.text_disabled(js.followers)
-        imgui.begin_disabled(js.busy is not None)
+        imgui.begin_disabled(js.value_busy is not None)
         for row in js.jaws:
-            self._jaw_slider(row, len(js.jaws) > 1)
+            self._jaw_slider(row, len(js.jaws) > 1, js.busy)
         imgui.end_disabled()
-        self._button("Kiefer auf 0", js.any_value and js.busy is None, "jaw_zero", 0,
-                     js.busy or "„Öffnen“ auf 0 (Ansichtswert, kein Undo-Schritt)", lambda: bm.jaw_to_zero(app))
+        self._button("Kiefer auf 0", js.any_value and js.value_busy is None, "jaw_zero", 0,
+                     js.value_busy or "„Öffnen“ auf 0 (Ansichtswert, kein Undo-Schritt)", lambda: bm.jaw_to_zero(app))
         if imgui.tree_node_ex("Einrichten##jaw", imgui.TreeNodeFlags_.default_open):
             for row in js.jaws:
                 imgui.push_id(f"jaw{int(row.bone)}")
@@ -478,10 +481,12 @@ class BonePanel:
             imgui.tree_pop()
         self.layer._remember("bone_jaw_setup", 0)
 
-    def _jaw_slider(self, row: bm.JawRow, named: bool) -> None:
+    def _jaw_slider(self, row: bm.JawRow, named: bool, busy: str | None) -> None:
         imgui, app = self.imgui, self.app
         key = int(row.bone)
+        imgui.begin_disabled(busy is not None)  # a key is a History step: locked beside the Weight Room too
         self._jaw_key(row)
+        imgui.end_disabled()
         imgui.same_line()
         imgui.set_next_item_width(160.0)
         label = f"Öffnen {row.name}" if named else "Öffnen"

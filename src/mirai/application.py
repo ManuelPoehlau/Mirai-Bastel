@@ -2649,6 +2649,12 @@ class Application:
         """All „Öffnen“ values (`jaw_controls.JawValues`, immutable)."""
         return self._skeleton.jaw_values
 
+    @property
+    def pose_value_blocker(self) -> str | None:
+        """Why the jaw / lid „Öffnen“ sliders are locked now (None = they move): an interaction runs - beside the Weight
+        Room they move (AD-041 §4 „Timeline“), only not during its stroke. Pure, for the panel."""
+        return self._skeleton._busy_reason(beside_room=True)
+
     def jaw_state(self):
         """What the „Kiefer“ panel reads (`jaw_controls.JawState`): per control the bone, „Öffnen“, the captured angle
         and slide, the stored and the shown curve, „Handdrehung aktiv“ (AD-043 condition B) and off the symmetry plane."""

@@ -226,7 +226,9 @@ class LidPanelState:
     bone_choices: tuple[tuple[object, str], ...]  # alle Knochen (Id, Name), für Ober- / Unterlid
     eye_choices: tuple[tuple[object, str], ...]  # Knochen, die ein neues Auge sein können (noch kein Auge, kein Lid)
     posed: bool  # die Lider posieren das Rig gerade (§5.1)
-    busy: str | None  # eine Interaktion läuft: Regler und Knöpfe gesperrt (der Text dazu)
+    busy: str | None  # eine Interaktion läuft: Knöpfe, Einrichten und Keys gesperrt (der Text dazu)
+    #: die Regler „Öffnen“ / Lid und „auf 0“ (Ansichtswerte): neben dem Weight Room frei, nur nicht im Strich (AD-041 §4)
+    value_busy: str | None = None
     #: AD-045 §6: „2 Korrektur-Targets folgen“ (nur Anzeige; "" = keins)
     followers: str = ""
 
@@ -295,6 +297,7 @@ def lid_panel_state(app) -> LidPanelState:
         eye_choices=tuple((b.id, b.name) for b in rig.bones if b.id not in taken),
         posed=ls.posed,
         busy=None if owner is None else f"not while the {owner} interaction runs",
+        value_busy=app.pose_value_blocker,
         followers=followers_text(app.morph_followers(md.LID_KINDS)),
     )
 
@@ -383,7 +386,9 @@ class JawPanelState:
     jaws: tuple[JawRow, ...]
     bone_choices: tuple[tuple[object, str], ...]  # Knochen, die ein Kiefer werden können (keiner schon, kein Auge / Lid)
     posed: bool  # der Kiefer posiert das Rig gerade (§5)
-    busy: str | None  # eine Interaktion läuft: Regler und Knöpfe gesperrt (der Text dazu)
+    busy: str | None  # eine Interaktion läuft: Knöpfe, Einrichten und Keys gesperrt (der Text dazu)
+    #: die Regler „Öffnen“ / Lid und „auf 0“ (Ansichtswerte): neben dem Weight Room frei, nur nicht im Strich (AD-041 §4)
+    value_busy: str | None = None
     #: AD-045 §6: „1 Korrektur-Target folgt“ (nur Anzeige; "" = keins)
     followers: str = ""
 
@@ -429,6 +434,7 @@ def jaw_panel_state(app) -> JawPanelState:
         bone_choices=tuple((b.id, b.name) for b in rig.bones if b.id not in taken),
         posed=js.posed,
         busy=None if owner is None else f"not while the {owner} interaction runs",
+        value_busy=app.pose_value_blocker,
         followers=followers_text(app.morph_followers((md.JAW_OPEN,))),
     )
 
