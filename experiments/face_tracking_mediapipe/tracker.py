@@ -33,6 +33,7 @@ import phone_source
 from pipeline import FacePipeline
 
 RES_KEYS = {ord("1"): "640x480", ord("2"): "480x360", ord("3"): "320x240", ord("4"): "1280x720"}
+REVIVE_S = 5.0  # phone: no frame for this long -> restart our session (STOP + START), again every REVIVE_S
 MAX_DISPLAY_H = 720  # portrait phone frames (720x1280) are shown smaller; landmarks and data stay full size
 
 
@@ -165,12 +166,15 @@ def main() -> int:
     status_msg, status_until = f"import {t_import:.1f}s, Modell {pipe.create_s:.1f}s", time.time() + 5
     values = None
     rec_skip0 = 0
+    last_revive = 0.0
+    hinted = False
     shown_wait = ""
     canvas = None
 
     def finish_recording(w):
         if a.phone:
             w.meta["phone"]["frames_skipped"] = src.skipped - rec_skip0
+            w.meta["phone"]["session_restarts_total"] = session.restarts if session else None
         w.close()
 
     while True:
@@ -181,13 +185,20 @@ def main() -> int:
             if src.wait_reason != shown_wait:  # phone: no new frame; keep the window, ask again
                 print(" ", src.wait_reason)
                 shown_wait = src.wait_reason
+            if session and session.started and src.since_frame_s > REVIVE_S and \
+                    time.perf_counter() - last_revive > REVIVE_S:
+                last_revive = time.perf_counter()  # USB back? the dead scrcpy session must be started again
+                print("  Sitzung neu starten:", session.revive())
+            elif not session and src.since_frame_s > REVIVE_S and not hinted:
+                hinted = True
+                print("  Kommt nichts mehr: Sitzung im AHK-Tool neu starten (der Tracker wartet weiter).")
             if canvas is not None:
                 cv2.putText(canvas, "WARTE AUF BILD", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, overlay.RED, 2)
                 cv2.imshow(win, canvas)
             if (cv2.waitKey(1) & 0xFF) in (ord("q"), 27) or window_closed(win):
                 break
             continue
-        shown_wait = ""
+        shown_wait, hinted = "", False
         frame_no += 1
         frame_id = src.frame_id if a.phone else frame_no
         now = time.perf_counter()
@@ -294,7 +305,7 @@ def main() -> int:
                     extra.update(time_source=phone_source.TIME_SOURCE, frame_column="service seq (gaps = skipped)",
                                  phone=dict(pipe=phone_source.FEED_PIPE, flipped_in_tracker=a.flip,
                                             session=session.describe() if session else "started outside the tracker",
-                                            service_fps_at_start=round(src.fps, 2)))
+                                            phone_fps_at_start=round(src.fps, 2)))
                 writer = export.TrackWriter(base, export.standard_meta(
                     "phone (Darts capture service)" if a.phone else (a.video or f"camera {a.camera}"), *src.size,
                     common.MODEL_PATH, calib.source, a.left_means, a.mode, extra))

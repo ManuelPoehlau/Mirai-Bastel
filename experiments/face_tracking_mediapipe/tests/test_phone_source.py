@@ -129,7 +129,7 @@ def test_phone_source_times_are_capture_times_and_frame_id_is_seq():
     f, ts, _ = src.read()
     assert ts == 140.0 and src.frame_id == 7 and src.skipped == 2 and src.frames == 3
     assert src.last_age_ms == 2.5
-    assert abs(src.fps - 2 * 1000.0 / 140.0) < 1e-9
+    assert abs(src.fps - 4 * 1000.0 / 140.0) < 1e-9  # seq 3..7 in 140 ms: the phone's rate, skips included
 
 
 def test_phone_source_reconnects_after_the_pipe_breaks():
@@ -198,3 +198,19 @@ def test_flip_mirrors_left_right():
     src = ps.PhoneSource(connect=lambda: ps.FeedClient(FakeFeed([(1, 0, a)])), flip=True)
     f, _, _ = src.read()
     assert np.array_equal(f, a[:, ::-1]) and f[0, 3].tolist() == [9, 8, 7]
+
+
+def test_revive_restarts_only_our_own_session():
+    sent = []
+
+    def send(cmd):
+        sent.append(cmd)
+        return {"START": "OK STARTED"}.get(cmd, "OK")
+
+    s = ps.PhoneSession(control=send)
+    sent.clear()
+    assert "OK STARTED" in s.revive() and s.restarts == 1
+    assert sent[0] == "STOP" and sent[1].startswith("CONFIGURE ") and sent[2] == "START"
+
+    s2 = ps.PhoneSession(control=lambda cmd: "OK ALREADY_RUNNING" if cmd == "START" else "OK")
+    assert s2.revive() == "" and s2.restarts == 0

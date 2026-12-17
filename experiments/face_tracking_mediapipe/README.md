@@ -107,8 +107,9 @@ python tracker.py --phone                                          # Sitzung lä
 
 - Das Fenster ist dasselbe wie bei der Webcam. Zusatzzeile „Handy: Alter … verworfen … Warten …“: verworfen = Bilder,
   die MediaPipe nicht geschafft hat (das Handy wartet nie auf uns), Warten = Momente ohne neues Bild.
-- Kommt kein Bild (Handy getrennt, Viewer pausiert), bleibt das Fenster offen und zeigt „WARTE AUF BILD“; danach geht es
-  von selbst weiter. Q beendet; mit `--phone-start` wird die Sitzung gestoppt und ein selbst gestarteter Dienst beendet.
+- Kommt kein Bild (Handy getrennt, Viewer pausiert), bleibt das Fenster offen und zeigt „WARTE AUF BILD“. Mit
+  `--phone-start` startet der Tracker die Sitzung nach 5 s ohne Bild neu (alle 5 s, bis das Handy wieder da ist); ohne
+  `--phone-start` die Sitzung im AHK-Tool neu starten. Q beendet; mit `--phone-start` wird die Sitzung gestoppt und ein selbst gestarteter Dienst beendet.
 - Aufnahme (R): `t_ms` = Aufnahmezeit im Dienst (echte Abstände, Lücken sichtbar), `frame` = Bildnummer des Dienstes
   (Sprünge = verworfene Bilder). Die `.meta.json` nennt Quelle, Zeitbasis und `phone.frames_skipped`.
 - Die Tasten 1–4 wirken hier nicht: die Größe kommt vom Handy (`--size`, oder im AHK-Tool). Hochformat (720×1280) wird

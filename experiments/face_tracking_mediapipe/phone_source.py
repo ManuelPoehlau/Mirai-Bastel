@@ -194,6 +194,7 @@ class PhoneSession:
         self.config = start_command(facing, size, fps, orientation, buffer_s, serial, camera_id)
         self._control = control or send_control
         self.proc = None
+        self.restarts = 0
         if control is None and not service_ready():
             print("Starte rbe_capture_service.exe ...")
             self.proc = launch_service(exe, server, version, msys_bin)
@@ -204,9 +205,22 @@ class PhoneSession:
         if not self.start_answer.startswith("OK"):
             raise SystemExit(f"Dienst: {self.configure_answer} / {self.start_answer}")
 
+    def revive(self) -> str:
+        """Our session delivers nothing for a while (USB unplugged and back): STOP + START it again. The service does
+        not restart a dead scrcpy session by itself. Only for a session we started; returns the service's answer."""
+        if not self.started:
+            return ""
+        try:
+            self._control("STOP")
+            answer = self._control(self.config) + " / " + self._control("START")
+        except SystemExit as e:
+            return str(e)
+        self.restarts += 1
+        return answer
+
     def describe(self) -> dict:
         return dict(config=self.config, start_answer=self.start_answer, already_running=self.already_running,
-                    service_launched=self.proc is not None)
+                    service_launched=self.proc is not None, restarts=self.restarts)
 
     def close(self):
         if self.started:
@@ -246,14 +260,22 @@ class PhoneSource:
         self._t_origin = None
         self._last_seq = None
         self._cap_times = []
+        self._last_frame_t = time.perf_counter()
 
     scaled_from = None
 
     @property
     def fps(self) -> float:
-        """Service frame rate from the last capture times (what the phone delivers, not what we process)."""
+        """Frame rate the phone delivers (seq counts every frame, also the ones we skipped), over the last 60 we got."""
         c = self._cap_times
-        return (len(c) - 1) * 1000.0 / (c[-1] - c[0]) if len(c) > 2 and c[-1] > c[0] else 0.0
+        if len(c) < 3 or c[-1][1] <= c[0][1] or c[-1][0] <= c[0][0]:
+            return 0.0
+        return (c[-1][0] - c[0][0]) * 1000.0 / (c[-1][1] - c[0][1])
+
+    @property
+    def since_frame_s(self) -> float:
+        """Seconds since the last frame arrived (or since the source was made)."""
+        return time.perf_counter() - self._last_frame_t
 
     def set_res(self, key: str):
         pass  # the phone's size is set on the phone side (--size with --phone-start, or the AHK tool)
@@ -285,7 +307,10 @@ class PhoneSource:
         self._last_seq = f.seq
         if self._t_origin is None:
             self._t_origin = f.capture_ms
-        self._cap_times = (self._cap_times + [f.capture_ms])[-60:]
+        if self._cap_times and f.seq <= self._cap_times[-1][0]:
+            self._cap_times = []  # service restarted: seq begins again
+        self._cap_times = (self._cap_times + [(f.seq, f.capture_ms)])[-60:]
+        self._last_frame_t = t1
         self.frames += 1
         self.frame_id = f.seq
         self.last_age_ms = f.age_ms
