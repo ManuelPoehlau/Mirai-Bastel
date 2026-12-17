@@ -10,7 +10,8 @@ venv, nichts in `src/`, keine neue Abhängigkeit in Mirais `requirements*.txt`, 
 - Handykamera als Quelle ([Audit](../../docs/research/PHONE_CAMERA_MEDIAPIPE_SOURCE_AUDIT_2026-12-17.md)): Phase 1
   (`analyze_video.py` mit echten Bildzeiten) gebaut; Phase 2 (`phone_source.py --probe`) auf dem Referenz-PC getestet
   (2026-12-17: 29,3 von 29,4 Bildern/s abgeholt, Alter p95 < 1 ms, nicht gespiegelt). Phase 3 (`tracker.py --phone`)
-  gebaut, **Test auf dem Referenz-PC offen**.
+  auf dem Referenz-PC getestet (2026-12-17: Gesicht live erkannt, Handy 30 Bilder/s, Tracker 16,5/s bei 480×640,
+  Zeitstempel streng steigend, Bild kommt nach USB-Abziehen von selbst zurück).
   Zeiten aus dem Container stehen nicht für den Q9550.
 
 ## Anleitung für Manu (Windows 10, Python 3.12.10)
