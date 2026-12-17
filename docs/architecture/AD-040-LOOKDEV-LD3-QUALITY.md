@@ -20,6 +20,8 @@ ms, more than estimated); Manu's practical test (§15.13.4, folding in Stage 2's
 2026-12-15:** after the skin-specular audit Manu approved B as the default and A64 / A128 as higher idle tiers; built
 (§15.14: four highlight directions per sample, „Maximal 64“ / „Maximal 128“); reference-PC run and practical test
 (§15.14.4) open. Q-LD3B-4 (the highlight, judged in that practical test) and Q-LD3B-5 (Worklight, outside LD-3) open.
+**§15.16, 2026-12-17: the skin's highlight path of §15.14 / §15.15 superseded by [AD-049](AD-049-LOOKDEV-AREA-LIGHT-HIGHLIGHT-LTC.md)**
+(the LTC disc integral in every frame and sample; B / `KEY_SPEC_SET` only behind a dev switch).
 Proposed 2026-11-25 (Architecture Gate). The number AD-040 follows
 AD-039. New class, file and panel names stay `PROVISIONAL` until built.
 **Decisions taken into it** (Manu, 2026-11-25, verbatim): „F-R1 bis F-R4 wie vorgeschlagen, F-R5 Bild speichern
@@ -1623,3 +1625,21 @@ sind ebenfalls etwas kräftiger als vorher - passt das?
 
 Runs (container, llvmpipe): every `tests/test_gl_*.py` in its own xvfb process (39 files, the eye pins included) 550
 passed; the other 355 files in 3 shards 9,221 passed, 8 skipped; `experiments/lookdev_progressive/tests` 47 passed.
+
+### 15.16 Addendum — the skin highlight path superseded by AD-049 (2026-12-17)
+
+Manu, 2026-12-17 (handoff A1): one smooth highlight in the light's shape, the same in the working frame and after
+„Fertig“. [AD-049](AD-049-LOOKDEV-AREA-LIGHT-HIGHLIGHT-LTC.md) replaces the skin's highlight of key, fill and rim by an
+LTC integral over each light's disc (`AREA_SPEC`), in the interactive frame and in every Stage-3 sample (a sample keeps
+the frame's whole key in `u_ld_key_area_*`; its highlight is that integral × the sample's visibility). Consequences
+here:
+
+- **§15.14 (B):** `KEY_SPEC_SET`, `key_spec_sets` and `u_ld_key_spec_dirs` stay in the code only behind the dev switch
+  `LookdevPass.area_spec = False` (`MIRAI_LD_POINT_SPEC=1`) for comparison images; by default no `KEY_SPEC_SET` program is
+  compiled and no set computed. **Maximal 64 / 128 stay as idle tiers:** they now refine only the penumbra (the highlight
+  is the same in every tier). Q-LD3B-4 is answered by AD-049's practical test (§10 there).
+- **§15.15 (the widened working-frame lobe):** kept only below key size 0.05, where the LTC fades in from it
+  (AD-049 §3.5); the eyes keep `ld_lobe_alpha_size` as before.
+- The skin program key grows to 17 values with `AREA_SPEC` (the full 15, `KEY_SPEC_SET` False, True); the program union
+  of §5 / I-10 lists the AREA_SPEC programs.
+

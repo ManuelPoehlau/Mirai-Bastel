@@ -51,7 +51,9 @@ Three strings, each with its NumPy twin in `lookdev_optics` (GPU parity: `tests/
   lobes' roughness, mixed as the lights'). The cube's content **is** the analytic studio: `CUBE_PREFILTER_SRC` renders
   `ld_studio(d, 0)` into level 0 and a GGX importance-sampled prefilter of it (64 samples, the corner fix) into the
   rougher levels (`viewport.lookdev_cube.EnvCube`). Twins: `lookdev_optics.cube_texel_directions` /
-  `prefilter_ggx` / `cube_lod`. The eye keeps the analytic studio (AD-039 §8).
+  `prefilter_ggx` / `cube_lod`. The eye keeps the analytic studio (AD-039 §8). AD-049 E5: each prefilter sample reads
+  `ld_studio(l, r_s)` with the lobe of its own share of the sphere (filtered importance sampling, `CUBE_FILTER_K`;
+  twin `lookdev_optics.cube_sample_roughness`).
 - `LD_AREA_SRC` (S8 „Weiches Licht“, AD-039 §23): the lights' diffuse term as a finite (sphere) emitter -
   `ld_area_wrap`, the C1 horizon spline over the band |n.l + wrap| < sin sigma with sin sigma = size x
   `AREA_SIN_MAX`, then / (1 + wrap) (size 0 = `ld_wrap`; outside the band nothing changes), and `ld_diffuse_area`, the
@@ -65,6 +67,11 @@ Three strings, each with its NumPy twin in `lookdev_optics` (GPU parity: `tests/
   key's and the lifted lookup with the radius (z - blocker) x tan sigma; the map at full resolution
   (`KeyShadow.update(..., key_size=0)`). The `SOFT_SHADOW` block replaces the `SHADOW` block's two lookups. Twin:
   `lookdev_optics.soft_shadow_visibility`.
+- `LD_LTC_SRC` (`AREA_SPEC`, AD-049): the skin's highlight of key, fill and rim as the GGX LTC integral over each light's
+  disc (`ld_specular_area`; the table on unit `LTC_UNIT`, `LookdevPass.ltc_texture`), the same in the interactive frame
+  and every idle tier; a Stage-3 sample multiplies the whole disc's key highlight by its own visibility. Replaces the
+  widened point lobe and `KEY_SPEC_SET` (both stay reachable through the dev switch `MIRAI_LD_POINT_SPEC=1`). Twins:
+  `lookdev_optics.ltc_disc_form` / `ld_ltc_direct` / `ld_specular_ltc` / `ld_key_shadowed(..., ltc=True)`.
 
 Colour (AD-038 §5.5): every albedo is an sRGB artist value, decoded here; lights are linear; one `lookdev_output` per
 pixel. Directions are world space; `u_ld_env_rot` turns a world direction into the studio's frame (rotation, and the
@@ -138,6 +145,15 @@ SHADOW_WRAP_LIFT = 4.0
 #: share (`PROVISIONAL`, the common real-time skin default; twin `lookdev_optics.ld_specular_dual`).
 DUAL_LOBE_SCALES = (0.75, 1.3)
 DUAL_LOBE_MIX = 0.85
+#: AD-049 (E1 / E4): the skin's highlight of key, fill and rim as Linearly Transformed Cosines over the light's disc.
+#: The table (`tools/lookdev_ltc_fit.py`, our own fit; `src/viewport/data/lookdev_ltc.npz`) is one 64 x 128 RGBA32F
+#: texture on `LTC_UNIT`: rows 0-63 the forward matrix's (a, b, d, e), rows 64-127 (A, B, 0, the clipped sphere).
+LTC_UNIT = 5
+LTC_SIZE = 64
+#: Newton steps after the cubic's closed-form start (AD-049 §3.3: float32 worst 1.4e-4 relative over the table).
+LTC_NEWTON = 2
+#: AD-049 §3.5: below this size the highlight fades from the widened point lobe (`ld_lobe`) into the LTC (smoothstep).
+LTC_FADE_SIZE = 0.05
 #: AD-040 §15.14 (Manu 2026-12-15): the directions of the key's disc one Stage-3 sample's skin highlight averages
 #: (`LD_KEY_SPEC_SRC`, `lookdev_optics.key_spec_sets`); `PROVISIONAL` - the skin-specular study: 4 ≈ 64 whole samples.
 KEY_SPEC_DIRECTIONS = 4
@@ -525,6 +541,17 @@ void main() {{
     // shadow block reuses it)
     float ld_key_spec = ld_key_spec_set(n, v, rough, u_f0);
 #endif
+#ifdef AREA_SPEC
+    // AD-049: the lights' highlights as LTC integrals over their discs (key, fill, rim; the dual lobe inside); the
+    // key's factor stays apart for the shadow block (times the frame's whole key colour, also in a Stage-3 sample)
+    vec4 ld_area_spec = ld_specular_area(n, v, nv, rough, u_f0);
+    float ld_key_spec = ld_area_spec.w;
+#ifdef AREA_DIFFUSE
+    vec3 colour = albedo * ld_diffuse_area(n, u_wrap) + ld_area_spec.rgb + u_ld_key_area_color * ld_key_spec;
+#else
+    vec3 colour = albedo * ld_diffuse(n, u_wrap) + ld_area_spec.rgb + u_ld_key_area_color * ld_key_spec;
+#endif
+#else
 #ifdef DUAL_LOBE
     // AD-039 §6: the lights' highlight as two lobes, a sharp one and a broad tail
 #ifdef AREA_DIFFUSE
@@ -553,6 +580,7 @@ void main() {{
     vec3 colour = albedo * ld_diffuse(n, u_wrap) + ld_specular_set(n, v, rough, u_f0, ld_key_spec);
 #else
     vec3 colour = albedo * ld_diffuse(n, u_wrap) + ld_specular(n, v, rough, u_f0);
+#endif
 #endif
 #endif
 #endif
@@ -585,6 +613,17 @@ void main() {{
 #endif
 #endif
         vec3 lambert = vec3(max(ndl, 0.0));
+#ifdef AREA_SPEC
+        // AD-049: the key's diffuse as below; its highlight (the whole disc's) times its visibility
+        colour -= u_ld_light_color[0]
+#ifdef AREA_DIFFUSE
+                * (albedo * ((1.0 - vis) * lambert
+                             + (1.0 - vis_wrap) * (ld_area_wrap(ndl, u_wrap, u_ld_light_size[0]) - lambert)));
+#else
+                * (albedo * ((1.0 - vis) * lambert + (1.0 - vis_wrap) * (ld_wrap(ndl, u_wrap) - lambert)));
+#endif
+        colour -= u_ld_key_area_color * ((1.0 - vis) * ld_key_spec);
+#else
 #ifdef DUAL_LOBE
         colour -= u_ld_light_color[0]
 #ifdef AREA_DIFFUSE
@@ -612,6 +651,7 @@ void main() {{
                    + (1.0 - vis) * ld_key_spec);
 #else
                    + (1.0 - vis) * direct_specular(n, v, u_ld_light_dir[0], ld_lobe(rough, u_ld_light_size[0]), u_f0));
+#endif
 #endif
 #endif
     }}
@@ -780,6 +820,171 @@ vec3 ld_specular_set(vec3 n, vec3 v, float roughness, float f0, float key) {{
         c += u_ld_light_color[i] * direct_specular(n, v, u_ld_light_dir[i], ld_lobe(roughness, u_ld_light_size[i]), f0);
 #endif
     return c;
+}}
+"""
+
+#: AD-049 (E1 / E2): the lights' highlight on the skin as an LTC integral over each light's disc (`AREA_SPEC`): key, fill
+#: and rim, the same in the working frame and in every Stage-3 sample (the key's from `u_ld_key_area_*`, the frame's
+#: whole key, which a sample never changes). Twins: `lookdev_optics.ltc_lookup` / `ltc_frame` / `ltc_disc_form` /
+#: `ld_ltc_direct` / `ld_ltc_dual` / `ld_specular_ltc`.
+LD_LTC_SRC = f"""
+// -- AD-049: the lights' highlights as Linearly Transformed Cosines over their discs (Heitz et al. 2016; the disc as
+// an elliptical cone, Heitz & Hill 2017's clipped sphere). Our own fit of our GGX (tools/lookdev_ltc_fit.py).
+uniform sampler2D u_ld_ltc;        // 64 x 128: rows 0-63 the matrix (a, b, d, e), rows 64-127 (A, B, 0, sphere)
+uniform vec3 u_ld_key_area_dir;    // the frame's whole key (a Stage-3 sample keeps it)
+uniform vec3 u_ld_key_area_color;
+uniform float u_ld_key_area_size;
+const float LD_LTC_SIN_MAX = {AREA_SIN_MAX!r};
+const float LD_LTC_FADE = {LTC_FADE_SIZE!r};
+const float LD_LTC_SCALE = {(LTC_SIZE - 1.0) / LTC_SIZE!r};
+const float LD_LTC_BIAS = {0.5 / LTC_SIZE!r};
+const int LD_LTC_NEWTON = {LTC_NEWTON};
+// a point (u, v) in [0, 1]² of one 64² half (0 the matrix, 0.5 the amplitude / sphere) -> the texture's uv
+vec2 ld_ltc_uv(vec2 st, float half_) {{
+    st = clamp(st, 0.0, 1.0) * LD_LTC_SCALE + LD_LTC_BIAS;
+    return vec2(st.x, st.y * 0.5 + half_);
+}}
+// the forward matrix (a, b, d, e) of [[a, 0, b], [0, 1, 0], [d, 0, e]] and the magnitude A at roughness and n.v
+vec4 ld_ltc_matrix(float roughness, float nv) {{
+    vec2 st = vec2(max(roughness, MIN_DIRECT_ROUGHNESS), sqrt(1.0 - clamp(nv, 0.0, 1.0)));
+    return textureLod(u_ld_ltc, ld_ltc_uv(st, 0.0), 0.0);
+}}
+float ld_ltc_amplitude(float roughness, float nv) {{
+    vec2 st = vec2(max(roughness, MIN_DIRECT_ROUGHNESS), sqrt(1.0 - clamp(nv, 0.0, 1.0)));
+    return textureLod(u_ld_ltc, ld_ltc_uv(st, 0.5), 0.0).x;
+}}
+// the horizon-clipped sphere's integral over its form factor, at the cone axis's z and the form factor
+float ld_ltc_sphere(float axis_z, float form) {{
+    return textureLod(u_ld_ltc, ld_ltc_uv(vec2(axis_z * 0.5 + 0.5, form), 0.5), 0.0).w;
+}}
+// two unit vectors completing unit w to an orthonormal frame (Duff et al. 2017)
+void ld_ltc_basis(vec3 w, out vec3 u1, out vec3 u2) {{
+    float s = w.z >= 0.0 ? 1.0 : -1.0;
+    float a = -1.0 / (s + w.z);
+    float b = w.x * w.y * a;
+    u1 = vec3(1.0 + s * w.x * w.x * a, s * b, -s * w.x);
+    u2 = vec3(b, s + w.y * w.y * a, -w.y);
+}}
+// the LTC frame: rows t1, t2, n (n = z, v in the xz plane); frame * l = l in it
+mat3 ld_ltc_frame(vec3 n, vec3 v) {{
+    vec3 t1 = v - n * dot(n, v);
+    float len2 = dot(t1, t1);
+    vec3 b1, b2;
+    ld_ltc_basis(n, b1, b2);
+    t1 = len2 > 1e-12 ? t1 * inversesqrt(len2) : b1;
+    return transpose(mat3(t1, cross(n, t1), n));
+}}
+vec3 ld_ltc_m(vec4 m, vec3 x) {{ return vec3(m.x * x.x + m.y * x.z, x.y, m.z * x.x + m.w * x.z); }}
+vec3 ld_ltc_mt(vec4 m, vec3 x) {{ return vec3(m.x * x.x + m.z * x.z, x.y, m.y * x.x + m.w * x.z); }}
+// the disc of tan² sigma = tau around unit l (LTC frame) through M^-1: an elliptical cone -> (F / sin² sigma, F, its
+// axis's z). In the frame (u1, u2, w = M^T l / |M^T l|) its quadric Q = M^T (I - l l^T / cos² sigma) M is G (the Gram
+// matrix of M u1, M u2) and g (M u_i . M w); its negative eigenvalue -mu solves mu (1 + g^T (G + mu)^-1 G^-1 g) =
+// det(M)² tau / det G: the cubic's closed-form largest root (in mu or in y = t / mu, the better conditioned),
+// LD_LTC_NEWTON Newton steps, never below two lower bounds.
+vec3 ld_ltc_disc_form(vec4 m, vec3 l, float tau) {{
+    float det_m = m.x * m.w - m.y * m.z;
+    vec3 w = normalize(ld_ltc_mt(m, l));
+    vec3 u1, u2;
+    ld_ltc_basis(w, u1, u2);
+    vec3 m1 = ld_ltc_m(m, u1);
+    vec3 m2 = ld_ltc_m(m, u2);
+    vec3 mw = ld_ltc_m(m, w);
+    float g11 = dot(m1, m1);
+    float g12 = dot(m1, m2);
+    float g22 = dot(m2, m2);
+    vec2 g = vec2(dot(m1, mw), dot(m2, mw));
+    float det_g = g11 * g22 - g12 * g12;
+    float trace_g = g11 + g22;
+    vec2 adj = vec2(g22 * g.x - g12 * g.y, g11 * g.y - g12 * g.x);
+    vec2 z = adj / det_g;
+    float c = det_m * det_m / det_g;
+    float t = c * tau;
+    float sc = dot(g, z);
+    float lower = max(t / (1.0 + dot(z, z)), t - sc);
+    float c2 = trace_g - t + sc;
+    float c1 = det_g - t * trace_g + dot(adj, adj) / det_g;
+    float c0 = -t * det_g;
+    float p = min(c1 - c2 * c2 / 3.0, -1e-30);
+    float q = 2.0 * c2 * c2 * c2 / 27.0 - c2 * c1 / 3.0 + c0;
+    float r = sqrt(-p / 3.0);
+    float root = 2.0 * r * cos(acos(clamp(-q / (2.0 * r * r * r), -1.0, 1.0)) / 3.0) - c2 / 3.0;
+    // the same cubic in y = t / mu: where mu lies close to another root on the roots' scale (grazing, glossy) the
+    // form above cancels and y is the dominant root instead; the start with the smaller relative error
+    float ya = -c1 / det_g;
+    float yb = -c2 * t / det_g;
+    float yc = -t * t / det_g;
+    float yp = min(yb - ya * ya / 3.0, -1e-30);
+    float yq = 2.0 * ya * ya * ya / 27.0 - ya * yb / 3.0 + yc;
+    float yr = sqrt(-yp / 3.0);
+    float y_root = 2.0 * yr * cos(acos(clamp(-yq / (2.0 * yr * yr * yr), -1.0, 1.0)) / 3.0) - ya / 3.0;
+    float mu = max(lower, (y_root > 0.0 && yr * abs(root) < r * y_root) ? t / y_root : root);
+    for (int k = 0; k < LD_LTC_NEWTON; ++k) {{
+        float det_s = det_g + mu * trace_g + mu * mu;
+        vec2 y = vec2((g22 + mu) * z.x - g12 * z.y, (g11 + mu) * z.y - g12 * z.x) / det_s;
+        vec2 yg = vec2((g22 + mu) * g.x - g12 * g.y, (g11 + mu) * g.y - g12 * g.x) / det_s;
+        float psi = dot(g, y);
+        mu = max(lower, mu - (mu * (1.0 + psi) - t) / (1.0 + psi - mu * dot(yg, y)));
+    }}
+    float det_s = det_g + mu * trace_g + mu * mu;
+    vec2 y = vec2((g22 + mu) * z.x - g12 * z.y, (g11 + mu) * z.y - g12 * z.x) / det_s;
+    vec2 yg = vec2((g22 + mu) * g.x - g12 * g.y, (g11 + mu) * g.y - g12 * g.x) / det_s;
+    float form_sin2 = c / (1.0 + dot(g, y)) * (1.0 + tau) / sqrt(det_s * (1.0 + dot(yg, yg)));
+    vec3 axis = w - yg.x * u1 - yg.y * u2;
+    return vec3(form_sin2, form_sin2 * tau / (1.0 + tau), axis.z / length(axis));
+}}
+// one light's highlight per unit of its colour: the GGX over its disc (sin sigma = size x LD_LTC_SIN_MAX, radiance
+// colour / (pi sin² sigma)) = A x Schlick at the disc's centre x clipped sphere x F / sin² sigma / pi; below LD_LTC_FADE
+// it fades in from the widened point lobe (size 0 = direct_specular, the point light)
+float ld_ltc_direct(vec3 n, vec3 v, mat3 frame, vec4 m, float amp, vec3 l, float roughness, float size, float f0) {{
+    float sz = clamp(size, 0.0, 1.0);
+    float s = sz * LD_LTC_SIN_MAX;
+    if (dot(n, l) <= -s) return 0.0;  // the whole disc below the horizon (the point light's nl <= 0 at size 0)
+    float fade = smoothstep(0.0, LD_LTC_FADE, sz);
+    float point = fade < 1.0 ? direct_specular(n, v, l, ld_lobe(roughness, sz), f0) : 0.0;
+    float disc = 0.0;
+    if (fade > 0.0) {{
+        float tau = s * s / (1.0 - s * s);
+        vec3 form = ld_ltc_disc_form(m, frame * l, tau);
+        vec3 h = normalize(v + l);
+        disc = amp * schlick_scalar(f0, max(dot(v, h), 0.0)) * ld_ltc_sphere(form.z, form.y) * form.x / PI;
+    }}
+    return mix(point, disc, fade);
+}}
+// the three lights' highlights: rgb = fill + rim (each times its colour), w = the key's per unit of its colour (the
+// frame's whole key, u_ld_key_area_*; the SHADOW block takes it times the key's visibility). DUAL_LOBE: two lobes,
+// roughness x LD_DUAL_SCALES, mixed LD_DUAL_MIX (two table lookups, shared by the lights)
+vec4 ld_specular_area(vec3 n, vec3 v, float nv, float roughness, float f0) {{
+    mat3 frame = ld_ltc_frame(n, v);
+#ifdef DUAL_LOBE
+    float r0 = roughness * LD_DUAL_SCALES.x;
+    float r1 = roughness * LD_DUAL_SCALES.y;
+    vec4 m0 = ld_ltc_matrix(r0, nv);
+    vec4 m1 = ld_ltc_matrix(r1, nv);
+    float a0 = ld_ltc_amplitude(r0, nv);
+    float a1 = ld_ltc_amplitude(r1, nv);
+    float key = 0.0;
+    if (any(greaterThan(u_ld_key_area_color, vec3(0.0))))  // a light that is off costs nothing (a uniform branch)
+        key = mix(ld_ltc_direct(n, v, frame, m1, a1, u_ld_key_area_dir, r1, u_ld_key_area_size, f0),
+                  ld_ltc_direct(n, v, frame, m0, a0, u_ld_key_area_dir, r0, u_ld_key_area_size, f0), LD_DUAL_MIX);
+    vec3 c = vec3(0.0);
+    for (int i = 1; i < LD_LIGHTS; ++i)
+        if (any(greaterThan(u_ld_light_color[i], vec3(0.0))))
+            c += u_ld_light_color[i]
+               * mix(ld_ltc_direct(n, v, frame, m1, a1, u_ld_light_dir[i], r1, u_ld_light_size[i], f0),
+                     ld_ltc_direct(n, v, frame, m0, a0, u_ld_light_dir[i], r0, u_ld_light_size[i], f0), LD_DUAL_MIX);
+#else
+    vec4 m0 = ld_ltc_matrix(roughness, nv);
+    float a0 = ld_ltc_amplitude(roughness, nv);
+    float key = 0.0;
+    if (any(greaterThan(u_ld_key_area_color, vec3(0.0))))
+        key = ld_ltc_direct(n, v, frame, m0, a0, u_ld_key_area_dir, roughness, u_ld_key_area_size, f0);
+    vec3 c = vec3(0.0);
+    for (int i = 1; i < LD_LIGHTS; ++i)
+        if (any(greaterThan(u_ld_light_color[i], vec3(0.0))))
+            c += u_ld_light_color[i] * ld_ltc_direct(n, v, frame, m0, a0, u_ld_light_dir[i], roughness,
+                                                     u_ld_light_size[i], f0);
+#endif
+    return vec4(c, key);
 }}
 """
 
@@ -964,6 +1169,9 @@ vec3 ld_env_cube(vec3 r, float roughness) {{
 #: FBO). Level 0 (`u_samples` 1) is `ld_studio(d, 0)`; a rougher level is the GGX importance-sampled mean of it around
 #: the texel's direction (N = V = R, weighted by N.L), `u_samples` Hammersley points. Corner fix (AD-039 C7): a corner
 #: texel takes the cube corner's direction, so the three texels meeting there are equal by construction.
+#: AD-049 E5: the prefilter's sample footprint factor - twin `lookdev_optics.CUBE_FILTER_K` (kept equal by a test).
+CUBE_FILTER_K = 1.25
+
 CUBE_PREFILTER_SRC = """
 uniform int u_face;
 uniform float u_size;
@@ -1012,13 +1220,20 @@ void main() {
         vec3 l = reflect(-n, h);
         float ndl = dot(n, l);
         if (ndl > 0.0) {
-            sum += ld_studio(l, 0.0) * ndl;
+            // AD-049 E5 (filtered importance sampling): the sample reads the studio with a lobe as wide as its share
+            // of the sphere, Omega_s = 4 / (N D(n.h)) - so a softbox shows once and soft, not as N sharp copies
+            float c2 = cos_t * cos_t;
+            float den = c2 * (a * a - 1.0) + 1.0;
+            float d = a * a / (PI * den * den);
+            float sigma = CUBE_FILTER_K * sqrt(2.0 / (PI * float(u_samples) * d));
+            float r_s = min(pow(sigma / TD_SIGMA_SCALE, 1.0 / (2.0 * TD_SIGMA_POWER)), 1.0);
+            sum += ld_studio(l, r_s) * ndl;
             weight += ndl;
         }
     }
     out_color = vec4(sum / max(weight, 1e-6), 1.0);
 }
-"""
+""".replace("CUBE_FILTER_K", repr(CUBE_FILTER_K))
 
 
 def cube_prefilter_sources() -> list[tuple[str, str]]:
@@ -1050,7 +1265,8 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
                  normal_map: bool = False, translucency_map: bool = False,
                  cube_env: bool = False, regions: bool = False,
                  area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
-                 relief_map: bool = False, flat: bool = False, key_spec: bool = False) -> list[tuple[str, str]]:
+                 relief_map: bool = False, flat: bool = False, key_spec: bool = False,
+                 area_spec: bool = False) -> list[tuple[str, str]]:
     """The skin program (AD-038 §3.2): the textured Worklight program's vertex and geometry sources formatted with the
     Worklight program's attribute locations, the LookDev fragment source. Variants: `ALBEDO_MAP`, `ENV_SPEC`; P3
     (AD-039 §2.3): `SHADOW` (S1), `DUAL_LOBE` (S3), `THICKNESS` (S4, needs `shadow`); S7 (§10): `ROUGHNESS_MAP`,
@@ -1059,7 +1275,8 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
     emitters); S9 (§24): `SOFT_SHADOW` (the key's penumbra from the blocker distance; needs `shadow`); AD-037 §15 (painted
     channels): `SPECULAR_MAP`, `RELIEF_MAP` (`LD_GEO_NORMAL` with a normal or relief map); `FLAT` (the display mode
     Flat: one normal per polygon from the store's face normals); AD-040 §15.14: `KEY_SPEC_SET` (a Stage-3 sample's
-    skin: the key's highlight as the mean over `u_ld_key_spec_dirs`, `LD_KEY_SPEC_SRC`). An effect that is
+    skin: the key's highlight as the mean over `u_ld_key_spec_dirs`, `LD_KEY_SPEC_SRC`); AD-049: `AREA_SPEC` (the
+    lights' highlights as LTC integrals over their discs, `LD_LTC_SRC`; not with `KEY_SPEC_SET`). An effect that is
     off leaves no text behind
     (its library string is not appended, its body blocks are resolved away), so every effect off = M1's sources."""
     from .eye_shaders import _without
@@ -1071,13 +1288,16 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
         raise ValueError("SOFT_SHADOW softens the key's map lookups: it needs SHADOW (AD-039 §24)")
     if cube_env and not env_spec:
         raise ValueError("CUBE_ENV is the studio's reflection: it needs ENV_SPEC (AD-039 §8)")
+    if area_spec and key_spec:
+        raise ValueError("AREA_SPEC integrates the whole key's disc: a sample needs no KEY_SPEC_SET (AD-049 E3)")
     maps = roughness_map or normal_map or translucency_map or specular_map or relief_map
     flags = (("ALBEDO_MAP", albedo_map), ("ENV_SPEC", env_spec), ("SHADOW", shadow), ("DUAL_LOBE", dual_lobe),
              ("THICKNESS", thickness), ("ROUGHNESS_MAP", roughness_map), ("NORMAL_MAP", normal_map),
              ("TRANSLUCENCY_MAP", translucency_map), ("LD_MAP_UV", maps), ("CUBE_ENV", cube_env),
              ("REGIONS", regions), ("AREA_DIFFUSE", area_diffuse), ("SOFT_SHADOW", soft_shadow),
              ("SPECULAR_MAP", specular_map), ("RELIEF_MAP", relief_map),
-             ("LD_GEO_NORMAL", normal_map or relief_map), ("FLAT", flat), ("KEY_SPEC_SET", key_spec))
+             ("LD_GEO_NORMAL", normal_map or relief_map), ("FLAT", flat), ("KEY_SPEC_SET", key_spec),
+             ("AREA_SPEC", area_spec))
     defines = "".join(f"#define {name} 1\n" for name, on in flags if on)
     body = SKIN_BODY
     for name, on in flags[2:]:
@@ -1089,7 +1309,7 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
                + (LD_SOFT_SHADOW_DEPTH_SRC if soft_shadow and not thickness else "")
                + (LD_SOFT_SHADOW_SRC if soft_shadow else "")
                + (LD_NORMAL_MAP_SRC if normal_map or relief_map else "") + (LD_CUBE_SRC if cube_env else "")
-               + (LD_KEY_SPEC_SRC if key_spec else ""))
+               + (LD_KEY_SPEC_SRC if key_spec else "") + (LD_LTC_SRC if area_spec else ""))
     fragment = "#version 330 core\n" + defines + library + body
     return [(TEXTURED_VERTEX_SRC.format(**locations), "vertex"), (TEXTURED_GEOMETRY_SRC, "geometry"),
             (fragment, "fragment")]

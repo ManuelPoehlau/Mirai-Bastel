@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, fields
+from pathlib import Path
 
 import numpy as np
 
@@ -40,6 +41,7 @@ from .light_rig import kelvin_to_rgb
 from .lookdev_shaders import (SOFT_SHADOW_BAND_LIFT, SOFT_SHADOW_CONE, SOFT_SHADOW_FADE, SOFT_SHADOW_LEVEL,
                               SOFT_SHADOW_MAX, SOFT_SHADOW_NEAR, SOFT_SHADOW_PCF_MIN, SOFT_SHADOW_PCF_TAPS,
                               SOFT_SHADOW_SEARCH, SOFT_SHADOW_SEARCH_MIN, SOFT_SHADOW_SEARCH_TAPS)
+from .lookdev_shaders import LTC_FADE_SIZE
 from .lookdev_shaders import (AREA_SIN_MAX, AREA_SIN_MIN, CUBE_LEVELS, CUBE_SAMPLES, DUAL_LOBE_MIX, DUAL_LOBE_SCALES, MAX_STUDIO, NORMAL_MAP_ZERO,
                               SHADOW_DEPTH_BIAS, SHADOW_WRAP_LIFT, THICKNESS_EDGE, THICKNESS_FACE, THICKNESS_SCALE,
                               TONE_CURVES)
@@ -448,6 +450,231 @@ def ld_specular_dual(n, v, roughness, f0, values: dict) -> np.ndarray:
     return out
 
 
+# -- AD-049: the lights' highlight as LTC over the light's disc --------------------------------------------------------
+
+LTC_PATH = Path(__file__).resolve().parent / "data" / "lookdev_ltc.npz"
+_LTC = None
+
+
+def ltc_table() -> dict:
+    """The fitted table (`tools/lookdev_ltc_fit.py`): `matrix` (64, 64, 4) the forward M's (a, b, d, e) of
+    [[a, 0, b], [0, 1, 0], [d, 0, e]], `amplitude` (64, 64, 2) = (A, B), `sphere` (64, 64); index [j, i], loaded once."""
+    global _LTC
+    if _LTC is None:
+        with np.load(LTC_PATH) as data:
+            _LTC = {name: np.asarray(data[name], dtype=np.float64) for name in ("matrix", "amplitude", "sphere")}
+    return _LTC
+
+
+def ltc_texture_data() -> np.ndarray:
+    """The skin's LTC texture (128, 64, 4) float32, row 0 first (GL's v = 0): rows 0-63 the matrix (a, b, d, e), rows
+    64-127 (A, B, 0, sphere) - `LD_LTC_SRC` reads the halves at v / 2 and 0.5 + v / 2."""
+    t = ltc_table()
+    second = np.concatenate([t["amplitude"], np.zeros(t["sphere"].shape + (1,)), t["sphere"][..., None]], -1)
+    return np.concatenate([t["matrix"], second], 0).astype(np.float32)
+
+
+def _ltc_bilinear(table, u, v) -> np.ndarray:
+    """GL's bilinear fetch of a 64² table (index [j, i]) at u, v in [0, 1] mapped to the texel centres 0 ... 63."""
+    side = table.shape[0]
+    x = np.clip(np.asarray(u, dtype=np.float64), 0.0, 1.0) * (side - 1)
+    y = np.clip(np.asarray(v, dtype=np.float64), 0.0, 1.0) * (side - 1)
+    x0 = np.minimum(np.floor(x).astype(int), side - 2)
+    y0 = np.minimum(np.floor(y).astype(int), side - 2)
+    fx, fy = (x - x0)[..., None], (y - y0)[..., None]
+    return ((table[y0, x0] * (1 - fx) + table[y0, x0 + 1] * fx) * (1 - fy)
+            + (table[y0 + 1, x0] * (1 - fx) + table[y0 + 1, x0 + 1] * fx) * fy)
+
+
+def ltc_lookup(roughness, nv) -> tuple[np.ndarray, np.ndarray]:
+    """GLSL `ld_ltc_matrix` / `ld_ltc_amplitude`: (the matrix's (a, b, d, e), (A, B)) at the perceptual roughness
+    (clamped to [`MIN_DIRECT_ROUGHNESS`, 1], as `direct_specular`) and n.v (u = r, v = sqrt(1 - n.v))."""
+    r = np.clip(np.maximum(np.asarray(roughness, dtype=np.float64), eo.MIN_DIRECT_ROUGHNESS), 0.0, 1.0)
+    t = np.sqrt(1.0 - np.clip(np.asarray(nv, dtype=np.float64), 0.0, 1.0))
+    table = ltc_table()
+    return _ltc_bilinear(table["matrix"], r, t), _ltc_bilinear(table["amplitude"], r, t)
+
+
+def ltc_sphere(elevation, form) -> np.ndarray:
+    """GLSL `ld_ltc_sphere`: the horizon-clipped sphere's integral over its form factor (u = elevation / 2 + 1 / 2,
+    v = the form factor)."""
+    u = np.asarray(elevation, dtype=np.float64) * 0.5 + 0.5
+    return _ltc_bilinear(ltc_table()["sphere"][..., None], u, form)[..., 0]
+
+
+def ltc_basis(w) -> tuple[np.ndarray, np.ndarray]:
+    """GLSL `ld_ltc_basis`: two unit vectors completing unit `w` to an orthonormal frame (Duff et al. 2017)."""
+    w = np.asarray(w, dtype=np.float64)
+    s = np.where(w[..., 2] >= 0.0, 1.0, -1.0)
+    a = -1.0 / (s + w[..., 2])
+    b = w[..., 0] * w[..., 1] * a
+    u1 = np.stack([1.0 + s * w[..., 0] ** 2 * a, s * b, -s * w[..., 0]], -1)
+    u2 = np.stack([b, s + w[..., 1] ** 2 * a, -w[..., 1]], -1)
+    return u1, u2
+
+
+def ltc_frame(n, v) -> np.ndarray:
+    """GLSL `ld_ltc_frame`: (..., 3, 3) rows t1, t2, n - the LTC's local frame (n = z, v in the xz plane); with v along
+    n any frame around n."""
+    n = np.asarray(n, dtype=np.float64)
+    v = np.asarray(v, dtype=np.float64)
+    t1 = v - n * np.sum(n * v, -1, keepdims=True)
+    length = np.sum(t1 * t1, -1, keepdims=True)
+    t1 = np.where(length > 1e-12, t1 / np.sqrt(np.maximum(length, 1e-300)), ltc_basis(n)[0])
+    return np.stack([t1, np.cross(n, t1), n], -2)
+
+
+def _m_apply(m, x, transpose: bool = False) -> np.ndarray:
+    a, b, d, e = (m[..., i] for i in range(4))
+    if transpose:
+        return np.stack([a * x[..., 0] + d * x[..., 2], x[..., 1], b * x[..., 0] + e * x[..., 2]], -1)
+    return np.stack([a * x[..., 0] + b * x[..., 2], x[..., 1], d * x[..., 0] + e * x[..., 2]], -1)
+
+
+def ltc_disc_form(m, l, tau, newton: int | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """GLSL `ld_ltc_disc_form` (AD-049 §3): the cone of directions toward the disc of half angle sigma around unit `l`
+    (the LTC frame), mapped by the LTC's M^-1 - an elliptical cone. Returns (F / sin² sigma, F, the cone axis's z): F
+    its form factor ((1 / pi) x the cosine-weighted solid angle, unclipped), the axis the clipped-sphere table's
+    elevation. `tau` = tan² sigma. The cone is omega^T Q omega <= 0 with Q = M^T (I - l l^T / cos² sigma) M; in the frame
+    (u1, u2, w), w = M^T l / |M^T l| (Q is positive definite on w's plane), its negative eigenvalue -mu solves the
+    secular equation mu (1 + g^T (G + mu)^-1 G^-1 g) = det(M)² tau / det G - a cubic, started at its closed-form largest
+    root (in mu or in y = t / mu, whichever is the better conditioned) and `newton` (default `LTC_NEWTON`) Newton steps,
+    never below two lower bounds; then F = mu / sqrt((lambda1 +
+    mu)(lambda2 + mu)) with the positive eigenvalues' product from det S (1 + |S^-1 g|²), S = G + mu."""
+    from .lookdev_shaders import LTC_NEWTON
+
+    newton = LTC_NEWTON if newton is None else int(newton)
+    m = np.asarray(m, dtype=np.float64)
+    l = np.asarray(l, dtype=np.float64)
+    tau = np.asarray(tau, dtype=np.float64)
+    det = m[..., 0] * m[..., 3] - m[..., 1] * m[..., 2]
+    w = _m_apply(m, l, transpose=True)
+    w = w / np.linalg.norm(w, axis=-1, keepdims=True)
+    u1, u2 = ltc_basis(w)
+    m1, m2, mw = _m_apply(m, u1), _m_apply(m, u2), _m_apply(m, w)
+    g11, g12, g22 = np.sum(m1 * m1, -1), np.sum(m1 * m2, -1), np.sum(m2 * m2, -1)
+    g1, g2 = np.sum(m1 * mw, -1), np.sum(m2 * mw, -1)
+    det_g = g11 * g22 - g12 * g12
+    trace_g = g11 + g22
+    a1, a2 = g22 * g1 - g12 * g2, g11 * g2 - g12 * g1  # adj(G) g
+    z1, z2 = a1 / det_g, a2 / det_g  # G^-1 g
+    c = det * det / det_g
+    t = c * tau
+    sc = g1 * z1 + g2 * z2
+    lower = np.maximum(t / (1.0 + z1 * z1 + z2 * z2), t - sc)
+    # the cubic mu³ + c2 mu² + c1 mu + c0 (h(mu) x det(G + mu)): its largest root in closed form (three real roots)
+    c2 = trace_g - t + sc
+    c1 = det_g - t * trace_g + (a1 * a1 + a2 * a2) / det_g
+    c0 = -t * det_g
+    p = np.minimum(c1 - c2 * c2 / 3.0, -1e-30)
+    q = 2.0 * c2 * c2 * c2 / 27.0 - c2 * c1 / 3.0 + c0
+    r = np.sqrt(-p / 3.0)
+    root = 2.0 * r * np.cos(np.arccos(np.clip(-q / (2.0 * r * r * r), -1.0, 1.0)) / 3.0) - c2 / 3.0
+    # the same cubic in y = t / mu (bounded coefficients, y in (0, 1 + |z|²]): where mu lies close to another root on
+    # the roots' scale (grazing, glossy) the form above cancels and y is the dominant root instead (AD-049 §3.3)
+    ya = -c1 / det_g
+    yb = -c2 * t / det_g
+    yc = -t * t / det_g
+    yp = np.minimum(yb - ya * ya / 3.0, -1e-30)
+    yq = 2.0 * ya * ya * ya / 27.0 - ya * yb / 3.0 + yc
+    yr = np.sqrt(-yp / 3.0)
+    y = 2.0 * yr * np.cos(np.arccos(np.clip(-yq / (2.0 * yr * yr * yr), -1.0, 1.0)) / 3.0) - ya / 3.0
+    reciprocal = (y > 0.0) & (yr * np.abs(root) < r * y)  # the smaller relative error: scale / root
+    mu = np.maximum(lower, np.where(reciprocal, t / np.where(y > 0.0, y, 1.0), root))
+
+    def solve(mu):
+        det_s = det_g + mu * trace_g + mu * mu
+        y = (((g22 + mu) * z1 - g12 * z2) / det_s, ((g11 + mu) * z2 - g12 * z1) / det_s)  # S^-1 G^-1 g
+        yg = (((g22 + mu) * g1 - g12 * g2) / det_s, ((g11 + mu) * g2 - g12 * g1) / det_s)  # S^-1 g
+        return det_s, y, yg
+
+    for _ in range(newton):
+        _det_s, y, yg = solve(mu)
+        psi = g1 * y[0] + g2 * y[1]
+        h = mu * (1.0 + psi) - t
+        dh = 1.0 + psi - mu * (yg[0] * y[0] + yg[1] * y[1])
+        mu = np.maximum(lower, mu - h / dh)
+    det_s, y, yg = solve(mu)
+    mu_tau = c / (1.0 + g1 * y[0] + g2 * y[1])  # mu / tau at the root, finite at tau = 0
+    form_sin2 = mu_tau * (1.0 + tau) / np.sqrt(det_s * (1.0 + yg[0] * yg[0] + yg[1] * yg[1]))
+    axis = w - yg[0][..., None] * u1 - yg[1][..., None] * u2
+    axis_z = axis[..., 2] / np.linalg.norm(axis, axis=-1)
+    return form_sin2, form_sin2 * tau / (1.0 + tau), axis_z
+
+
+def ld_ltc_direct(n, v, l, roughness, size, f0) -> np.ndarray:
+    """GLSL `ld_ltc_direct` (AD-049 E1): one light's highlight per unit of its colour - the GGX over the light's disc of
+    angular radius sigma (sin sigma = size x `AREA_SIN_MAX`, the S8 / Stage-3 mapping, radiance colour / (pi sin²
+    sigma)) as an LTC integral: A x Schlick(f0, v.h at the disc's centre) x clipped sphere(axis, F) x F / sin² sigma /
+    pi. The Fresnel is the point light's at the disc's centre, not the table's lobe average f0 A + (1 - f0) B (AD-049
+    §3.4: the average put up to 2 x the light on a grazing silhouette). Below `LTC_FADE_SIZE` it fades from the widened
+    point lobe (`ld_lobe`; size 0 = `direct_specular`, the point light): the LTC's own fit error at a point light (up to
+    31 % of the peak on a grazing pixel at roughness 0.6) would otherwise jump in at the first step above 0 (§3.5). A disc
+    wholly below the horizon (n.l <= -sin sigma) gives 0, as the reference."""
+    n, v, l = (np.asarray(x, dtype=np.float64) for x in (n, v, l))
+    shape = np.broadcast_shapes(n.shape, v.shape, l.shape)
+    n, v, l = (np.broadcast_to(x, shape) for x in (n, v, l))
+    size = np.clip(np.asarray(size, dtype=np.float64), 0.0, 1.0)
+    nv = np.maximum(np.sum(n * v, -1), 1e-4)
+    m, amp = ltc_lookup(roughness, nv)
+    frame = ltc_frame(n, v)
+    l_loc = np.einsum("...ij,...j->...i", frame, l)
+    s = size * AREA_SIN_MAX
+    tau = s * s / (1.0 - s * s)
+    form_sin2, form, axis_z = ltc_disc_form(m, l_loc, np.broadcast_to(tau, shape[:-1]))
+    h = eo.normalize(v + l)
+    fresnel = eo.schlick_scalar(f0, np.maximum(np.sum(v * h, -1), 0.0))
+    value = amp[..., 0] * fresnel * ltc_sphere(axis_z, form) * form_sin2 / math.pi
+    point = direct_specular(n, v, l, ld_lobe(roughness, size), f0)
+    below = np.sum(n * l, -1) <= -s  # the whole disc below the horizon: nothing (and no work on the GPU)
+    return np.where(below, 0.0, point + (value - point) * _smoothstep(0.0, LTC_FADE_SIZE, size))
+
+
+def ld_ltc_dual(n, v, l, roughness, size, f0) -> np.ndarray:
+    """GLSL `ld_ltc_dual`: `ld_ltc_direct` for the two lobes of S3 (roughness x 0.75 and x 1.3, mixed 0.85 / 0.15)."""
+    roughness = np.asarray(roughness, dtype=np.float64)
+    return (DUAL_LOBE_MIX * ld_ltc_direct(n, v, l, roughness * DUAL_LOBE_SCALES[0], size, f0)
+            + (1.0 - DUAL_LOBE_MIX) * ld_ltc_direct(n, v, l, roughness * DUAL_LOBE_SCALES[1], size, f0))
+
+
+def area_key(values: dict) -> tuple:
+    """The key the LTC highlight integrates (AD-049 E2): (direction, colour, size) of the frame's whole key - the
+    `u_ld_key_area_*` entries, which a Stage-3 sample does not change (falls back to the light arrays' element 0)."""
+    if "u_ld_key_area_dir" in values:
+        return values["u_ld_key_area_dir"], values["u_ld_key_area_color"], values["u_ld_key_area_size"]
+    return values["u_ld_light_dir"][0], values["u_ld_light_color"][0], values["u_ld_light_size"][0]
+
+
+def ld_specular_ltc(n, v, roughness, f0, values: dict, dual: bool = False) -> np.ndarray:
+    """GLSL `ld_specular_area` (the `AREA_SPEC` variant) as the body adds it: its rgb (fill and rim) plus the key's
+    colour x its w - the three lights' highlights as `ld_ltc_direct` (`dual`: `ld_ltc_dual`), the key's from
+    `area_key`."""
+    direct = ld_ltc_dual if dual else ld_ltc_direct
+    lights = [area_key(values)] + list(zip(values["u_ld_light_dir"][1:], values["u_ld_light_color"][1:],
+                                           values["u_ld_light_size"][1:]))
+    out = 0.0
+    for d, c, s in lights:
+        out = out + np.asarray(c) * direct(n, v, d, roughness, s, f0)[..., None]
+    return out
+
+
+def disc_specular_reference(n, v, l, roughness, size, f0, count: int = 4096, dual: bool = False) -> np.ndarray:
+    """The brute-force disc integral `ld_ltc_direct` approximates: `count` point highlights (`direct_specular`, or the
+    dual lobe's) over the light's disc (`key_cap_directions`, the Vogel set uniform in solid angle), times
+    `key_sample_scale` - the mean of Stage 3's samples with infinitely many."""
+    n, v = np.asarray(n, dtype=np.float64), np.asarray(v, dtype=np.float64)
+    dirs = key_cap_directions(l, size, count)
+    total = 0.0
+    for d in dirs:
+        if dual:
+            total = total + (DUAL_LOBE_MIX * direct_specular(n, v, d, np.asarray(roughness) * DUAL_LOBE_SCALES[0], f0)
+                             + (1.0 - DUAL_LOBE_MIX)
+                             * direct_specular(n, v, d, np.asarray(roughness) * DUAL_LOBE_SCALES[1], f0))
+        else:
+            total = total + direct_specular(n, v, d, roughness, f0)
+    return total / count * key_sample_scale(size)
+
+
 # -- S1: the key shadow map (AD-039 §4) --------------------------------------------------------------------------------
 
 #: `PROVISIONAL` fixed setting (AD-039 §4, Q-P3-3; P3-0 run 2 on the reference PC): 1024² DEPTH_COMPONENT24, 3 x 3
@@ -582,28 +809,36 @@ def pcf_visibility(depth: np.ndarray, sp, scale: float = 1.0, slope=(0.0, 0.0)) 
 
 
 def ld_key_shadowed(albedo, n, v, wrap, roughness, f0, values: dict, visibility, wrap_visibility=None,
-                    dual: bool = False, area: bool = False) -> np.ndarray:
+                    dual: bool = False, area: bool = False, ltc: bool = False) -> np.ndarray:
     """The skin's light with the `SHADOW` block (AD-039 §4 / §16.7): albedo x `ld_diffuse` + `ld_specular`, minus the
     key's own term in shadow - its Lambert part and highlight times (1 - visibility), the wrap's excess past Lambert
     times (1 - wrap_visibility), the map's answer at the point lifted out along the normal (`shadow_coords(...,
     lift=SHADOW_WRAP_LIFT)`; None = `visibility`). `dual` (S3): the highlights as two lobes (`DUAL_LOBE`). `area` (S8):
     the diffuse term as finite emitters (`AREA_DIFFUSE`); the key's band past its terminator joins the wrap's excess
-    under `wrap_visibility` (AD-039 §23, rule „lifted“)."""
+    under `wrap_visibility` (AD-039 §23, rule „lifted“). `ltc` (AD-049, `AREA_SPEC`): the highlights as LTC integrals
+    over the lights' discs (`ld_specular_ltc`); the key's whole highlight (`area_key`, a Stage-3 sample's frame key)
+    times (1 - visibility)."""
     albedo = np.asarray(albedo, dtype=np.float64)
     n = np.asarray(n, dtype=np.float64)
     vis = np.asarray(visibility, dtype=np.float64)[..., None]
     vis_wrap = vis if wrap_visibility is None else np.asarray(wrap_visibility, dtype=np.float64)[..., None]
-    specular = ld_specular_dual if dual else ld_specular
-    colour = albedo * (ld_diffuse_area if area else ld_diffuse)(n, wrap, values) + specular(n, v, roughness, f0, values)
+    if ltc:
+        specular = ld_specular_ltc(n, v, roughness, f0, values, dual)
+    else:
+        specular = (ld_specular_dual if dual else ld_specular)(n, v, roughness, f0, values)
+    colour = albedo * (ld_diffuse_area if area else ld_diffuse)(n, wrap, values) + specular
     d, c, s = values["u_ld_light_dir"][0], values["u_ld_light_color"][0], values["u_ld_light_size"][0]
     ndl = np.sum(n * np.asarray(d), -1)
     lambert = np.maximum(ndl, 0.0)[..., None]
+    key_wrap = ld_area_wrap(ndl, wrap, s) if area else ld_wrap(ndl, wrap)
+    key = np.asarray(c) * (albedo * ((1.0 - vis) * lambert + (1.0 - vis_wrap) * (key_wrap - lambert)))
+    if ltc:
+        kd, kc, ks = area_key(values)
+        key_specular = (ld_ltc_dual if dual else ld_ltc_direct)(n, v, kd, roughness, ks, f0)
+        return colour - key - np.asarray(kc) * ((1.0 - vis) * key_specular[..., None])
     key_specular = (ld_direct_dual(n, v, d, roughness, s, f0) if dual
                     else direct_specular(n, v, d, ld_lobe(roughness, s), f0))
-    key_wrap = ld_area_wrap(ndl, wrap, s) if area else ld_wrap(ndl, wrap)
-    key = np.asarray(c) * (albedo * ((1.0 - vis) * lambert + (1.0 - vis_wrap) * (key_wrap - lambert))
-                           + (1.0 - vis) * key_specular[..., None])
-    return colour - key
+    return colour - key - np.asarray(c) * ((1.0 - vis) * key_specular[..., None])
 
 
 # -- S4: the key's light through thin parts (AD-039 §7) ---------------------------------------------------------------
@@ -843,6 +1078,11 @@ def radical_inverse(i) -> np.ndarray:
     return bits.astype(np.float64) * 2.3283064365386963e-10
 
 
+#: AD-049 E5: the prefilter's sample footprint factor (`cube_sample_roughness`), chosen against a 4096-sample reference
+#: (`experiments/lookdev_area_spec/prefilter.py`).
+CUBE_FILTER_K = 1.25
+
+
 def cube_level_roughness(level: int) -> float:
     """The perceptual roughness the cube's `level` is prefiltered at: level / (levels - 1)."""
     return float(level) / float(CUBE_LEVELS - 1)
@@ -853,10 +1093,26 @@ def cube_lod(roughness) -> np.ndarray:
     return np.clip(np.asarray(roughness, dtype=np.float64), 0.0, 1.0) * float(CUBE_LEVELS - 1)
 
 
-def prefilter_ggx(n, roughness: float, studio: Studio, samples: int = CUBE_SAMPLES) -> np.ndarray:
+def cube_sample_roughness(cos_h, alpha: float, samples: int, k: float | None = None) -> np.ndarray:
+    """AD-049 E5 (filtered importance sampling): the roughness whose `ld_studio` lobe is as wide as one prefilter
+    sample's share of the sphere - Omega_s = 1 / (N pdf) = 4 / (N D(n.h)) (N = V: pdf_l = D / 4), sigma = k x
+    sqrt(Omega_s / 2 pi) (a Gaussian of the same solid angle), r = (sigma / TD_SIGMA_SCALE)^(1 / (2 TD_SIGMA_POWER)) -
+    the inverse of `ld_studio`'s lobe. GLSL `ld_cube_sample_roughness`."""
+    k = CUBE_FILTER_K if k is None else float(k)
+    a2 = alpha * alpha
+    c2 = np.asarray(cos_h, dtype=np.float64) ** 2
+    d = a2 / (math.pi * (c2 * (a2 - 1.0) + 1.0) ** 2)
+    sigma = k * np.sqrt(4.0 / (samples * d) / (2.0 * math.pi))
+    return np.minimum((sigma / eo.TD_SIGMA_SCALE) ** (1.0 / (2.0 * eo.TD_SIGMA_POWER)), 1.0)
+
+
+def prefilter_ggx(n, roughness: float, studio: Studio, samples: int = CUBE_SAMPLES, filtered: bool = True,
+                  k: float | None = None) -> np.ndarray:
     """The prefilter's texel (GLSL `CUBE_PREFILTER_SRC`), linear rgb (..., 3) at unit directions `n` (studio frame):
-    with `samples` <= 1 the sharp studio `ld_studio(n, 0)`; else the N.L-weighted mean of `ld_studio(l, 0)` over
-    `samples` GGX importance samples (Hammersley) of alpha = max(roughness², 1e-3), N = V = R."""
+    with `samples` <= 1 the sharp studio `ld_studio(n, 0)`; else the N.L-weighted mean over `samples` GGX importance
+    samples (Hammersley) of alpha = max(roughness², 1e-3), N = V = R, each reading `ld_studio(l, r_s)` with the sample's
+    own footprint `cube_sample_roughness` (AD-049 E5; `filtered` False: the sharp studio, the old prefilter whose
+    softboxes showed as several copies)."""
     n = eo.normalize(np.asarray(n, dtype=np.float64))
     if samples <= 1:
         return ld_studio(n, 0.0, studio)
@@ -875,7 +1131,8 @@ def prefilter_ggx(n, roughness: float, studio: Studio, samples: int = CUBE_SAMPL
         l = 2.0 * np.sum(n * h, axis=-1, keepdims=True) * h - n
         ndl = np.sum(n * l, axis=-1)
         lit = ndl > 0.0
-        total = total + np.where(lit[..., None], ld_studio(l, 0.0, studio) * ndl[..., None], 0.0)
+        r_s = float(cube_sample_roughness(cos_t, a, samples, k)) if filtered else 0.0  # the same for every texel
+        total = total + np.where(lit[..., None], ld_studio(l, r_s, studio) * ndl[..., None], 0.0)
         weight = weight + np.where(lit, ndl, 0.0)
     return total / np.maximum(weight, 1e-6)[..., None]
 
@@ -961,6 +1218,10 @@ def frame_uniforms(state: LookdevState, camera=None) -> dict:
         "u_ambient": 0.0,
     }
     values.update(studio_uniforms(state.studio))
+    # AD-049 E2: the key the skin's LTC highlight integrates - the frame's whole key; a Stage-3 sample keeps these
+    values["u_ld_key_area_dir"] = _vec(dirs[0])
+    values["u_ld_key_area_color"] = _vec(colours[0])
+    values["u_ld_key_area_size"] = float(lights[0].size)
     return key_sample_frame(values, dirs[0], 1.0, float(lights[0].size))
 
 

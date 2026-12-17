@@ -12,6 +12,7 @@ import ctypes
 import dataclasses
 
 import tests._bootstrap  # noqa: F401
+from tests._lookdev_keys import area, short
 
 import numpy as np
 import pytest
@@ -145,13 +146,13 @@ def test_a_flat_normal_map_and_white_grey_maps_change_no_pixel(gl_window, tmp_pa
     viewport = _viewport(gl_window, _plane(), glossy, camera)
     state = _state(key_az=200.0, key_el=35.0)
     plain = _draw(gl_window, viewport, glossy, state)
-    assert (False, True, False, False, False) in viewport.lookdev_pass.programs
+    assert area((False, True, False, False, False)) in viewport.lookdev_pass.programs
     assert viewport.lookdev_pass.features is None  # the maps on, but no map drawn: nothing probed (AD-039 §2.2)
     mapped = dataclasses.replace(glossy, normal_map=_png(tmp_path, "flat", (128, 128, 255)),
                                  roughness_map=_png(tmp_path, "white", (255, 255, 255)),
                                  translucency_map=_png(tmp_path, "white2", (255, 255, 255)))
     with_maps = _draw(gl_window, viewport, mapped, state)
-    assert (False, True, False, False, False, True, True, True) in viewport.lookdev_pass.programs
+    assert area((False, True, False, False, False, True, True, True)) in viewport.lookdev_pass.programs
     assert plain.max() > 40 and np.abs(with_maps - plain).max() <= 1
     # the effect off: the maps are not drawn, the frame is the one without them
     assert np.array_equal(_draw(gl_window, viewport, mapped, _state(key_az=200.0, key_el=35.0, effects=NO_MAPS)),
@@ -237,7 +238,7 @@ def test_a_face_without_uvs_reads_no_map(gl_window, tmp_path):
     viewport = _viewport(gl_window, _plane(uv_faces=lambda index: False), MATTE)  # no UVs at all: no map, no UV request
     plain = _draw(gl_window, viewport, MATTE, state)
     assert np.array_equal(_draw(gl_window, viewport, dataclasses.replace(MATTE, normal_map=path), state), plain)
-    assert all(len(key) == 5 for key in viewport.lookdev_pass.programs)
+    assert all(len(short(key)) == 5 for key in viewport.lookdev_pass.programs)
     _release(viewport)
 
 

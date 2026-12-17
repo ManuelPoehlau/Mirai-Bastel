@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 import tests._bootstrap  # noqa: F401
+from tests._lookdev_keys import area
 
 import numpy as np
 import pytest
@@ -577,6 +578,7 @@ def test_the_shadow_off_draws_m1_and_creates_nothing(gl_window):
     assert skin_sources_digest(shadow=False) == (12, PINNED_SKIN_SOURCES_SHA256)
     camera = OrbitCamera(target=(0.0, 0.2, 0.0), distance=5.5, yaw=0.3, pitch=0.75)
     viewport = _viewport(gl_window, {"ground": _ground(), "box": _box(*BOX)}, camera)
+    viewport.lookdev_pass.area_spec = False  # AD-049 E3: the dev switch - the earlier sources' point highlights
     viewport.set_shading("lookdev", _state(effects=OFF))
     off = _frame(gl_window, viewport)
     passes = viewport.lookdev_pass
@@ -610,6 +612,7 @@ def test_the_dual_lobe_off_draws_s1_and_on_changes_the_highlight(gl_window):
 
     camera = OrbitCamera(target=(0.0, 0.2, 0.0), distance=5.5, yaw=0.3, pitch=0.75)
     viewport = _viewport(gl_window, {"ground": _ground(), "box": _box(*BOX)}, camera)
+    viewport.lookdev_pass.area_spec = False  # AD-049 E3: the dev switch - the earlier sources' point highlights
     s1 = lo.LookdevEffects(dual_lobe=False, thickness=False, cube=False)
     state = _state(key_az=120.0, key_el=40.0, size=0.1, effects=s1)
     viewport.set_shading("lookdev", state)
@@ -631,7 +634,7 @@ def test_the_dual_lobe_off_draws_s1_and_on_changes_the_highlight(gl_window):
     viewport.set_shading("lookdev", _state(key_az=30.0, key_el=30.0,
                                            effects=lo.LookdevEffects(thickness=False, cube=False)))
     on = _frame(gl_window, viewport)
-    assert (False, True, True, True, False) in viewport.lookdev_pass.programs
+    assert area((False, True, True, True, False)) in viewport.lookdev_pass.programs
     changed = np.abs(on - off).max(axis=-1) > 2
     assert changed.sum() > 50, changed.sum()
     _release(viewport)
@@ -693,7 +696,7 @@ def test_the_thickness_lets_a_thin_slab_through_and_not_a_thick_block(gl_window)
     which is 0 face-on."""
     viewport = _backlit(gl_window, lo.LookdevEffects(cube=False))
     pixels = _frame(gl_window, viewport)
-    assert (False, True, True, True, True) in viewport.lookdev_pass.programs
+    assert area((False, True, True, True, True)) in viewport.lookdev_pass.programs
     frame = viewport.lookdev_frame()
     n = np.array([0.0, 0.0, 1.0])
     albedo = lo.srgb_decode(BACKLIT.base_color)
@@ -723,6 +726,7 @@ def test_the_thickness_off_draws_s3_and_binds_nothing_on_unit_7(gl_window):
     from pyglet.graphics.shader import Shader, ShaderProgram
 
     viewport = _backlit(gl_window, lo.LookdevEffects(thickness=False, cube=False))
+    viewport.lookdev_pass.area_spec = False  # AD-049 E3: the dev switch - the earlier sources' point highlights
     viewport.set_shading("lookdev", _state(key_az=150.0, key_el=20.0,
                                            effects=lo.LookdevEffects(thickness=False, cube=False)))
     s3 = _frame(gl_window, viewport)

@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 
 import tests._bootstrap  # noqa: F401
+from tests._lookdev_keys import area, short
 
 import numpy as np
 import pytest
@@ -176,11 +177,11 @@ def test_the_effect_off_draws_one_material_and_frees_the_slots(gl_window):
     looked = _with_regions(GREY, (RED, a), (BLUE, b))
     assert np.array_equal(_frame(gl_window, viewport, looked, _state(NO_REGIONS)), grey)
     assert not viewport.render_mesh.store.has(TRIANGLE_MATERIALS) and not viewport.render_mesh.triangle_material_slots
-    assert set(viewport.lookdev_pass.programs) == keys_before and all(len(k) < 10 for k in keys_before)
+    assert set(viewport.lookdev_pass.programs) == keys_before and all(len(short(k)) < 10 for k in keys_before)
     _frame(gl_window, viewport, looked, _state())
     assert viewport.render_mesh.store.has(TRIANGLE_MATERIALS)
-    assert [k for k in viewport.lookdev_pass.programs if len(k) == 10] == [
-        (False, True, False, False, False, False, False, False, False, True)]
+    assert [k for k in viewport.lookdev_pass.programs if len(short(k)) == 10] == [
+        area((False, True, False, False, False, False, False, False, False, True))]
     # off again: the slots go, the frame is the one-material frame again
     assert np.array_equal(_frame(gl_window, viewport, looked, _state(NO_REGIONS)), grey)
     assert not viewport.render_mesh.store.has(TRIANGLE_MATERIALS)
@@ -292,5 +293,5 @@ def test_prepare_compiles_the_regions_program(gl_window):
     viewport.set_shading("lookdev", _state())
     assert viewport.lookdev_prepare_needed()
     assert viewport.prepare_lookdev() == 1 and not viewport.lookdev_prepare_needed()
-    assert [len(k) for k in viewport.lookdev_pass.programs] == [10]
+    assert [len(short(k)) for k in viewport.lookdev_pass.programs] == [10]
     _release(viewport)

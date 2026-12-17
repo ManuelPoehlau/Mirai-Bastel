@@ -5,7 +5,9 @@ environment, and the eye stays on the analytic studio (§8).
 
 - **Content and prefilter** (`lookdev_shaders.CUBE_PREFILTER_SRC`, `PROVISIONAL` fixed setting): level 0 is
   `ld_studio(d, 0)`, level L the GGX importance-sampled prefilter of it at roughness L / (levels - 1), 64 samples, the
-  corner fix (AD-039 C7). Twins: `lookdev_optics.cube_texel_directions` / `prefilter_ggx`.
+  corner fix (AD-039 C7). AD-049 E5: filtered importance sampling - each sample reads `ld_studio(l, r_s)` with a lobe as
+  wide as its share of the sphere (`CUBE_FILTER_K`), so a softbox shows once and soft instead of as several sharp
+  copies. Twins: `lookdev_optics.cube_texel_directions` / `prefilter_ggx` / `cube_sample_roughness`.
 - **When** (`update(studio)`): only when the studio's *content* changes - the SH9 cache key (`Studio` is hashable,
   V21). Rotation and intensity stay uniforms (`u_ld_env_rot`, `u_ld_env_intensity`). `prefilters` counts the builds.
 - **No cube is ever a render target (AD-039 §11.1 run 4 / 5, §28):** on the reference PC's card (GeForce 9800 GTX+,

@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 
 import tests._bootstrap  # noqa: F401
+from tests._lookdev_keys import area, short
 
 import numpy as np
 import pytest
@@ -350,7 +351,7 @@ def test_entwurf_draws_no_shadow_and_a_tier_change_compiles_nothing(gl_window, h
     skin_keys, eye_keys = set(passes.programs), set(eyes.programs)
     wanted, _ = app.viewport._lookdev_programs()
     assert set(wanted) <= skin_keys
-    assert any(len(k) == 12 and k[-1] for k in skin_keys)  # S9 (idle) compiled
+    assert any(len(short(k)) == 12 and k[11] for k in skin_keys)  # S9 (idle) compiled
     assert any(not k[2] for k in skin_keys)  # Entwurf (no shadow) compiled
     for tier in ("entwurf", "mittel", "hoch", "auto"):
         assert app.set_lookdev_quality(tier=tier)

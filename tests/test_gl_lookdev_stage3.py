@@ -22,6 +22,7 @@ import dataclasses
 import math
 
 import tests._bootstrap  # noqa: F401
+from tests._lookdev_keys import area, short
 
 import numpy as np
 import pytest
@@ -139,7 +140,6 @@ def test_every_sample_draws_one_sampled_light_and_the_room_keeps_its_frame_and_m
         passes.draw, eyes.draw = skin_spy, eye_spy
         size = central["u_ld_light_size"][0]
         dirs = lo.key_cap_directions(central["u_ld_light_dir"][0], size, lq.KEY_SAMPLES)
-        sets = lo.key_spec_sets(central["u_ld_light_dir"][0], size, lq.KEY_SAMPLES)  # §15.14: the skin highlight's
         scale = lo.key_sample_scale(size)
         for k in range(lq.KEY_SAMPLES):
             seen.clear()
@@ -150,7 +150,7 @@ def test_every_sample_draws_one_sampled_light_and_the_room_keeps_its_frame_and_m
             assert len({entry[1] for entry in seen}) == 1, k  # one dict for every draw of the sample
             frame = seen[0][2]
             assert frame is not central
-            want = lo.key_sample_frame(central, dirs[k], scale, 0.0, sets[k])
+            want = lo.key_sample_frame(central, dirs[k], scale, 0.0)  # AD-049: no highlight set (AREA_SPEC)
             assert frame == want, k
             assert all(entry[3] is passes.sample_map for entry in seen), k  # skin and eye: the samples' map
             (soft,) = {entry[4] for entry in seen if entry[0] == "eye"}
@@ -176,6 +176,9 @@ def test_one_sample_is_the_interactive_frame_of_the_turned_key(gl_window, where)
     look = dataclasses.replace(GLOSSY, highlight_softness=0.0)
     size = 1.0
     viewport = _stage3_scene(gl_window, size, look=look)
+    # AD-049 E3: the dev switch - with AREA_SPEC the sample's skin highlight is the whole disc's, not the turned key's
+    # (`test_with_the_ltc_highlight_a_sample_draws_the_frames_highlight`)
+    viewport.lookdev_pass.area_spec = False
     try:
         state = viewport.lookdev_state
         sigma = math.degrees(math.asin(size * AREA_SIN_MAX))
@@ -281,6 +284,7 @@ def test_the_highlight_set_changes_only_the_skins_key_highlight(gl_window):
 
     size = 1.0
     viewport = _stage3_scene(gl_window, size)
+    viewport.lookdev_pass.area_spec = False  # AD-049 E3: the dev switch (the highlight sets are the point path's)
     try:
         glossy = LookDraw((0.5, 0.5, 0.5), roughness=0.35, specular=1.0)  # the scene's box is matte (GREY)
         viewport.set_object_entry("box", viewport.object_entries["box"].mesh, (0.5, 0.5, 0.5), look=glossy)
@@ -301,6 +305,42 @@ def test_the_highlight_set_changes_only_the_skins_key_highlight(gl_window):
         brighter = lit.astype(int).sum(-1) - point.astype(int).sum(-1)
         assert brighter.max() > 100 and (brighter > 10).sum() >= 10, (int(brighter.max()), int((brighter > 10).sum()))
         assert not np.any(lit != point, axis=-1)[_eye_mask(gl_window, viewport)].any()
+    finally:
+        _release(viewport)
+
+
+# -- AD-049: the LTC highlight in a sample ------------------------------------------------------------------------------
+
+def test_with_the_ltc_highlight_a_sample_draws_the_frames_highlight(gl_window):
+    """AD-049 E2: with `AREA_SPEC` a Stage-3 sample's skin highlight is the whole disc's LTC integral of the frame's key
+    (`u_ld_key_area_*`, which `key_sample_frame` keeps) times that sample's visibility - on a lit glossy black box
+    (no diffuse) every sample draws the interactive frame's highlight, wherever its point key sits on the disc."""
+    from viewport.lookdev_pass import LookDraw
+
+    size = 1.0
+    viewport = _stage3_scene(gl_window, size)
+    try:
+        assert viewport.lookdev_pass.area_spec
+        box = viewport.object_entries["box"].mesh
+        viewport.set_object_entry("box", box, (0.5, 0.5, 0.5), look=LookDraw((0.0, 0.0, 0.0), roughness=0.3,
+                                                                           specular=1.0))
+        interactive = _plain(gl_window, viewport, STAGE3).astype(int)
+        viewport.set_object_entry("box", box, (0.5, 0.5, 0.5), look=LookDraw((0.0, 0.0, 0.0), roughness=0.3,
+                                                                           specular=0.0))
+        matte = _plain(gl_window, viewport, STAGE3).astype(int)
+        viewport.set_object_entry("box", box, (0.5, 0.5, 0.5), look=LookDraw((0.0, 0.0, 0.0), roughness=0.3,
+                                                                           specular=1.0))
+        highlight = (interactive - matte).max(-1) > 20
+        highlight &= ~_dilate(_eye_mask(gl_window, viewport), 3)
+        assert highlight.sum() > 100, highlight.sum()
+        central = viewport.lookdev_frame()
+        dirs = lo.key_cap_directions(central["u_ld_light_dir"][0], size, lq.KEY_SAMPLES_LARGE)
+        scale = lo.key_sample_scale(size)
+        for k in (0, 17, 31):
+            sample = _plain(gl_window, viewport, STAGE3, (dirs[k], scale)).astype(int)
+            diff = np.abs(sample - interactive).max(-1)[highlight]
+            assert np.mean(diff <= 1) > 0.97 and diff.max() <= 3, (k, float(np.mean(diff <= 1)), int(diff.max()))
+        assert all(len(p) == 17 and p[-1] for p in viewport.lookdev_pass.programs)
     finally:
         _release(viewport)
 
@@ -376,7 +416,8 @@ def test_the_samples_programs_and_map_are_prepared_on_entry(gl_window):
         assert passes.accum.n == lq.KEY_SAMPLES
         assert eyes.programs == programs and passes.sample_map is sample_map and sample_map._program is depth_program
         assert passes.programs == skin_programs
-        assert any(len(p) == 16 and p[-1] for p in skin_programs)  # §15.14: the KEY_SPEC_SET skin program, on entry
+        # AD-049: the samples draw the frame's AREA_SPEC program - no KEY_SPEC_SET variant is compiled
+        assert skin_programs and all(len(p) == 17 and p[-1] for p in skin_programs)
     finally:
         _release(viewport)
 

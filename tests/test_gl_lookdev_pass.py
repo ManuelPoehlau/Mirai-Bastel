@@ -6,6 +6,7 @@ Needs a real GL context, in its own process: `xvfb-run -a python -m pytest tests
 from __future__ import annotations
 
 import tests._bootstrap  # noqa: F401
+from tests._lookdev_keys import area, short
 
 import numpy as np
 import pytest
@@ -496,7 +497,7 @@ def test_flat_draws_each_bent_quad_in_one_colour_without_its_diagonal(gl_window)
         viewport.set_shading("lookdev", _ld_state(key=lo.StudioLight(True, 1.0, 50.0, 30.0, 6500.0, 0.0)))
         pixels = _frame(gl_window, viewport, clear=(1.0, 0.0, 1.0))
         assert viewport.lookdev_pass.draws == 1
-        flat_keys = [k for k in viewport.lookdev_pass.programs if len(k) == 15 and k[-1]]
+        flat_keys = [k for k in viewport.lookdev_pass.programs if len(k) == 17 and k[14]]  # AD-049: AREA_SPEC keys
         assert bool(flat_keys) == flat
         _release(viewport)
         return pixels

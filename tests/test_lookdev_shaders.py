@@ -231,7 +231,11 @@ def test_the_prefilter_program_is_the_studio_library_and_the_prefilter():
     (vs, k0), (fs, k1) = ls.cube_prefilter_sources()
     assert (k0, k1) == ("vertex", "fragment") and vs == ls.FULLSCREEN_VERTEX_SRC
     assert fs == "#version 330 core\n" + ls.LD_BRDF_SRC + ls.LD_COMMON_SRC + ls.CUBE_PREFILTER_SRC
-    assert "ld_studio(n, 0.0)" in fs and "ld_studio(l, 0.0)" in fs  # the content is the analytic studio
+    assert "ld_studio(n, 0.0)" in fs and "ld_studio(l, r_s)" in fs  # the content is the analytic studio
+    # AD-049 E5: each sample reads it with its footprint's lobe; the factor is the twin's
+    from viewport import lookdev_optics as lo
+
+    assert ls.CUBE_FILTER_K == lo.CUBE_FILTER_K and repr(ls.CUBE_FILTER_K) in fs
 
 
 def test_each_map_has_its_define_and_only_its_text():

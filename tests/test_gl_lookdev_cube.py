@@ -15,6 +15,7 @@ import dataclasses
 import math
 
 import tests._bootstrap  # noqa: F401
+from tests._lookdev_keys import area, short
 
 import numpy as np
 import pytest
@@ -274,7 +275,7 @@ def test_the_cube_is_prefiltered_only_on_a_studio_content_change(gl_window):
     first = _frame(gl_window, viewport)
     cube = viewport.lookdev_pass.cube
     assert cube is not None and cube.prefilters == 1 and cube.holds(STUDIO)
-    assert (False, True, False, False, False, False, False, False, True) in viewport.lookdev_pass.programs
+    assert area((False, True, False, False, False, False, False, False, True)) in viewport.lookdev_pass.programs
     for change in (dict(rotation=80.0), dict(env_intensity=0.4), dict(exposure=1.0),
                    dict(key=lo.StudioLight(True, 2.0, -40.0, 10.0, 4000.0, 0.3))):
         viewport.set_shading("lookdev", dataclasses.replace(state, **change))
@@ -318,6 +319,7 @@ def test_the_cube_off_draws_the_frame_before_s5_and_on_stays_close(gl_window):
     from pyglet.graphics.shader import Shader, ShaderProgram
 
     viewport = _viewport(gl_window)
+    viewport.lookdev_pass.area_spec = False  # AD-049 E3: the dev switch - the earlier sources' point highlights
     viewport.set_shading("lookdev", _state(effects=NO_CUBE))
     off = _frame(gl_window, viewport)
     passes = viewport.lookdev_pass
@@ -346,7 +348,7 @@ def test_with_the_dual_lobe_the_cube_is_read_twice(gl_window):
     single = _frame(gl_window, viewport)
     viewport.set_shading("lookdev", _state(effects=dataclasses.replace(CUBE_ONLY, dual_lobe=True), **no_lights))
     dual = _frame(gl_window, viewport)
-    assert (False, True, False, True, False, False, False, False, True) in viewport.lookdev_pass.programs
+    assert area((False, True, False, True, False, False, False, False, True)) in viewport.lookdev_pass.programs
     assert (np.abs(dual - single).max(axis=-1) > 2).sum() > 50
     _release(viewport)
 
@@ -515,7 +517,7 @@ def test_in_the_app_a_preset_switch_prefilters_behind_the_status_line(gl_window,
     for _ in range(3):
         _app_frame(gl_window, app)
     assert not app.lookdev.preparing and not app.viewport.lookdev_state.effects.cube
-    assert any(len(k) < 9 for k in app.viewport.lookdev_pass.programs) and cube.prefilters == 2
+    assert any(len(short(k)) < 9 for k in app.viewport.lookdev_pass.programs) and cube.prefilters == 2
     assert app.set_lookdev_studio_preset("Portrait") and not app.lookdev.preparing  # the cube off: nothing to wait for
     _app_frame(gl_window, app)
     assert cube.prefilters == 2

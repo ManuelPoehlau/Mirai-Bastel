@@ -558,7 +558,7 @@ def test_the_accumulator_compiles_on_entry_not_on_the_first_sample(gl_window, he
 
     def counted(self, which):
         if (self._add if which == "add" else self._show) is None:
-            compiles.append((id(self), which))
+            compiles.append((self, which))  # the object, not id(): a freed check's id can be reused
         return program(self, which)
 
     monkeypatch.setattr(Accumulator, "_program", counted)
@@ -571,7 +571,7 @@ def test_the_accumulator_compiles_on_entry_not_on_the_first_sample(gl_window, he
     for _ in range(4):
         _tick(gl_window, app)
     assert not app.lookdev.preparing and passes.accum is not None and passes.accum.compiled
-    mine = lambda: sorted(w for i, w in compiles if i == id(passes.accum))  # noqa: E731 (not the feature check's)
+    mine = lambda: sorted(w for o, w in compiles if o is passes.accum)  # noqa: E731 (not the feature check's)
     assert mine() == ["add", "show"] and passes.accum.adds == 0
     count = len(compiles)
     app.jaw(12.0)

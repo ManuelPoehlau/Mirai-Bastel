@@ -47,7 +47,7 @@ def test_neutral_channels_change_no_pixel(gl_window):
     painted = _painted(glossy, roughness_map=_live(128), specular_map=_live(128), translucency_map=_live(128),
                        relief_map=_live(128))
     frame = _draw(gl_window, viewport, painted, state)
-    assert any(len(key) == 14 and key[-2:] == (True, True) for key in viewport.lookdev_pass.programs)
+    assert any(len(key) == 17 and key[12:14] == (True, True) for key in viewport.lookdev_pass.programs)  # AD-049 key
     assert plain.max() > 40 and np.abs(frame - plain).max() <= 1
     _release(viewport)
 

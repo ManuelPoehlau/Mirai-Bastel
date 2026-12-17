@@ -311,7 +311,7 @@ def test_a_display_mode_key_in_the_room_draws_flat_and_closing_restores_shaded(a
     app.dispatch_command(commands.SET_FLAT_SHADED)
     assert app.display.mode is DisplayMode.FLAT_SHADED and app.viewport.flat
     keys = app.viewport._lookdev_programs()[0]
-    assert keys and all(len(k) == 15 and k[-1] for k in keys)
+    assert keys and all(len(k) == 17 and k[14] and k[-1] for k in keys)  # AD-049: + KEY_SPEC_SET False, AREA_SPEC
     app.close_lookdev()
     assert app.display.mode is DisplayMode.SHADED and not app.viewport.flat
 

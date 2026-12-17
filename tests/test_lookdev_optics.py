@@ -249,6 +249,25 @@ def test_prefilter_ggx_is_the_studio_at_level_0_and_keeps_a_constant_environment
     assert rough.max() < sharp.max() and rough.min() >= sharp.min() - 1e-9
 
 
+
+@pytest.mark.parametrize("name", ["Portrait", "Dramatic"])
+def test_the_filtered_prefilter_is_closer_to_the_reference_than_the_sharp_one(name):
+    """AD-049 E5: the cube's levels 2-5 at 64 and 256 samples with filtered importance sampling (each sample reads the
+    studio with its footprint's lobe) against 4096 samples of the sharp studio - the RMSE at most 0.6 x the old
+    prefilter's (the softboxes' ghost copies) at every level, on all six faces (`experiments/lookdev_area_spec/prefilter.py`)."""
+    from mirai.lookdev_presets import preset
+
+    studio = preset(name).studio
+    d = np.concatenate([lo.cube_texel_directions(f, 16)[::2, ::2].reshape(-1, 3) for f in range(6)])
+    for level in (2, 3, 4, 5):
+        r = lo.cube_level_roughness(level)
+        ref = lo.prefilter_ggx(d, r, studio, 4096, filtered=False)
+        for samples in (64, 256):
+            old = np.sqrt(np.mean((lo.prefilter_ggx(d, r, studio, samples, filtered=False) - ref) ** 2))
+            new = np.sqrt(np.mean((lo.prefilter_ggx(d, r, studio, samples) - ref) ** 2))
+            assert new < 0.6 * old + 1e-3 * ref.mean(), (level, samples, new, old)
+
+
 # -- AD-039 S3: dual-lobe specular ------------------------------------------------------------------------------------
 
 def test_ld_specular_dual_is_the_mix_of_two_widened_lobes():

@@ -43,16 +43,32 @@ bound through `GLRenderStore.texture_binding`, uploaded first when it has pendin
 map, 255 / 128 a painted one). A key with either is 14 values (the soft shadow's 12 with its flags as they are, then
 `SPECULAR_MAP`, `RELIEF_MAP`); every key without them stays as it was.
 
+AD-049 (the lights' highlights as LTC over their discs): `area_spec` (default on; the dev switch `MIRAI_LD_POINT_SPEC=1`
+turns it off for comparison images, AD-049 E3) draws the skin's `AREA_SPEC` variant - a key of 17 values (the full 15,
+`KEY_SPEC_SET` False, then True) - and binds the LTC table (`ltc_texture()`, one 64 x 128 RGBA32F texture created on
+first use from `lookdev_optics.ltc_texture_data`, deleted in `release()`) on unit 5 (`LTC_UNIT`) for that draw, unbound
+after it. A Stage-3 sample draws the same program (its frame keeps `u_ld_key_area_*`), never `KEY_SPEC_SET`.
+
 `LookDraw` is what the viewport needs per object (the app resolves it from the object, never from the Worklight
 packet: no selection tint, independent of the texture toggle - AD-038 §3.3).
 """
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
-from .lookdev_shaders import (ALBEDO_UNIT, CUBE_UNIT, FACE_NORMALS_UNIT, MAP_UNITS, REGION_SLOTS, REGION_UNIT, SHADOW_RAW_UNIT,
-                              SHADOW_UNIT, TRIANGLE_FACES_UNIT, UV_UNIT, background_sources, skin_sources)
+from .lookdev_shaders import (ALBEDO_UNIT, CUBE_UNIT, FACE_NORMALS_UNIT, LTC_UNIT, MAP_UNITS, REGION_SLOTS, REGION_UNIT,
+                              SHADOW_RAW_UNIT, SHADOW_UNIT, TRIANGLE_FACES_UNIT, UV_UNIT, background_sources,
+                              skin_sources)
+
+#: AD-049 E3: the dev switch back to the point highlights (`KEY_SPEC_SET` for Stage-3 samples) - comparison images only.
+POINT_SPEC_ENV = "MIRAI_LD_POINT_SPEC"
+
+
+def area_spec_default() -> bool:
+    """AD-049: the skin's highlights as LTC integrals (`AREA_SPEC`) unless `MIRAI_LD_POINT_SPEC` is set to 1."""
+    return os.environ.get(POINT_SPEC_ENV, "").strip() not in ("1", "true", "yes")
 
 _IDENTITY_4 = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
 
@@ -187,6 +203,40 @@ class LookdevPass:
         self.accum = None
         #: AD-040 §15.4: the whole jittered key's per-sample map, created when the room first prepares or draws one.
         self.sample_map = None
+        #: AD-049: the skin's highlights as LTC over the lights' discs (`AREA_SPEC`); False only for comparison images.
+        self.area_spec = area_spec_default()
+        #: AD-049: the LTC table's texture name (0 until the first `AREA_SPEC` draw).
+        self._ltc = 0
+
+    def ltc_texture(self) -> int:
+        """AD-049 E4: the LTC table as one 64 x 128 RGBA32F texture (linear, clamped; `ltc_texture_data`), created on
+        first use; its name. Unit 5's binding is restored."""
+        if not self._ltc:
+            import ctypes
+
+            from pyglet import gl
+
+            from .lookdev_optics import ltc_texture_data
+
+            data = ltc_texture_data()
+            name = gl.GLuint()
+            gl.glGenTextures(1, ctypes.byref(name))
+            active, bound = gl.GLint(), gl.GLint()
+            gl.glGetIntegerv(gl.GL_ACTIVE_TEXTURE, ctypes.byref(active))
+            gl.glActiveTexture(gl.GL_TEXTURE0 + LTC_UNIT)
+            gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D, ctypes.byref(bound))
+            gl.glBindTexture(gl.GL_TEXTURE_2D, name.value)
+            gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, 4)
+            gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA32F, data.shape[1], data.shape[0], 0, gl.GL_RGBA,
+                            gl.GL_FLOAT, data.ctypes.data_as(ctypes.c_void_p))
+            for pname, value in ((gl.GL_TEXTURE_MIN_FILTER, gl.GL_LINEAR), (gl.GL_TEXTURE_MAG_FILTER, gl.GL_LINEAR),
+                                 (gl.GL_TEXTURE_WRAP_S, gl.GL_CLAMP_TO_EDGE),
+                                 (gl.GL_TEXTURE_WRAP_T, gl.GL_CLAMP_TO_EDGE), (gl.GL_TEXTURE_MAX_LEVEL, 0)):
+                gl.glTexParameteri(gl.GL_TEXTURE_2D, pname, value)
+            gl.glBindTexture(gl.GL_TEXTURE_2D, bound.value)
+            gl.glActiveTexture(active.value)
+            self._ltc = name.value
+        return self._ltc
 
     def feature_report(self):
         """The context's P3 features, probed once (AD-039 §2.2); a missing one queues its status line once."""
@@ -274,7 +324,8 @@ class LookdevPass:
                     thickness: bool = False, roughness_map: bool = False, normal_map: bool = False,
                     translucency_map: bool = False, cube_env: bool = False, regions: bool = False,
                     area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
-                    relief_map: bool = False, flat: bool = False, key_spec: bool = False) -> tuple:
+                    relief_map: bool = False, flat: bool = False, key_spec: bool = False,
+                    area_spec: bool = False) -> tuple:
         """The skin program's cache key: the 5 values of S4, plus the three map flags when a map is drawn (S7), plus
         those and `CUBE_ENV` when the cube is (S5; only with `env_spec`), plus those, the cube flag and `REGIONS` when
         region materials are (S6), plus all of those and `AREA_DIFFUSE` when the soft light is on (S8), plus all of
@@ -282,11 +333,17 @@ class LookdevPass:
         key of a frame without the cube, regions, the soft light or the soft shadow stays as it was. The key is
         `skin_sources`' positional arguments after the locations. `flat` (the display mode Flat) appends one more value
         to the full 14-value key (15 values), so every key without it stays as it was. AD-040 §15.14: `key_spec` (a
-        Stage-3 sample's skin, `KEY_SPEC_SET`) appends one more to the full 15-value key (16 values)."""
+        Stage-3 sample's skin, `KEY_SPEC_SET`) appends one more to the full 15-value key (16 values). AD-049:
+        `area_spec` (`AREA_SPEC`) appends `KEY_SPEC_SET` False and True (17 values); with `key_spec` it is an error."""
         key = (bool(albedo_map), bool(env_spec), bool(shadow), bool(dual_lobe), bool(thickness) and bool(shadow))
         maps = (bool(roughness_map), bool(normal_map), bool(translucency_map))
         cube = bool(cube_env) and bool(env_spec)
         painted = (bool(specular_map), bool(relief_map))
+        if area_spec:
+            if key_spec:
+                raise ValueError("AREA_SPEC and KEY_SPEC_SET exclude each other (AD-049 E3)")
+            return key + maps + (cube, bool(regions), bool(area_diffuse), bool(soft_shadow) and bool(shadow)) + painted \
+                + (bool(flat), False, True)
         if key_spec:
             return key + maps + (cube, bool(regions), bool(area_diffuse), bool(soft_shadow) and bool(shadow)) + painted \
                 + (bool(flat), True)
@@ -309,14 +366,14 @@ class LookdevPass:
                 thickness: bool = False, roughness_map: bool = False, normal_map: bool = False,
                 translucency_map: bool = False, cube_env: bool = False, regions: bool = False,
                 area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
-                relief_map: bool = False, flat: bool = False, key_spec: bool = False):
+                relief_map: bool = False, flat: bool = False, key_spec: bool = False, area_spec: bool = False):
         from pyglet.graphics.shader import Shader, ShaderProgram
 
         from .gl_render_store import GLRenderStore, _register_sampler_buffer_uniform
 
         key = self.program_key(albedo_map, env_spec, shadow, dual_lobe, thickness, roughness_map, normal_map,
                                translucency_map, cube_env, regions, area_diffuse, soft_shadow, specular_map,
-                               relief_map, flat, key_spec)
+                               relief_map, flat, key_spec, area_spec)
         program = self.programs.get(key)
         if program is None:
             _register_sampler_buffer_uniform()
@@ -332,7 +389,8 @@ class LookdevPass:
 
     def draw(self, render_mesh, look: LookDraw, frame: dict, shadow=None, dual_lobe: bool = False,
              thickness: bool = False, maps: bool = False, cube=None, regions: bool = False,
-             area_diffuse: bool = False, soft_shadow: bool = False, flat: bool = False, key_spec: bool = False) -> bool:
+             area_diffuse: bool = False, soft_shadow: bool = False, flat: bool = False, key_spec: bool = False,
+             area_spec: bool | None = None) -> bool:
         """Draw one object. False = nothing drawn (no VertexList / camera yet, or a Ghost): the caller draws it with the
         Worklight. `shadow` (AD-039 S1): a rendered `KeyShadow` the object receives (the `SHADOW` variant), else None;
         `dual_lobe` (S3): the `DUAL_LOBE` variant; `thickness` (S4): the `THICKNESS` variant, only with a shadow;
@@ -344,7 +402,9 @@ class LookdevPass:
         (S9): the `SOFT_SHADOW` variant, only with a shadow (the key's penumbra from the blocker distance; it reads the
         map's raw depth on `SHADOW_RAW_UNIT` as the thickness does); `flat`: the `FLAT` variant (the display mode Flat,
         one normal per polygon from the store's face normals, else the facets' own); `key_spec` (AD-040 §15.14): the
-        `KEY_SPEC_SET` variant - a Stage-3 sample's skin highlight from the frame's `u_ld_key_spec_dirs`."""
+        `KEY_SPEC_SET` variant - a Stage-3 sample's skin highlight from the frame's `u_ld_key_spec_dirs`. AD-049:
+        `area_spec` (None = the pass's `area_spec`) the `AREA_SPEC` variant, the LTC table on unit 5; never with
+        `key_spec`."""
         from pyglet import gl
 
         from .gl_render_store import GLRenderStore
@@ -372,10 +432,11 @@ class LookdevPass:
         thickness = bool(thickness) and shadow is not None
         soft_shadow = bool(soft_shadow) and shadow is not None
         cube = cube if cube is not None and cube.ready and self.env_spec else None
+        area_spec = (self.area_spec if area_spec is None else bool(area_spec)) and not key_spec
         program = self.program(texture is not None, self.env_spec, shadow is not None, dual_lobe, thickness,
                                "roughness" in bound_maps, "normal" in bound_maps, "translucency" in bound_maps,
                                cube is not None, regions, area_diffuse, soft_shadow, "specular" in bound_maps,
-                               "relief" in bound_maps, flat, key_spec)
+                               "relief" in bound_maps, flat, key_spec, area_spec)
         faces = bool(flat) and hasattr(store, "bind_face_normals") \
             and store.bind_face_normals(FACE_NORMALS_UNIT, TRIANGLE_FACES_UNIT)
         program.use()
@@ -406,6 +467,12 @@ class LookdevPass:
             shadow.bind(SHADOW_UNIT)
             if thickness or soft_shadow:
                 shadow.bind_raw(SHADOW_RAW_UNIT)
+        if area_spec:
+            set_uniforms(program, {"u_ld_ltc": LTC_UNIT}, active)
+            texture_ltc = self.ltc_texture()
+            gl.glActiveTexture(gl.GL_TEXTURE0 + LTC_UNIT)
+            gl.glBindTexture(gl.GL_TEXTURE_2D, texture_ltc)
+            gl.glActiveTexture(gl.GL_TEXTURE0)
         seamless = None
         if cube is not None:
             set_uniforms(program, cube.uniforms(), active)
@@ -449,6 +516,10 @@ class LookdevPass:
         if faces:
             GLRenderStore.unbind_triangle_uvs(FACE_NORMALS_UNIT)
             GLRenderStore.unbind_triangle_uvs(TRIANGLE_FACES_UNIT)
+        if area_spec:
+            gl.glActiveTexture(gl.GL_TEXTURE0 + LTC_UNIT)
+            gl.glBindTexture(gl.GL_TEXTURE_2D, 0)
+            gl.glActiveTexture(gl.GL_TEXTURE0)
         program.stop()
         self.draws += 1
         return True
@@ -500,6 +571,13 @@ class LookdevPass:
             if resource is not None:
                 resource.release()
                 setattr(self, name, None)
+        if self._ltc:
+            import ctypes
+
+            from pyglet import gl
+
+            gl.glDeleteTextures(1, ctypes.byref(gl.GLuint(self._ltc)))
+            self._ltc = 0
         if self._background is not None:
             import ctypes
 
