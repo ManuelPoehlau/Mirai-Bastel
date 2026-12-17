@@ -13,6 +13,8 @@ venv, nichts in `src/`, keine neue Abhängigkeit in Mirais `requirements*.txt`, 
   auf dem Referenz-PC getestet (2026-12-17: Gesicht live erkannt, Handy 30 Bilder/s, Tracker 16,5/s bei 480×640,
   Zeitstempel streng steigend, Bild kommt nach USB-Abziehen von selbst zurück).
   Zeiten aus dem Container stehen nicht für den Q9550.
+- **Phase 4 (Messung, Validierung):** Augen-Test und Benchmark können jetzt das Handy, dazu ein Blitz-Latenztest.
+  Zwei Messsitzungen für den Referenz-PC stehen unten unter „Phase 4“. Bericht §12.
 
 ## Anleitung für Manu (Windows 10, Python 3.12.10)
 
@@ -120,6 +122,76 @@ python tracker.py --phone                                          # Sitzung lä
   öffnet sich mit, er gehört zum Dienst.
 - Abweichende Pfade: `--service-exe`, `--scrcpy-server`, `--scrcpy-version`, `--msys-bin`; mehrere Geräte: `--serial`.
 
+## Phase 4 – Messsitzungen auf dem Referenz-PC (Handy)
+
+Vorher: venv aktiv (`.\.venv-mp\Scripts\Activate.ps1`), im Ordner `experiments\face_tracking_mediapipe`, das
+Darts-AHK-Tool **ohne** laufende Kamera-Sitzung (sonst gelten dessen Einstellungen). Handy wie beim Tracker-Test:
+Frontkamera hochkant, etwa auf Augenhöhe direkt über/unter dem Bildschirm, ca. 50 cm vom Gesicht, Licht von vorn
+(kein Fenster im Rücken). Jede Zeile ist ein Befehl; sie sind lang, bitte ganz kopieren.
+
+**Sitzung 1 – Geschwindigkeit (ca. 35 Minuten, meist still in die Kamera schauen)**
+
+1. Blitztest, 1 Minute: Handy so drehen oder halten, dass die Frontkamera **den Bildschirm** sieht. Der Bildschirm
+   blinkt 30 s schwarz/weiß. Misst, wie lange ein Bild vom Bildschirm bis in den PC braucht.
+   ```powershell
+   python phone_source.py --flash 30 --start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73
+   ```
+   Danach das Handy wieder in die normale Position.
+2. Hauptlauf, ca. 7 Minuten: drei Größen × zwei Modi, je 1 Minute. Still sitzen, in die Kamera schauen, normal blinzeln.
+   ```powershell
+   python benchmark.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 --res 640x480,480x360,320x240 --modes video,live_stream
+   ```
+3. Ohne Fenster (was kostet das Anzeigen?), 1 Minute:
+   ```powershell
+   python benchmark.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 --res 640x480 --no-show
+   ```
+4. Ohne Blendshapes (was kosten MediaPipes eigene Augenwerte?), 1 Minute:
+   ```powershell
+   python benchmark.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 --res 640x480 --no-blendshapes
+   ```
+5. Stresstest 1280×720, 2 Minuten:
+   ```powershell
+   python benchmark.py --phone-start --camera-id 1 --orientation 270 --size 1280x720 --serial b88e1d73 --res 1280x720 --modes video,live_stream
+   ```
+6. Handy mit 15 statt 30 Bildern/s (entlastet den PC beim Entpacken), 1 Minute. Kommt kein Bild, diesen Schritt
+   auslassen (das Handy kann die Rate dann nicht):
+   ```powershell
+   python benchmark.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --fps 15 --serial b88e1d73 --res 640x480 --label "Handy 15 fps"
+   ```
+7. Dauertest, 10 Minuten (ruhig sitzen, darf auch mal wegschauen):
+   ```powershell
+   python benchmark.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 --soak 600 --res 640x480
+   ```
+   War in Schritt 2 „480x360 video“ um mehr als 3 FPS schneller als „640x480 video“, dann hier `--res 480x360`.
+
+**Sitzung 2 – Augen (ca. 30 Minuten)**
+
+1. Messen (Maßband, 2 Minuten): sichtbare **Breite des Bildschirms** in cm und **Abstand Augen–Bildschirm** in cm.
+   Die Zahlen unten (`52`, `60`) durch deine ersetzen. Daraus rechnet der Test Grad pro Blickeinheit.
+2. Augen-Test, ca. 3 Minuten. Das Fenster sagt jeden Schritt an; ein **Piepton** = jetzt wird aufgenommen. „Links“
+   heißt immer deine eigene linke Seite. Bei „weißer Punkt“ wird der Bildschirm schwarz: immer den Punkt ansehen, nur
+   die Augen bewegen.
+   ```powershell
+   python eye_test.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 --screen-cm 52 --distance-cm 60
+   ```
+3. Kurz aufstehen, wieder hinsetzen, Schritt 2 **noch einmal** (zeigt, ob die Werte von Sitzung zu Sitzung gleich
+   bleiben).
+4. Nachauswertung jedes Bildes (offline, du musst nicht dabeisitzen; je Lauf ca. 10–15 Minuten). Am Ende von Schritt 2
+   steht die fertige Zeile, etwa:
+   ```powershell
+   python eye_test.py --video recordings\eye_test_<zeit>.avi
+   ```
+   Für beide Aufnahmen. Vergleicht live gegen offline und drei Auflösungen mit denselben Augenbewegungen.
+5. Eigener Eindruck, 3–5 Minuten (optional, aber wertvoll): Tracker mit deiner Kalibrierung, frei umherschauen,
+   blinzeln, zwinkern, Kopf drehen. Notiere in 2–3 Sätzen, was dir auffällt (folgen die Punkte? zittern sie? springt
+   etwas beim Blinzeln?). Das ist dein Eindruck und wird im Bericht auch so genannt.
+   ```powershell
+   python tracker.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 --calib results\calibration_<zeit>.json
+   ```
+
+**Zurückschicken:** den Ordner `results\` (`.json`/`.md`, klein) und deine Notiz aus Schritt 5. Die Videos in
+`recordings\` bleiben auf deinem PC (dein Gesicht).
+
 **Optional:**
 
 - Eigenes Video analysieren (offline, jedes Bild): `python analyze_video.py mein_video.mp4 --calib results\calibration_<zeit>.json`
@@ -137,10 +209,10 @@ Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst
 |---|---|
 | `smoke_test.py` | step 0: import, model load, one IMAGE-mode inference (test portrait or one webcam frame); proves the build runs on this CPU |
 | `tracker.py` | the prototype: webcam, video or phone (`--phone`, `--phone-start`), VIDEO / LIVE_STREAM / IMAGE mode, overlay + value panel, resolution keys, neutral calibration, recording |
-| `benchmark.py` | resolutions × modes × duration; capture / convert / inference / post / draw split, FPS (mean, 1-s min/max), latency, CPU, RSS, face rate, jitter, degradation (thirds, 30-s windows), `--soak`; JSON + Markdown |
-| `eye_test.py` | guided protocol (20 steps), the same frames at 640×480 / 480×360 / 320×240; separability d', blink count, wink side check, head-sweep coupling; writes the per-person calibration; `--video` re-analyses a recorded protocol |
+| `benchmark.py` | resolutions × modes × duration; capture / convert / inference / post / draw split, FPS (mean, 1-s min/max), latency, CPU, RSS, face rate, jitter, degradation (thirds, 30-s windows), `--soak`; phone source (drops, frame age, capture-service CPU/RAM), `--no-blendshapes`; JSON + Markdown |
+| `eye_test.py` | guided protocol (30 steps, main movements twice, jumping dot), webcam or phone (`--phone-start`); records every source frame; separability d' (also per eye), blink count, wink side check and cross-talk, neutral jitter/drift, repeatability, lid vs vertical gaze, blink spikes, head coupling, response delay, degrees per unit (`--screen-cm/--distance-cm`); writes the per-person calibration; `--video` re-analyses a recorded protocol, every frame, at three sizes |
 | `analyze_video.py` | offline video file → export, every frame, each frame's own container time (`--time grid` = frame number / fps), timing regularity in the meta file, reports speed relative to real time |
-| `phone_source.py` | phone camera via the Darts capture service: pulls the newest frame from `\\.\pipe\ScrcpyDartTrainerFrames` (`FrameFeedServer.hpp`), `--probe` measures delivery without MediaPipe; `--start` starts the service if needed (MSYS2 DLL path) and sends CONFIGURE/START like the Darts AHK; `PhoneSource` is the `tracker.py --phone` source (capture-time timestamps, frame = seq, waits and reconnects instead of ending) |
+| `phone_source.py` | phone camera via the Darts capture service (`--flash`: screen-to-PC latency with a blinking screen): pulls the newest frame from `\\.\pipe\ScrcpyDartTrainerFrames` (`FrameFeedServer.hpp`), `--probe` measures delivery without MediaPipe; `--start` starts the service if needed (MSYS2 DLL path) and sends CONFIGURE/START like the Darts AHK; `PhoneSource` is the `tracker.py --phone` source (capture-time timestamps, frame = seq, waits and reconnects instead of ending) |
 | `replay.py` | plays an export without MediaPipe (proves recorded data stand alone) |
 | `gaze.py` | this spike's maths: iris position in the eye frame, calibration, lid closure, blendshape gaze, head angles from the matrix (pure NumPy) |
 | `export.py` | the proposed `mirai-face-track/0` CSV + `.meta.json` format, writer and reader |
@@ -149,6 +221,7 @@ Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst
 | `example/` | example export (90 frames of a synthetic clip of MediaPipe's test portrait: eyes do not move, uncalibrated – format example only) |
 | `tests/test_gaze_export.py` | conventions, resolution/roll invariance, calibration, head-angle round trip, export round trip (no MediaPipe) |
 | `tests/test_video_timing.py` | `analyze_video.py` frame times on a variable-rate MKV built like the Darts `session.mkv` (`tests/data/vfr_gaps.mkv`, 6 KB; needs OpenCV) |
+| `tests/test_validation.py` | Phase 4 tools: flash latency, frame grabber, portrait-aware sizes, phone drops in the benchmark, eye-test metrics (jumping-target delay, repeatability, per-eye signs, lid coupling, wink cross-talk, degrees per unit) on synthetic data |
 | `tests/test_phone_source.py` | frame-pipe protocol (64-byte header, partial reads, padded stride, timeouts), skip/size counting, CONFIGURE line, tracker source (times, seq, timeouts, reconnect), session STOP only when it started one – against an in-process fake server |
 
 `models/`, `results/`, `recordings/` are git-ignored. Tests: `pytest experiments/face_tracking_mediapipe/tests -q`

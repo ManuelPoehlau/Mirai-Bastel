@@ -29,7 +29,15 @@ den Referenz-PC dort). **Baseline:** `main` @ `57b97d0`. Nichts in `src/` geänd
 - **Vorläufige Empfehlung: B (Offline-Videoanalyse und Aufnahme), A nur wenn der Benchmark es trägt.** Endgültig erst
   nach deinem Lauf, nach den Kriterien in §9.
 
-**Was du tun musst:** Schritte 1–6 in der [Experiment-README](../../experiments/face_tracking_mediapipe/README.md)
+**Phase 4 (2026-12-17, Validierung): Werkzeuge fertig, Messung offen.** Auf dem Q9550 sind bisher nur gelaufen: MediaPipe
+startet, das Handy liefert 30 Bilder/s, der Tracker schafft 16,5/s (Inferenz p50 43 ms bei 480×640). Benchmark und
+Augen-Test liefen dort **noch nie**. Beide können jetzt das Handy; neu sind ein Blitz-Latenztest, Wiederholungen im
+Augen-Test, ein springender Punkt (Reaktionszeit), und eine Offline-Nachauswertung jedes Bildes. Mirais Blick hat als
+Animation **einen** gemeinsamen Pad-Blick (Gier/Nick) plus Fokus, keine zwei unabhängigen Augen-Kanäle; die Lider
+dagegen gibt es je Auge. Vorschlag zur Zuordnung und die vorläufige Empfehlung (B, „live grob, Aufnahme genau“ als
+Kandidat) in §12. Was du tun musst: zwei Sitzungen à ca. 30 Minuten (README, „Phase 4“), dann `results\` schicken.
+
+**Was du tun musst (Spike-Stand):** Schritte 1–6 in der [Experiment-README](../../experiments/face_tracking_mediapipe/README.md)
 (ca. 30 Minuten), dann `results\` schicken.
 
 ---
@@ -180,3 +188,113 @@ criteria, not decided):
 - PyPI metadata for mediapipe 1.4.0 and dependencies (2026-12-17); model
   `face_landmarker/float16/1/face_landmarker.task`, SHA-256 `64184e22…0bc9ff`.
 - Own checks: wheel disassembly, qemu Penryn runs, container runs (§2, §6).
+
+## 12. Phase 4 – validation and measurement (2026-12-17)
+
+**Baseline:** `main` @ `a532c225` (phases 1–3 of the phone audit). Branch `claude/mediapipe-eye-validation`. Experiment
+only; nothing in `src/`, no new dependency, export format unchanged.
+
+### 12.1 Audit: done, outstanding, contradictions
+
+| Item | State on the Q9550 | Evidence |
+|---|---|---|
+| MediaPipe runs (Windows DLL, no AVX) | **done** in effect: the tracker runs live | phone audit §12, README Phase 3 |
+| Phone → PC frames | **done**: 29.3 of 29.4 fps pulled, age p95 < 1 ms, latest-frame works | phone audit Phase 2 |
+| Live tracker with phone | **done**: 16.5 tracker fps, inference p50 43 ms at 480×640, phone 29.9 fps, 26 s recording, 7 blinks | README, Phase 3 (Manu's run) |
+| `smoke_test.py` result file, webcam benchmark, webcam eye test | **never run** (README §2–5 still open) | no results in repo |
+| Benchmark with phone, LIVE_STREAM vs VIDEO, soak | **not possible before**: benchmark had no phone source | code |
+| Eye test with phone | **not possible before**: eye_test had no phone source; it forced 640×480 (a portrait phone frame would be squashed) | code |
+| Camera latency (photons → PC) | never measured; not measurable in software without an optical trigger | — |
+
+Contradiction (one sentence, per the project rule): the brief says Mirai has "per-eye side/height angles, independent
+eye controls"; in the code the **animated** gaze is one pad target for both eyes (`gaze_channels()` = yaw, pitch in
+degrees; `PAD_DEGREES = (45, 35)`; focus 3–300 eye radii, not a channel), and per-eye `(side°, height°)` exist only
+as **derived** values (`morph_drivers.GazeAngles`, AD-048) that drive gaze correctives. Lids **are** per eye
+(`lid_channel((eye, "blink"|"upper"|"lower"))`, −100…100 %, plus the scene-wide `BLINK`).
+
+### 12.2 What was added (reusing the existing tests, no parallel system)
+
+- `eye_test.py`: phone source (`--phone-start …`, same options as the tracker via `phone_source.add_phone_args`);
+  a grabber thread records **every** source frame (phone: 30/s) with its capture time and seq while MediaPipe takes the
+  newest; protocol v2 (30 steps, ≈ 3 min): main movements and winks twice, a 12-s **jumping dot** (full screen, 5 % ↔
+  95 % of the width, irregular 1.0–1.6 s), a closing neutral step, a beep when recording starts; portrait-aware sizes
+  (`common.oriented`); `--screen-cm/--distance-cm` → degrees per gaze unit; `--video` re-analyses the recording offline,
+  every frame, at three sizes (live vs offline comparison on the same eye movements). Old recordings (plain time list)
+  still re-analyse with the v1 step list.
+- New eye-test metrics, each for landmarks **and** blendshapes: neutral jitter (median frame-to-frame change) and drift
+  (start / middle / end); repeatability (2nd − 1st run in % of half the person's range); per-eye d' (each eye alone);
+  per-eye side signs in left / right / nose looks (assignment + monocular vergence); wink cross-talk and the open eye's
+  gaze shift; lid vs vertical (`fake_down_ratio` = how much of a real down look half-closed lids produce); gaze spikes
+  around blinks vs quiet p95; gaze per degree of static head turn; response delay to the dot (includes the human
+  saccade latency, ≈ 150–250 ms in the literature); validity rate.
+- `benchmark.py`: phone source (PC-side size per run, aspect kept), drops (phone frames not taken), frame age, PC
+  latency (age + processing), CPU and RAM of `rbe_capture_service.exe` (it decodes the phone video, so it is part of the
+  cost), `--no-blendshapes`, `--label`.
+- `phone_source.py --flash N`: the screen blinks black/white at irregular intervals, the phone looks at it; delay =
+  first frame past half-way brightness, by arrival on the PC (includes monitor, camera exposure, encode, USB, decode).
+- `tracker.py`: LIVE_STREAM recording writes one row per **new** result with that frame's own time and number (the
+  audit's "Phase 4 row fix"; before, rows paired older values with the newest time). Fixed a crash on main: `R`
+  (record) with a webcam or video raised `AttributeError: 'Source' object has no attribute 'skipped'`.
+- Container evidence only (not Q9550): 39 unit tests pass; a synthetic 480×640 protocol (portrait with pasted iris
+  shifts, injected 200 ms response, VFR gaps) re-analyses end to end, and the jumping-target delay comes out at
+  221 ms p50 (= 200 ms + half a frame) – the metric works; live run under Xvfb with a paced fake camera records
+  30.0 fps while processing 27 fps.
+
+### 12.3 Reading the Q9550 results (agent's proposal, not decided)
+
+| Question | Metric | Usable if (proposal) |
+|---|---|---|
+| Horizontal reliable? | d' left↔right per eye; repeat | d' ≥ 3 for **each** eye; repeat ≤ 15 % |
+| Vertical distinguishable from lids? | `fake_down_ratio`, up↔down d' | ratio ≤ 0.3 and d' ≥ 2 |
+| L/R assignment correct? | per-eye signs, wink verdict | all signs ok; wink verdict consistent with `left_means` |
+| Monocular movement seen? | nose step: both eyes nasal; per-eye d' center↔nose | both signs nasal, d' ≥ 2 |
+| Head rotation leak | static turn gaze per degree, sweep R² | consistent sign (eyes against head), residual ≤ quiet jitter × 3 |
+| Neutral stable? | drift center → center_end, run 1 vs run 2 | ≤ 0.1 units in a run; between runs decides "calibrate per recording" |
+| Blink stability | spike max vs quiet p95 | spikes only in frames flagged invalid (then a hold fixes them) |
+| Live response | flash delay + PC latency p95 | ≤ 150 ms + ≤ 100 ms for live control (subjective limit, to confirm) |
+| Live throughput | VIDEO fps, total CPU (tracker + service), soak thirds | ≥ 15 fps, total ≤ 70 %, no slowdown over 10 min |
+
+Configuration levers the benchmark now measures (the 16.5 fps of the tracker include its panel drawing): window off,
+VIDEO vs LIVE_STREAM (pipelining), PC-side size, blendshapes off (costs the second gaze estimate – only an option if
+the eye test shows the landmarks are enough), phone at 15 fps (less decoding in the service). Hypothesis from the
+container: size barely changes inference (fixed face crop), so 640×480 keeps the most eye pixels for ~the same cost.
+
+### 12.4 Proposed mapping to Mirai's eye controls (not implemented)
+
+| Export | Mirai | Mapping |
+|---|---|---|
+| `gaze_x`, `gaze_y` (both eyes, + viewer's right / up) | gaze pad yaw / pitch (degrees, + right as seen facing the eyes / up) | `yaw = G·gaze_x`, `pitch = G_v·gaze_y`, G from the eye test's degrees per unit (same sign convention; clamp to `PAD_DEGREES`) |
+| `nasal` = −(L_side + R_side)/2 | focus (eye radii) | `focus = (IPD/2) / tan(G·nasal)` in eye radii (IPD ≈ 63 mm ≈ 5.2 radii of a 12 mm eye), clamped 3–300 – **focus is not an animation channel today**, so this is information only |
+| `L_side`, `R_side`, `L_height`, `R_height` (+ temple / up) | AD-048 `GazeAngles` per eye bone (+ temple / up) | same convention and same L/R meaning (viewer's left, Manu 2026-12-17); no channel to drive – they are derived in Mirai |
+| `L_closure`, `R_closure` (or `L_blink`, `R_blink`) | lid slot `(eye, "blink")` % per eye | `% = 100 · clamp((c − c0)/(c1 − c0))`, c0/c1 from the eye test (open / closed); which source (landmarks or blendshapes) after the wink and blink results |
+
+- **Both eyes from one pad:** separate L/R gaze values add little for animation today (no per-eye channel); they help
+  as robustness (average of two eyes, drop an eye that is invalid, e.g. a wink or a turned head) and carry vergence.
+- **Smoothing:** expected to be needed; offline a zero-phase filter with a hold while the lids are closed (the iris is
+  not visible then), live a low-lag adaptive filter (e.g. One-Euro). Strength only after the jitter numbers.
+- **Calibration:** neutral + extremes per recording session as the working assumption (the camera position changes
+  the neutral); the eye test's run-1 vs run-2 drift settles it.
+- **Format:** the export keeps the raw ratios per eye plus the calibration in the meta file, so a recording can be
+  re-calibrated later without re-tracking. Gap: no per-eye blendshape gaze columns (only combined `bs_gaze_x/y`) –
+  add only if the eye test shows blendshapes beat landmarks per eye.
+
+### 12.5 Live vs offline, timestamps
+
+- Offline (Darts `session.mkv` → `analyze_video.py`, or `eye_test.py --video`) analyses **every** frame without time
+  pressure (no drops), allows zero-phase smoothing and manual correction, and its `t_ms` are the file's own frame
+  times (phase 1). That makes it the only route that can line up with AD-047: the live tracker records no video.
+- VFR: phase 1 reads each frame's container time (`CAP_PROP_POS_MSEC`, tested on a VFR MKV built like Darts'). Caveat:
+  Darts stamps frames on **arrival** (raw stream, no device PTS – E4); after a USB stall several frames arrive 1 ms
+  apart (Q9550: 7 burst frames in 65.7 s), so their times are compressed, not wrong in order. `prepare_reference.py`
+  makes the AD-047 copy CFR by repeating frames, keeping time positions, so a track lines up **by time** with the
+  copy (frame = round(t · fps)), not by the original frame index. The start offset of the copy vs the MKV is not yet
+  checked on a real clip (one ffprobe of both is enough).
+- Export format: kept; no concrete problem found.
+
+### 12.6 Provisional recommendation (to be replaced by the Q9550 numbers)
+
+**B, with live as a rough preview** – the combination named in the brief: record (video + values), extract offline for
+animation; the live tracker for checking the setup and rough control. Reasons today: live throughput on the Q9550 is
+~16 fps with ~43 ms inference while the phone's decoding also costs CPU; offline needs no budget and gives every frame
+time-aligned with AD-047. It becomes **A** if §12.3's live rows hold, **C** if horizontal d' per eye stays below 2 at
+640×480 or L/R assignment fails.

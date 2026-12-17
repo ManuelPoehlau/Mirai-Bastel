@@ -109,22 +109,7 @@ def main() -> int:
     ap.add_argument("--calib", default=None, help="calibration JSON from eye_test.py")
     ap.add_argument("--left-means", default="subject", choices=["subject", "viewer"],
                     help="which eye MediaPipe's '...Left' blendshapes describe (eye_test.py measures it)")
-    ph = ap.add_argument_group("phone camera (Darts rbe_capture_service.exe, Windows)")
-    ph.add_argument("--phone", action="store_true", help="read frames from the service's frame pipe")
-    ph.add_argument("--phone-start", action="store_true",
-                    help="start the service if needed and the camera session (CONFIGURE + START), STOP at the end")
-    ph.add_argument("--facing", default="front", choices=["front", "back"])
-    ph.add_argument("--camera-id", default="", help="camera id as in the AHK tool's camera list (wins over --facing)")
-    ph.add_argument("--flip", action="store_true", help="mirror the phone image left-right before MediaPipe")
-    ph.add_argument("--size", default="640x480", help="phone camera size (scrcpy --list-camera-sizes)")
-    ph.add_argument("--fps", type=int, default=30)
-    ph.add_argument("--orientation", type=int, default=0, choices=[0, 90, 180, 270])
-    ph.add_argument("--buffer", type=float, default=1.0, help="service ring buffer seconds")
-    ph.add_argument("--serial", default="", help="adb device id if more than one device is connected")
-    ph.add_argument("--service-exe", default=phone_source.SERVICE_EXE)
-    ph.add_argument("--scrcpy-server", default=phone_source.SCRCPY_SERVER)
-    ph.add_argument("--scrcpy-version", default=phone_source.SCRCPY_VERSION)
-    ph.add_argument("--msys-bin", default=phone_source.MSYS_BIN, help="folder with the service's MinGW DLLs")
+    phone_source.add_phone_args(ap)
     ap.add_argument("--save-canvas", default=None, help=argparse.SUPPRESS)  # testing: write the window image
     ap.add_argument("--exit-after", type=int, default=0, help=argparse.SUPPRESS)  # testing: stop after N frames
     ap.add_argument("--auto-keys", default="", help=argparse.SUPPRESS)  # testing: "30:c,60:r" = key at frame
@@ -140,14 +125,10 @@ def main() -> int:
     _, _, _, t_import = common.import_mediapipe()
     pipe = FacePipeline(a.mode, calib, a.left_means)
     session = None
-    if a.phone_start:
-        session = phone_source.PhoneSession(a.facing, a.size, a.fps, a.orientation, a.buffer, a.serial,
-                                            a.service_exe, a.scrcpy_server, a.scrcpy_version, a.msys_bin,
-                                            camera_id=a.camera_id)
-        print(session.configure_answer, "/", session.start_answer)
-        if session.already_running:
-            print("Sitzung lief schon (AHK?): es gelten deren Einstellungen, --size usw. werden ignoriert.")
-    src = phone_source.PhoneSource(flip=a.flip) if a.phone else Source(a)
+    if a.phone:
+        session, src = phone_source.open_phone(a, ap)
+    else:
+        src = Source(a)
     meters = common.Meters()
     win = "Mirai MediaPipe Face Test"
     cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
@@ -166,6 +147,8 @@ def main() -> int:
     status_msg, status_until = f"import {t_import:.1f}s, Modell {pipe.create_s:.1f}s", time.time() + 5
     values = None
     rec_skip0 = 0
+    submitted = {}  # live_stream: submitted timestamp (ms) -> frame id
+    last_row_ts = None
     last_revive = 0.0
     hinted = False
     shown_wait = ""
@@ -211,8 +194,20 @@ def main() -> int:
                 hist[k].append(r[k])
             if r["latency_ms"] is not None:
                 hist["latency"].append(r["latency_ms"])
-            if writer:
+            if a.mode == "live_stream":  # remember which frame each submitted timestamp was (pipeline may bump it)
+                submitted[pipe._last_ts] = frame_id
+                while len(submitted) > 256:
+                    submitted.pop(next(iter(submitted)))
+            if writer and a.mode != "live_stream":
                 writer.write(export.row_from_values(ts - rec_t0, frame_id, values, r["infer_ms"], a.left_means))
+            elif writer and r["result_ts"] is not None and r["result_ts"] != last_row_ts:
+                # LIVE_STREAM: the values belong to an earlier frame (result_ts), and a frame MediaPipe dropped has
+                # none: one row per NEW result, with that frame's own time and number (phone audit Phase 4 fix)
+                last_row_ts = r["result_ts"]
+                if r["result_ts"] >= rec_t0:
+                    writer.write(export.row_from_values(r["result_ts"] - rec_t0,
+                                                        submitted.get(r["result_ts"], frame_id), values,
+                                                        r["infer_ms"], a.left_means))
             if calib_buf is not None:
                 if values is not None:
                     calib_buf.append(values["raw"])
@@ -310,7 +305,7 @@ def main() -> int:
                     "phone (Darts capture service)" if a.phone else (a.video or f"camera {a.camera}"), *src.size,
                     common.MODEL_PATH, calib.source, a.left_means, a.mode, extra))
                 rec_t0 = ts
-                rec_skip0 = src.skipped
+                rec_skip0 = src.skipped if a.phone else 0  # webcam/video sources have no skip count
         elif key in RES_KEYS and a.phone:
             status_msg, status_until = "Handy: Groesse mit --size / im AHK-Tool waehlen", time.time() + 3
         elif key in RES_KEYS:

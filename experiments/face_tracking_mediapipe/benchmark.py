@@ -4,6 +4,9 @@
     python benchmark.py --modes video,live_stream        # also MediaPipe's asynchronous mode
     python benchmark.py --soak 600 --res 480x360         # one 10-minute run: does it get slower over time?
     python benchmark.py --video clip.mp4                 # a video file (looped) instead of the webcam: no camera limit
+    python benchmark.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 \
+                        --modes video,live_stream     # phone camera; --res = PC-side size (aspect kept, never larger)
+    python benchmark.py ... --no-blendshapes             # what MediaPipe's blendshape network costs
 
 Sit still and look into the camera while it runs (the jitter figures assume a still face). The window shows the
 tracking (its cost is measured separately as "draw"); ``--no-show`` measures without any window.
@@ -11,7 +14,10 @@ tracking (its cost is measured separately as "draw"); ``--no-show`` measures wit
 Measured per frame and kept apart: capture (waiting for / decoding the frame), convert (BGR->RGB + MediaPipe image),
 inference (the MediaPipe call), post (this spike's gaze maths), draw (overlay + imshow). Every second: process CPU,
 system CPU, memory. Writes results/bench_<time>.json (all numbers) and results/bench_<time>.md (tables).
-Latency here = frame delivered -> values ready; the camera's own delay before delivery cannot be measured in software.
+Latency here = frame delivered -> values ready; the camera's own delay before delivery cannot be measured in software
+(for the phone: ``phone_source.py --flash`` measures screen -> frame on the PC). With the phone, also: frames the
+phone delivered that MediaPipe did not take (drops), the frame's age in the service, and the capture service's own CPU
+and memory (it decodes the phone's video, so it belongs to the cost).
 """
 
 from __future__ import annotations
@@ -27,12 +33,46 @@ import numpy as np
 
 import common
 import overlay
+import phone_source
 from pipeline import FacePipeline
 
 WARMUP_S = 3.0
 
 
+class PhoneCap:
+    """The phone (Darts frame pipe) behind the cv2.VideoCapture-like read() the benchmark loop uses. Each read takes
+    the newest frame (frames MediaPipe could not take are skipped in the service = the phone path's frame drops)."""
+
+    def __init__(self, src):
+        self.src = src
+        self.skipped0 = src.skipped
+        self.ages = []
+
+    def read(self):
+        while True:
+            frame, _ts, _ = self.src.read()
+            if frame is not None:
+                self.ages.append(self.src.last_age_ms)
+                return True, frame
+            if not getattr(self.src, "waiting", False):
+                return False, None
+            print("  ", self.src.wait_reason)
+
+    def release(self):
+        pass
+
+    @property
+    def skipped(self):
+        return self.src.skipped - self.skipped0
+
+
 def open_source(a, size):
+    if a.phone:
+        cap = PhoneCap(a.phone_src)
+        ok, frame = cap.read()
+        if not ok:
+            raise SystemExit("Handy liefert kein Bild")
+        return cap, (frame.shape[1], frame.shape[0]), a.phone_src.fps or float(a.fps)
     if a.video:
         cap = cv2.VideoCapture(a.video)
         if not cap.isOpened():
@@ -47,7 +87,7 @@ def run_one(a, res_key: str, mode: str, duration: float, meters: common.Meters, 
     size = common.RESOLUTIONS[res_key]
     cap, native, cam_fps = open_source(a, size)
     t_create0 = time.perf_counter()
-    pipe = FacePipeline(mode)
+    pipe = FacePipeline(mode, blendshapes=not a.no_blendshapes)
     create_s = time.perf_counter() - t_create0
     frames = []
     samples = []
@@ -73,8 +113,11 @@ def run_one(a, res_key: str, mode: str, duration: float, meters: common.Meters, 
         if not ok:
             print("  Bildquelle liefert nichts mehr")
             break
-        if (frame.shape[1], frame.shape[0]) != size:
-            frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+        target = common.oriented(size, frame.shape) if a.phone else size
+        if a.phone and target[0] >= frame.shape[1]:
+            target = (frame.shape[1], frame.shape[0])  # the phone's own size: never scaled up
+        if (frame.shape[1], frame.shape[0]) != target:
+            frame = cv2.resize(frame, target, interpolation=cv2.INTER_AREA)
         t1 = time.perf_counter()
         ts = vid_i * 1000.0 / cam_fps if a.video else (t1 - t_start) * 1000.0
         vid_i += 1
@@ -97,7 +140,7 @@ def run_one(a, res_key: str, mode: str, duration: float, meters: common.Meters, 
         frames.append(dict(
             t=t1 - t_start, capture_ms=(t1 - t0) * 1000.0, convert_ms=r["convert_ms"], infer_ms=r["infer_ms"],
             post_ms=r["post_ms"], draw_ms=draw_ms, latency_ms=r["latency_ms"], face=v is not None,
-            result_ts=r["result_ts"],
+            result_ts=r["result_ts"], size=(frame.shape[1], frame.shape[0]),
             gaze_x=v["norm"]["gaze_x"] if v else None, gaze_y=v["norm"]["gaze_y"] if v else None,
             raw_side=(v["raw"]["L"].side + v["raw"]["R"].side) / 2 if v else None,
             yaw=v["head"]["yaw"] if v and v["head"] else None, eye_px=v["raw"]["L"].width_px if v else None))
@@ -109,8 +152,24 @@ def run_one(a, res_key: str, mode: str, duration: float, meters: common.Meters, 
     submitted, received = pipe.submitted, pipe.received
     pipe.close()
     cap.release()
-    return summarize(res_key, mode, native, cam_fps, create_s, first_infer, frames, samples, submitted, received,
-                     duration)
+    out = summarize(res_key, mode, native, cam_fps, create_s, first_infer, frames, samples, submitted, received,
+                    duration)
+    out["processed_size"] = list(frames[-1]["size"]) if frames else None
+    if a.phone:
+        meas = [f for f in frames if f["t"] >= WARMUP_S]
+        n_ages = len(cap.ages)
+        ages = cap.ages[n_ages - len(frames):] if n_ages >= len(frames) else cap.ages
+        ages = [g for g, f in zip(ages, frames) if f["t"] >= WARMUP_S]
+        lat = [f["latency_ms"] for f in meas]
+        out["phone"] = dict(
+            skipped=cap.skipped, phone_fps=a.phone_src.fps,
+            drop_rate=cap.skipped / (cap.skipped + len(frames)) if frames else None,
+            age_ms=common.stats(ages),
+            # frame age when it left the service + our processing (+ the pipe transfer, < 1 ms): from the moment
+            # the decoded frame existed to the values. The phone's own camera/USB/decode delay is not in it
+            # (phone_source.py --flash measures that).
+            pc_latency_ms=common.stats([g + (l or 0.0) for g, l in zip(ages, lat)]))
+    return out
 
 
 def jitter(seq):
@@ -167,6 +226,8 @@ def summarize(res_key, mode, native, cam_fps, create_s, first_infer, frames, sam
         infer_thirds_ms=[float(t.mean()) for t in thirds] if thirds is not None else None,
         cpu_proc=common.stats([s["cpu_proc"] for s in s_meas]),
         cpu_sys=common.stats([s["cpu_sys"] for s in s_meas]),
+        cpu_service=common.stats([s.get("cpu_other") for s in s_meas]),
+        rss_service_mb=common.stats([s.get("rss_other_mb") for s in s_meas]),
         rss_mb=common.stats([s["rss_mb"] for s in s_meas]),
         threads=max((s.get("threads") or 0) for s in s_meas) if s_meas else None,
         windows_30s=[dict(start=int(w0), infer_ms=float(np.mean([f["infer_ms"] for f in meas
@@ -181,6 +242,15 @@ def fmt(x, d=1):
     return "-" if x is None else f"{x:.{d}f}"
 
 
+def source_text(args) -> str:
+    if args.phone:
+        return (f"phone (Darts service, asked {args.size} @ {args.fps} fps, orientation {args.orientation}); "
+                f"PC-side size per run (aspect kept)")
+    if args.video:
+        return "video " + os.path.basename(args.video) + (" unpaced" if args.unpaced else " paced at its fps")
+    return "camera %d (%s)" % (args.camera, args.backend)
+
+
 def markdown(header, results, args) -> str:
     ref = common.is_reference_pc(header)
     lines = [f"# MediaPipe face benchmark {header['time']}", "",
@@ -188,7 +258,8 @@ def markdown(header, results, args) -> str:
              f"Python {header['python']}, mediapipe {header.get('mediapipe')}, numpy {header.get('numpy')}, "
              f"opencv {header.get('opencv')}",
              "" if ref else "**NOT the reference PC (Q9550) - these numbers do not stand for it.**", "",
-             f"Source: {'video ' + os.path.basename(args.video) + (' unpaced' if args.unpaced else ' paced at its fps') if args.video else 'camera %d (%s)' % (args.camera, args.backend)}; "
+             f"Source: {source_text(args)}; blendshapes {'OFF' if args.no_blendshapes else 'on'}"
+             f"{'; ' + args.label if args.label else ''}; "
              f"window: {'yes' if not args.no_show else 'no'}; {WARMUP_S:.0f} s warm-up not counted.", "",
              "| res | mode | FPS mean | FPS 1-s min/max | infer ms mean / p95 / max | capture ms | convert | post | draw "
              "| latency p50/p95 | CPU proc % (sys %) | RAM MB | face % | late / dropped |",
@@ -215,6 +286,20 @@ def markdown(header, results, args) -> str:
                      f"| {fmt(j['gaze_x'], 3)} / {fmt(j['raw_side'], 4)} / {fmt(j['head_yaw_deg'], 2)} "
                      f"| {', '.join(fmt(x) for x in r['infer_thirds_ms'] or [])} | {fmt(r['model_create_s'], 2)} "
                      f"| {fmt(r['first_infer_ms'])} |")
+    ph = [r for r in results if r.get("phone")]
+    if ph:
+        lines += ["", "Phone path (Darts capture service): drops = phone frames MediaPipe did not take; PC latency = "
+                  "frame age in the service + processing (without the phone/USB delay: see the flash test).", "",
+                  "| res | mode | processed | phone fps | drops (rate) | PC latency ms p50/p95 | service CPU % | "
+                  "service RAM MB | total = proc + service CPU % |", "|---|---|---|---|---|---|---|---|---|"]
+        for r in ph:
+            p = r["phone"]
+            tot = (r["cpu_proc"].get("mean") or 0) + (r["cpu_service"].get("mean") or 0)
+            lines.append(f"| {r['res']} | {r['mode']} | {'x'.join(map(str, r['processed_size'] or []))} "
+                         f"| {fmt(p['phone_fps'])} | {p['skipped']} ({fmt(100 * (p['drop_rate'] or 0), 0)} %) "
+                         f"| {fmt(p['pc_latency_ms'].get('p50'))}/{fmt(p['pc_latency_ms'].get('p95'))} "
+                         f"| {fmt(r['cpu_service'].get('mean'), 0)} | {fmt(r['rss_service_mb'].get('max'), 0)} "
+                         f"| {fmt(tot, 0)} |")
     return "\n".join(lines) + "\n"
 
 
@@ -230,14 +315,21 @@ def main() -> int:
     ap.add_argument("--no-show", action="store_true")
     ap.add_argument("--unpaced", action="store_true",
                     help="video file: read frames as fast as possible (max throughput) instead of at the file's fps")
+    ap.add_argument("--no-blendshapes", action="store_true",
+                    help="switch MediaPipe's blendshape network off (measures what it costs)")
+    ap.add_argument("--label", default="", help="free text stored with the results (e.g. 'Handy 15 fps')")
+    phone_source.add_phone_args(ap)
     a = ap.parse_args()
+    session = None
+    if a.phone_start or a.phone:
+        session, a.phone_src = phone_source.open_phone(a, ap)
 
     header = common.machine_header()
     t0 = time.perf_counter()
     common.import_mediapipe()
     header["import_mediapipe_s"] = time.perf_counter() - t0
     common.ensure_model()
-    meters = common.Meters()
+    meters = common.Meters(common.SERVICE_PROCESS if a.phone else None)
     window = None if a.no_show else "Benchmark"
     plan = []
     resolutions = a.res.split(",")
@@ -257,13 +349,19 @@ def main() -> int:
                   f"CPU {fmt(r['cpu_proc'].get('mean'), 0)} %, Gesicht {100 * r['face_rate']:.0f} %")
     except KeyboardInterrupt:
         print("abgebrochen - speichere, was da ist")
+    finally:
+        if session:
+            session.close()
+        if a.phone:
+            a.phone_src.release()
     if window:
         cv2.destroyAllWindows()
     os.makedirs(common.RESULTS_DIR, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
     base = os.path.join(common.RESULTS_DIR, f"bench_{'soak_' if a.soak else ''}{stamp}")
     with open(base + ".json", "w", encoding="utf-8") as fh:
-        json.dump(dict(header=header, args=vars(a), results=results), fh, indent=2)
+        json.dump(dict(header=header, args={k: v for k, v in vars(a).items() if k != "phone_src"},
+                       phone_session=session.describe() if session else None, results=results), fh, indent=2)
     md = markdown(header, results, a)
     with open(base + ".md", "w", encoding="utf-8") as fh:
         fh.write(md)

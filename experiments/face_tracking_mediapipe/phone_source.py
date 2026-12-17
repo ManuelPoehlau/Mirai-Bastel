@@ -9,6 +9,7 @@ NumPy, no new dependency. No MediaPipe here.
     python phone_source.py --probe 60                       # service already started (AHK F7 or --start)
     python phone_source.py --probe 60 --start --facing front --size 640x480   # starts the service itself if needed
     python phone_source.py --probe 60 --sleep-ms 200        # pretend MediaPipe needs 200 ms: age must not grow
+    python phone_source.py --flash 30 --start ...           # camera latency: screen blinks, phone looks at it
 
 Writes ``results/phone_probe_<time>.json`` (numbers) and ``.png`` (first frame: is the face upright, is text readable
 = not mirrored?).
@@ -324,6 +325,63 @@ class PhoneSource:
             self.client = None
 
 
+def add_phone_args(ap):
+    """The phone options shared by tracker.py, benchmark.py and eye_test.py (same names and defaults everywhere)."""
+    ph = ap.add_argument_group("phone camera (Darts rbe_capture_service.exe, Windows)")
+    ph.add_argument("--phone", action="store_true", help="read frames from the service's frame pipe")
+    ph.add_argument("--phone-start", action="store_true",
+                    help="start the service if needed and the camera session (CONFIGURE + START), STOP at the end")
+    ph.add_argument("--facing", default="front", choices=["front", "back"])
+    ph.add_argument("--camera-id", default="", help="camera id as in the AHK tool's camera list (wins over --facing)")
+    ph.add_argument("--flip", action="store_true", help="mirror the phone image left-right before MediaPipe")
+    ph.add_argument("--size", default="640x480", help="phone camera size (scrcpy --list-camera-sizes)")
+    ph.add_argument("--fps", type=int, default=30)
+    ph.add_argument("--orientation", type=int, default=0, choices=[0, 90, 180, 270])
+    ph.add_argument("--buffer", type=float, default=1.0, help="service ring buffer seconds")
+    ph.add_argument("--serial", default="", help="adb device id if more than one device is connected")
+    ph.add_argument("--service-exe", default=SERVICE_EXE)
+    ph.add_argument("--scrcpy-server", default=SCRCPY_SERVER)
+    ph.add_argument("--scrcpy-version", default=SCRCPY_VERSION)
+    ph.add_argument("--msys-bin", default=MSYS_BIN, help="folder with the service's MinGW DLLs")
+    return ph
+
+
+def open_phone(a, parser=None):
+    """After add_phone_args: -> (PhoneSession or None, PhoneSource). --phone-start implies --phone."""
+    if a.phone_start:
+        a.phone = True
+    if not sys.platform.startswith("win"):
+        msg = "--phone gibt es nur unter Windows (rbe_capture_service.exe)"
+        if parser:
+            parser.error(msg)
+        raise SystemExit(msg)
+    session = None
+    if a.phone_start:
+        session = PhoneSession(a.facing, a.size, a.fps, a.orientation, a.buffer, a.serial, a.service_exe,
+                               a.scrcpy_server, a.scrcpy_version, a.msys_bin, camera_id=a.camera_id)
+        print(session.configure_answer, "/", session.start_answer)
+        if session.already_running:
+            print("Sitzung lief schon (AHK?): es gelten deren Einstellungen, --size usw. werden ignoriert.")
+    return session, PhoneSource(flip=a.flip)
+
+
+def phone_reader(src: "PhoneSource", session: Optional["PhoneSession"], revive_s: float = 5.0):
+    """read_fn for common.FrameGrabber: frame + {seq, capture_ms (service clock, from the first frame), age_ms}.
+    Restarts our own session after ``revive_s`` without frames (USB unplugged and back), like tracker.py."""
+    last_revive = [0.0]
+
+    def read():
+        frame, ts, _ = src.read()
+        if frame is None:
+            if session and session.started and src.since_frame_s > revive_s and \
+                    time.perf_counter() - last_revive[0] > revive_s:
+                last_revive[0] = time.perf_counter()
+                print("  Sitzung neu starten:", session.revive())
+            return None, {}
+        return frame, dict(seq=src.frame_id, capture_ms=ts, age_ms=src.last_age_ms)
+    return read
+
+
 class ProbeStats:
     """Counts for --probe; pure, so the tests can feed it."""
 
@@ -418,6 +476,109 @@ def probe(a) -> int:
     return 0
 
 
+def flash_delays(frames, toggles, min_step=4.0):
+    """Camera latency from screen flashes. frames: [(recv_s, capture_ms, brightness)] in arrival order (recv on
+    perf_counter, capture on the service clock); toggles: [(shown_s, level 0/1)] = when the screen turned black/white
+    (after imshow + waitKey returned). Per toggle: brightness before (0.3 s up to the toggle) and after (0.5-0.8 s
+    later); the delay is the first frame past the half-way level, by arrival time here. The service stamps a frame
+    after decoding it, so its capture time cannot see further back than arrival here; only the offset between the
+    two clocks is reported (its spread = how much the transport varies). Pure; tested."""
+    import statistics
+    offs = [c - r * 1000.0 for r, c, _ in frames if c is not None]
+    delays, skipped = [], 0
+    for i, (t, _level) in enumerate(toggles):
+        t_next = toggles[i + 1][0] if i + 1 < len(toggles) else float("inf")
+        before = [b for r, _, b in frames if t - 0.3 <= r < t]
+        after = [b for r, _, b in frames if t + 0.5 <= r < min(t + 0.8, t_next)]
+        if len(before) < 2 or len(after) < 2:
+            skipped += 1
+            continue
+        b0, b1 = statistics.median(before), statistics.median(after)
+        if abs(b1 - b0) < min_step:
+            skipped += 1
+            continue
+        half = (b0 + b1) / 2.0
+        hit = next((f for f in frames if t <= f[0] < t_next and (f[2] - half) * (b1 - b0) > 0), None)
+        if hit is None:
+            skipped += 1
+            continue
+        delays.append((hit[0] - t) * 1000.0)
+    spread = (statistics.quantiles(offs, n=20)[-1] - statistics.median(offs)) if len(offs) > 20 else None
+    return dict(delays_ms=delays, skipped=skipped, toggles=len(toggles),
+                clock_offset_ms=statistics.median(offs) if offs else None, clock_offset_p95_spread_ms=spread)
+
+
+def flash(a) -> int:
+    """--flash: the screen blinks black/white, the phone looks at it; how long until the change arrives here?"""
+    import random
+    import threading
+    import cv2
+    import common
+    session = None
+    if a.start:
+        session = PhoneSession(a.facing, a.size, a.fps, a.orientation, a.buffer, a.serial, camera_id=a.camera_id)
+        print(session.configure_answer, "/", session.start_answer)
+    client = FeedClient.connect(wait_s=15.0)
+    frames = []  # (recv perf s, capture ms absolute on the service clock, brightness)
+    stop = threading.Event()
+
+    def pull():
+        while not stop.is_set():
+            f = client.next_frame(a.timeout_ms)
+            if f is None:
+                continue
+            t = time.perf_counter()
+            small = cv2.resize(f.image, (64, 48), interpolation=cv2.INTER_AREA)
+            frames.append((t, f.capture_ms, float(small.mean())))
+
+    th = threading.Thread(target=pull, daemon=True)
+    th.start()
+    win = "Blitz-Test"
+    cv2.namedWindow(win, cv2.WINDOW_NORMAL)
+    cv2.setWindowProperty(win, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+    black = np.zeros((480, 640, 3), np.uint8)
+    white = np.full((480, 640, 3), 255, np.uint8)
+    toggles = []
+    level = 0
+    t0 = time.perf_counter()
+    t_next = t0 + 2.0
+    cv2.imshow(win, black)
+    cv2.waitKey(1)
+    try:
+        while time.perf_counter() - t0 < a.flash + 2.0:
+            if time.perf_counter() >= t_next:
+                level = 1 - level
+                cv2.imshow(win, white if level else black)
+                cv2.waitKey(1)
+                toggles.append((time.perf_counter(), level))
+                t_next = time.perf_counter() + random.uniform(0.9, 1.5)  # not rhythmic: nothing to anticipate
+            if (cv2.waitKey(5) & 0xFF) in (ord("q"), 27):
+                break
+    finally:
+        stop.set()
+        th.join(timeout=2.0)
+        client.close()
+        cv2.destroyAllWindows()
+        if session:
+            session.close()
+    r = flash_delays(frames, toggles)
+    out = dict(machine=common.machine_header(), args=vars(a), frames=len(frames),
+               session=session.describe() if session else None, **r,
+               delay_stats_ms=common.stats(r["delays_ms"]))
+    os.makedirs(common.RESULTS_DIR, exist_ok=True)
+    path = os.path.join(common.RESULTS_DIR, time.strftime("phone_flash_%Y%m%d_%H%M%S.json"))
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(out, fh, indent=2)
+    s = out["delay_stats_ms"]
+    print(f"\n{len(r['delays_ms'])} von {r['toggles']} Wechseln gemessen ({r['skipped']} unklar), "
+          f"{len(frames)} Bilder")
+    if s.get("n"):
+        print(f"Bildschirm -> Bild im PC: Median {s['p50']:.0f} ms, p95 {s['p95']:.0f} ms, "
+              f"min {s['min']:.0f}, max {s['max']:.0f}")
+    print("Ergebnis:", path)
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--probe", type=float, default=60.0, help="seconds to pull frames (no MediaPipe)")
@@ -433,10 +594,13 @@ def main(argv=None) -> int:
     ap.add_argument("--serial", default="", help="adb device id, if more than one device is connected")
     ap.add_argument("--timeout-ms", type=int, default=500)
     ap.add_argument("--sleep-ms", type=int, default=0, help="pretend processing time per frame")
+    ap.add_argument("--flash", type=float, default=0.0,
+                    help="latency test instead of --probe: the screen blinks black/white for this many seconds; "
+                         "point the phone camera at the screen")
     a = ap.parse_args(argv)
     if not sys.platform.startswith("win"):
         raise SystemExit("Die Bild-Pipe gibt es nur unter Windows (rbe_capture_service.exe).")
-    return probe(a)
+    return flash(a) if a.flash else probe(a)
 
 
 if __name__ == "__main__":

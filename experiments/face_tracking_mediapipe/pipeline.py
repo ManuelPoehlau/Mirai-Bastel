@@ -21,7 +21,7 @@ import gaze
 
 class FacePipeline:
     def __init__(self, mode: str = "video", calib: Optional[gaze.Calibration] = None, left_means: str = "subject",
-                 model: Optional[str] = None):
+                 model: Optional[str] = None, blendshapes: bool = True):
         self.mode = mode
         self.calib = calib or gaze.Calibration.default()
         self.left_means = left_means
@@ -32,7 +32,7 @@ class FacePipeline:
         self.received = 0
         self._last_ts = -1
         t0 = time.perf_counter()
-        self.landmarker = common.create_landmarker(mode, model, callback=self._on_result)
+        self.landmarker = common.create_landmarker(mode, model, callback=self._on_result, blendshapes=blendshapes)
         self.create_s = time.perf_counter() - t0
 
     # -- live stream callback (MediaPipe thread) --
