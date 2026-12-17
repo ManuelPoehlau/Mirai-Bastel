@@ -90,6 +90,14 @@ class Source:
         return frame, ts, (t1 - t0) * 1000.0
 
 
+def window_closed(win: str) -> bool:
+    """The window's X was clicked (otherwise the next imshow would open it again)."""
+    try:
+        return cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1
+    except cv2.error:
+        return True
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--camera", type=int, default=0)
@@ -105,6 +113,8 @@ def main() -> int:
     ph.add_argument("--phone-start", action="store_true",
                     help="start the service if needed and the camera session (CONFIGURE + START), STOP at the end")
     ph.add_argument("--facing", default="front", choices=["front", "back"])
+    ph.add_argument("--camera-id", default="", help="camera id as in the AHK tool's camera list (wins over --facing)")
+    ph.add_argument("--flip", action="store_true", help="mirror the phone image left-right before MediaPipe")
     ph.add_argument("--size", default="640x480", help="phone camera size (scrcpy --list-camera-sizes)")
     ph.add_argument("--fps", type=int, default=30)
     ph.add_argument("--orientation", type=int, default=0, choices=[0, 90, 180, 270])
@@ -131,11 +141,12 @@ def main() -> int:
     session = None
     if a.phone_start:
         session = phone_source.PhoneSession(a.facing, a.size, a.fps, a.orientation, a.buffer, a.serial,
-                                            a.service_exe, a.scrcpy_server, a.scrcpy_version, a.msys_bin)
+                                            a.service_exe, a.scrcpy_server, a.scrcpy_version, a.msys_bin,
+                                            camera_id=a.camera_id)
         print(session.configure_answer, "/", session.start_answer)
         if session.already_running:
             print("Sitzung lief schon (AHK?): es gelten deren Einstellungen, --size usw. werden ignoriert.")
-    src = phone_source.PhoneSource() if a.phone else Source(a)
+    src = phone_source.PhoneSource(flip=a.flip) if a.phone else Source(a)
     meters = common.Meters()
     win = "Mirai MediaPipe Face Test"
     cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
@@ -173,7 +184,7 @@ def main() -> int:
             if canvas is not None:
                 cv2.putText(canvas, "WARTE AUF BILD", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, overlay.RED, 2)
                 cv2.imshow(win, canvas)
-            if (cv2.waitKey(1) & 0xFF) in (ord("q"), 27):
+            if (cv2.waitKey(1) & 0xFF) in (ord("q"), 27) or window_closed(win):
                 break
             continue
         shown_wait = ""
@@ -259,7 +270,7 @@ def main() -> int:
             key = ord("q")
         hist["draw"].append((time.perf_counter() - t_draw0) * 1000.0)
 
-        if key in (ord("q"), 27):
+        if key in (ord("q"), 27) or window_closed(win):
             break
         if key == ord(" "):
             tracking = not tracking
@@ -281,7 +292,7 @@ def main() -> int:
                 extra = dict(machine=common.machine_header(), calibration_values=calib.__dict__)
                 if a.phone:
                     extra.update(time_source=phone_source.TIME_SOURCE, frame_column="service seq (gaps = skipped)",
-                                 phone=dict(pipe=phone_source.FEED_PIPE,
+                                 phone=dict(pipe=phone_source.FEED_PIPE, flipped_in_tracker=a.flip,
                                             session=session.describe() if session else "started outside the tracker",
                                             service_fps_at_start=round(src.fps, 2)))
                 writer = export.TrackWriter(base, export.standard_meta(

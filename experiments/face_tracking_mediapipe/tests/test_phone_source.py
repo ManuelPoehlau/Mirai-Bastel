@@ -186,3 +186,15 @@ def test_service_env_puts_msys_bin_first_once():
     assert env["PATH"].split(ps.os.pathsep) == ["/msys64/ucrt64/bin", "/windows"]
     again = ps.service_env("/msys64/ucrt64/bin", env)
     assert again["PATH"] == env["PATH"]
+
+
+def test_camera_id_wins_over_facing_like_the_ahk():
+    assert "cameraId=0 " in ps.start_command("front", "640x480", 30, 90, 1.0, "", "0")
+    assert "cameraFacing" not in ps.start_command("front", "640x480", 30, 90, 1.0, "", "0")
+
+
+def test_flip_mirrors_left_right():
+    a = img(4, 2, 10)
+    src = ps.PhoneSource(connect=lambda: ps.FeedClient(FakeFeed([(1, 0, a)])), flip=True)
+    f, _, _ = src.read()
+    assert np.array_equal(f, a[:, ::-1]) and f[0, 3].tolist() == [9, 8, 7]

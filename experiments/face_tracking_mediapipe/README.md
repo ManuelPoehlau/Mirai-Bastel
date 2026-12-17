@@ -112,6 +112,9 @@ python tracker.py --phone                                          # Sitzung lä
   (Sprünge = verworfene Bilder). Die `.meta.json` nennt Quelle, Zeitbasis und `phone.frames_skipped`.
 - Die Tasten 1–4 wirken hier nicht: die Größe kommt vom Handy (`--size`, oder im AHK-Tool). Hochformat (720×1280) wird
   nur kleiner angezeigt, MediaPipe bekommt das volle Bild.
+- Kamera wie im AHK-Tool: `--camera-id <id>` (AHK-Liste: 1. Eintrag = 0, 2. = 2, 3. = 1) und `--orientation 90` für
+  „Portrait“. Ist das Bild gespiegelt: `--flip` (spiegelt im Tracker, steht dann in der `.meta.json`). Der Darts-Viewer
+  öffnet sich mit, er gehört zum Dienst.
 - Abweichende Pfade: `--service-exe`, `--scrcpy-server`, `--scrcpy-version`, `--msys-bin`; mehrere Geräte: `--serial`.
 
 **Optional:**

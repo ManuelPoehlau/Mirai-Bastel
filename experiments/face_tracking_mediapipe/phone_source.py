@@ -123,8 +123,11 @@ def send_control(command: str, path: str = CONTROL_PIPE, tries: int = 10) -> str
     raise SystemExit(f"Steuer-Pipe {path} nicht erreichbar: laeuft rbe_capture_service.exe?")
 
 
-def start_command(facing: str, size: str, fps: int, orientation: int, buffer_s: float, serial: str = "") -> str:
-    parts = ["CONFIGURE source=camera", f"cameraFacing={facing}", f"cameraSize={size}", f"cameraFps={fps}",
+def start_command(facing: str, size: str, fps: int, orientation: int, buffer_s: float, serial: str = "",
+                  camera_id: str = "") -> str:
+    """CONFIGURE line. camera_id wins over facing in the service (as in the AHK, which always sends cameraId)."""
+    cam = f"cameraId={camera_id}" if camera_id != "" else f"cameraFacing={facing}"
+    parts = ["CONFIGURE source=camera", cam, f"cameraSize={size}", f"cameraFps={fps}",
              f"captureOrientation={orientation}", f"bufferSeconds={buffer_s:g}", "record=0"]
     if serial:
         parts.append(f"deviceSerial={serial}")
@@ -186,8 +189,9 @@ class PhoneSession:
     settings stay and we leave it alone."""
 
     def __init__(self, facing="front", size="640x480", fps=30, orientation=0, buffer_s=1.0, serial="",
-                 exe=SERVICE_EXE, server=SCRCPY_SERVER, version=SCRCPY_VERSION, msys_bin=MSYS_BIN, control=None):
-        self.config = start_command(facing, size, fps, orientation, buffer_s, serial)
+                 exe=SERVICE_EXE, server=SCRCPY_SERVER, version=SCRCPY_VERSION, msys_bin=MSYS_BIN, control=None,
+                 camera_id=""):
+        self.config = start_command(facing, size, fps, orientation, buffer_s, serial, camera_id)
         self._control = control or send_control
         self.proc = None
         if control is None and not service_ready():
@@ -225,8 +229,9 @@ class PhoneSource:
 
     video = None
 
-    def __init__(self, timeout_ms: int = 500, connect=None):
+    def __init__(self, timeout_ms: int = 500, connect=None, flip: bool = False):
         self.timeout_ms = timeout_ms
+        self.flip = flip  # mirror left-right here (the service has no flip): for a camera that delivers mirrored
         self._connect = connect or (lambda: FeedClient.connect(wait_s=0.0))
         self.client = None
         self.waiting = False
@@ -285,7 +290,8 @@ class PhoneSource:
         self.frame_id = f.seq
         self.last_age_ms = f.age_ms
         self.size = self.native = (f.image.shape[1], f.image.shape[0])
-        return f.image, f.capture_ms - self._t_origin, (t1 - t0) * 1000.0
+        image = f.image[:, ::-1].copy() if self.flip else f.image
+        return image, f.capture_ms - self._t_origin, (t1 - t0) * 1000.0
 
     def release(self):
         if self.client is not None:
@@ -338,7 +344,7 @@ def probe(a) -> int:
     import common
     session = None
     if a.start:
-        session = PhoneSession(a.facing, a.size, a.fps, a.orientation, a.buffer, a.serial)
+        session = PhoneSession(a.facing, a.size, a.fps, a.orientation, a.buffer, a.serial, camera_id=a.camera_id)
         print(session.configure_answer)
         print(session.start_answer)
     client = FeedClient.connect(wait_s=15.0)
@@ -393,6 +399,7 @@ def main(argv=None) -> int:
     ap.add_argument("--start", action="store_true",
                     help="start the service if needed, CONFIGURE + START first and STOP at the end")
     ap.add_argument("--facing", default="front", choices=["front", "back"])
+    ap.add_argument("--camera-id", default="", help="camera id like the AHK's camera list (wins over --facing)")
     ap.add_argument("--size", default="640x480", help="camera size the phone supports (scrcpy --list-camera-sizes)")
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--orientation", type=int, default=0, choices=[0, 90, 180, 270],
