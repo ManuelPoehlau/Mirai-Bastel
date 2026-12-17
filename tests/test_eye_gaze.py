@@ -175,3 +175,28 @@ def test_gaze_is_not_saved(app, tmp_path):
     saved = next(o for o in json.loads(text)["objects"] if o["id"] == int(eye.id))
     assert "gaze" not in text
     assert saved["transform"]["rotation"] == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+
+
+# -- AD-048 §4.2 addendum 2026-12-17: the side of a single eye ----------------------------------------------------------
+
+
+def test_a_lone_eye_at_the_origin_takes_its_side_from_the_name_and_the_pair_from_its_geometry():
+    left, right = _eye((-0.3, 0.0, 0.0), oid=1), _eye((0.3, 0.0, 0.0), oid=2)
+    pair = eg.gaze_frame([left, right])
+    assert (eg.eye_side(pair, left, +1.0, 2), eg.eye_side(pair, right, -1.0, 2)) == (-1.0, 1.0)  # geometry wins
+    assert eg.side_conflict(pair, left, +1.0, 2) and not eg.side_conflict(pair, left, -1.0, 2)
+    assert not eg.side_conflict(pair, left, 0.0, 2)
+    lone = _eye()  # one eye, at the origin: no mid-point offset
+    frame = eg.gaze_frame([lone])
+    assert eg.temporal_sign(frame, lone) == 0.0
+    assert eg.eye_side(frame, lone, -1.0, 1) == -1.0 and eg.eye_side(frame, lone, 1.0, 1) == 1.0
+    assert eg.eye_side(frame, lone, 0.0, 1) == 0.0
+    assert not eg.side_conflict(frame, lone, -1.0, 1)
+    # the same look to the viewer's left (-X): a „links“ eye turns to its temple, a „rechts“ eye to its nose
+    target = (-1.0, 0.0, 2.0)
+    side_left, _ = eg.eye_angles(lone, target, eg.eye_side(frame, lone, -1.0, 1))
+    side_right, _ = eg.eye_angles(lone, target, eg.eye_side(frame, lone, 1.0, 1))
+    assert side_left > 0 and side_right == pytest.approx(-side_left)
+    # and it equals what the same eye reads in a pair, same world target
+    assert eg.eye_angles(left, target, eg.temporal_sign(pair, left))[0] == pytest.approx(
+        eg.eye_angles(left, target, eg.eye_side(frame, left, -1.0, 1))[0])

@@ -184,7 +184,7 @@ def test_full_scale_is_45_degrees_to_the_side_and_35_up_and_clamps(d):
     assert app._objects.gaze_source().of(_bones(app)["L"])[0] == pytest.approx(-50.0, abs=1e-9)
     assert _weight(app, nasal) == 100
     driver = MorphDriver(md.GAZE_UP, _bones(app)["L"])
-    inputs = md.DriverInputs(app.scene.rig, gaze=md.GazeAngles(frozenset({driver.bone}), True, {driver.bone: (0.0, 17.5)}))
+    inputs = md.DriverInputs(app.scene.rig, gaze=md.GazeAngles(frozenset({driver.bone}), {driver.bone: 1.0}, {driver.bone: (0.0, 17.5)}))
     assert md.source_fraction(driver, inputs) == 0.5  # 17.5° of 35°
 
 
@@ -299,13 +299,97 @@ def test_dead_sources_say_why_and_the_options_follow_the_eyes(d):
     _, temporal = _target(app, md.GAZE_TEMPORAL)
     _, up = _target(app, md.GAZE_UP)
     right = next(o for o in app._objects.gaze_eyes() if bone_links.link_of(rig, o) == bones["R"])
-    right.hidden = True  # one gaze eye left: no temple side
+    right.hidden = True  # one gaze eye left: its side comes from the bone name (addendum 2026-12-17) - nothing is dead
     _pad(app, -40.0)
     dead = app.morph.provider.driven_dead[app.scene.edit_object.id]
-    assert dead[temporal] == md.TEXT_SECOND_EYE and up not in dead
+    assert temporal not in dead and up not in dead
     labels = [label for label, _ in app.morph_driver_options()]
-    assert "Blick hoch L" in labels and "Blick Schläfe L" not in labels and "Blick hoch R" not in labels
-    assert "tot: zweites Auge fehlt" in app.morph_follows_text(temporal)
+    assert "Blick hoch L" in labels and "Blick Schläfe L" in labels and "Blick hoch R" not in labels
+    # a bone name without a side token: that eye has no known side - Schläfe / Nase are dead and not offered, hoch stays
+    assert app.rename_bone(bones["L"], "Bone_Auge_Mitte"), app.status_message
+    _pad(app, -40.1)
+    dead = app.morph.provider.driven_dead[app.scene.edit_object.id]
+    assert dead[temporal] == md.TEXT_NO_SIDE and up not in dead
+    labels = [label for label, _ in app.morph_driver_options()]
+    assert "Blick hoch Bone_Auge_Mitte" in labels and not any("Schläfe" in label or "Nase" in label for label in labels)
+    assert "tot: " + md.TEXT_NO_SIDE in app.morph_follows_text(temporal)
+
+
+# -- addendum 2026-12-17: a single eye takes its side from the bone name ------------------------------------------------
+
+
+def _world_gaze(app, point) -> None:
+    assert app.set_eye_gaze(mode="target", target=point) or app.display.eye_gaze.target == point, app.status_message
+
+
+def _hide(app, bone) -> None:
+    """Hide the drawn eye linked to the eye bone `bone` (an id: the names may have been changed by the test)."""
+    next(o for o in app._objects.gaze_eyes() if bone_links.link_of(app.scene.rig, o) == bone).hidden = True
+
+
+@pytest.mark.parametrize("side", ["L", "R"])
+def test_a_single_eye_reads_the_same_side_angle_as_in_the_pair(d, side):
+    """The same world target: the eye's side angle and its Schläfe / Nase weights do not depend on the other eye."""
+    app = d.app
+    bone = _bones(app)[side]
+    _, temporal = _target(app, md.GAZE_TEMPORAL, side)
+    _, nasal = _target(app, md.GAZE_NASAL, side)
+    centre = app._objects.gaze_frame().center
+    point = (centre[0] - 0.9, centre[1] + 0.2, centre[2] + 2.0)
+    _world_gaze(app, point)
+    pair = app._objects.gaze_source()
+    assert pair.of(bone)[0] != 0.0
+    pair_weights = (_weight(app, temporal), _weight(app, nasal))
+    _hide(app, _bones(app)["R" if side == "L" else "L"])
+    _world_gaze(app, (point[0], point[1], point[2] + 1e-9))  # re-derive
+    single = app._objects.gaze_source()
+    assert single.sides == {bone: pytest.approx(-1.0 if side == "L" else 1.0)}
+    assert single.of(bone) == pytest.approx(pair.of(bone), abs=1e-6)
+    assert (_weight(app, temporal), _weight(app, nasal)) == pair_weights
+    assert max(pair_weights) > 0
+
+
+def test_the_left_token_is_the_viewers_left_the_right_token_the_other_way(d):
+    app = d.app
+    bones = _bones(app)
+    rig = app.scene.rig
+    assert {n: md.lid_controls.name_side_sign(rig, b) for n, b in bones.items()} == {"L": -1.0, "R": 1.0}
+    assert app.rename_bone(bones["L"], "Bone_Auge_Mitte")
+    rig = app.scene.rig  # a rename gives a new rig value
+    assert md.lid_controls.name_side_sign(rig, bones["R"]) == 1.0
+    assert md.lid_controls.name_side_sign(rig, bones["L"]) == 0.0
+
+
+def test_two_eyes_keep_their_geometry_and_a_swapped_name_only_warns(d):
+    app = d.app
+    bones = _bones(app)
+    _, temporal = _target(app, md.GAZE_TEMPORAL, "L")
+    _pad(app, -30.0, 0.0)
+    before = (_weight(app, temporal), dict(app._objects.gaze_source().angles))
+    assert before[0] > 0 and app.gaze_side_conflicts() == []
+    assert em.state(app).side_warning == ""
+    # the names swapped: the left-sitting eye now says „Rechts“ - the geometry still wins, the panel warns
+    assert app.rename_bone(bones["L"], "Bone_Auge_Tmp") and app.rename_bone(bones["R"], "Bone_Auge_Links")
+    assert app.rename_bone(bones["L"], "Bone_Auge_Rechts")
+    _pad(app, -30.1, 0.0)
+    _pad(app, -30.0, 0.0)
+    assert (_weight(app, temporal), dict(app._objects.gaze_source().angles)) == before
+    assert sorted(app.gaze_side_conflicts()) == ["Bone_Auge_Links", "Bone_Auge_Rechts"]
+    assert "Bone_Auge_Links" in em.state(app).side_warning
+    # hidden second eye: the name now decides, and the swapped name flips the side (this is what the warning guards)
+    _hide(app, bones["R"])
+    _pad(app, -30.0, 1e-9)
+    assert app._objects.gaze_source().sides == {bones["L"]: 1.0}
+
+
+def test_mutation_a_single_eye_that_ignores_its_name_has_no_side(d, monkeypatch):
+    app = d.app
+    _, temporal = _target(app, md.GAZE_TEMPORAL, "L")
+    _hide(app, _bones(app)["R"])
+    monkeypatch.setattr(md.lid_controls, "name_side_sign", lambda rig, bone: 0.0)
+    _pad(app, -40.0)
+    assert app.morph.provider.driven_dead[app.scene.edit_object.id][temporal] == md.TEXT_NO_SIDE
+    assert _weight(app, temporal) == 0
 
 
 # -- §7: order, animation, the hold ---------------------------------------------------------------------------------------

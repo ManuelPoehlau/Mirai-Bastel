@@ -16,7 +16,8 @@ module gives it its meaning:
   where the gaze drives the eye bones, `ObjectController._gaze_pose`): `gaze_temporal` / `gaze_nasal` = the side angle
   toward the temple / the nose over 45°, `gaze_up` / `gaze_down` = the height over 35° (the kinds' fixed meaning, not
   the pad's `PAD_DEGREES`), each clamped to 1. While the gaze drives no bone every angle is 0. Dead: no drawn eye follows
-  the bone („kein Auge am Knochen“), or Schläfe / Nase with fewer than two gaze eyes („zweites Auge fehlt“).
+  the bone („kein Auge am Knochen“), or Schläfe / Nase of an eye with no known side (`GazeAngles.sides`: the geometry with
+  two or more gaze eyes, else the eye bone's side token; „Seite unbekannt“).
 - **Rest toggle** (§4.4): `6` sets the lid and jaw values to zero and parks a posing gaze (AD-048 E6), so every driven
   weight is 0 % by the rule - nothing extra here.
 
@@ -51,18 +52,21 @@ GAZE_SIDE_FULL = 45.0
 GAZE_HEIGHT_FULL = 35.0
 _SIDE_KINDS = (GAZE_TEMPORAL, GAZE_NASAL)
 TEXT_NO_EYE = "kein Auge am Knochen"
-TEXT_SECOND_EYE = "zweites Auge fehlt"
+TEXT_NO_SIDE = "Seite unbekannt (Knochenname mit _Links / _Rechts)"
 
 
 @dataclass(frozen=True)
 class GazeAngles:
-    """AD-048 §3.2: the gaze as a source - the eye bones a drawn eye follows (`bones`), whether two or more eyes are
-    gazing (`paired`: only then is there a temporal side, §4.2), and per driven eye bone `(side°, height°)` of the turn
-    the gaze gives it now (side + = temple, height + = up; absent = the gaze does not drive that bone: 0)."""
+    """AD-048 §3.2: the gaze as a source - the eye bones a drawn eye follows (`bones`), the temporal sign (±1) of those
+    whose side is known (`sides`, §4.2: the geometry with two or more gaze eyes, else the bone name's side token; absent =
+    unknown, Schläfe / Nase dead), and per driven eye bone `(side°, height°)` of the turn the gaze gives it now (side +
+    = temple, height + = up; absent = the gaze does not drive that bone: 0). `conflicts`: the bones whose name
+    contradicts the geometry of two or more eyes (the geometry wins; the eye panel warns)."""
 
     bones: frozenset = frozenset()
-    paired: bool = False
+    sides: dict = field(default_factory=dict)
     angles: dict = field(default_factory=dict)
+    conflicts: frozenset = frozenset()
 
     def of(self, bone) -> tuple[float, float]:
         return self.angles.get(bone, (0.0, 0.0))
@@ -99,8 +103,8 @@ def dead_reason(driver: MorphDriver, rig: Optional[Rig], gaze: GazeAngles = NO_G
     if driver.kind in GAZE_DRIVER_KINDS:
         if driver.bone not in gaze.bones:
             return TEXT_NO_EYE
-        if driver.kind in _SIDE_KINDS and not gaze.paired:
-            return TEXT_SECOND_EYE
+        if driver.kind in _SIDE_KINDS and driver.bone not in gaze.sides:
+            return TEXT_NO_SIDE
         return None
     control = rig.lid_control(driver.bone)
     if control is None:
@@ -179,7 +183,7 @@ def source_label(driver: MorphDriver, rig: Optional[Rig]) -> str:
 def source_options(rig: Optional[Rig], gaze: GazeAngles = NO_GAZE) -> list:
     """§6: the sources a target can follow now - `[(label, MorphDriver)]`: every jaw control, then per lid control
     the upper and the lower lid that have a bone, then per eye bone a drawn eye follows its gaze kinds (AD-048 §13:
-    Schläfe / Nase only with two gaze eyes, hoch / runter always) (the „Folgt:“ combo; „—“ is the caller's)."""
+    Schläfe / Nase only of an eye with a known side, hoch / runter always) (the „Folgt:“ combo; „—“ is the caller's)."""
     out: list = []
     if rig is None:
         return out
@@ -198,7 +202,7 @@ def source_options(rig: Optional[Rig], gaze: GazeAngles = NO_GAZE) -> list:
         if not rig.has_bone(bone):
             continue
         for kind in GAZE_DRIVER_KINDS:
-            if kind in _SIDE_KINDS and not gaze.paired:
+            if kind in _SIDE_KINDS and bone not in gaze.sides:
                 continue
             driver = MorphDriver(kind, BoneId(int(bone)))
             out.append((source_label(driver, rig), driver))

@@ -162,7 +162,7 @@ Further sources (gaze angle for the cornea bulge, AD-043 §8.2; lateral jaw, AD-
 ([AD-048](AD-048-GAZE-CORRECTIVES.md) §4 / §20); its evaluation is AD-048 slice 2 (until then a dead source).
 *(2026-12-13, AD-048 slice 2, §22 there)* evaluated: the angle the gaze gives **that** eye (vergence and rest stance
 included), 0 while the gaze drives no bone; dead without a drawn eye on the bone („kein Auge am Knochen“) or, for
-Schläfe / Nase, without a second eye („zweites Auge fehlt“); „Folgt:“ lists them per linked eye bone.
+Schläfe / Nase, without a known side („zweites Auge fehlt“ until 2026-12-17, now „Seite unbekannt“: AD-048 §25); „Folgt:“ lists them per linked eye bone.
 
 ### 4.2 Rule
 

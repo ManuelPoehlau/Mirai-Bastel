@@ -179,7 +179,9 @@ direction. Recommended kinds (`PROVISIONAL` names):
 - **Temporal / nasal** (recommended): the anatomy differs by side of the face, not by world direction (§2); and the
   scene's „Links“ is the viewer's left (F-15) — a world „links“ would be ambiguous. Up / down is the head-carried up.
 - **Which way is temporal:** away from the eyes' mid point along the head-carried frame's horizontal axis (`gaze_frame`,
-  F-8; `PROVISIONAL`). With a single gaze eye there is no temporal side: the source is dead („zweites Auge fehlt“).
+  F-8; `PROVISIONAL`). **Single eye (§25, 2026-12-17):** with fewer than two gaze eyes the side comes from the eye bone's
+  name token instead; no token = dead source („Seite unbekannt“). (The first rule here was „single eye = dead, zweites
+  Auge fehlt“; superseded.)
 - **World naming (rejected):** „Blick links / rechts“ would make a mirrored corrective swap kind **and** bone, and its
   name would depend on which way the head faces.
 
@@ -409,7 +411,7 @@ Each slice ends with its implementation note here, the index row, ATELIER, and a
 | Z locks modelling while the pad gaze is on | only with followers; `6` parks the gaze; the refusal names it |
 | A camera gaze inside another pose re-derives an open editing view every frame | shape with the pad (§8.3); if it bothers, freeze the gaze target while the view is open (one check) |
 | 0 % crossings rebuild on dense meshes | §7.3 hold; probe rows with `rebuilt 0` |
-| Temporal side undefined with one eye | dead source „zweites Auge fehlt“ |
+| Temporal side undefined with one eye | the bone name's side token decides (§25); without one: dead source „Seite unbekannt“ |
 | Diagonal double-counting at the corners | expected; combination shapes named (§10) |
 | Lid shading not congruent with correctives | §11: small; LookDev shadow geometric; part B turns the frame |
 
@@ -687,7 +689,7 @@ Ordered by Manu 2026-12-13 („Slice 2 in neuer Session starten“), built after
 
 - **The hint names the visible mode label** „Fester Punkt“ (the eye panel's name for `target`), not „Ziel“ (§21 R8).
 - **A follower in slice 2 is a live gaze-driven target**; the lid follow joins the same predicate in slice 3 (§21 R3).
-- **„Folgt:“ offers Schläfe / Nase only with two gaze eyes** (a dead option is not offered, as for lids without a bone).
+- **„Folgt:“ offers Schläfe / Nase only with two gaze eyes** (*superseded by §25: only for an eye with a known side*) (a dead option is not offered, as for lids without a bone).
 
 ### 22.3 Tests
 
@@ -970,3 +972,50 @@ Augenknochen verbunden, Lider eingerichtet und „geschlossen“ übernommen (AD
 10. **Speichern, neu laden** → gleiches Bild, „Folgt“ und die Folge-Werte stehen noch.
 11. **Antwort:** „Blick-Korrekturen passen“ oder was stört — besonders: stimmt Schläfe / Nase je Auge; reichen 45° / 35°
     als 100 %; stört die Sperre bei „Ziel“?
+
+## 25. Addendum 2026-12-17 — Schläfe / Nase with a single eye
+
+**Why.** Manu works with a single eye (also at the origin) and wanted the lateral correctives there too. The audit
+(`AUDIT_SINGLE_EYE_LATERAL_GAZE_2026-12-17`, project files) found two gates: `GazeAngles.paired` (source dead /
+not offered) **and** `eye_gaze.temporal_sign` = 0 for an eye at the mid point (side angle always 0). Both are replaced.
+
+**Decisions.**
+- *Artist (Manu, 2026-12-17, decision card):* `Links` / `L` / `Left` in an eye bone's name means **seen from the front,
+  left** (the viewer's left, as `Bone_Auge_Links` at -X in the Gollum scenes); `Rechts` / `R` / `Right` the other way.
+  The token is the AD-041 side token (`bone_mirror.split_side`), the rule that already gives the „L / R“ label.
+- *Engineering (set in the build, `PROVISIONAL`):* per eye bone the temporal sign is, in this order:
+  1. **two or more drawn gaze eyes** and this one off their mid point → the geometry, `eye_gaze.temporal_sign`, exactly
+     as before (the two-eye semantics are unchanged, bit for bit);
+  2. otherwise the **bone name**: a left token → the temple is the eye's own `-(up × forward)` side (head-carried rest
+     frame), a right token → `+(up × forward)` (`lid_controls.name_side_sign`, `eye_gaze.eye_side`). This works at the
+     origin and under any head pose, and also when a second eye is only hidden;
+  3. neither → no side: Schläfe / Nase are dead („Seite unbekannt (Knochenname mit _Links / _Rechts)“) and not offered
+     in „Folgt:“; hoch / runter are unaffected.
+- **Mismatch warning:** with two or more eyes a name that contradicts the geometry (an imported Blender rig where `.L`
+  is the character's left, or a swapped name) is named in the eye panel („Seite im Namen passt nicht zur Lage: … - die
+  Lage gilt“); the geometry wins, so nothing flips until the second eye is hidden or removed.
+- The per-eye angle stays the angle of the actual eye bone's turn (`eye_angles`, unchanged maths); only its `temporal`
+  sign has a new source. No `src/core` change, no file format change, no new kind.
+
+**Code.** `GazeAngles(bones, sides, angles, conflicts)` replaces `paired` (`sides`: bone → ±1 for the bones with a known
+side); `dead_reason` / `source_options` / `gaze_followers` test `driver.bone in gaze.sides`; `ObjectController._eye_sides`
+resolves the sides for `_gaze_pose` and `gaze_source`; `Application.gaze_side_conflicts` → `EyePanelState.side_warning`.
+Also fixes: hiding one eye of a pair no longer kills the other's Schläfe / Nase.
+
+**Tests.** `test_eye_gaze.py::test_a_lone_eye_at_the_origin_…` (pure, an eye at the origin, both names, equals the pair's
+angle); `test_gaze_correctives.py`: a single eye reads the same side angle / weights as in the pair (both sides), the
+token convention, a swapped name only warns, no token = dead, mutation „name ignored → no side“.
+
+### 25.1 Praxistest für Manu — einzelnes Auge (Deutsch, ca. 10 Minuten)
+
+1. Szene mit **einem** Auge (am Ursprung ist egal), Auge mit einem Augenknochen verbinden, dessen Name auf `_Links`
+   oder `_Rechts` endet (z. B. `Bone_Auge_Links`). Morph-Target „Blick Schläfe“ anlegen; „Folgt:“ zeigt jetzt
+   „Blick Schläfe“ / „Blick Nase“ (vorher: nicht in der Liste).
+2. Blick-Pad nach **links** (von vorn gesehen): beim Auge `…_Links` geht „Schläfe“ an, „Nase“ bleibt 0. Pad nach rechts:
+   umgekehrt. Beim Auge `…_Rechts` ist es genau andersherum.
+3. Knochen so umbenennen, dass er **keine** Seite mehr hat (`Bone_Auge_Mitte`): Schläfe / Nase werden tot („Seite
+   unbekannt …“), „Blick hoch / runter“ funktionieren weiter.
+4. Gollum-Szene mit zwei Augen: alles wie vorher. Ein Auge im Outliner ausblenden → Schläfe / Nase des anderen bleiben
+   lebendig (vorher tot). Zwei Augen mit vertauschten Namen → das Augen-Panel warnt orange, die Lage gilt.
+5. **Antwort:** „Einzelauge passt“ oder was stört — besonders: stimmt Schläfe / Nase beim einzelnen Auge in beide
+   Richtungen.

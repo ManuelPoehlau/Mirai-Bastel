@@ -142,6 +142,15 @@ class EyePanelState:
     gaze_posed: bool = False
     #: AD-048 §23 R6: how many lids follow the gaze up / down (part B)
     gaze_lid_followers: int = 0
+    #: AD-048 §4.2: eye bones whose side token (`_Links` / `_Rechts`) contradicts where the eye sits (geometry wins)
+    side_conflicts: tuple = ()
+
+    @property
+    def side_warning(self) -> str:
+        """„Seite im Namen passt nicht zur Lage: Bone_Auge_Links - die Lage gilt“ - "" without a conflict."""
+        if not self.side_conflicts:
+            return ""
+        return f"Seite im Namen passt nicht zur Lage: {', '.join(self.side_conflicts)} - die Lage gilt"
 
     @property
     def followers_text(self) -> str:
@@ -225,7 +234,8 @@ def state(app) -> EyePanelState:
     return EyePanelState(selected_eyes(app), display.eye_preview, display.eye_reflection, display.eye_refraction,
                          gaze.mode, gaze.focus, app.eye_gaze_angles(), len(app._objects.gaze_eyes()),
                          display.eye_tier, display.eyes_shown, display.eye_isolate, app.eye_lab_open,
-                         app.gaze_followers(), app.gaze_posed, app.gaze_lid_followers())
+                         app.gaze_followers(), app.gaze_posed, app.gaze_lid_followers(),
+                         tuple(app.gaze_side_conflicts()))
 
 
 def set_gaze(app, **changes) -> bool:

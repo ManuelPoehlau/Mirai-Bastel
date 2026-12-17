@@ -184,9 +184,30 @@ def pad_angles(frame: GazeFrame, target: Vec3) -> tuple[float, float] | None:
 
 def temporal_sign(frame: GazeFrame, eye) -> float:
     """AD-048 §4.2: +1 when `eye`'s temporal side (away from the eyes' mid point) is the frame's `right`, -1 when it is
-    the left, 0 for an eye at the mid point (a single eye: no temporal side)."""
+    the left, 0 for an eye at the mid point (a single eye has none from the geometry: `eye_side` takes its name)."""
     offset = _dot(_sub(eye_center(eye), frame.center), frame.right)
     return 0.0 if abs(offset) < _EPS else math.copysign(1.0, offset)
+
+
+def eye_side(frame: GazeFrame, eye, named: float, eyes: int) -> float:
+    """AD-048 §4.2 (addendum 2026-12-17): the temporal sign of one eye - +1 when its temple is its own head-carried
+    `right` (`up × forward`), -1 when it is the left, 0 = unknown. With two or more gaze `eyes` and this one off the mid
+    point the geometry decides (`temporal_sign`, as before); otherwise the eye bone's name does (`named`: -1 for a
+    viewer-left token such as `_Links`, +1 for `_Rechts`, 0 without one), so a lone eye - at the origin too - has a side."""
+    if eyes >= 2:
+        geometric = temporal_sign(frame, eye)
+        if geometric:
+            return geometric
+    return named
+
+
+def side_conflict(frame: GazeFrame, eye, named: float, eyes: int) -> bool:
+    """Two or more eyes: the name's side contradicts the geometry (an imported rig with the other left / right
+    convention, a swapped name) - the geometry wins in `eye_side`, this only names the conflict."""
+    if eyes < 2 or not named:
+        return False
+    geometric = temporal_sign(frame, eye)
+    return bool(geometric) and geometric != named
 
 
 def eye_angles(eye, target: Vec3, temporal: float, max_degrees: float = MAX_GAZE_DEGREES) -> tuple[float, float]:

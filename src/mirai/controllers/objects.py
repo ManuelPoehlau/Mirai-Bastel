@@ -497,6 +497,7 @@ class ObjectController:
             return pose
         shown = dict(pose)
         angles = {}
+        placed = {}
         for bone, eye in driven.items():
             parent = rig.bone(bone).parent
             skin = None if parent is None else user.get(parent)
@@ -506,23 +507,54 @@ class ObjectController:
             else:
                 shown[bone] = channel
             # §3.2: the same head-carried eye and target as the channel, so the angle is the one the bone shows
-            carried = eye if skin is None else bone_links.Placed(eye, bone_links.follow(eye.transform, eye.pivot, skin))
-            angles[bone] = eye_gaze.eye_angles(carried, target, eye_gaze.temporal_sign(frame, carried))
+            placed[bone] = eye if skin is None else bone_links.Placed(eye, bone_links.follow(eye.transform, eye.pivot, skin))
+        sides, _ = self._eye_sides(placed, frame, len(self.gaze_eyes()))
+        for bone, carried in placed.items():
+            angles[bone] = eye_gaze.eye_angles(carried, target, sides.get(bone, 0.0))
         self.gaze_driven = driven
         self.gaze_angles = angles
         return shown
 
+    def _eye_sides(self, carried: dict, frame, eyes: int) -> tuple[dict, frozenset]:
+        """AD-048 §4.2 (addendum 2026-12-17): per eye bone (`carried`: bone -> its head-carried eye) the temporal sign
+        `eye_gaze.eye_side` - the geometry with two or more gaze `eyes`, else the bone name's side token - and the bones
+        whose name contradicts the geometry. Bones with no known side are left out of the sides."""
+        rig = self.services.scene.rig
+        sides, conflicts = {}, set()
+        for bone, eye in carried.items():
+            named = lid_controls.name_side_sign(rig, bone)
+            sign = eye_gaze.eye_side(frame, eye, named, eyes)
+            if sign:
+                sides[bone] = sign
+            if eye_gaze.side_conflict(frame, eye, named, eyes):
+                conflicts.add(bone)
+        return sides, frozenset(conflicts)
+
     def gaze_source(self, with_angles: bool = True) -> morph_drivers.GazeAngles:
-        """AD-048 §3.2 / §4.2: the gaze as a morph source now - the eye bones a drawn eye follows, whether two eyes
-        gaze, and (`with_angles`) the per-eye angles of the shown pose."""
+        """AD-048 §3.2 / §4.2: the gaze as a morph source now - the eye bones a drawn eye follows, the temporal sign of
+        each (`sides`), and (`with_angles`) the per-eye angles of the shown pose."""
+        rig = self.services.scene.rig
         eyes = self.gaze_eyes()
-        bones = frozenset(bone_links.gaze_bones(self.services.scene.rig, eyes))
-        angles = {b: a for b, a in self.gaze_angles.items() if b in bones} if with_angles else {}
-        return morph_drivers.GazeAngles(bones, len(eyes) >= 2, angles)
+        placed = self.head_carried_eyes()
+        carried: dict = {}
+        for eye, drawn in zip(eyes, placed):
+            bone = bone_links.link_of(rig, eye)
+            if bone is not None and bone not in carried:
+                carried[bone] = drawn
+        sides, conflicts = self._eye_sides(carried, eye_gaze.gaze_frame(placed), len(eyes))
+        angles = {b: a for b, a in self.gaze_angles.items() if b in carried} if with_angles else {}
+        return morph_drivers.GazeAngles(frozenset(carried), sides, angles, conflicts)
+
+    def gaze_side_conflicts(self) -> list[str]:
+        """The names of the eye bones whose side token contradicts where the eye sits (two or more eyes), for the eye panel."""
+        rig = self.services.scene.rig
+        if rig is None:
+            return []
+        return sorted(rig.bone(b).name for b in self.gaze_source(with_angles=False).conflicts)
 
     def gaze_followers(self) -> int:
         """AD-048 §8.2 / §13: how many morph targets in the scene follow a live gaze source (a gaze kind whose eye
-        bone a drawn eye follows; Schläfe / Nase with two eyes). The following lids are `gaze_lid_followers`."""
+        bone a drawn eye follows; Schläfe / Nase of an eye with a known side). The following lids are `gaze_lid_followers`."""
         scene = self.services.scene
         rig = scene.rig
         if rig is None:

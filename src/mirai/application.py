@@ -2383,6 +2383,10 @@ class Application:
         """AD-048 §13: how many morph targets follow a live gaze source (the eye panel's hint)."""
         return self._objects.gaze_followers()
 
+    def gaze_side_conflicts(self) -> list[str]:
+        """AD-048 §4.2: the eye bones whose side token contradicts where the eye sits (two or more eyes)."""
+        return self._objects.gaze_side_conflicts()
+
     @property
     def gaze_posed(self) -> bool:
         """AD-048 E6: the gaze counts as a pose now („Fester Punkt“ and a target follows it; `6` parks it)."""

@@ -542,6 +542,14 @@ def side_label(rig: Rig, eye: BoneId) -> str:
     return name if split is None else ("L", "R")[split.side]
 
 
+def name_side_sign(rig: Rig, eye: BoneId) -> float:
+    """AD-048 §4.2 (addendum 2026-12-17): the temporal sign the eye bone's AD-041 side token gives - -1 for the left token
+    (`_Links` / `_L` / `_Left`: the viewer's left, seen from the front, so the temple is the eye's own left), +1 for the
+    right one, 0 without a token."""
+    split = split_side(rig.bone(eye).name)
+    return 0.0 if split is None else (-1.0, 1.0)[split.side]
+
+
 @dataclass(frozen=True)
 class LidSide:
     """One lid of a control for the panel: its bone, the captured closing angle (None = not captured), the fraction

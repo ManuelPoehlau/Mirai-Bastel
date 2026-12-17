@@ -469,6 +469,11 @@ def draw_gaze(imgui, app, st: em.EyePanelState, pad_size: tuple[float, float], l
     # AD-048 §13: what follows the gaze, and the E6 rule (orange while the gaze is a pose now)
     if st.followers_text:
         imgui.text_disabled(st.followers_text)
+    if st.side_warning:
+        imgui.text_colored(imgui.ImVec4(1.0, 0.7, 0.3, 1.0), st.side_warning)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("„Links“ im Knochennamen heißt: von vorn gesehen links. Mit zwei Augen entscheidet die Lage, "
+                              "so bleiben Schläfe / Nase richtig; der Name sollte dazu passen (Knochen umbenennen)")
     if st.pose_text:
         if st.gaze_posed:
             imgui.text_colored(imgui.ImVec4(1.0, 0.7, 0.3, 1.0), st.pose_text)
