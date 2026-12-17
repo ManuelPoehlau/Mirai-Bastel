@@ -100,7 +100,8 @@ python phone_source.py --probe 60 --start --facing front --size 1280x720
 **Face-Tracking live mit der Handykamera (Phase 3)**
 
 ```powershell
-python tracker.py --phone-start --facing front --size 640x480     # Tracker startet Dienst und Sitzung selbst
+python tracker.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73
+#   ^ Manus Handy, Frontkamera hochkant (geprüft 2026-12-17: aufrecht, nicht gespiegelt)
 python tracker.py --phone                                          # Sitzung läuft schon (AHK-Tool)
 ```
 
