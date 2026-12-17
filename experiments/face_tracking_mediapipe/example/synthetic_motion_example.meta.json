@@ -1,0 +1,81 @@
+{
+  "schema": "mirai-face-track/0",
+  "columns": [
+    "t_ms",
+    "frame",
+    "face",
+    "gaze_valid",
+    "gaze_x",
+    "gaze_y",
+    "L_side",
+    "L_height",
+    "L_closure",
+    "R_side",
+    "R_height",
+    "R_closure",
+    "L_blink",
+    "R_blink",
+    "L_squint",
+    "R_squint",
+    "L_wide",
+    "R_wide",
+    "bs_gaze_x",
+    "bs_gaze_y",
+    "jaw_open",
+    "head_yaw",
+    "head_pitch",
+    "head_roll",
+    "head_tx",
+    "head_ty",
+    "head_tz",
+    "L_raw_side",
+    "L_raw_height",
+    "L_raw_open",
+    "R_raw_side",
+    "R_raw_height",
+    "R_raw_open",
+    "eye_width_px",
+    "iris_px",
+    "infer_ms"
+  ],
+  "source": "synthetic_motion.mp4 (MediaPipe test portrait, moved/rotated/zoomed; eyes do NOT move - format example only)",
+  "resolution": [
+    640,
+    480
+  ],
+  "model": "face_landmarker.task",
+  "running_mode": "video",
+  "calibration": "default (uncalibrated assumption)",
+  "blendshape_left_means": "subject",
+  "conventions": {
+    "image": "unmirrored camera image",
+    "eyes": "L/R = viewer's left/right seen from the front (L = subject's right eye)",
+    "side": "+ toward that eye's temple",
+    "height": "+ up",
+    "gaze_x": "+ eyes look toward the viewer's right",
+    "gaze_y": "+ up",
+    "head": "yaw + face turned to viewer's right, pitch + up, roll + counter-clockwise as seen; degrees",
+    "closure": "0 open (calibrated neutral) .. 1 closed, from lid landmarks",
+    "blink": "MediaPipe eyeBlink blendshape score 0..1"
+  },
+  "validity": {
+    "min_eye_width_px": 18.0,
+    "max_closure_for_gaze": 0.6,
+    "note": "MediaPipe's Tasks API returns no per-frame confidence; 'face' and 'gaze_valid' are this spike's flags"
+  },
+  "video_fps": 30.0,
+  "video_native": [
+    640,
+    480
+  ],
+  "machine": {
+    "python": "3.12.3",
+    "numpy": "2.2.6",
+    "opencv": "5.1.0",
+    "mediapipe": "1.4.0",
+    "note": "container, not the reference PC"
+  },
+  "frames": 90,
+  "frames_with_face": 90,
+  "duration_ms": 2966.667
+}

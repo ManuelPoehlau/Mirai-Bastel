@@ -1,0 +1,26 @@
+# Eigenes venv NUR fuer dieses Experiment (nicht Mirais .venv312). Python 3.12.10, Windows 10 x64.
+# Exakt gepinnt: das ist der am 2026-12-17 aufgeloeste Stand von `pip install mediapipe==1.4.0 numpy==2.2.6 psutil`.
+# numpy bleibt bei 2.2.6: neuere NumPy-Wheels brechen auf dem Q9550 (kein x86-64-v2) beim Import ab
+# (docs/architecture/REFERENCE_HARDWARE.md). mediapipe zieht matplotlib, sounddevice und opencv-contrib-python
+# selbst nach (Metadaten des Pakets); matplotlib wird beim Import wirklich gebraucht, sounddevice nur von Audio-Tasks.
+mediapipe==1.4.0
+numpy==2.2.6
+opencv-contrib-python==5.1.0.95
+psutil==7.2.2
+absl-py==2.5.1
+certifi==2026.11.20
+cffi==2.1.1
+contourpy==1.4.0
+cycler==0.12.1
+flatbuffers==25.12.19
+fonttools==4.69.1
+kiwisolver==1.5.1
+matplotlib==3.11.2
+packaging==26.4
+pillow==13.0.0
+pycparser==3.12
+pyparsing==3.3.4
+python-dateutil==4.0.0
+sounddevice==0.5.6
+tzdata==2026.6
+# Nur fuer die Unit-Tests (tests/): pytest
