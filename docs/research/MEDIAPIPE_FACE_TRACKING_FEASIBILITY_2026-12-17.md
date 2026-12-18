@@ -390,8 +390,11 @@ to head angle in the sweeps (eyes on the camera). Jump = target jump → gaze ha
    - Every blink throws `gaze_y` by 1.0–1.8 units (gaze_x stays ≤ 0.2): a hold during blinks is required.
    - Neutral `gaze_y` drifts 0.15–0.32 within a run (gaze_x ≤ 0.06). In run 2 head pitch moved from −3° to −7° at
      the same time, so part of it is head leak.
-6. **Head leak.** Yaw: −0.013 to −0.02 gaze units per degree (landmarks), −0.03 (blendshapes), linear (R² 0.9–0.97 in
-   run 2) → can be compensated from the head angle. Pitch: blendshapes linear (R² 0.95), landmarks not (R² 0.04–0.6).
+6. **Head turn with the eyes on the camera.** Yaw: −0.013 to −0.02 gaze units per degree (landmarks), −0.03
+   (blendshapes), linear (R² 0.9–0.97 in run 2). *Correction (same day):* with ≈ 50–55 °/unit (finding 9) the landmark
+   value is ≈ −0.9 to −1.0 ° of eye per ° of head – the eyes really turning against the head to stay on the camera.
+   The landmark gaze is the eye in the head, which is what the gaze pad wants; it is not a leak to compensate.
+   Blendshapes overshoot (≈ −1.7 °/°). Pitch: blendshapes linear (R² 0.95), landmarks not (R² 0.04–0.6).
 7. **Lids and blinks:** 3 of 3 blinks counted in every run and size; wink side correct everywhere; blendshape
    `...Left` = the subject's left eye (confirmed).
 8. **Not conclusive with this single test person:** convergence (nose step) and wink independence (the open eye
@@ -411,7 +414,7 @@ to head angle in the sweeps (eyes on the camera). Jump = target jump → gaze ha
     fix (not built): calibrate a linear cross term from the left/right steps (2×2 instead of per-axis scaling).
 
 **Consequences for §12.4 / §12.6 (proposal, not decided):** horizontal gaze is usable live at 640×480 or even
-480×360. Vertical gaze needs a blink hold and head-pitch compensation before it drives the pad, the camera at eye height
+480×360. Vertical gaze needs a blink hold (and a look at the pitch coupling) before it drives the pad, the camera at eye height
 (run 3), and a cross-term calibration. Since live and offline agree in
 accuracy, "A for horizontal, offline for the final take" is open as an option.
 
@@ -421,3 +424,16 @@ blinzeln (wobei ich ja für ganz kurze Zeit natürlich nichts sehe, da passiert 
 als eigener Praxistest, da ich ja ständig vom Bildschirm weggucke und den Tracker dabei nicht sehen kann.“
 Follow-up wish from the same note: scrub back through the last 2–3 s of tracking (ideally together with the Darts ring
 buffer) to see what the tracker did while he looked away – feasibility open.
+
+### 12.9 Praxistest 1 – tracked eyes as keys in Mirai (built 2026-12-18, Manu: „Machen wir so“)
+
+No "Mirai light": Mirai already keys the gaze pad and the per-eye lids (AD-046 §15) and shows a video behind the camera
+(AD-047), so a lab would rebuild app capabilities. `track_to_keys.py` (this folder, runs with Mirai's Python, no `src/`
+change) writes the §12.4 mapping as Core `Animation` tracks into a copy of a saved scene: `gaze yaw` (`--pitch` adds
+`pitch`), and `lid (eye, blink)` for each eye bone with a lid control and a side token ("L" = viewer's left, AD-048
+addendum). The gaze is held while a lid is closed or the frame is invalid (±2 frames), then a 3-frame average; keys
+linear, reduced to 0.3° / 2 % (`--every-frame` keeps all). Checked headless: the written scene loads through
+`Application`, and `set_animation_frame` shows the expected yaw, the blink on both lids and a wink on one lid
+(synthetic track on `Gollum_Head_09_rigging_02` with both lid controls assigned). Mirai plays video and animation
+separately (AD-047 §15); a synced comparison would be a product change. Steps for Manu: README „Praxistest 1“.
+`PROVISIONAL`: gains 35° / 20°, lid range 0.10–0.85 closure, start frame 1 = video frame 0.

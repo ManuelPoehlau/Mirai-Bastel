@@ -197,6 +197,27 @@ Frontkamera hochkant, etwa auf Augenhöhe direkt über/unter dem Bildschirm, ca.
    python tracker.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 --calib results\calibration_<zeit>.json
    ```
 
+**Praxistest 1 – Augen in Mirai (offline, ca. 15 Minuten)**
+
+1. Im Darts-Tool eine Aufnahme machen, Handy **auf Augenhöhe**, 20–30 s: umherschauen, blinzeln, zwinkern, Kopf
+   drehen. Die Datei ist `session.mkv` im Sitzungsordner des Darts-Tools.
+2. Werte herausziehen (venv `.venv-mp`, Ordner `experiments\face_tracking_mediapipe`; jedes Bild mit seiner echten Zeit):
+   ```powershell
+   python analyze_video.py <Pfad>\session.mkv --res 640x480 --calib results\calibration_20261218_164312.json
+   ```
+   Ergebnis: `recordings\session.csv` (+ `.meta.json`).
+3. Keys in eine Kopie deiner Szene schreiben – mit **Mirais** Python (dem venv, mit dem du Mirai startest), im
+   Repo-Ordner. Die Szene muss gespeichert sein und die Lider im Bone-Panel zugewiesen haben (sonst nur Blick-Keys):
+   ```powershell
+   python experiments\face_tracking_mediapipe\track_to_keys.py scenes\<deine Szene>.mirai.json experiments\face_tracking_mediapipe\recordings\session.csv
+   ```
+   Schreibt `<deine Szene>_tracked.mirai.json` daneben; das Original bleibt unverändert. Schalter: `--pitch` (auch
+   oben/unten), `--gain 35` (Grad links/rechts pro Einheit), `--gain-y 20`, `--every-frame` (Key auf jedem Bild),
+   `--lids blendshapes` (MediaPipes Blinzelwert statt der Punkte).
+4. Arbeitskopie des Videos mit 30 Bildern/s: `python experiments\video_reference_spike\prepare_reference.py <Pfad>\session.mkv --height 720 --fps 30`
+5. In Mirai: `_tracked`-Szene öffnen, Kamera-Panel → „Video laden …“ → die Arbeitskopie, abspielen. Video und Animation
+   laufen in Mirai getrennt: Animationsbild N+1 = Videobild N.
+
 **Zurückschicken:** den Ordner `results\` (`.json`/`.md`, klein) und deine Notiz aus Schritt 5. Die Videos in
 `recordings\` bleiben auf deinem PC (dein Gesicht).
 
@@ -221,6 +242,7 @@ Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst
 | `eye_test.py` | self-paced guided protocol (space bar per step, start/end tones, W redoes a step; 30 steps, main movements twice, jumping dot), webcam or phone (`--phone-start`); records every source frame; separability d' (also per eye), blink count, wink side check and cross-talk, neutral jitter/drift, repeatability, lid vs vertical gaze, blink spikes, head coupling, response delay, degrees per unit (`--screen-cm/--distance-cm`); writes the per-person calibration; `--video` re-analyses a recorded protocol, every frame, at three sizes |
 | `analyze_video.py` | offline video file → export, every frame, each frame's own container time (`--time grid` = frame number / fps), timing regularity in the meta file, reports speed relative to real time |
 | `phone_source.py` | phone camera via the Darts capture service (`--flash`: screen-to-PC latency with a blinking screen): pulls the newest frame from `\\.\pipe\ScrcpyDartTrainerFrames` (`FrameFeedServer.hpp`), `--probe` measures delivery without MediaPipe; `--start` starts the service if needed (MSYS2 DLL path) and sends CONFIGURE/START like the Darts AHK; `PhoneSource` is the `tracker.py --phone` source (capture-time timestamps, frame = seq, waits and reconnects instead of ending) |
+| `track_to_keys.py` | Praxistest 1: a track CSV → gaze-pad and per-eye blink keys in a copy of a saved Mirai scene (Core `Animation`, AD-046; blink hold, key reduction); runs with Mirai's Python |
 | `replay.py` | plays an export without MediaPipe (proves recorded data stand alone) |
 | `gaze.py` | this spike's maths: iris position in the eye frame, calibration, lid closure, blendshape gaze, head angles from the matrix (pure NumPy) |
 | `export.py` | the proposed `mirai-face-track/0` CSV + `.meta.json` format, writer and reader |

@@ -1,0 +1,274 @@
+"""Praxistest 1 (offline, route B): a face track (``mirai-face-track/0`` CSV from ``analyze_video.py``) becomes keys
+in a saved Mirai scene - the gaze pad (yaw, optional pitch) and the blink of each eye's lid control. Nothing in
+``src/`` changes: the keys are the Core's own ``Animation`` (AD-046), written through ``core.serialization``.
+
+    python experiments/face_tracking_mediapipe/track_to_keys.py scenes/Gollum_Head_09_rigging_02.mirai.json \
+        experiments/face_tracking_mediapipe/recordings/session.csv
+    ... --pitch                 # also the vertical gaze (less reliable, report §12.8)
+    ... --gain 35 --gain-y 20   # degrees per calibrated gaze unit (±1 = the person's own extremes)
+    ... --every-frame           # a key on every frame instead of the reduced curve
+
+Run it with Mirai's own Python (it imports ``src/``; no MediaPipe, no OpenCV). Writes ``<scene>_tracked.mirai.json``
+(or ``--out``) beside the scene; the original stays untouched. Then in Mirai: open the new scene, load the same video in
+the camera's backdrop (panel "Kamera" -> "Video laden ..."), play.
+
+Mapping (report §12.4, ``PROVISIONAL``):
+- **Gaze:** ``yaw = gain · gaze_x``, ``pitch = gain_y · gaze_y`` (both + = viewer's right / up, the pad's convention),
+  clamped to the pad (``PAD_DEGREES``). The landmark gaze is the eye in the head: a head turn with the eyes on the
+  camera reads as the eyes turning against the head, as on the real head - the head itself is not keyed.
+  Frames where a lid is closed (``--hold-closure``), the gaze is invalid or no face was found **hold** the last good
+  gaze (a blink throws the vertical value by a full unit, §12.8), with ``--hold-pad`` frames on each side.
+  Then a centred moving average over ``--smooth`` frames.
+- **Lids:** per eye ``blink % = 100 · clamp((closure − open) / (closed − open))`` from the landmarks (or
+  ``--lids blendshapes``). Export "L" = the viewer's left eye = the eye bone with the left side token (``_Links`` /
+  ``_L`` / ``_Left``, Manu 2026-12-17). The performer's right eye drives the character's right eye. An eye without a
+  lid control gets no lid key (set one up in the Bone panel and save first).
+- **Time:** each scene frame ``f`` samples the track at ``(f − start) / fps`` seconds (+ ``--offset-ms``), between the
+  two nearest tracked frames by their real times (VFR). The scene's fps and start are kept when it already has an
+  animation; otherwise ``--fps`` (default 30) from frame ``--start`` (default 1: animation frames count from 1, the
+  video bar from 0, so at equal fps animation frame N+1 = video frame N). ``end`` grows to the last tracked frame.
+  Mirai plays the video and the animation separately (AD-047 §15): compare by stepping both, or play them side by
+  side; a working copy at the same fps (``prepare_reference.py --fps 30``) keeps the frame numbers aligned.
+- **Keys:** linear; by default only the keys a straight line between its neighbours cannot reproduce within
+  ``--tol-deg`` / ``--tol-pct`` are kept (``--every-frame`` keeps all). Other tracks of the scene stay as they are;
+  gaze and blink tracks this tool writes replace earlier ones on the same channel.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+for _p in (os.path.join(REPO, "src"), HERE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import export  # noqa: E402  (this folder: the CSV reader, stdlib only)
+from core.animation import Animation, Channel, Key, Track  # noqa: E402
+from core.serialization import ANIMATION_FORMAT_VERSION, scene_from_dict  # noqa: E402
+
+GAZE, LID, YAW, PITCH, BLINK = "gaze", "lid", "yaw", "pitch", "blink"  # mirai.animation.channels names
+
+
+def pad_degrees():
+    try:
+        from mirai.eye_gaze import PAD_DEGREES
+        return tuple(PAD_DEGREES)
+    except Exception:  # noqa: BLE001 - the clamp is a safety net, the pad clamps again
+        return (45.0, 35.0)
+
+
+def side_sign(rig, eye) -> float:
+    """-1 for the viewer's-left token, +1 right, 0 none (``mirai.lid_controls.name_side_sign``)."""
+    from mirai.lid_controls import name_side_sign
+    return name_side_sign(rig, eye)
+
+
+# -- sampling -------------------------------------------------------------------------------------------------------
+
+
+def sample(times, values, t):
+    """Linear in time between the two tracked frames around ``t`` (seconds); None where a neighbour is None; held at
+    the ends."""
+    if not times:
+        return None
+    if t <= times[0]:
+        return values[0]
+    if t >= times[-1]:
+        return values[-1]
+    lo, hi = 0, len(times) - 1
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if times[mid] <= t:
+            lo = mid
+        else:
+            hi = mid
+    a, b = values[lo], values[hi]
+    if a is None or b is None:
+        return a if t - times[lo] <= times[hi] - t else b
+    w = (t - times[lo]) / (times[hi] - times[lo]) if times[hi] > times[lo] else 0.0
+    return a + w * (b - a)
+
+
+def held(values, bad, pad):
+    """``values`` with every frame in ``bad`` (widened by ``pad`` frames each side) replaced by the last good value
+    (the first good one before any good value)."""
+    n = len(values)
+    mask = [False] * n
+    for i, b in enumerate(bad):
+        if b:
+            for j in range(max(0, i - pad), min(n, i + pad + 1)):
+                mask[j] = True
+    good = [v for v, m in zip(values, mask) if not m and v is not None]
+    last = good[0] if good else 0.0
+    out = []
+    for v, m in zip(values, mask):
+        if not m and v is not None:
+            last = v
+        out.append(last)
+    return out
+
+
+def smooth(values, width):
+    if width <= 1:
+        return list(values)
+    h = width // 2
+    out = []
+    for i in range(len(values)):
+        win = values[max(0, i - h):i + h + 1]
+        out.append(sum(win) / len(win))
+    return out
+
+
+def reduce_keys(frames, values, tol):
+    """Keep the first and last key and every key whose value a straight line between the kept neighbour before and
+    the next original key misses by more than ``tol`` (greedy, error bounded per key)."""
+    if len(frames) <= 2:
+        return list(zip(frames, values))
+    kept = [0]
+    for i in range(1, len(frames) - 1):
+        a = kept[-1]
+        # would dropping i keep every key between a and i+1 within tol?
+        ok = True
+        fa, va, fb, vb = frames[a], values[a], frames[i + 1], values[i + 1]
+        for j in range(a + 1, i + 1):
+            line = va + (vb - va) * (frames[j] - fa) / (fb - fa)
+            if abs(values[j] - line) > tol:
+                ok = False
+                break
+        if not ok:
+            kept.append(i)
+    kept.append(len(frames) - 1)
+    return [(frames[i], values[i]) for i in kept]
+
+
+# -- main -----------------------------------------------------------------------------------------------------------
+
+
+def build_tracks(rows, rig, fps, start, a, log=print):
+    """-> (end frame, {Channel: [(frame, value)]})."""
+    rows = [r for r in rows if r.get("t_ms") is not None]
+    rows.sort(key=lambda r: r["t_ms"])
+    if not rows:
+        raise SystemExit("Die Spur hat keine Zeilen.")
+    t0 = rows[0]["t_ms"] if a.from_first_row else 0.0
+    times = [(r["t_ms"] - t0 + a.offset_ms) / 1000.0 for r in rows]
+    n_frames = int(math.floor(times[-1] * fps)) + 1
+    frames = [start + i for i in range(n_frames)]
+    ts = [i / fps for i in range(n_frames)]
+    col = lambda name: [r.get(name) for r in rows]  # noqa: E731
+
+    face = [sample(times, [r.get("face") or 0.0 for r in rows], t) for t in ts]
+    out = {}
+    yaw_max, pitch_max = pad_degrees()
+
+    # gaze
+    closure = [max(r.get("L_closure") or 0.0, r.get("R_closure") or 0.0) for r in rows]
+    valid = [r.get("gaze_valid") or 0.0 for r in rows]
+    bad_src = [(f or 0.0) < 0.5 or v < 0.5 or c > a.hold_closure for f, v, c in
+               zip([r.get("face") for r in rows], valid, closure)]
+    for name, key, gain, limit, on in (("gaze_x", YAW, a.gain, yaw_max, True),
+                                       ("gaze_y", PITCH, a.gain_y, pitch_max, a.pitch)):
+        if not on:
+            continue
+        src = held(col(name), bad_src, 0)  # hold in the tracked frames first, then sample, then widen
+        v = [sample(times, src, t) for t in ts]
+        bad = [sample(times, [1.0 if b else 0.0 for b in bad_src], t) > 0.0 for t in ts]
+        v = held(v, bad, a.hold_pad)
+        v = smooth(v, a.smooth)
+        out[Channel(GAZE, (key,))] = [(f, max(-limit, min(limit, gain * x))) for f, x in zip(frames, v)]
+
+    # lids
+    eyes = []
+    if rig is not None:
+        for control in rig.lid_controls:
+            s = side_sign(rig, control.eye)
+            if s == 0:
+                log(f"  Lid-Regler an {rig.bone(control.eye).name!r}: kein Seiten-Token (_L/_R, _Links/_Rechts) - "
+                    "ohne Lid-Keys")
+                continue
+            eyes.append(("L" if s < 0 else "R", control.eye))
+    if not eyes:
+        log("  Keine Lid-Regler mit Seite in der Szene: nur Blick-Keys (Lider im Bone-Panel zuweisen, speichern).")
+    for side, eye in eyes:
+        name = f"{side}_closure" if a.lids == "landmarks" else f"{side}_blink"
+        lo, hi = (a.lid_open, a.lid_closed) if a.lids == "landmarks" else (a.bs_open, a.bs_closed)
+        src = [x if x is not None else 0.0 for x in col(name)]
+        v = [sample(times, src, t) for t in ts]
+        pct = [int(round(100.0 * max(0.0, min(1.0, (x - lo) / (hi - lo))))) if fc and fc > 0.5 else 0
+               for x, fc in zip(v, face)]
+        out[Channel(LID, (int(eye), BLINK))] = list(zip(frames, pct))
+    return frames[-1], out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("scene", help="saved Mirai scene (.mirai.json)")
+    ap.add_argument("track", help="face track CSV (with its .meta.json) from analyze_video.py / tracker.py")
+    ap.add_argument("--out", default=None, help="output scene (default <scene>_tracked.mirai.json)")
+    ap.add_argument("--gain", type=float, default=35.0, help="yaw degrees per gaze unit (PROVISIONAL)")
+    ap.add_argument("--pitch", action="store_true", help="also key the vertical gaze")
+    ap.add_argument("--gain-y", type=float, default=20.0, help="pitch degrees per gaze unit (PROVISIONAL)")
+    ap.add_argument("--hold-closure", type=float, default=0.35, help="hold the gaze while a lid closure is above")
+    ap.add_argument("--hold-pad", type=int, default=2, help="frames held before and after such a frame")
+    ap.add_argument("--smooth", type=int, default=3, help="moving average width in frames (1 = off)")
+    ap.add_argument("--lids", default="landmarks", choices=["landmarks", "blendshapes"])
+    ap.add_argument("--lid-open", type=float, default=0.10, help="landmark closure that is 0 %%")
+    ap.add_argument("--lid-closed", type=float, default=0.85, help="landmark closure that is 100 %%")
+    ap.add_argument("--bs-open", type=float, default=0.10, help="eyeBlink score that is 0 %%")
+    ap.add_argument("--bs-closed", type=float, default=0.65, help="eyeBlink score that is 100 %%")
+    ap.add_argument("--fps", type=float, default=30.0, help="scene fps when the scene has no animation yet")
+    ap.add_argument("--start", type=int, default=1,
+                    help="frame of the video's time 0 when the scene has no animation yet (Mirai counts from 1)")
+    ap.add_argument("--offset-ms", type=float, default=0.0, help="shift the track (+ = later in the scene)")
+    ap.add_argument("--from-first-row", action="store_true",
+                    help="start at the first tracked row instead of the video's time 0")
+    ap.add_argument("--every-frame", action="store_true", help="a key on every frame")
+    ap.add_argument("--tol-deg", type=float, default=0.3, help="key reduction tolerance for the gaze (degrees)")
+    ap.add_argument("--tol-pct", type=float, default=2.0, help="key reduction tolerance for the lids (percent)")
+    a = ap.parse_args(argv)
+
+    with open(a.scene, encoding="utf-8") as fh:
+        data = json.load(fh)
+    scene = scene_from_dict(data)  # validates the input like Mirai's loader
+    meta, rows = export.read_track(a.track)
+    old = scene.animation
+    fps = old.fps if old is not None else a.fps
+    start = old.start if old is not None else a.start
+    end, channels = build_tracks(rows, scene.rig, fps, start, a)
+
+    tracks = [t for t in (old.tracks if old is not None else ()) if t.channel not in channels]
+    summary = []
+    for ch, keys in channels.items():
+        if not a.every_frame:
+            keys = reduce_keys([k[0] for k in keys], [k[1] for k in keys],
+                               a.tol_deg if ch.kind == GAZE else a.tol_pct)
+        tracks.append(Track(ch, tuple(Key(f, float(v), "linear") for f, v in keys)))
+        label = f"Blick {ch.ref[0]}" if ch.kind == GAZE else f"Lid {scene.rig.bone(ch.ref[0]).name}"
+        vals = [v for _, v in keys]
+        summary.append(f"  {label}: {len(keys)} Keys, {min(vals):+.1f} .. {max(vals):+.1f}")
+    anim = Animation(fps=fps, start=start, end=max(end, old.end if old is not None else end),
+                     loop=old.loop if old is not None else False, tracks=tuple(tracks))
+    data["animation"] = anim.to_dict()
+    data["version"] = max(int(data["version"]), ANIMATION_FORMAT_VERSION)
+    scene_from_dict(data)  # the written file must load
+    out = a.out or (a.scene[:-len(".mirai.json")] if a.scene.endswith(".mirai.json")
+                    else os.path.splitext(a.scene)[0]) + "_tracked.mirai.json"
+    if os.path.abspath(out) == os.path.abspath(a.scene):
+        raise SystemExit("--out darf nicht die Eingabe-Szene sein")
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False)
+    src = meta.get("source", "?")
+    print(f"Spur: {len(rows)} Zeilen ({src}); Szene: {fps:g} fps, Bild {start}..{anim.end}")
+    print("\n".join(summary))
+    print("Geschrieben:", out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
