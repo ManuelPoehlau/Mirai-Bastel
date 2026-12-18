@@ -348,7 +348,9 @@ Two runs, phone front camera portrait, preview minimized. They differ in more th
 - **Run 1:** 1280×720 (portrait 720×1280), glasses on, 68 cm from a 52 cm wide screen.
 - **Run 2:** 640×480 (480×640), glasses off, closer (58 cm), phone more centred above the screen.
 
-Each run was re-analysed offline at every recorded frame and at the smaller sizes, from the same frames.
+- **Run 3:** as run 2, but the phone **lower** (about eye height instead of above the screen), ≈ 56 cm; live only.
+
+Runs 1 and 2 were re-analysed offline at every recorded frame and at the smaller sizes, from the same frames.
 
 | Run / size | Mode | Eye px | d' center→left | d' center→half left | d' up↔down | Yaw residual | Pitch residual | gaze_y drift (end) | Jump p50 ms |
 |---|---|---|---|---|---|---|---|---|---|
@@ -361,6 +363,7 @@ Each run was re-analysed offline at every recorded frame and at the smaller size
 | 2 / 480×640 | offline | 25.2 | 18.2 | 35.3 | 16.5 | 0.033 | 0.083 | −0.17 | 337 |
 | 2 / 360×480 | offline | 18.8 | 21.2 | 38.5 | 18.6 | 0.031 | 0.085 | −0.17 | 337 |
 | 2 / 240×320 | offline | 12.4 | 19.3 | 35.8 | 11.6 | 0.038 | 0.077 | −0.18 | 337 |
+| 3 / 480×640, camera low | live 18.4/s | 25.3 | 16.5 | 21.9 | 31.4 | 0.033 | 0.190 (44.8° nod) | +0.12 | 354 |
 
 Landmark gaze, calibrated units (±1 = the person's own extremes). Yaw/pitch residual = gaze std left after a linear fit
 to head angle in the sweeps (eyes on the camera). Jump = target jump → gaze half-way, includes human reaction time.
@@ -398,8 +401,17 @@ to head angle in the sweeps (eyes on the camera). Jump = target jump → gaze ha
 10. **Calibration per session confirmed:** neutral side values match between runs (L 0.045/0.051, R 0.131/0.151), the
     extremes do not (different distance).
 
+11. **Camera height (run 3 vs run 2): the lower camera fixes the down look.** Lid closure on a down look 0.29
+    instead of 0.70, frames valid 100 % instead of 36 %, d' up↔down 31 instead of 14 (center→up 18 vs 7). Neutral
+    `gaze_y` drift stays within ≈ 0.1. Not fixed: blink spikes (`gaze_y` 1.5), lids still leak (wide −0.73,
+    half-closed +0.26), blendshape up look still only +0.08.
+12. **Horizontal → vertical cross-talk (all runs):** a full left look reads `gaze_y` +0.5…+0.6, right −0.03…−0.4,
+    half-left +0.8 in run 3, and the static head turns ±0.6. Because `gaze_y` is normalized by the small vertical
+    range, a slight tilt between the eye's own axes and the eye-corner line (or the iris arc) shows up large. Proposed
+    fix (not built): calibrate a linear cross term from the left/right steps (2×2 instead of per-axis scaling).
+
 **Consequences for §12.4 / §12.6 (proposal, not decided):** horizontal gaze is usable live at 640×480 or even
-480×360. Vertical gaze needs a blink hold and head-pitch compensation before it drives the pad, and lid/vertical
-separation needs either the camera at or below eye height or the blendshape value. Since live and offline agree in
+480×360. Vertical gaze needs a blink hold and head-pitch compensation before it drives the pad, , and the camera at eye height
+(run 3), and a cross-term calibration. Since live and offline agree in
 accuracy, "A for horizontal, offline for the final take" is open as an option. The step 5 note (own impression in the
 tracker) is still outstanding.
