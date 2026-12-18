@@ -413,5 +413,11 @@ to head angle in the sweeps (eyes on the camera). Jump = target jump → gaze ha
 **Consequences for §12.4 / §12.6 (proposal, not decided):** horizontal gaze is usable live at 640×480 or even
 480×360. Vertical gaze needs a blink hold and head-pitch compensation before it drives the pad, the camera at eye height
 (run 3), and a cross-term calibration. Since live and offline agree in
-accuracy, "A for horizontal, offline for the final take" is open as an option. The step 5 note (own impression in the
-tracker) is still outstanding.
+accuracy, "A for horizontal, offline for the final take" is open as an option.
+
+**Manu's own impression in the tracker (step 5, 2026-12-18, his words, German):** „Mein Eindruck ist besser, als das
+manche Messungen vermuten lassen. Aufgerissene Augen wirken wie aufgerissen (auch das Blendshape). Blinzeln wirkt wie
+blinzeln (wobei ich ja für ganz kurze Zeit natürlich nichts sehe, da passiert wohl der Sprung). Live ist schwieriger
+als eigener Praxistest, da ich ja ständig vom Bildschirm weggucke und den Tracker dabei nicht sehen kann.“
+Follow-up wish from the same note: scrub back through the last 2–3 s of tracking (ideally together with the Darts ring
+buffer) to see what the tracker did while he looked away – feasibility open.
