@@ -96,7 +96,9 @@ def main(argv: Optional[list] = None) -> int:
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     n_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     native = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
-    size = common.RESOLUTIONS[a.res] if a.res else native
+    # Turned to the video's orientation: a portrait phone recording asked for 640x480 is analysed at 480x640, never
+    # squashed (a squashed face reads as nearly closed lids - Manu's first Darts session, 2026-12-18).
+    size = common.oriented(common.RESOLUTIONS[a.res], (native[1], native[0])) if a.res else native
     calib = gaze.Calibration.load(a.calib) if a.calib else gaze.Calibration.default()
     pipe = FacePipeline("video", calib, a.left_means)
     base = a.out or os.path.join(common.RECORDINGS_DIR, os.path.splitext(os.path.basename(a.video))[0])
@@ -112,6 +114,9 @@ def main(argv: Optional[list] = None) -> int:
     for frame, ts, source in iter_frames(cap, fps, a.time):
         if a.max_frames and i >= a.max_frames:
             break
+        if i == 0 and a.res and common.oriented(size, frame.shape) != size:  # decoded orientation differs
+            size = common.oriented(size, frame.shape)
+            w.meta["resolution"] = list(size)
         if (frame.shape[1], frame.shape[0]) != size:
             frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
         decode_ms += (time.perf_counter() - t0) * 1000

@@ -90,8 +90,9 @@ class Source:
                 time.sleep(due - t1)
         else:
             ts = (t1 - self.t0) * 1000.0
-        if (frame.shape[1], frame.shape[0]) != self.size:
-            frame = cv2.resize(frame, self.size, interpolation=cv2.INTER_AREA)
+        size = common.oriented(self.size, frame.shape)  # a portrait video is scaled, never squashed
+        if (frame.shape[1], frame.shape[0]) != size:
+            frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
         return frame, ts, (t1 - t0) * 1000.0
 
 
