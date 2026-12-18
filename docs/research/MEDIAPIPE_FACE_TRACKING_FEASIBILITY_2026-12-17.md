@@ -334,3 +334,72 @@ Darts preview window open in the main run, minimized from the "no window" run on
   small; to watch in longer recordings, not a problem at this size.
 - Live budget with the preview minimized: 640 LIVE_STREAM leaves ≈ 40 % of the machine; whether that is enough for
   Mirai at the same time is not measured.
+
+### 12.8 Q9550 results, session 2 – eye test (Manu, 2026-12-18) – measured
+
+**Protocol change first.** The timed protocol (2–3 s to get there, one beep) was not doable: the person cannot read
+the next instruction while looking away, and the pace was too fast. `eye_test.py` is now self-paced (6c78470): each
+step waits for the space bar, then 2–3 s to get there, one high tone = recording, two low tones = done; W redoes the
+last step. Only running steps are recorded; their real times go to `times.json` version 3 (`plan`), which the
+re-analysis uses. In the data the gaze is already settled in the first recorded frame of each step.
+
+Two runs, phone front camera portrait, preview minimized. They differ in more than the size:
+
+- **Run 1:** 1280×720 (portrait 720×1280), glasses on, 68 cm from a 52 cm wide screen.
+- **Run 2:** 640×480 (480×640), glasses off, closer (58 cm), phone more centred above the screen.
+
+Each run was re-analysed offline at every recorded frame and at the smaller sizes, from the same frames.
+
+| Run / size | Mode | Eye px | d' center→left | d' center→half left | d' up↔down | Yaw residual | Pitch residual | gaze_y drift (end) | Jump p50 ms |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 / 720×1280 | live 15.6/s | 42.0 | 7.4 | 20.4 | 12.1 | 0.096 | 0.404 | −0.16 (center3) | 452 |
+| 1 / 720×1280 | offline | 42.0 | 8.1 | 23.4 | 11.1 | 0.088 | 0.405 | −0.15 (center3) | 414 |
+| 1 / 480×640 | offline | 27.4 | 9.5 | 23.5 | 16.9 | 0.126 | 0.272 | +0.32 | 404 |
+| 1 / 360×480 | offline | 20.2 | 9.1 | 24.0 | 16.2 | 0.123 | 0.245 | +0.28 | 404 |
+| 1 / 240×320 | offline | 13.1 | 9.6 | 12.4 | 10.6 | 0.117 | 0.211 | +0.15 | 414 |
+| 2 / 480×640 | live 18.4/s | 25.3 | 19.0 | 34.6 | 13.6 | 0.038 | 0.075 | −0.18 | 365 |
+| 2 / 480×640 | offline | 25.2 | 18.2 | 35.3 | 16.5 | 0.033 | 0.083 | −0.17 | 337 |
+| 2 / 360×480 | offline | 18.8 | 21.2 | 38.5 | 18.6 | 0.031 | 0.085 | −0.17 | 337 |
+| 2 / 240×320 | offline | 12.4 | 19.3 | 35.8 | 11.6 | 0.038 | 0.077 | −0.18 | 337 |
+
+Landmark gaze, calibrated units (±1 = the person's own extremes). Yaw/pitch residual = gaze std left after a linear fit
+to head angle in the sweeps (eyes on the camera). Jump = target jump → gaze half-way, includes human reaction time.
+
+**Findings**
+
+1. **Image size matters little.** Within one recording, 480×640 → 240×320 barely changes separation or head
+   residuals, and 1280×720 is not better than 640×480 (run 1). Even at 12–13 px eye width all directions separate
+   with d' > 10. The 18 px validity gate (`gaze ok` = 0 % at 240×320) is therefore too strict for a frontal, still
+   head; this corrects the §12.7 note that smaller sizes are useless. Margin under head turns, distance and poor
+   light is not measured.
+2. **Run 2 is clearly better than run 1, and not because of the size:** run 1 re-analysed at 480×640 still has
+   3–4× the head residuals of run 2. Glasses, distance, camera position and practice all changed between the runs, so
+   the cause is open (glasses suspected, not shown). A run with glasses at run 2's position would settle it.
+3. **Live ≈ offline in accuracy** at the same size (d' within ≈ 10 %, same residuals). Offline adds every frame
+   (30/s instead of 16–18/s): finer timing (jump p50 337 vs 365 ms), smoothing, no drops – not more accuracy.
+4. **Horizontal: meets §12.3.** Each eye alone separates left↔right with d' 11–27; signs per eye correct in every
+   run and size; repeat ≤ 15 % (run 1 "left" 13–15 %, borderline); half-left/half-right are clean steps.
+5. **Vertical: does not meet §12.3 yet.**
+   - Lids leak into landmark `gaze_y`: run 1 "wide" reads −0.74 (like looking down), half-closed +0.33. Blendshape
+     `gaze_y` leaks less (wide −0.24), but a full up look only reaches +0.15.
+   - Looking down closes the lids to 0.33 (run 1) and 0.70–0.86 (run 2, camera above the eyes), so the validity gate
+     drops 64–100 % of the down frames.
+   - Every blink throws `gaze_y` by 1.0–1.8 units (gaze_x stays ≤ 0.2): a hold during blinks is required.
+   - Neutral `gaze_y` drifts 0.15–0.32 within a run (gaze_x ≤ 0.06). In run 2 head pitch moved from −3° to −7° at
+     the same time, so part of it is head leak.
+6. **Head leak.** Yaw: −0.013 to −0.02 gaze units per degree (landmarks), −0.03 (blendshapes), linear (R² 0.9–0.97 in
+   run 2) → can be compensated from the head angle. Pitch: blendshapes linear (R² 0.95), landmarks not (R² 0.04–0.6).
+7. **Lids and blinks:** 3 of 3 blinks counted in every run and size; wink side correct everywhere; blendshape
+   `...Left` = the subject's left eye (confirmed).
+8. **Not conclusive with this single test person:** convergence (nose step) and wink independence (the open eye
+   closes by 40–70 % of the winking eye). Repeat with a second person before using vergence or independent winks.
+9. **Degrees per unit** spread 45–69 °/unit across runs and methods: not a stable constant yet; the pad gain stays a
+   manual setting for now.
+10. **Calibration per session confirmed:** neutral side values match between runs (L 0.045/0.051, R 0.131/0.151), the
+    extremes do not (different distance).
+
+**Consequences for §12.4 / §12.6 (proposal, not decided):** horizontal gaze is usable live at 640×480 or even
+480×360. Vertical gaze needs a blink hold and head-pitch compensation before it drives the pad, and lid/vertical
+separation needs either the camera at or below eye height or the blendshape value. Since live and offline agree in
+accuracy, "A for horizontal, offline for the final take" is open as an option. The step 5 note (own impression in the
+tracker) is still outstanding.

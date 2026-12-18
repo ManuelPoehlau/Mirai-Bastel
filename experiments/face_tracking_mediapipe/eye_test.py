@@ -963,7 +963,11 @@ def reanalyse(a, header, stamp, geometry) -> int:
         for p in (pipes or {}).values():
             p.close()
     wall = time.perf_counter() - t_proc0
-    rec_fps = (i / times[min(i, len(times)) - 1]) if times and i > 1 else fps_src
+    if real_plan:  # self-paced: the video holds only the running steps, not the reading pauses
+        active_s = sum(p[4] - p[2] for p in plan)
+        rec_fps = i / active_s if active_s else fps_src
+    else:
+        rec_fps = (i / times[min(i, len(times)) - 1]) if times and i > 1 else fps_src
     meta = dict(source=source + " (re-analysis of " + os.path.basename(a.video) + ")", offline=True,
                 recorded_frames=i, recorded_fps=rec_fps, analysed_frames=i, events=events, geometry=geometry,
                 steps=[list(s) for s in steps], plan=[list(p) for p in plan], processing_s=wall)
