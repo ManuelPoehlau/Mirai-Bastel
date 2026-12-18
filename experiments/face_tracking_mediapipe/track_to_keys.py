@@ -16,7 +16,8 @@ Mapping (report §12.4, ``PROVISIONAL``):
 - **Gaze:** ``yaw = gain · gaze_x``, ``pitch = gain_y · gaze_y`` (both + = viewer's right / up, the pad's convention),
   clamped to the pad (``PAD_DEGREES``). The landmark gaze is the eye in the head: a head turn with the eyes on the
   camera reads as the eyes turning against the head, as on the real head - the head itself is not keyed.
-  Frames where a lid is closed (``--hold-closure``), the gaze is invalid or no face was found **hold** the last good
+  Frames where a lid is closed (``--hold-closure``), the eye is narrower than ``--min-eye-px`` (10: the export's own
+  18 px gate proved too strict, §12.8) or no face was found **hold** the last good
   gaze (a blink throws the vertical value by a full unit, §12.8), with ``--hold-pad`` frames on each side.
   Then a centred moving average over ``--smooth`` frames.
 - **Lids:** per eye ``blink % = 100 · clamp((closure − open) / (closed − open))`` from the landmarks (or
@@ -168,10 +169,18 @@ def build_tracks(rows, rig, fps, start, a, log=print):
     yaw_max, pitch_max = pad_degrees()
 
     # gaze
-    closure = [max(r.get("L_closure") or 0.0, r.get("R_closure") or 0.0) for r in rows]
-    valid = [r.get("gaze_valid") or 0.0 for r in rows]
-    bad_src = [(f or 0.0) < 0.5 or v < 0.5 or c > a.hold_closure for f, v, c in
-               zip([r.get("face") for r in rows], valid, closure)]
+    # Own validity instead of the export's `gaze_valid`: its 18 px eye-width gate is too strict (report §12.8 #1).
+    no_face = [(r.get("face") or 0.0) < 0.5 or r.get("gaze_x") is None for r in rows]
+    closed = [max(r.get("L_closure") or 0.0, r.get("R_closure") or 0.0) > a.hold_closure for r in rows]
+    small = [r.get("eye_width_px") is not None and r["eye_width_px"] < a.min_eye_px for r in rows]
+    bad_src = [x or y or z for x, y, z in zip(no_face, closed, small)]
+    n = len(rows)
+    widths = sorted(r["eye_width_px"] for r in rows if r.get("eye_width_px") is not None)
+    log(f"  Blick gehalten in {sum(bad_src)} von {n} Bildern: kein Gesicht/Blick {sum(no_face)}, Lid zu "
+        f"{sum(closed)}, Auge < {a.min_eye_px:g} px {sum(small)}"
+        + (f" (Augenbreite Median {widths[len(widths) // 2]:.1f} px)" if widths else ""))
+    if n and sum(bad_src) > 0.5 * n:
+        log("  ACHTUNG: mehr als die Hälfte gehalten - Blick-Keys sind kaum brauchbar (siehe Zahlen oben).")
     for name, key, gain, limit, on in (("gaze_x", YAW, a.gain, yaw_max, True),
                                        ("gaze_y", PITCH, a.gain_y, pitch_max, a.pitch)):
         if not on:
@@ -215,6 +224,8 @@ def main(argv=None) -> int:
     ap.add_argument("--pitch", action="store_true", help="also key the vertical gaze")
     ap.add_argument("--gain-y", type=float, default=20.0, help="pitch degrees per gaze unit (PROVISIONAL)")
     ap.add_argument("--hold-closure", type=float, default=0.35, help="hold the gaze while a lid closure is above")
+    ap.add_argument("--min-eye-px", type=float, default=10.0,
+                    help="hold the gaze where the eye is narrower (pixels in the analysed image)")
     ap.add_argument("--hold-pad", type=int, default=2, help="frames held before and after such a frame")
     ap.add_argument("--smooth", type=int, default=3, help="moving average width in frames (1 = off)")
     ap.add_argument("--lids", default="landmarks", choices=["landmarks", "blendshapes"])
