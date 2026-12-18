@@ -170,3 +170,27 @@ def test_eye_test_instruction_view_and_wrap():
         img = eye_test.instruction_view(frame, 480 / 1280, "left", "Nur die Augen nach links.", phase, 1, 30,
                                         1.0, 3.0, True)
         assert img.shape[1] >= 900 and img.shape[0] > 480
+
+
+def test_tracker_review_buffer():
+    """Look-back (key B): keeps the last N seconds, freezes a snapshot, steps and seeks inside it."""
+    import tracker
+    r = tracker.Review(1.0)
+    for i in range(40):  # 40 frames at 20/s = 2 s; only the last ~1 s stays
+        r.add(i * 0.05, 1000 + i, np.full((100, 200, 3), i, np.uint8))
+    assert 20 <= len(r.buf) <= 21 and r.buf[-1][1] == 1039
+    assert r.toggle() and r.idx == len(r.snap) - 1
+    r.add(2.0, 2000, np.zeros((100, 200, 3), np.uint8))  # tracking goes on: the snapshot does not move
+    assert r.snap[-1][1] == 1039
+    r.step(-3)
+    assert r.snap[r.idx][1] == 1036
+    r.seek(0.0)
+    assert r.idx == 0
+    r.seek(1.5)
+    assert r.idx == len(r.snap) - 1
+    img = r.view()
+    assert img.shape == (100, 200, 3) and not np.shares_memory(img, r.snap[-1][2])
+    assert not r.toggle() and not r.active
+    off = tracker.Review(0)
+    off.add(0.0, 1, np.zeros((10, 10, 3), np.uint8))
+    assert not off.toggle()

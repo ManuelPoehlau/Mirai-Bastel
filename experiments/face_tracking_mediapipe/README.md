@@ -190,7 +190,8 @@ Frontkamera hochkant, etwa auf Augenhöhe direkt über/unter dem Bildschirm, ca.
    ```
    Für beide Aufnahmen (die 1280×720-Aufnahme braucht ca. 20 Minuten). Vergleicht live gegen offline und mehrere Auflösungen mit denselben Augenbewegungen.
 5. Eigener Eindruck, 3–5 Minuten (optional, aber wertvoll): Tracker mit deiner Kalibrierung, frei umherschauen,
-   blinzeln, zwinkern, Kopf drehen. Notiere in 2–3 Sätzen, was dir auffällt (folgen die Punkte? zittern sie? springt
+   blinzeln, zwinkern, Kopf drehen. **B** hält die letzten 3 s an (Rückblick): mit der Maus ziehen oder Pfeiltasten
+   links/rechts durchgehen, B = wieder live; Tracking und Aufnahme laufen dabei weiter (`--review 5` = 5 s). Notiere in 2–3 Sätzen, was dir auffällt (folgen die Punkte? zittern sie? springt
    etwas beim Blinzeln?). Das ist dein Eindruck und wird im Bericht auch so genannt.
    ```powershell
    python tracker.py --phone-start --camera-id 1 --orientation 270 --size 640x480 --serial b88e1d73 --calib results\calibration_<zeit>.json
@@ -215,7 +216,7 @@ Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst
 | File | What it is |
 |---|---|
 | `smoke_test.py` | step 0: import, model load, one IMAGE-mode inference (test portrait or one webcam frame); proves the build runs on this CPU |
-| `tracker.py` | the prototype: webcam, video or phone (`--phone`, `--phone-start`), VIDEO / LIVE_STREAM / IMAGE mode, overlay + value panel, resolution keys, neutral calibration, recording |
+| `tracker.py` | the prototype: webcam, video or phone (`--phone`, `--phone-start`), VIDEO / LIVE_STREAM / IMAGE mode, overlay + value panel, resolution keys, neutral calibration, recording, look-back of the last seconds (B, `--review`) |
 | `benchmark.py` | resolutions × modes × duration; capture / convert / inference / post / draw split, FPS (mean, 1-s min/max), latency, CPU, RSS, face rate, jitter, degradation (thirds, 30-s windows), `--soak`; phone source (drops, frame age, capture-service CPU/RAM), `--no-blendshapes`; JSON + Markdown |
 | `eye_test.py` | self-paced guided protocol (space bar per step, start/end tones, W redoes a step; 30 steps, main movements twice, jumping dot), webcam or phone (`--phone-start`); records every source frame; separability d' (also per eye), blink count, wink side check and cross-talk, neutral jitter/drift, repeatability, lid vs vertical gaze, blink spikes, head coupling, response delay, degrees per unit (`--screen-cm/--distance-cm`); writes the per-person calibration; `--video` re-analyses a recorded protocol, every frame, at three sizes |
 | `analyze_video.py` | offline video file → export, every frame, each frame's own container time (`--time grid` = frame number / fps), timing regularity in the meta file, reports speed relative to real time |

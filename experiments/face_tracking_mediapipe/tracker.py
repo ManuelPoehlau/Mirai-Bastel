@@ -12,6 +12,8 @@ Tasten / keys (window must have focus):
     R      Aufnahme an/aus -> recordings/<zeit>.csv + .meta.json
     M      Vorschau spiegeln (nur Anzeige, die Daten bleiben ungespiegelt)
     D      alle 468 Punkte zeigen            Q / ESC  beenden
+    B      Rueckblick an/aus: die letzten Sekunden (--review, Standard 3 s) anhalten und mit der Maus (ziehen)
+           oder den Pfeiltasten links/rechts (oder , .) durchgehen; das Tracking und eine Aufnahme laufen weiter
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ import phone_source
 from pipeline import FacePipeline
 
 RES_KEYS = {ord("1"): "640x480", ord("2"): "480x360", ord("3"): "320x240", ord("4"): "1280x720"}
+ARROW_LEFT = (0x250000, 65361, 2)  # cv2.waitKeyEx codes: Windows, GTK, Cocoa
+ARROW_RIGHT = (0x270000, 65363, 3)
 REVIVE_S = 5.0  # phone: no frame for this long -> restart our session (STOP + START), again every REVIVE_S
 MAX_DISPLAY_H = 720  # portrait phone frames (720x1280) are shown smaller; landmarks and data stay full size
 
@@ -91,6 +95,60 @@ class Source:
         return frame, ts, (t1 - t0) * 1000.0
 
 
+class Review:
+    """The last ``seconds`` of finished tracker images (picture, overlay and value panel), to look back at what the
+    tracker did while one looked away. It keeps references to images that are drawn anyway (no copy, no encoding);
+    memory ~ seconds x fps x image size (3 s at 18/s of a 720x830 image ~ 100 MB). ``toggle`` freezes a snapshot:
+    tracking and recording go on behind it. Each entry also keeps the frame id (phone: the service's seq), so a later
+    link to the Darts ring buffer can find the same frame."""
+
+    def __init__(self, seconds: float):
+        self.seconds = max(0.0, seconds)
+        self.buf = collections.deque()
+        self.snap = None
+        self.idx = 0
+
+    def add(self, t: float, frame_id, canvas):
+        if self.seconds <= 0:
+            return
+        self.buf.append((t, frame_id, canvas))
+        while self.buf and t - self.buf[0][0] > self.seconds:
+            self.buf.popleft()
+
+    @property
+    def active(self) -> bool:
+        return self.snap is not None
+
+    def toggle(self) -> bool:
+        if self.snap is None and len(self.buf) > 1:
+            self.snap = list(self.buf)
+            self.idx = len(self.snap) - 1
+        else:
+            self.snap = None
+        return self.active
+
+    def step(self, d: int):
+        if self.snap:
+            self.idx = min(max(self.idx + d, 0), len(self.snap) - 1)
+
+    def seek(self, frac: float):
+        if self.snap:
+            self.idx = int(round(min(max(frac, 0.0), 1.0) * (len(self.snap) - 1)))
+
+    def view(self):
+        t, frame_id, canvas = self.snap[self.idx]
+        img = canvas.copy()
+        h, w = img.shape[:2]
+        dt = t - self.snap[-1][0]
+        cv2.rectangle(img, (0, h - 46), (w, h), (25, 25, 25), -1)
+        x = int(round(self.idx / max(len(self.snap) - 1, 1) * (w - 1)))
+        cv2.line(img, (0, h - 8), (w, h - 8), overlay.GREY, 2)
+        cv2.line(img, (x, h - 16), (x, h), overlay.RED, 4)
+        cv2.putText(img, f"RUECKBLICK {dt:+.2f} s  Bild {frame_id}   Maus ziehen / Pfeile, B = live", (8, h - 24),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, overlay.YELLOW, 1, cv2.LINE_AA)
+        return img
+
+
 def window_closed(win: str) -> bool:
     """The window's X was clicked (otherwise the next imshow would open it again)."""
     try:
@@ -107,6 +165,8 @@ def main() -> int:
     ap.add_argument("--res", default="640x480", choices=list(common.RESOLUTIONS))
     ap.add_argument("--mode", default="video", choices=["video", "live_stream", "image"])
     ap.add_argument("--calib", default=None, help="calibration JSON from eye_test.py")
+    ap.add_argument("--review", type=float, default=3.0,
+                    help="seconds kept for the look-back (key B); 0 = off")
     ap.add_argument("--left-means", default="subject", choices=["subject", "viewer"],
                     help="which eye MediaPipe's '...Left' blendshapes describe (eye_test.py measures it)")
     phone_source.add_phone_args(ap)
@@ -132,6 +192,13 @@ def main() -> int:
     meters = common.Meters()
     win = "Mirai MediaPipe Face Test"
     cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
+    review = Review(a.review)
+
+    def on_mouse(event, x, _y, flags, _param):
+        if review.active and canvas is not None and (event == cv2.EVENT_LBUTTONDOWN or (
+                event == cv2.EVENT_MOUSEMOVE and flags & cv2.EVENT_FLAG_LBUTTON)):
+            review.seek(x / max(canvas.shape[1] - 1, 1))
+    cv2.setMouseCallback(win, on_mouse)
 
     tracking, mirror, all_pts = True, False, False
     writer = None
@@ -260,14 +327,16 @@ def main() -> int:
             lines.append((f"AUFNAHME {writer.frames} Bilder", overlay.RED))
         if time.time() < status_until:
             lines.append((status_msg, overlay.YELLOW))
-        lines.append(("SPACE C R M D 1-4 Q", overlay.GREY))
+        lines.append(("SPACE C R M D B 1-4 Q", overlay.GREY))
         panel = overlay.build_panel(disp.shape[0], dict(lines=lines, calib=calib.source.split(" ")[0]), values)
         h = max(disp.shape[0], panel.shape[0])
         canvas = np.zeros((h, disp.shape[1] + panel.shape[1], 3), np.uint8)
         canvas[:disp.shape[0], :disp.shape[1]] = disp
         canvas[:panel.shape[0], disp.shape[1]:] = panel
-        cv2.imshow(win, canvas)
-        key = cv2.waitKey(1) & 0xFF
+        review.add(now, frame_id, canvas)
+        cv2.imshow(win, review.view() if review.active else canvas)
+        key_ex = cv2.waitKeyEx(1)
+        key = key_ex & 0xFF
         if frame_no in auto_keys:
             key = ord(auto_keys[frame_no])
         if a.exit_after and frame_no >= a.exit_after:
@@ -278,7 +347,14 @@ def main() -> int:
 
         if key in (ord("q"), 27) or window_closed(win):
             break
-        if key == ord(" "):
+        if review.active and (key_ex in ARROW_LEFT or key == ord(",")):
+            review.step(-1)
+        elif review.active and (key_ex in ARROW_RIGHT or key == ord(".")):
+            review.step(+1)
+        elif key == ord("b"):
+            if not review.toggle() and a.review <= 0:
+                status_msg, status_until = "Rueckblick aus (--review 0)", time.time() + 3
+        elif key == ord(" "):
             tracking = not tracking
         elif key == ord("m"):
             mirror = not mirror
