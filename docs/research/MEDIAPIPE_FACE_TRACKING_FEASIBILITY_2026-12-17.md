@@ -411,7 +411,7 @@ to head angle in the sweeps (eyes on the camera). Jump = target jump → gaze ha
     fix (not built): calibrate a linear cross term from the left/right steps (2×2 instead of per-axis scaling).
 
 **Consequences for §12.4 / §12.6 (proposal, not decided):** horizontal gaze is usable live at 640×480 or even
-480×360. Vertical gaze needs a blink hold and head-pitch compensation before it drives the pad, , and the camera at eye height
+480×360. Vertical gaze needs a blink hold and head-pitch compensation before it drives the pad, the camera at eye height
 (run 3), and a cross-term calibration. Since live and offline agree in
 accuracy, "A for horizontal, offline for the final take" is open as an option. The step 5 note (own impression in the
 tracker) is still outstanding.
