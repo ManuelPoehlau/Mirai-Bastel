@@ -7,8 +7,11 @@ apart on this PC and camera - and does it stay stable when the head turns?
                        --screen-cm 52 --distance-cm 60     # phone camera; screen size/distance give degrees
     python eye_test.py --video recordings/eye_test_<time>.avi   # offline: every recorded frame, all sizes
 
-About 3 minutes. The window says what to do (German); each step has 2-3 s to get there and 3 s of recording (a beep
-on Windows; head sweeps 6 s, the jumping dot 12 s). The main movements are done twice (repeatability). Q aborts.
+Self-paced, about 5-8 minutes. The window shows each instruction (German) and waits for the space bar, so the
+person reads first and only then looks away. After the space bar: 2-3 s to get there, one high tone = recording
+(3 s; head sweeps 6 s, the jumping dot 12 s), two low tones = done, look back (tones on Windows). W redoes the last
+step, Q aborts. The main movements are done twice (repeatability). Only the running steps are recorded; their real
+times go to the protocol's times.json (``plan``), which the re-analysis uses.
 
 Live, a grabber thread records every frame the source delivers (phone: 30/s) into the protocol video, while MediaPipe
 takes the newest frame it can (phone: only the main size live, ``--multi-res`` for all three). ``--video`` re-analyses
@@ -65,7 +68,7 @@ STEPS = [
     ("squint", "Augen zusammenkneifen (wie gegen die Sonne).", 2, 3),
     ("wide", "Augen weit aufreissen.", 2, 3),
     ("closed", "Beide Augen ganz schliessen.", 2, 3),
-    ("saccade", "Gleich kommt ein schwarzer Bildschirm: immer den WEISSEN PUNKT ansehen. Kopf still.", 3, 12),
+    ("saccade", "Nach der Leertaste wird der Bildschirm schwarz: immer den WEISSEN PUNKT ansehen, er springt. Kopf still.", 3, 12),
     ("head_yaw", "Blick FEST auf die Kamera, Kopf langsam etwas nach links und rechts drehen.", 2, 6),
     ("head_pitch", "Blick FEST auf die Kamera, Kopf langsam etwas nicken (hoch und runter).", 2, 6),
     ("head_left_look_center", "Kopf ca. 15 Grad nach links drehen, Augen auf die Kamera.", 3, 3),
@@ -552,12 +555,89 @@ def markdown(header, res_results, calib_json, meta):
     return "\n".join(out)
 
 
-def beep(freq=880, ms=70):
-    """Short tone when a recording starts (the eyes are not on the screen then). Windows only, non-blocking."""
+def _tones(seq):
+    """Tones in a background thread (Windows only): [(Hz, ms, pause ms), ...]."""
     if sys.platform.startswith("win"):
         import threading
         import winsound
-        threading.Thread(target=winsound.Beep, args=(freq, ms), daemon=True).start()
+
+        def run():
+            for f, ms, pause in seq:
+                winsound.Beep(f, ms)
+                time.sleep(pause / 1000.0)
+        threading.Thread(target=run, daemon=True).start()
+
+
+def beep_start():
+    """One high tone: recording starts now (the eyes are already where they should be)."""
+    _tones([(1000, 180, 0)])
+
+
+def beep_end():
+    """Two low tones: recording done, look at the screen again for the next instruction."""
+    _tones([(500, 120, 80), (500, 120, 0)])
+
+
+def focus_window(name):
+    """Bring an OpenCV window to the front so the space bar reaches it (Windows; elsewhere nothing)."""
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            h = ctypes.windll.user32.FindWindowW(None, name)
+            if h:
+                ctypes.windll.user32.ShowWindow(h, 9)  # SW_RESTORE
+                ctypes.windll.user32.SetForegroundWindow(h)
+        except Exception:  # noqa: BLE001 - focus is a convenience
+            pass
+
+
+def wrap(text, width):
+    lines, cur = [], ""
+    for w in text.split():
+        if cur and len(cur) + 1 + len(w) > width:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = f"{cur} {w}".strip()
+    return lines + ([cur] if cur else [])
+
+
+def instruction_view(frame, scale, key, text, phase, i_step, n_steps, to_rec, to_end, can_redo):
+    """Mirrored preview with the instruction in large type under it. While a step waits, nothing happens until
+    the space bar: the person reads at their own pace, then does the movement and listens for the tones."""
+    disp = cv2.flip(frame, 1)  # mirror: easier to follow instructions; data stay unmirrored
+    if scale != 1.0:
+        disp = cv2.resize(disp, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    W = max(900, disp.shape[1])
+    lines = wrap(text, 50)
+    panel_h = 70 + 40 * len(lines) + 110
+    disp = cv2.copyMakeBorder(disp, 0, panel_h, (W - disp.shape[1]) // 2, W - disp.shape[1] - (W - disp.shape[1]) // 2,
+                              cv2.BORDER_CONSTANT, value=(30, 30, 30))
+    y = disp.shape[0] - panel_h + 45
+    white, yellow, red, grey = (245, 245, 245), (60, 220, 230), (80, 80, 255), (170, 170, 170)
+    cv2.putText(disp, f"Schritt {i_step + 1} von {n_steps}", (20, y), cv2.FONT_HERSHEY_SIMPLEX, 0.7, grey, 1,
+                cv2.LINE_AA)
+    y += 45
+    for ln in lines:
+        cv2.putText(disp, ln, (20, y), cv2.FONT_HERSHEY_SIMPLEX, 0.95, white, 2, cv2.LINE_AA)
+        y += 40
+    y += 25
+    if phase == "wait":
+        cv2.putText(disp, "LEERTASTE = los.  Dann: hoher Ton = Aufnahme laeuft,", (20, y), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.75, yellow, 2, cv2.LINE_AA)
+        cv2.putText(disp, "zwei tiefe Toene = fertig, wieder hierher schauen.", (20, y + 32), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.75, yellow, 2, cv2.LINE_AA)
+        hint = "W = letzten Schritt wiederholen   Q = Abbruch" if can_redo else "Q = Abbruch"
+        cv2.putText(disp, hint, (20, y + 64), cv2.FONT_HERSHEY_SIMPLEX, 0.6, grey, 1, cv2.LINE_AA)
+    elif phase == "prep":
+        cv2.putText(disp, f"jetzt ausfuehren ... Aufnahme in {max(to_rec, 0):.1f} s", (20, y),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.85, yellow, 2, cv2.LINE_AA)
+    else:
+        cv2.putText(disp, f"AUFNAHME  {max(to_end, 0):.1f} s", (20, y), cv2.FONT_HERSHEY_SIMPLEX, 1.0, red, 2,
+                    cv2.LINE_AA)
+    if phase != "wait":
+        cv2.circle(disp, (disp.shape[1] // 2, 16), 10, red if phase == "rec" else (0, 200, 255), -1)
+    return disp
 
 
 def make_plan(steps):
@@ -664,11 +744,11 @@ def main() -> int:
         multi = not a.no_multi_res
 
     # Recording at the source's full rate (grabber thread): the re-analysis then sees every frame.
-    rec = dict(t0=None, writer=None, t=[], capture_ms=[], seq=[], path=None)
+    rec = dict(t0=None, active=False, writer=None, t=[], capture_ms=[], seq=[], path=None)
     os.makedirs(common.RECORDINGS_DIR, exist_ok=True)
 
     def on_frame(fr, info):
-        if rec["t0"] is None or a.no_save_video:
+        if rec["t0"] is None or not rec["active"] or a.no_save_video:
             return
         if rec["writer"] is None:
             rec["path"] = os.path.join(common.RECORDINGS_DIR, f"eye_test_{stamp}.avi")
@@ -702,73 +782,87 @@ def main() -> int:
     steps = STEPS
     if a.skip_to:
         steps = STEPS[[s[0] for s in STEPS].index(a.skip_to):]
-    plan, total = make_plan(steps)
     data = {k: {} for k in pipes}
     win = "Augen-Test"
     t0 = time.perf_counter()
     rec["t0"] = t0
     target = None
     events = []
+    plan = []  # steps actually done: (key, text, t_start, t_rec, t_end), seconds since t0; a redone step replaces its entry
     n_frames, t_proc = 0, 0.0
-    last_key, was_recording = None, False
+    i_step, phase, t_rec, t_end = 0, "wait", 0.0, 0.0
     disp_scale = 480.0 / max(main_size[1], 1)
+    focused = False
+    aborted = False
     try:
-        while True:
+        while i_step < len(steps):
+            key, text, prep, rec_s = steps[i_step]
             frame, info, n = grabber.newest(n_seen, timeout=0.5)
             if frame is None:
                 if not grabber.running:
                     break
                 if (cv2.waitKey(1) & 0xFF) in (ord("q"), 27):
+                    aborted = True
                     break
                 continue
             n_seen = n
             now = info["recv"] - t0
-            if now >= total:
-                break
             if now < 0:
                 continue
-            key, text, t_a, t_rec, t_end = next(sp for sp in plan if sp[2] <= now < sp[4])
-            recording = now >= t_rec
-            if recording and not was_recording:
-                beep()
-            was_recording = recording
-            if key != last_key and target is not None:
-                target.close()
-                target = None
-            last_key = key
-            if key == "saccade":
+            if phase == "prep" and now >= t_rec:
+                phase = "rec"
+                beep_start()
+            if phase == "rec" and now >= t_end:
+                beep_end()
+                plan.append((key, text, round(t_rec - prep, 4), round(t_rec, 4), round(t_end, 4)))
+                rec["active"] = False
+                if target is not None:
+                    target.close()
+                    target = None
+                    focus_window(win)
+                phase, i_step = "wait", i_step + 1
+                continue
+            recording = phase == "rec"
+            if key == "saccade" and phase != "wait":
                 if target is None:
                     target = Target(t0, events)
                 target.update(recording)
-            ts = info.get("capture_ms", now * 1000.0)
-            tp0 = time.perf_counter()
-            for res_key, pipe in pipes.items():
-                img = frame if res_key == main_key else cv2.resize(frame, extra[res_key],
-                                                                   interpolation=cv2.INTER_AREA)
-                r = pipe.process(img, ts)
-                if recording:
-                    data[res_key].setdefault(key, []).append(frame_record(r["values"], now, info))
-            t_proc += time.perf_counter() - tp0
-            n_frames += 1
-            disp = cv2.flip(frame, 1)  # mirror: easier to follow instructions; data stay unmirrored
-            if disp_scale != 1.0:
-                disp = cv2.resize(disp, None, fx=disp_scale, fy=disp_scale, interpolation=cv2.INTER_AREA)
-            disp = cv2.copyMakeBorder(disp, 0, 90, 0, max(0, 640 - disp.shape[1]), cv2.BORDER_CONSTANT,
-                                      value=(30, 30, 30))
-            hy = disp.shape[0] - 90
-            col = (80, 80, 240) if recording else (60, 220, 230)
-            cv2.putText(disp, text, (10, hy + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (240, 240, 240), 1, cv2.LINE_AA)
-            state = f"AUFNAHME {t_end - now:3.1f}s" if recording else f"gleich ... {t_rec - now:3.1f}s"
-            step_no = [st[0] for st in steps].index(key) + 1
-            rate = n_frames / max(now, 1e-6)
-            cv2.putText(disp, f"{state}   Schritt {step_no}/{len(steps)}   {rate:.0f} Bilder/s   Q = Abbruch",
-                        (10, hy + 60), cv2.FONT_HERSHEY_SIMPLEX, 0.5, col, 1, cv2.LINE_AA)
-            cv2.circle(disp, (disp.shape[1] // 2, 12), 8, (0, 0, 255) if recording else (0, 200, 255), -1)
-            cv2.imshow(win, disp)
-            if (cv2.waitKey(1) & 0xFF) in (ord("q"), 27):
+            if phase != "wait":  # MediaPipe only while a step runs; while reading, only the preview
+                ts = info.get("capture_ms", now * 1000.0)
+                tp0 = time.perf_counter()
+                for res_key, pipe in pipes.items():
+                    img = frame if res_key == main_key else cv2.resize(frame, extra[res_key],
+                                                                       interpolation=cv2.INTER_AREA)
+                    r = pipe.process(img, ts)
+                    if recording:
+                        data[res_key].setdefault(key, []).append(frame_record(r["values"], now, info))
+                t_proc += time.perf_counter() - tp0
+                n_frames += 1
+            cv2.imshow(win, instruction_view(frame, disp_scale, key, text, phase, i_step, len(steps),
+                                             t_rec - now, t_end - now, bool(plan)))
+            if not focused:
+                focus_window(win)
+                focused = True
+            k = cv2.waitKey(1) & 0xFF
+            if k in (ord("q"), 27):
                 print("abgebrochen")
+                aborted = True
                 break
+            if phase == "wait" and k == 32:  # space: go. The eyes have `prep` s to get there, then the start tone.
+                t_start = time.perf_counter() - t0
+                t_rec, t_end = t_start + prep, t_start + prep + rec_s
+                phase = "prep"
+                rec["active"] = True
+            elif phase == "wait" and k in (ord("w"), ord("r"), 8) and plan:  # redo the last step
+                old = plan.pop()
+                for d in data.values():
+                    d.pop(old[0], None)
+                if old[0] == "saccade":
+                    events[:] = [e for e in events if e[0] < old[2]]
+                i_step -= 1
+                print(f"Schritt '{old[0]}' wird wiederholt")
     finally:
+        rec["active"] = False
         rec["t0"] = None  # stop writing
         grabber.stop()
         if target is not None:
@@ -784,17 +878,23 @@ def main() -> int:
         cv2.destroyAllWindows()
         for p in pipes.values():
             p.close()
+    if aborted or not plan:
+        print("Kein vollstaendiger Lauf - nichts ausgewertet." if not plan else
+              f"Abgebrochen nach {len(plan)} von {len(steps)} Schritten - wird trotzdem ausgewertet.")
+    if not plan:
+        return 1
+    active_s = sum(p[4] - p[2] for p in plan)  # the video only holds the running steps (not the reading pauses)
     meta = dict(source=source_name, offline=False, frame_size=list(main_size),
-                recorded_frames=len(rec["t"]), recorded_fps=(len(rec["t"]) / rec["t"][-1]) if len(rec["t"]) > 1
-                else 0.0, analysed_frames=n_frames, unused_frames=grabber.unused, events=events,
-                geometry=geometry, steps=[list(s) for s in steps],
+                recorded_frames=len(rec["t"]), recorded_fps=len(rec["t"]) / active_s if active_s else 0.0,
+                analysed_frames=n_frames, unused_frames=grabber.unused, events=events,
+                geometry=geometry, steps=[list(s) for s in steps], plan=[list(p) for p in plan],
                 phone=dict(skipped_by_service=src.skipped, timeouts=src.timeouts,
                            session=session.describe() if session else None) if a.phone else None)
     if rec["path"]:
         with open(os.path.splitext(rec["path"])[0] + ".times.json", "w", encoding="utf-8") as fh:
-            json.dump(dict(version=2, t=rec["t"], capture_ms=rec["capture_ms"], seq=rec["seq"], events=events,
-                           steps=meta["steps"], source=source_name, geometry=geometry), fh)
-    fps = n_frames / total if total else 0.0
+            json.dump(dict(version=3, t=rec["t"], capture_ms=rec["capture_ms"], seq=rec["seq"], events=events,
+                           steps=meta["steps"], plan=meta["plan"], source=source_name, geometry=geometry), fh)
+    fps = n_frames / active_s if active_s else 0.0
     finish(a, header, stamp, data, main_key, fps, meta, events, geometry)
     if rec["path"]:
         print("Protokoll-Video:", rec["path"])
@@ -809,7 +909,7 @@ def reanalyse(a, header, stamp, geometry) -> int:
         raise SystemExit(f"Kann {a.video} nicht oeffnen")
     fps_src = cap.get(cv2.CAP_PROP_FPS) or 15.0
     tpath = os.path.splitext(a.video)[0] + ".times.json"
-    times, cap_ms, events, steps, source = None, None, [], STEPS, a.video
+    times, cap_ms, events, steps, source, real_plan = None, None, [], STEPS, a.video, None
     if os.path.exists(tpath):  # the live run's real frame times (the AVI's nominal fps is only a label)
         with open(tpath, encoding="utf-8") as fh:
             tj = json.load(fh)
@@ -820,7 +920,11 @@ def reanalyse(a, header, stamp, geometry) -> int:
             steps = [tuple(s) for s in tj.get("steps") or STEPS]
             source = tj.get("source", source)
             geometry = geometry or tj.get("geometry")
-    plan, total = make_plan(steps)
+            real_plan = tj.get("plan")  # version 3: self-paced, each step's real times
+    if real_plan:
+        plan, total = [tuple(p) for p in real_plan], max(p[4] for p in real_plan)
+    else:
+        plan, total = make_plan(steps)
     pipes, extra, main_key = None, {}, None
     data = {}
     i = 0
@@ -862,7 +966,7 @@ def reanalyse(a, header, stamp, geometry) -> int:
     rec_fps = (i / times[min(i, len(times)) - 1]) if times and i > 1 else fps_src
     meta = dict(source=source + " (re-analysis of " + os.path.basename(a.video) + ")", offline=True,
                 recorded_frames=i, recorded_fps=rec_fps, analysed_frames=i, events=events, geometry=geometry,
-                steps=[list(s) for s in steps], processing_s=wall)
+                steps=[list(s) for s in steps], plan=[list(p) for p in plan], processing_s=wall)
     finish(a, header, stamp, data, main_key, i / wall if wall else 0.0, meta, events, geometry)
     return 0
 

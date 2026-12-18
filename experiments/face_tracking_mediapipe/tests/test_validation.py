@@ -159,3 +159,14 @@ def test_degrees_per_unit():
     d = eye_test.degrees_per_unit(sac, dict(screen_cm=50.0, distance_cm=60.0))
     half = np.degrees(np.arctan(22.5 / 60.0))
     assert d["landmarks"] == pytest.approx(2 * half / 1.6)
+
+
+def test_eye_test_instruction_view_and_wrap():
+    """Self-paced protocol: the instruction is wrapped and drawn under the preview in every phase."""
+    lines = eye_test.wrap("Nur die Augen: ganz nach LINKS (deine linke Seite). Kopf still.", 20)
+    assert all(len(ln) <= 20 for ln in lines) and " ".join(lines).startswith("Nur die Augen")
+    frame = np.zeros((1280, 720, 3), np.uint8)  # portrait phone frame
+    for phase in ("wait", "prep", "rec"):
+        img = eye_test.instruction_view(frame, 480 / 1280, "left", "Nur die Augen nach links.", phase, 1, 30,
+                                        1.0, 3.0, True)
+        assert img.shape[1] >= 900 and img.shape[0] > 480

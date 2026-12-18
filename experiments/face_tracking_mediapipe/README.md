@@ -168,9 +168,11 @@ Frontkamera hochkant, etwa auf Augenhöhe direkt über/unter dem Bildschirm, ca.
 
 1. Messen (Maßband, 2 Minuten): sichtbare **Breite des Bildschirms** in cm und **Abstand Augen–Bildschirm** in cm.
    Die Zahlen unten (`52`, `60`) durch deine ersetzen. Daraus rechnet der Test Grad pro Blickeinheit.
-2. Augen-Test, ca. 3 Minuten. Das Fenster sagt jeden Schritt an; ein **Piepton** = jetzt wird aufgenommen. „Links“
-   heißt immer deine eigene linke Seite. Bei „weißer Punkt“ wird der Bildschirm schwarz: immer den Punkt ansehen, nur
-   die Augen bewegen.
+2. Augen-Test, ca. 5–8 Minuten, in deinem Tempo. Das Fenster zeigt die Anweisung und **wartet**, bis du sie gelesen
+   hast. Dann **Leertaste**: du hast 2–3 s, die Bewegung zu machen, ein **hoher Ton** = Aufnahme läuft (3 s, Kopf-
+   und Punkt-Schritte länger), **zwei tiefe Töne** = fertig, wieder auf den Bildschirm schauen. War ein Schritt
+   daneben: **W** wiederholt ihn. „Links“ heißt immer deine eigene linke Seite. Beim weißen Punkt wird der Bildschirm
+   schwarz: immer den Punkt ansehen, nur die Augen bewegen.
    Erster Lauf mit 1280×720 (die Nachauswertung rechnet daraus auch 640×480, 480×360 und 320×240 mit denselben
    Augenbewegungen):
    ```powershell
@@ -215,7 +217,7 @@ Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst
 | `smoke_test.py` | step 0: import, model load, one IMAGE-mode inference (test portrait or one webcam frame); proves the build runs on this CPU |
 | `tracker.py` | the prototype: webcam, video or phone (`--phone`, `--phone-start`), VIDEO / LIVE_STREAM / IMAGE mode, overlay + value panel, resolution keys, neutral calibration, recording |
 | `benchmark.py` | resolutions × modes × duration; capture / convert / inference / post / draw split, FPS (mean, 1-s min/max), latency, CPU, RSS, face rate, jitter, degradation (thirds, 30-s windows), `--soak`; phone source (drops, frame age, capture-service CPU/RAM), `--no-blendshapes`; JSON + Markdown |
-| `eye_test.py` | guided protocol (30 steps, main movements twice, jumping dot), webcam or phone (`--phone-start`); records every source frame; separability d' (also per eye), blink count, wink side check and cross-talk, neutral jitter/drift, repeatability, lid vs vertical gaze, blink spikes, head coupling, response delay, degrees per unit (`--screen-cm/--distance-cm`); writes the per-person calibration; `--video` re-analyses a recorded protocol, every frame, at three sizes |
+| `eye_test.py` | self-paced guided protocol (space bar per step, start/end tones, W redoes a step; 30 steps, main movements twice, jumping dot), webcam or phone (`--phone-start`); records every source frame; separability d' (also per eye), blink count, wink side check and cross-talk, neutral jitter/drift, repeatability, lid vs vertical gaze, blink spikes, head coupling, response delay, degrees per unit (`--screen-cm/--distance-cm`); writes the per-person calibration; `--video` re-analyses a recorded protocol, every frame, at three sizes |
 | `analyze_video.py` | offline video file → export, every frame, each frame's own container time (`--time grid` = frame number / fps), timing regularity in the meta file, reports speed relative to real time |
 | `phone_source.py` | phone camera via the Darts capture service (`--flash`: screen-to-PC latency with a blinking screen): pulls the newest frame from `\\.\pipe\ScrcpyDartTrainerFrames` (`FrameFeedServer.hpp`), `--probe` measures delivery without MediaPipe; `--start` starts the service if needed (MSYS2 DLL path) and sends CONFIGURE/START like the Darts AHK; `PhoneSource` is the `tracker.py --phone` source (capture-time timestamps, frame = seq, waits and reconnects instead of ending) |
 | `replay.py` | plays an export without MediaPipe (proves recorded data stand alone) |
