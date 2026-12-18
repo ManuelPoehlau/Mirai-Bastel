@@ -218,7 +218,9 @@ def build_tracks(rows, rig, fps, start, a, log=print):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("scene", help="saved Mirai scene (.mirai.json)")
-    ap.add_argument("track", help="face track CSV (with its .meta.json) from analyze_video.py / tracker.py")
+    ap.add_argument("track", nargs="?", default=os.path.join(HERE, "recordings", "session.csv"),
+                    help="face track CSV (with its .meta.json) from analyze_video.py / tracker.py "
+                         "(default recordings/session.csv)")
     ap.add_argument("--out", default=None, help="output scene (default <scene>_tracked.mirai.json)")
     ap.add_argument("--gain", type=float, default=35.0, help="yaw degrees per gaze unit (PROVISIONAL)")
     ap.add_argument("--pitch", action="store_true", help="also key the vertical gaze")

@@ -56,3 +56,14 @@ def test_timing_summary_counts_bursts_gaps_and_end_error():
 
 def test_timing_summary_single_frame():
     assert analyze_video.timing_summary([0.0], 30.0, 1) == dict(frames_read=1, fps_reported=30.0, frames_reported=1)
+
+
+def test_newest_session_default(tmp_path):
+    """Without a video argument: the newest session.mkv in the Sessions folder or one folder below."""
+    assert analyze_video.newest_session(str(tmp_path / "missing")) is None
+    for rel, t in (("a/session.mkv", 100), ("session.mkv", 200), ("b/session.mkv", 300), ("c/other.mkv", 400)):
+        p = tmp_path / rel
+        p.parent.mkdir(exist_ok=True)
+        p.write_bytes(b"")
+        os.utime(p, (t, t))
+    assert analyze_video.newest_session(str(tmp_path)) == str(tmp_path / "b" / "session.mkv")

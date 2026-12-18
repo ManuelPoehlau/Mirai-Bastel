@@ -75,18 +75,55 @@ def timing_summary(times_ms, fps_reported: float, frames_reported: int) -> dict:
     return out
 
 
+# Manu 2026-12-18 („vorübergehend als Standardpfad“): without a video argument, take session.mkv from here - copied in
+# by hand, or the newest Darts session folder below it (the folder name changes with every recording).
+SESSIONS_DIR = r"C:\Users\Manuel\Projects\ScrcpyTrainer\Sessions"
+
+
+def newest_session(root: str = SESSIONS_DIR) -> Optional[str]:
+    """The newest ``session.mkv`` directly in ``root`` or one folder below, by modification time; None if there is
+    none."""
+    found = []
+    for path in [os.path.join(root, "session.mkv")] + [os.path.join(root, d, "session.mkv")
+                                                       for d in (os.listdir(root) if os.path.isdir(root) else ())]:
+        if os.path.isfile(path):
+            found.append((os.path.getmtime(path), path))
+    return max(found)[1] if found else None
+
+
+def newest_calibration() -> Optional[str]:
+    if not os.path.isdir(common.RESULTS_DIR):
+        return None
+    files = [os.path.join(common.RESULTS_DIR, f) for f in os.listdir(common.RESULTS_DIR)
+             if f.startswith("calibration_") and f.endswith(".json")]
+    return max(files, key=os.path.getmtime) if files else None
+
+
 def main(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("video")
+    ap.add_argument("video", nargs="?", default=None,
+                    help=f"video file (default: the newest session.mkv in {SESSIONS_DIR} or one folder below)")
     ap.add_argument("--res", default=None, choices=list(common.RESOLUTIONS),
                     help="scale frames to this size first (default: keep the video's size)")
     ap.add_argument("--out", default=None, help="output path without extension (default recordings/<video name>)")
-    ap.add_argument("--calib", default=None)
+    ap.add_argument("--calib", default="newest",
+                    help="calibration JSON (default: the newest results/calibration_*.json; 'none' = uncalibrated)")
     ap.add_argument("--left-means", default="subject", choices=["subject", "viewer"])
     ap.add_argument("--max-frames", type=int, default=0)
     ap.add_argument("--time", default="pts", choices=["pts", "grid"],
                     help="pts = each frame's own container time (default); grid = frame number / fps")
     a = ap.parse_args(argv)
+    if a.video is None:
+        a.video = newest_session()
+        if a.video is None:
+            raise SystemExit(f"Kein Video angegeben und keine session.mkv in {SESSIONS_DIR}")
+        if a.res is None:
+            a.res = "640x480"  # the phone default (turned to portrait below); report §12.8: size barely matters
+    if a.calib == "newest":
+        a.calib = newest_calibration()
+    elif a.calib == "none":
+        a.calib = None
+    print(f"Video: {a.video}\nKalibrierung: {a.calib or 'keine'}; Groesse: {a.res or 'wie das Video'}")
 
     from pipeline import FacePipeline  # MediaPipe only when really analysing (tests import this file without it)
 

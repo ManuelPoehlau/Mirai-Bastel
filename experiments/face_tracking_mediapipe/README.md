@@ -201,17 +201,20 @@ Frontkamera hochkant, etwa auf Augenhöhe direkt über/unter dem Bildschirm, ca.
 
 1. Im Darts-Tool eine Aufnahme machen, Handy **auf Augenhöhe**, 20–30 s: umherschauen, blinzeln, zwinkern, Kopf
    drehen. Die Datei ist `session.mkv` im Sitzungsordner des Darts-Tools.
-2. Werte herausziehen (venv `.venv-mp`, Ordner `experiments\face_tracking_mediapipe`; jedes Bild mit seiner echten Zeit):
+2. Die Aufnahme nach `C:\Users\Manuel\Projects\ScrcpyTrainer\Sessions` kopieren (oder dort im neuesten
+   Sitzungsordner lassen) und die Werte herausziehen (venv `.venv-mp`, Ordner `experiments\face_tracking_mediapipe`).
+   Ohne Angabe nimmt es die neueste `session.mkv` dort, 640×480 (hochkant) und deine neueste Kalibrierung:
    ```powershell
-   python analyze_video.py <Pfad>\session.mkv --res 640x480 --calib results\calibration_20261218_164312.json
+   python analyze_video.py
    ```
    Ergebnis: `recordings\session.csv` (+ `.meta.json`).
 3. Keys in eine Kopie deiner Szene schreiben – mit **Mirais** Python (dem venv, mit dem du Mirai startest), im
    Repo-Ordner. Die Szene muss gespeichert sein und die Lider im Bone-Panel zugewiesen haben (sonst nur Blick-Keys):
    ```powershell
-   python experiments\face_tracking_mediapipe\track_to_keys.py scenes\<deine Szene>.mirai.json experiments\face_tracking_mediapipe\recordings\session.csv
+   python experiments\face_tracking_mediapipe\track_to_keys.py scenes\Gollum_Head_14.mirai.json
    ```
-   Schreibt `<deine Szene>_tracked.mirai.json` daneben; das Original bleibt unverändert. Schalter: `--pitch` (auch
+   Schreibt `Gollum_Head_14_tracked.mirai.json` daneben; das Original bleibt unverändert. Die erste Zeile sagt, in wie
+   vielen Bildern der Blick gehalten wurde (Lid zu, kein Gesicht). Schalter: `--pitch` (auch
    oben/unten), `--gain 35` (Grad links/rechts pro Einheit), `--gain-y 20`, `--every-frame` (Key auf jedem Bild),
    `--lids blendshapes` (MediaPipes Blinzelwert statt der Punkte).
 4. Arbeitskopie des Videos mit 30 Bildern/s: `python experiments\video_reference_spike\prepare_reference.py <Pfad>\session.mkv --height 720 --fps 30`
