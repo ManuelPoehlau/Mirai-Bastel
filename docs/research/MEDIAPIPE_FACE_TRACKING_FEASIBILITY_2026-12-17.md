@@ -437,3 +437,11 @@ linear, reduced to 0.3° / 2 % (`--every-frame` keeps all). Checked headless: th
 (synthetic track on `Gollum_Head_09_rigging_02` with both lid controls assigned). Mirai plays video and animation
 separately (AD-047 §15); a synced comparison would be a product change. Steps for Manu: README „Praxistest 1“.
 `PROVISIONAL`: gains 35° / 20°, lid range 0.10–0.85 closure, start frame 1 = video frame 0.
+
+**Manu's verdict on the first real run (2026-12-18, Gollum_Head_14, his words, German):** „Das wirkt schon gar nicht so
+schlecht. Das Blinzeln wirkt teilweise noch recht flackernd oder ein Auge geht mal nur halb statt ganz. Hoch und runter
+Blick fehlen natürlich noch. Die schnellen Blicksakkaden werden nicht immer sauber erfasst, aber das ist einfach auch
+die Grenze bei den FPS, die wir zur Verfügung haben. […] Um die Lider herum ist alles noch sehr statisch, was allerdings
+an der noch nicht fertigen Weight-Painting- und Morph-Deformation liegt.“ That run needed two fixes first: the
+portrait video was squashed by `--res` (db9ae38) and the export's 18 px gate was replaced (e5c6472); gaze held in 16 %
+of the frames (closed lids only), yaw −44…+37°.
