@@ -83,14 +83,20 @@ def timing_summary(times_ms, fps_reported: float, frames_reported: int) -> dict:
 SESSIONS_DIR = r"C:\Users\Manuel\Projects\ScrcpyTrainer\Sessions"
 
 
+def arrived(path: str) -> float:
+    """When the file came to this place: the later of modification and creation time. Windows keeps the modification
+    time when Explorer copies a file, so a session.mkv copied in by hand looks as old as the recording; its creation
+    time is the copy time (Manu 2026-12-19: the wrong video was taken)."""
+    return max(os.path.getmtime(path), os.path.getctime(path))
+
+
 def newest_session(root: str = SESSIONS_DIR) -> Optional[str]:
-    """The newest ``session.mkv`` directly in ``root`` or one folder below, by modification time; None if there is
-    none."""
+    """The newest ``session.mkv`` directly in ``root`` or one folder below, by ``arrived``; None if there is none."""
     found = []
     for path in [os.path.join(root, "session.mkv")] + [os.path.join(root, d, "session.mkv")
                                                        for d in (os.listdir(root) if os.path.isdir(root) else ())]:
         if os.path.isfile(path):
-            found.append((os.path.getmtime(path), path))
+            found.append((arrived(path), path))
     return max(found)[1] if found else None
 
 
@@ -122,6 +128,7 @@ def main(argv: Optional[list] = None) -> int:
         a.video = newest_session()
         if a.video is None:
             raise SystemExit(f"Kein Video angegeben und keine session.mkv in {SESSIONS_DIR}")
+        print(f"Neueste Session: {a.video} ({time.strftime('%d.%m. %H:%M', time.localtime(arrived(a.video)))})")
         if a.res is None:
             a.res = "640x480"  # the phone default (turned to portrait below); report §12.8: size barely matters
     if a.calib == "newest":

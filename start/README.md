@@ -16,7 +16,7 @@ Bequem: Rechtsklick auf ein Skript → „Senden an“ → „Desktop (Verknüpf
 Verknüpfung kann man hinten am „Ziel“ weitere Schalter anhängen, z. B. beim Live-Tracker
 `--calib results\calibration_<zeit>.json`, bei „Keys schreiben“ `--pitch`.
 
-Die Arbeitskopie wird nur neu gemacht, wenn sie fehlt oder älter als das Video ist; ein `*_ref.mp4` wird direkt
+Die Arbeitskopie wird nur neu gemacht, wenn sie fehlt oder nicht zu genau diesem Video passt (kleine Datei `*_ref.mp4.source` daneben merkt sich Name, Größe und Zeit des Videos); ein `*_ref.mp4` wird direkt
 analysiert. ffmpeg wird im PATH oder unter `C:\ffmpeg\bin\ffmpeg.exe` gesucht.
 
 **Andere Pfade:** Liegt ein venv oder ffmpeg woanders, eine Datei `start\lokal.cmd` anlegen (nicht in git), z. B.:

@@ -63,14 +63,13 @@ def test_fresh_copy_is_reused_stale_copy_is_remade(tmp_path, fakes):
     video = tmp_path / "clip.mov"
     video.write_bytes(b"v")
     copy = tmp_path / "clip_ref.mp4"
-    copy.write_bytes(b"c")
-    os.utime(video, (1000, 1000))
-    os.utime(copy, (2000, 2000))
+    pa.main([str(video)])  # first run makes the copy and its stamp
+    assert len(calls["prepare"]) == 1 and os.path.isfile(pa.stamp_path(str(copy)))
     pa.main([str(video)])
-    assert calls["prepare"] == [] and calls["analyze"][0][0] == str(copy)
+    assert len(calls["prepare"]) == 1 and calls["analyze"][1][0] == str(copy)
     os.utime(video, (3000, 3000))
     pa.main([str(video)])
-    assert len(calls["prepare"]) == 1
+    assert len(calls["prepare"]) == 2
 
 
 def test_working_copy_and_keep_size_skip_prepare(tmp_path, fakes):
@@ -99,3 +98,19 @@ def test_default_is_newest_session_and_missing_is_explained(tmp_path, fakes, mon
     other.write_bytes(b"v")
     with pytest.raises(SystemExit, match="ffmpeg nicht gefunden"):
         pa.main([str(other)])
+
+
+def test_hand_copied_video_with_old_modification_time_refreshes_the_copy(tmp_path):
+    """Manu 2026-12-19: a new session.mkv copied over an old one keeps the recording's modification time on Windows,
+    so the old working copy looked current and the old video was analysed. The stamp names the exact source."""
+    video = tmp_path / "session.mkv"
+    copy = tmp_path / "session_ref.mp4"
+    video.write_bytes(b"old take")
+    copy.write_bytes(b"copy of old take")
+    open(pa.stamp_path(str(copy)), "w").write(pa.source_stamp(str(video)))
+    assert not pa.needs_copy(str(video), str(copy))
+    video.write_bytes(b"the new, longer take")
+    os.utime(video, (1_000_000, 1_000_000))  # copied in by hand: older modification time than the copy
+    assert pa.needs_copy(str(video), str(copy))
+    os.remove(pa.stamp_path(str(copy)))  # copies made before the stamp existed are made again once
+    assert pa.needs_copy(str(video), str(copy))

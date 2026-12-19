@@ -8,7 +8,7 @@ CSV + ``.facemesh.npz``). Analysing the working copy itself keeps the face mesh 
     python prepare_and_analyze.py clip.mp4 --calib none --no-mesh   # further options go to analyze_video.py
 
 Run with this experiment's venv (``.venv-mp``): ``prepare_reference.py`` is stdlib only and runs in-process.
-Outputs: ``<video>_ref.mp4`` beside the video (made again only when missing or older than the video; a video that
+Outputs: ``<video>_ref.mp4`` beside the video (made again unless its ``.source`` stamp names this exact video; a video that
 already is a ``*_ref.mp4`` is analysed as it is) and ``recordings/<video name>.csv`` / ``.facemesh.npz``, named after
 the original video, so ``track_to_keys.py``'s default ``recordings/session.csv`` still finds a Darts session.
 """
@@ -46,8 +46,23 @@ def is_working_copy(video: str) -> bool:
     return ext.lower() == ".mp4" and stem.endswith(REF_SUFFIX)
 
 
+def source_stamp(video: str) -> str:
+    st = os.stat(video)
+    return f"{os.path.basename(video)} {st.st_size} {st.st_mtime_ns}"
+
+
+def stamp_path(copy: str) -> str:
+    return copy + ".source"
+
+
 def needs_copy(video: str, copy: str) -> bool:
-    return not os.path.isfile(copy) or os.path.getmtime(copy) < os.path.getmtime(video)
+    """The copy is reused only when its stamp names exactly this video (name, size, modification time). Comparing
+    modification times alone failed: a newer session.mkv copied over an older one by hand keeps the recording's
+    modification time on Windows, so the old copy looked current and the old video was analysed (Manu 2026-12-19)."""
+    if not os.path.isfile(copy) or not os.path.isfile(stamp_path(copy)):
+        return True
+    with open(stamp_path(copy), encoding="utf-8") as f:
+        return f.read().strip() != source_stamp(video)
 
 
 def analysis_base(video: str) -> str:
@@ -68,6 +83,8 @@ def main(argv: Optional[list] = None) -> int:
     import analyze_video  # needs OpenCV: only in .venv-mp
 
     video = a.video or analyze_video.newest_session()
+    if a.video is None and video is not None:
+        print(f"== Neueste Darts-Session: {video}")
     if video is None:
         raise SystemExit(f"Kein Video angegeben und keine session.mkv in {analyze_video.SESSIONS_DIR}.\n"
                          "Video auf 'Video analysieren.bat' ziehen.")
@@ -89,8 +106,10 @@ def main(argv: Optional[list] = None) -> int:
             import prepare_reference
             prepare_reference.main([video, "--out", copy, "--height", str(REF_HEIGHT), "--fps", REF_FPS,
                                     "--ffmpeg", ffmpeg])
+            with open(stamp_path(copy), "w", encoding="utf-8") as f:
+                f.write(source_stamp(video))
         else:
-            print(f"== 1/2 Arbeitskopie gibt es schon (neuer als das Video): {copy}")
+            print(f"== 1/2 Arbeitskopie gibt es schon (passt zu diesem Video): {copy}")
         target = copy
 
     base = analysis_base(video)

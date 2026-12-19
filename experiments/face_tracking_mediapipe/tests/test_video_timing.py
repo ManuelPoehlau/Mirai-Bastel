@@ -67,3 +67,17 @@ def test_newest_session_default(tmp_path):
         p.write_bytes(b"")
         os.utime(p, (t, t))
     assert analyze_video.newest_session(str(tmp_path)) == str(tmp_path / "b" / "session.mkv")
+
+
+def test_newest_session_counts_a_hand_copied_file_as_new(tmp_path, monkeypatch):
+    """A session.mkv copied in keeps its old modification time (Windows); its creation time, the copy time, counts
+    too (Manu 2026-12-19)."""
+    created = {}
+    for d, mtime, ctime in (("old", 3_000_000, 3_000_000), ("copied", 1_000_000, 4_000_000)):
+        (tmp_path / d).mkdir()
+        path = tmp_path / d / "session.mkv"
+        path.write_bytes(b"v")
+        os.utime(path, (mtime, mtime))
+        created[str(path)] = ctime
+    monkeypatch.setattr(analyze_video.os.path, "getctime", lambda p: created[str(p)])
+    assert analyze_video.newest_session(str(tmp_path)) == str(tmp_path / "copied" / "session.mkv")
