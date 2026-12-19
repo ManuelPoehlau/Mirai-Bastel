@@ -48,6 +48,8 @@ class Character:
         self.tm = io.target_mesh(self.info, object_id)
         self.timing["load_scene_s"] = time.perf_counter() - t0
         self.eyes = io.eye_spheres(self.info, self.tm)
+        if len(self.eyes) != 2:
+            raise SystemExit(f"the scene needs the head's two eye objects (Eye panel, AD-033); found {len(self.eyes)}")
         self.r = float(np.mean([e[2] for e in self.eyes]))
         t0 = time.perf_counter()
         occ = [io.sphere(c, rr) for _, c, rr in self.eyes]
@@ -294,9 +296,13 @@ def main(argv=None) -> int:
     ap.add_argument("--list-objects", action="store_true", help="print the scene's objects (to pick --object)")
     a = ap.parse_args(argv)
     if a.list_objects:
-        for row in io.load_scene(a.scene).objects:
-            print("  id {:>3}  {:<40} hidden {!s:<5} V {:>6} F {:>6} skin {!s:<5} targets {} bone {} eye {}".format(*row))
+        _print_objects(a.scene)
         return 0
+    ids = {row[0] for row in io.load_scene(a.scene).objects}
+    if a.object not in ids:
+        print(f"Object {a.object} is not in {Path(a.scene).name}. Pick the visible head with skin and pass --object N:")
+        _print_objects(a.scene)
+        return 2
     out = Path(a.out)
     (out / "figures").mkdir(parents=True, exist_ok=True)
     log_lines = []
@@ -311,6 +317,8 @@ def main(argv=None) -> int:
     log(f"  target '{ch.tm.name}': {len(ch.tm.V)} vertices, {len(ch.tm.faces)} faces, {len(ch.tm.T)} triangles; "
         f"skin rows {len(ch.tm.skin)}; morphs {list(ch.tm.morphs)}; eye radius r = {ch.r:.4f}")
     log(f"  setup timing: " + ", ".join(f"{k} {v:.2f}" for k, v in ch.timing.items()))
+    if not (ch.jaw_info and ch.jaw_info.get("open_degrees")):
+        log("  NOTE: this scene has no jaw control with an open pose (AD-044) - the jaw stays inside the morph")
     results = dict(target=dict(name=ch.tm.name, vertices=len(ch.tm.V), faces=len(ch.tm.faces),
                                triangles=len(ch.tm.T), eye_radius=ch.r, jaw=ch.jaw_info,
                                free_rows=int((~ch.setup.fixed()).sum()),
@@ -490,6 +498,11 @@ def main(argv=None) -> int:
     (out / "metrics.json").write_text(json.dumps(results, indent=1, default=float), encoding="utf-8")
     (out / "log.txt").write_text("\n".join(log_lines), encoding="utf-8")
     return 0
+
+
+def _print_objects(scene):
+    for row in io.load_scene(scene).objects:
+        print("  id {:>3}  {:<40} hidden {!s:<5} V {:>6} F {:>6} skin {!s:<5} targets {} bone {} eye {}".format(*row))
 
 
 def _real_states(C, N_src, defs, names, log, calibrate=True):
