@@ -51,6 +51,7 @@ SCENE_FILTER = FileFilter("Szenen (*.mirai.json)", (".mirai.json",))
 OBJ_FILTER = FileFilter("OBJ-Meshes (*.obj)", (".obj",))
 IMAGE_FILTER = FileFilter("Bilder (png, jpg, bmp, tga, tif)", (".png", ".jpg", ".jpeg", ".bmp", ".tga", ".tif", ".tiff"))
 VIDEO_FILTER = FileFilter("Videos (mp4, mov, mkv, avi, webm)", (".mp4", ".m4v", ".mov", ".mkv", ".avi", ".webm"))  # AD-047
+FACE_MESH_FILTER = FileFilter("Face Mesh (*.facemesh.npz)", (".facemesh.npz",))  # AD-050
 ALL_FILTER = FileFilter("Alle Dateien (*.*)")
 
 

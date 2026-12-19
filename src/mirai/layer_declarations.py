@@ -254,6 +254,8 @@ METHOD_CLASSES: Mapping[str, str] = MappingProxyType(
         "pointer_scroll": "commands",
         "set_ctrl_held": "commands",
         "add_primitive": "new mesh",
+        # AD-050: „Bild einfrieren“ builds a new object from the face-mesh frame (a new ID space, no layers)
+        "freeze_face_mesh": "new mesh",
         # AD-033: a new eye (a generated shell, no layers); its values may rebuild that shell (a new ID space, no
         # layers - an eye is never edited by hand); the iris image is the texture path and the fit values only
         "add_eye": "new mesh",

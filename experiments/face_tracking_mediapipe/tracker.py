@@ -9,7 +9,7 @@
 Tasten / keys (window must have focus):
     SPACE  Tracking an/aus (start/stop)      1/2/3/4  640x480 / 480x360 / 320x240 / 1280x720 (nicht bei --phone)
     C      Neutral kalibrieren: 1 s geradeaus in die Kamera schauen
-    R      Aufnahme an/aus -> recordings/<zeit>.csv + .meta.json
+    R      Aufnahme an/aus -> recordings/<zeit>.csv + .meta.json (+ .facemesh.npz, alle 478 Punkte; --no-mesh: ohne)
     M      Vorschau spiegeln (nur Anzeige, die Daten bleiben ungespiegelt)
     D      alle 468 Punkte zeigen            Q / ESC  beenden
     B      Rueckblick an/aus: die letzten Sekunden (--review, Standard 3 s) anhalten und mit der Maus (ziehen)
@@ -29,6 +29,7 @@ import numpy as np
 
 import common
 import export
+import face_mesh_export
 import gaze
 import overlay
 import phone_source
@@ -174,6 +175,8 @@ def main() -> int:
     ap.add_argument("--save-canvas", default=None, help=argparse.SUPPRESS)  # testing: write the window image
     ap.add_argument("--exit-after", type=int, default=0, help=argparse.SUPPRESS)  # testing: stop after N frames
     ap.add_argument("--auto-keys", default="", help=argparse.SUPPRESS)  # testing: "30:c,60:r" = key at frame
+    ap.add_argument("--no-mesh", action="store_true",
+                    help="record no face-mesh geometry (<zeit>.facemesh.npz beside the CSV; AD-050)")
     a = ap.parse_args()
     if a.phone_start:
         a.phone = True
@@ -227,6 +230,14 @@ def main() -> int:
             w.meta["phone"]["frames_skipped"] = src.skipped - rec_skip0
             w.meta["phone"]["session_restarts_total"] = session.restarts if session else None
         w.close()
+        if w.mesh is not None:  # AD-050: the geometry beside the CSV, same rows
+            w.mesh.meta.update(time_source=w.meta.get("time_source", "camera clock (perf_counter)"))
+            print("Face Mesh:", w.mesh.close())
+
+    def record(w, t_ms, frame, values, infer_ms):
+        w.write(export.row_from_values(t_ms, frame, values, infer_ms, a.left_means))
+        if w.mesh is not None:
+            w.mesh.write_values(t_ms, frame, values)
 
     while True:
         frame, ts, cap_ms = src.read()
@@ -267,15 +278,14 @@ def main() -> int:
                 while len(submitted) > 256:
                     submitted.pop(next(iter(submitted)))
             if writer and a.mode != "live_stream":
-                writer.write(export.row_from_values(ts - rec_t0, frame_id, values, r["infer_ms"], a.left_means))
+                record(writer, ts - rec_t0, frame_id, values, r["infer_ms"])
             elif writer and r["result_ts"] is not None and r["result_ts"] != last_row_ts:
                 # LIVE_STREAM: the values belong to an earlier frame (result_ts), and a frame MediaPipe dropped has
                 # none: one row per NEW result, with that frame's own time and number (phone audit Phase 4 fix)
                 last_row_ts = r["result_ts"]
                 if r["result_ts"] >= rec_t0:
-                    writer.write(export.row_from_values(r["result_ts"] - rec_t0,
-                                                        submitted.get(r["result_ts"], frame_id), values,
-                                                        r["infer_ms"], a.left_means))
+                    record(writer, r["result_ts"] - rec_t0, submitted.get(r["result_ts"], frame_id), values,
+                           r["infer_ms"])
             if calib_buf is not None:
                 if values is not None:
                     calib_buf.append(values["raw"])
@@ -381,13 +391,16 @@ def main() -> int:
                 writer = export.TrackWriter(base, export.standard_meta(
                     "phone (Darts capture service)" if a.phone else (a.video or f"camera {a.camera}"), *src.size,
                     common.MODEL_PATH, calib.source, a.left_means, a.mode, extra))
+                writer.mesh = None if a.no_mesh else face_mesh_export.FaceMeshWriter(base, dict(
+                    source=writer.meta["source"], resolution=list(src.size), running_mode=a.mode,
+                    model=os.path.basename(common.MODEL_PATH), producer="tracker.py"))
                 rec_t0 = ts
                 rec_skip0 = src.skipped if a.phone else 0  # webcam/video sources have no skip count
         elif key in RES_KEYS and a.phone:
             status_msg, status_until = "Handy: Groesse mit --size / im AHK-Tool waehlen", time.time() + 3
         elif key in RES_KEYS:
             if writer:  # one recording = one resolution (the meta file states it)
-                writer.close()
+                finish_recording(writer)
                 print("Gespeichert (Aufloesung gewechselt):", writer.csv_path)
                 status_msg, status_until = "Aufnahme beendet: Aufloesung gewechselt", time.time() + 5
                 writer = None

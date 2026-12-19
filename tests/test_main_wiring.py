@@ -146,6 +146,7 @@ def test_main_composes_the_three_parts():
         "symmetry_overlay_type",  # AD-SYM-04 A2: plane outline + problem markers
         "subd_overlay_type",  # 2026-10-23: the SubD preview's cage / isolines
         "mask_overlay_type",  # Mask Geometry: masked points drawn dark
+        "face_mesh_overlay_type",  # AD-050: the animated face-mesh reference wire
     }
     assert main_module.GL_TYPES["soft_overlay_type"].__name__ == "GLSoftBandOverlay"
     assert main_module.GL_TYPES["symmetry_overlay_type"].__name__ == "GLSymmetryOverlay"

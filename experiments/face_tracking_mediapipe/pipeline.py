@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 import common
+import face_mesh_export
 import gaze
 
 
@@ -50,9 +51,13 @@ class FacePipeline:
         if not result.face_landmarks:
             return None
         mats = result.facial_transformation_matrixes
-        return gaze.frame_values(result.face_landmarks[0], w, h,
-                                 result.face_blendshapes[0] if result.face_blendshapes else None,
-                                 mats[0] if mats else None, self.calib, self.left_means)
+        values = gaze.frame_values(result.face_landmarks[0], w, h,
+                                   result.face_blendshapes[0] if result.face_blendshapes else None,
+                                   mats[0] if mats else None, self.calib, self.left_means)
+        # AD-050 §3: the whole landmark geometry for the face-mesh export (face_mesh_export.py)
+        values["landmarks"] = face_mesh_export.landmarks_array(result.face_landmarks[0])
+        values["matrix"] = np.asarray(mats[0], dtype=np.float32) if mats else None
+        return values
 
     def process(self, bgr: np.ndarray, ts_ms: int) -> dict:
         """-> dict(values, convert_ms, infer_ms, post_ms, latency_ms, result_ts). In live_stream mode ``values`` is

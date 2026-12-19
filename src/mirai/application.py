@@ -772,6 +772,10 @@ class Application:
         # EXIF; no interaction session. `Application` keeps the `LikenessSession` itself (`self._likeness_room.session`,
         # read by the camera-view code below) and every move of the viewport camera (AD-027 §3.4).
         self._likeness_room = LikenessRoom(self._services)
+        # AD-050: the face-mesh reference (session only, never a scene object) and its viewport overlay
+        self._face_mesh = None
+        self._face_mesh_overlay = None
+        self._face_mesh_overlay_type = None
         # WP-KNIFE-01 UX2b: any Shift key held, as the window reports it
         # (`set_shift_held`). Only the Knife's hover reads it (the midpoint before
         # the click); a click keeps deciding by its press modifiers (A2, AD-019).
@@ -845,6 +849,7 @@ class Application:
         scene_path: str | Path | None = None,
         subd_overlay_type: type | None = None,
         mask_overlay_type: type | None = None,
+        face_mesh_overlay_type: type | None = None,
     ) -> None:
         """Initialisiert die Default-Szene (Würfel, OBJ-Import oder Szenendatei).
 
@@ -913,6 +918,7 @@ class Application:
         if self._likeness_room.session.view is not None:  # AD-042 §5.5: the new scene frames itself
             self.leave_camera_view(status=None)
         self._likeness_room.release_video(status=False)  # AD-047 §6: the video is the session's, not the file's
+        self.remove_face_mesh(status=False)  # AD-050 §5: the face-mesh reference is the session's too
         self._likeness_room.session.reset()  # Q-LC-3: the cameras belong to the scene; a file brings its own (`view.likeness`)
         self._lookdev.clear()  # its session materials belong to the objects that go
         self.paint.clear()  # AD-037: every object is new
@@ -977,6 +983,7 @@ class Application:
         self._hiddens.clear()
         self._active_regions.clear()
         self._pick_cache.set_hidden(())
+        self._face_mesh_overlay_type = face_mesh_overlay_type  # AD-050: created when a face mesh is loaded
         self._mask_overlay = None
         if mask_overlay_type is not None:
             self._mask_overlay = mask_overlay_type()
@@ -1634,6 +1641,150 @@ class Application:
     def release_likeness_video(self) -> None:
         """Free the video's GL objects and mpv core (the window's close calls this while its context exists)."""
         self._likeness_room.release_video(status=False)
+
+    # -- AD-050: the animated face-mesh reference (session only) and „Bild einfrieren“ --------------------------------
+
+    @property
+    def face_mesh(self):
+        """The loaded `controllers.face_mesh.FaceMeshReference`, None = none (read by the panel)."""
+        return self._face_mesh
+
+    def load_face_mesh(self, path) -> bool:
+        """„Face Mesh laden …“: read a ``.facemesh.npz`` (AD-050 §3) as the session's reference, replacing an earlier
+        one. Nothing in the scene changes. A file Mirai does not accept is one status line. True = loaded."""
+        from .controllers.face_mesh import IMAGE, FaceMeshReference
+        from .media.face_mesh import FaceMeshError
+
+        try:
+            ref = FaceMeshReference.load(path)
+        except FaceMeshError as exc:
+            self._set_status(str(exc))
+            return False
+        self.remove_face_mesh(status=False)
+        self._face_mesh = ref
+        if self._face_mesh_camera_frame() is not None:
+            ref.presentation = IMAGE  # PROVISIONAL: on the video when there is a camera to put it on
+        if self.viewport is not None and self._face_mesh_overlay_type is not None:
+            overlay = self._face_mesh_overlay_type(self.viewport.world_camera_uniforms)
+            overlay.set_topology(ref.edges, ref.points_count)
+            self.viewport.add_overlay(overlay)
+            self._face_mesh_overlay = overlay
+        self._face_mesh_tick()
+        from .controllers.face_mesh import info_line
+
+        self._set_status(f"Face Mesh geladen: {info_line(ref, self._likeness_room.session.video)}")
+        return True
+
+    def remove_face_mesh(self, status: bool = True) -> bool:
+        """„Entfernen“: the reference and its overlay go; scene objects (frozen frames too) stay. True = there was one."""
+        ref = self._face_mesh
+        if ref is None:
+            return False
+        self._face_mesh = None
+        overlay = self._face_mesh_overlay
+        self._face_mesh_overlay = None
+        if overlay is not None:
+            if self.viewport is not None:
+                self.viewport.remove_overlay(overlay)
+            overlay.release()
+        if status:
+            self._set_status("Face Mesh entfernt")
+        return True
+
+    def set_face_mesh_shown(self, shown: bool) -> bool:
+        """„Zeigen“ (view state, no Undo). True = it changed."""
+        ref = self._face_mesh
+        if ref is None or ref.shown == bool(shown):
+            return False
+        ref.shown = bool(shown)
+        if self._face_mesh_overlay is not None:
+            self._face_mesh_overlay.visible = ref.shown
+        return True
+
+    def set_face_mesh_presentation(self, presentation: str) -> bool:
+        """„Im Bild“ / „Frei“ / „Frontal“ (`controllers.face_mesh.PRESENTATIONS`). Refused with a status line when it
+        cannot be shown (no camera, no matrices). True = it changed."""
+        ref = self._face_mesh
+        if ref is None:
+            self._set_status("Face Mesh: erst eine Datei laden")
+            return False
+        refusal = ref.available(presentation, self._face_mesh_camera_frame() is not None)
+        if refusal is not None:
+            self._set_status(refusal)
+            return False
+        if ref.presentation == presentation:
+            return False
+        ref.presentation = presentation
+        self._face_mesh_tick()
+        return True
+
+    def _face_mesh_time(self) -> float:
+        """The video's time when a video is loaded (the one clock, AD-050 §5), else 0 (the take's first frame)."""
+        video = self._likeness_room.session.video
+        if video is not None and video.loaded:
+            return video.time
+        return 0.0
+
+    def _face_mesh_camera_frame(self):
+        """The camera „Im Bild“ places the mesh for: the video's camera, else the active one; None without a camera."""
+        from .controllers.face_mesh import camera_frame
+
+        session = self._likeness_room.session
+        ref = self._face_mesh
+        index = session.video_camera if session.video is not None else session.active
+        if index is None or not 0 <= index < len(session.cameras):
+            return None
+        video = session.video
+        size = tuple(video.size) if video is not None and index == session.video_camera and all(video.size) else (
+            ref.asset.resolution if ref is not None else None)
+        return camera_frame(session.cameras[index], size, self._likeness_shift())
+
+    def _face_mesh_tick(self) -> None:
+        ref = self._face_mesh
+        if ref is None:
+            return
+        from .controllers.face_mesh import IMAGE
+
+        frame = self._face_mesh_camera_frame() if ref.presentation == IMAGE else None
+        changed = ref.update(self._face_mesh_time(), frame)
+        overlay = self._face_mesh_overlay
+        if overlay is not None:
+            overlay.visible = ref.shown and ref.has_face  # a frame without a face shows no mesh
+            if changed:
+                overlay.set_positions(ref.positions)
+
+    def face_mesh_freeze_refusal(self) -> str | None:
+        """Why „Bild einfrieren“ cannot run now (None = it can)."""
+        ref = self._face_mesh
+        if ref is None:
+            return "Einfrieren: kein Face Mesh geladen"
+        return ref.freeze_refusal()
+
+    def freeze_face_mesh(self, name: str | None = None) -> SceneObject | None:
+        """„Bild einfrieren“ (AD-050 §6): the frame shown, as displayed, becomes a normal editable mesh object (468
+        vertices in landmark order, MediaPipe's triangles) - selected in mode `4` like Add Mesh, one Undo step, saved
+        with the scene. It is a copy: playback and „Entfernen“ never touch it. Refused with the reason."""
+        refusal = self.face_mesh_freeze_refusal()
+        if refusal is not None:
+            self._set_status(refusal)
+            return None
+        if self.viewport is None:
+            raise RuntimeError("freeze_face_mesh() before init_scene()")
+        from .scene_factory import mesh_from_positions_and_faces
+
+        ref = self._face_mesh
+        positions, triangles = ref.freeze_data()
+        frame = ref.source_frame()
+        label = name or unique_object_name(self.scene, f"Face Mesh Frame {frame:03d}")
+        source = ref.asset.source or ref.asset.path.name
+        t_s = ref.asset.t_ms[ref.index] / 1000.0
+        obj = self._objects.add_mesh_object(lambda: mesh_from_positions_and_faces(positions, triangles), label,
+                                            "Bild einfrieren")
+        if obj is not None:
+            when = f"{t_s:.2f}".replace(".", ",")
+            self._set_status(f"Eingefroren: ›{obj.name}‹ aus {source} bei {when} s - normales Objekt (Modus 4), "
+                             "1/2/3 bearbeiten")
+        return obj
 
     def turn_likeness_photo(self, index: int) -> bool:
         """„90° drehen“: the photo turned clockwise (lossless, new serial); the frame aspect inverts and re-applies.
@@ -2964,6 +3115,7 @@ class Application:
         scene_path: str | Path | None = None,
         subd_overlay_type: type | None = None,
         mask_overlay_type: type | None = None,
+        face_mesh_overlay_type: type | None = None,
     ) -> None:
         """Lädt eine Szene zur Laufzeit und setzt den mesh-gebundenen Zustand
         zurück (temporärer Scene-Loader `src/scene_menu.py`, PROVISIONAL).
@@ -3003,6 +3155,7 @@ class Application:
             scene_path=scene_path,
             subd_overlay_type=subd_overlay_type,
             mask_overlay_type=mask_overlay_type,
+            face_mesh_overlay_type=face_mesh_overlay_type,
         )
         self.selection.clear()
         self.selection.clear_objects()
@@ -7723,6 +7876,8 @@ class Application:
             self._likeness_room.video_step()  # AD-047 §8: the backend (GL current) after the frame with the status line
         if self._likeness_room.session.video is not None and self._likeness_room.video_tick():
             self._push_backdrop()  # AD-047 §8: a new video frame in the camera view - a new backdrop serial
+        if self._face_mesh is not None:
+            self._face_mesh_tick()  # AD-050 §5: the mesh follows the video's time (after its new frame)
         if self._likeness_room.session.outline:
             self._likeness_room.outline_status()  # AD-042 §19.4: a failed depth copy, once
         if self._likeness_room.session.model_points:
@@ -7766,6 +7921,7 @@ class Application:
         if self._likeness_room.session.view is not None:
             self.leave_camera_view(status=None)
         self._likeness_room.release_video(status=False)
+        self.remove_face_mesh(status=False)
         chain = self._skeleton.chain
         if chain is not None:
             chain.end(quiet=True)

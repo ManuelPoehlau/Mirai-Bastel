@@ -266,6 +266,18 @@ Kiefer allein schon trägt oder ob sofort Mundformen (Lippen, Mundwinkel) fehlen
 
 Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst bleibt nichts zurück.
 
+## Face Mesh: das ganze 3D-Gesichtsnetz nach Mirai (AD-050)
+
+`analyze_video.py` und die Aufnahme `R` im Tracker schreiben neben der CSV jetzt **`<name>.facemesh.npz`**: alle 478
+Punkte jedes Bildes mit den echten Bildzeiten (Bilder ohne Gesicht ausdrücklich markiert, nichts aufgefüllt) und das
+Dreiecksnetz von MediaPipe einmal. `--no-mesh` lässt es weg. CSV und `track_to_keys.py` bleiben unverändert.
+
+In Mirai: Panel „Kamera“ › „Face Mesh“ › „Face Mesh laden ...“ – das Netz läuft mit der Zeit des geladenen Videos,
+„Im Bild“ / „Frei“ / „Frontal“, „Bild einfrieren“ macht ein normales Objekt daraus. Am besten die Arbeitskopie
+analysieren, die du auch in Mirai lädst. Praxistest und Details: [AD-050](../../docs/architecture/AD-050-FACE-MESH-REFERENCE.md) §11.
+Ohne eigenes Video: `example\synthetic_face_mesh.facemesh.npz` (MediaPipes Durchschnittsgesicht, synthetisch bewegt;
+neu erzeugen mit `python make_sample_face_mesh.py`). Die Tiefe ist MediaPipes Schätzung, keine Messung.
+
 ## Files
 
 | File | What it is |
@@ -280,9 +292,12 @@ Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst
 | `replay.py` | plays an export without MediaPipe (proves recorded data stand alone) |
 | `gaze.py` | this spike's maths: iris position in the eye frame, calibration, lid closure, blendshape gaze, head angles from the matrix, jaw / lip opening from 3-D landmarks (pure NumPy) |
 | `export.py` | the proposed `mirai-face-track/0` CSV + `.meta.json` format, writer and reader |
+| `face_mesh_export.py` | AD-050: the `mirai-face-mesh/1` geometry export (`.facemesh.npz`: all 478 landmarks per frame, times, face flag, optional matrices, MediaPipe's tessellation once); streams to `.part`, packs on close |
+| `make_sample_face_mesh.py` | writes the synthetic sample `example/synthetic_face_mesh.facemesh.npz` (MediaPipe's canonical face from the model bundle, animated and projected; 60 frames, 5 without a face, a dropped stretch, a burst) |
 | `pipeline.py` | one frame → timed values for all three MediaPipe running modes |
 | `common.py`, `overlay.py` | model download (pinned, SHA-256 checked), camera, meters, statistics; drawing |
-| `example/` | example export (90 frames of a synthetic clip of MediaPipe's test portrait: eyes do not move, uncalibrated – format example only) |
+| `example/` | `synthetic_face_mesh.facemesh.npz` (AD-050 sample, synthetic) and an example export (90 frames of a synthetic clip of MediaPipe's test portrait: eyes do not move, uncalibrated – format example only) |
+| `tests/test_face_mesh_export.py` | the geometry export: round trip, NaN rows, times, matrices, checks, Mirai's reader accepts it, CSV unchanged, the sample, MediaPipe's topology (when installed) |
 | `tests/test_gaze_export.py` | conventions, resolution/roll invariance, calibration, head-angle round trip, export round trip (no MediaPipe) |
 | `tests/test_video_timing.py` | `analyze_video.py` frame times on a variable-rate MKV built like the Darts `session.mkv` (`tests/data/vfr_gaps.mkv`, 6 KB; needs OpenCV) |
 | `tests/test_validation.py` | Phase 4 tools: flash latency, frame grabber, portrait-aware sizes, phone drops in the benchmark, eye-test metrics (jumping-target delay, repeatability, per-eye signs, lid coupling, wink cross-talk, degrees per unit) on synthetic data |

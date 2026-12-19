@@ -339,6 +339,7 @@ from mirai.soft_selection import GLSoftBandOverlay, GLSoftShadingOverlay  # noqa
 from mirai.subdivision.gl_lines import GLSubdLineOverlay  # noqa: E402
 from viewport.gl_gizmo_overlay import draw_gizmo  # noqa: E402
 from viewport.gl_line_overlay import GLLineOverlay  # noqa: E402
+from viewport.gl_reference_lines import GLReferenceLines  # noqa: E402
 from viewport.gl_point_overlay import GLPointOverlay  # noqa: E402
 from viewport.gl_render_store import GLRenderStore  # noqa: E402
 from viewport.gl_symmetry_overlay import GLSymmetryOverlay  # noqa: E402
@@ -373,6 +374,7 @@ GL_TYPES = {
     "symmetry_overlay_type": GLSymmetryOverlay,
     "subd_overlay_type": GLSubdLineOverlay,
     "mask_overlay_type": GLMaskOverlay,
+    "face_mesh_overlay_type": GLReferenceLines,  # AD-050: the animated face-mesh reference
 }
 
 

@@ -111,6 +111,26 @@ VIDEO_CURRENT_HINT = "Nimmt das Bild, das die Videoleiste gerade zeigt (Bild {fr
 VIDEO_ALL = "Ganzes Video"
 VIDEO_ALL_HINT = "Die Spur zeigt wieder das ganze Video"
 VIDEO_LANE_HINT = "Abspielen, ±1 und die Spur: in der Videoleiste über der Zeitleiste"
+# AD-050 (session only, no key): the section "Face Mesh" - Latin-1 texts only
+FACE_TITLE = "Face Mesh"
+FACE_LOAD = "Face Mesh laden ..."
+FACE_LOAD_HINT = ("Das animierte 3D-Gesichtsnetz aus analyze_video.py / tracker.py (.facemesh.npz) als Referenz: folgt der "
+                  "Zeit des Videos, wird nie Teil der Szene (nur diese Sitzung)")
+FACE_REMOVE = "Entfernen##face_mesh"
+FACE_REMOVE_HINT = "Referenz freigeben; eingefrorene Objekte bleiben"
+FACE_SHOW = "Zeigen##face_mesh"
+FACE_MODES = (("image", "Im Bild"), ("free", "Frei"), ("frontal", "Frontal"))
+FACE_MODE_HINTS = {
+    "image": "Auf den Strahlen der Kamera des Videos, in der Tiefe ihres Ziels: liegt in der Kameraansicht genau auf dem "
+             "Video und ist von jeder anderen Seite echtes 3D",
+    "free": "Am Ursprung, Blick nach +Z, Augenabstand außen 8,9 cm (MediaPipes Durchschnittsgesicht); die Kopfbewegung "
+            "im Bild bleibt",
+    "frontal": "Wie Frei, aber die Kopfdrehung jedes Bildes herausgerechnet: das Gesicht schaut immer nach +Z",
+}
+FACE_FREEZE = "Bild einfrieren"
+FACE_FREEZE_HINT = ("Das gezeigte Netz wird ein normales, bearbeitbares Objekt (468 Punkte, Dreiecke von MediaPipe), "
+                    "so wie es gerade dargestellt ist. Geschätzte Fläche, keine Messung")
+FACE_NO_VIDEO = "kein Video: zeigt das erste Bild"
 ROTATION_RANGE = fit_math.ROTATION_RANGE
 OFFSET_RANGE = fit_math.OFFSET_RANGE
 SCALE_RANGE = fit_math.SCALE_RANGE
@@ -284,6 +304,35 @@ def video_state(app) -> VideoRow:
         return VideoRow(not refusal, refusal, True, False, True, line, video.playing, 0, 0, False, frame_line)
     return VideoRow(not refusal, refusal, True, False, True, line, video.playing, frame, last, True, frame_line,
                     rng[0], rng[1], session.video_range is not None)
+
+
+@dataclass(frozen=True)
+class FaceMeshRow:
+    """AD-050: the section "Face Mesh"."""
+    loaded: bool
+    line: str = ""  # „name · 640 × 480 · 600 Bilder (588 mit Gesicht) · 20,0 s · gehört zum Video“
+    frame_line: str = ""  # „Bild 123 · 4,10 s“ (+ „kein Gesicht“), or where it stands
+    shown: bool = True
+    presentation: str = "free"
+    modes: tuple = ()  # ((key, label, enabled, tooltip), ...)
+    freeze_refusal: str = ""  # why „Bild einfrieren“ is disabled ("" = it is not)
+
+
+def face_mesh_state(app) -> FaceMeshRow:
+    from mirai.controllers.face_mesh import info_line
+
+    ref = app.face_mesh
+    if ref is None:
+        return FaceMeshRow(False)
+    video = app.likeness.video
+    frame_known = app._face_mesh_camera_frame() is not None
+    modes = tuple((key, label, ref.available(key, frame_known) is None,
+                   ref.available(key, frame_known) or FACE_MODE_HINTS[key]) for key, label in FACE_MODES)
+    frame_line = ref.frame_label()
+    if video is None or not video.loaded:
+        frame_line += " · " + FACE_NO_VIDEO
+    return FaceMeshRow(True, info_line(ref, video), frame_line, ref.shown, ref.presentation, modes,
+                       app.face_mesh_freeze_refusal() or "")
 
 
 def toggle_marks_tool(app) -> bool:

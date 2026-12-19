@@ -12,7 +12,7 @@ from __future__ import annotations
 from mirai.viewport import lens as lens_math
 
 from . import likeness_model as lm
-from .file_browser_model import ALL_FILTER, IMAGE_FILTER, VIDEO_FILTER
+from .file_browser_model import ALL_FILTER, FACE_MESH_FILTER, IMAGE_FILTER, VIDEO_FILTER
 
 _CURRENT = (1.0, 0.8, 0.43, 1.0)  # wie das Edit-Objekt im Outliner
 _PLAIN = (0.88, 0.9, 0.94, 1.0)
@@ -33,10 +33,12 @@ class LikenessPanel:
         self._cameras(st)
         if not st.has_camera:
             imgui.text_disabled(lm.HINT_SESSION)
+            self._face_mesh(lm.face_mesh_state(app))  # AD-050: Frei / Frontal need no camera
             return
         self._lens(st)
         self._photo(st)
         self._video(lm.video_state(app))
+        self._face_mesh(lm.face_mesh_state(app))
         self._check(st)
         self._marks(lm.marks_state(app))
         self._view(st)
@@ -244,6 +246,48 @@ class LikenessPanel:
         layer._remember("likeness_video_all", 0)
         if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
             imgui.set_tooltip(lm.VIDEO_ALL_HINT)
+
+    def _face_mesh(self, fs: lm.FaceMeshRow) -> None:
+        """AD-050: „Face Mesh laden ...“, Entfernen, die Zeilen, Zeigen, die Darstellung, „Bild einfrieren“."""
+        imgui, app, layer = self.imgui, self.app, self.layer
+        imgui.separator_text(lm.FACE_TITLE)
+        if imgui.button(lm.FACE_LOAD):
+            self.browse_face_mesh()
+        layer._remember("face_mesh_load", 0)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(lm.FACE_LOAD_HINT)
+        if not fs.loaded:
+            return
+        imgui.same_line()
+        if imgui.small_button(lm.FACE_REMOVE):
+            app.remove_face_mesh()
+        layer._remember("face_mesh_remove", 0)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(lm.FACE_REMOVE_HINT)
+        imgui.text_disabled(fs.line)
+        imgui.text_disabled(fs.frame_line)
+        changed, shown = imgui.checkbox(lm.FACE_SHOW, fs.shown)
+        layer._remember("face_mesh_show", 0)
+        if changed:
+            app.set_face_mesh_shown(shown)
+        for key, label, enabled, tip in fs.modes:
+            imgui.same_line()
+            imgui.begin_disabled(not enabled)
+            if imgui.radio_button(f"{label}##face_mesh_{key}", fs.presentation == key):
+                app.set_face_mesh_presentation(key)
+                layer.last_note = app.status_message
+            imgui.end_disabled()
+            layer._remember(f"face_mesh_{key}", 0)
+            if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+                imgui.set_tooltip(tip)
+        imgui.begin_disabled(bool(fs.freeze_refusal))
+        if imgui.button(lm.FACE_FREEZE):
+            app.freeze_face_mesh()
+            layer.last_note = app.status_message
+        imgui.end_disabled()
+        layer._remember("face_mesh_freeze", 0)
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip(fs.freeze_refusal or lm.FACE_FREEZE_HINT)
 
     def _check(self, st: lm.PanelState) -> None:
         """AD-042 §19.7: „Prüfen“ - der Umriss des Modells über dem Foto (Art, Farbe, Linie; die Schwelle unter „Mehr“)."""
@@ -456,6 +500,15 @@ class LikenessPanel:
             return
         menus.browser.request("image", "Foto wählen", (IMAGE_FILTER, ALL_FILTER),
                               lambda path: self.app.load_likeness_photo(index, path))
+
+    def browse_face_mesh(self) -> None:
+        """„Face Mesh laden ...“ (AD-050): the file browser; the pick loads it at once (small file, no GL step)."""
+        menus = getattr(self.layer, "menus", None)
+        if menus is None:
+            self.app.set_status("Datei-Browser: nicht verfügbar")
+            return
+        menus.browser.request("face_mesh", "Face Mesh wählen", (FACE_MESH_FILTER, ALL_FILTER),
+                              lambda path: self.app.load_face_mesh(path))
 
     def browse_video(self, index: int) -> None:
         """„Video laden …“ (AD-047): the file browser; the pick loads it in two steps (status line first)."""

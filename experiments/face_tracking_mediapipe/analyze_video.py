@@ -8,6 +8,8 @@ variable-rate recording keeps its real timing. That matters for the Darts phone 
 frame as it arrived at the PC, no fixed frame rate): frame number / fps drifted by about 200 ms over 65 s there
 (audit docs/research/PHONE_CAMERA_MEDIAPIPE_SOURCE_AUDIT_2026-12-17.md). On a constant-rate file both are the same.
 ``--time grid`` gives the old frame number / fps time (Mirai's video reference, AD-047, uses that grid on CFR copies).
+Beside the CSV it writes ``<name>.facemesh.npz`` (all 478 landmarks per frame, AD-050; ``--no-mesh`` skips it) - for
+Mirai's face-mesh reference analyse the same file you load as the video (the working copy), so the times match.
 The meta file says which time was used and how regular the frames were. Prints the speed relative to real time.
 """
 
@@ -23,6 +25,7 @@ import cv2
 
 import common
 import export
+import face_mesh_export
 import gaze
 
 BURST_MS = 5.0  # two frames closer than this arrived together (e.g. after a USB stall); they were not filmed this close
@@ -112,6 +115,8 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--max-frames", type=int, default=0)
     ap.add_argument("--time", default="pts", choices=["pts", "grid"],
                     help="pts = each frame's own container time (default); grid = frame number / fps")
+    ap.add_argument("--no-mesh", action="store_true",
+                    help="no face-mesh geometry (<name>.facemesh.npz, all 478 landmarks per frame; AD-050)")
     a = ap.parse_args(argv)
     if a.video is None:
         a.video = newest_session()
@@ -142,6 +147,9 @@ def main(argv: Optional[list] = None) -> int:
     w = export.TrackWriter(base, export.standard_meta(
         os.path.basename(a.video), *size, common.MODEL_PATH, calib.source, a.left_means, "video",
         dict(video_fps=fps, video_native=list(native), machine=common.machine_header())))
+    mesh = None if a.no_mesh else face_mesh_export.FaceMeshWriter(base, dict(
+        source=os.path.basename(a.video), resolution=list(size), video_native=list(native), video_fps=fps,
+        model=os.path.basename(common.MODEL_PATH), running_mode="video", producer="analyze_video.py"))
     t_start = time.perf_counter()
     decode_ms = infer_ms = 0.0
     times = []
@@ -154,12 +162,16 @@ def main(argv: Optional[list] = None) -> int:
         if i == 0 and a.res and common.oriented(size, frame.shape) != size:  # decoded orientation differs
             size = common.oriented(size, frame.shape)
             w.meta["resolution"] = list(size)
+            if mesh is not None:
+                mesh.meta["resolution"] = list(size)
         if (frame.shape[1], frame.shape[0]) != size:
             frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
         decode_ms += (time.perf_counter() - t0) * 1000
         r = pipe.process(frame, ts)
         infer_ms += r["infer_ms"]
         w.write(export.row_from_values(ts, i, r["values"], r["infer_ms"], a.left_means))
+        if mesh is not None:
+            mesh.write_values(ts, i, r["values"])
         times.append(ts)
         i += 1
         if i % 100 == 0:
@@ -174,6 +186,9 @@ def main(argv: Optional[list] = None) -> int:
                                   realtime_factor=real_s / wall if wall else 0,
                                   decode_ms_mean=decode_ms / max(i, 1), infer_ms_mean=infer_ms / max(i, 1)))
     w.close()
+    if mesh is not None:
+        mesh.meta.update(time_source=source, timing=timing)
+        mesh.close()
     pipe.close()
     print(f"{i} Bilder in {wall:.1f} s = {i / max(wall, 1e-9):.1f} Bilder/s ({real_s / max(wall, 1e-9):.2f}x Echtzeit); "
           f"Gesicht in {w.faces}/{i}; Inferenz {infer_ms / max(i, 1):.1f} ms, Dekodieren {decode_ms / max(i, 1):.1f} ms")
@@ -187,6 +202,9 @@ def main(argv: Optional[list] = None) -> int:
     if n_total and n_total != i and not a.max_frames:
         print(f"Hinweis: die Datei meldet {n_total} Bilder, gelesen wurden {i} (bei variabler Bildrate normal).")
     print("Export:", w.csv_path, "+", os.path.basename(w.meta_path))
+    if mesh is not None:
+        print("Face Mesh:", mesh.path, f"({mesh.faces}/{mesh.frames} Bilder mit Gesicht) - in Mirai: Panel Kamera ->"
+              " Face Mesh laden")
     return 0
 
 

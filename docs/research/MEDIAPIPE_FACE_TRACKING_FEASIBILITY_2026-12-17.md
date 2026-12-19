@@ -470,3 +470,12 @@ vs 1.524); image roll ±15° moves `jaw` by about −4 %, `lips` by +4 %; a crud
 raises `lips` (0.165 → 0.227) and `jawOpen` (0.12 → 0.26) but not `jaw` (1.52 → 1.52) — the warp is no real jaw drop,
 so the chin variant is untested until Manu's take. The portrait's closed-ish smile already reads `jawOpen` 0.12, so
 the blendshape's 0 % point may need raising. Steps for Manu: README „Praxistest 2“.
+
+### 12.11 The whole face mesh into Mirai (built 2026-12-19, Manu's task „MediaPipe Animated Face Mesh“)
+
+Not a retargeting step: the complete 478-landmark geometry of every frame is exported (`face_mesh_export.py`,
+`<name>.facemesh.npz`, schema `mirai-face-mesh/1`) and shown in Mirai as an animated 3-D reference that follows the
+video's time, with „Bild einfrieren“ into a normal mesh object. Architecture, format, conventions, tests and the
+Praxistest: [AD-050](../architecture/AD-050-FACE-MESH-REFERENCE.md). Finding on the way: real MediaPipe on rendered
+images of its own canonical face confirms the z convention (smaller = closer, slope 0.7–0.84 against the projected
+ground truth, r = 0.94) and the matrix axes (rotation error 10–15°) - AD-050 §3, §9.

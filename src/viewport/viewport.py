@@ -1242,6 +1242,13 @@ class Viewport:
         self.extra_overlays.append(overlay)
         self._extra_overlays_dirty = True
 
+    def remove_overlay(self, overlay) -> bool:
+        """Takes a host overlay off again (AD-050: the face-mesh reference is session-only). True = it was attached."""
+        if overlay not in self.extra_overlays:
+            return False
+        self.extra_overlays.remove(overlay)
+        return True
+
     # -- Käfig-Quelle (2026-11-03, MODELING_ON_DEFORMED_SURFACES §15) -------------
 
     def set_cage_source(self, source) -> None:

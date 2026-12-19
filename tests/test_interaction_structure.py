@@ -39,6 +39,9 @@ NON_MODAL_FIELDS = {
     "_eyes",  # AD-033/035/036: the Eye Room (view configuration, presets, gaze, iris import; no interaction session)
     "_animation",  # AD-046: the animation controller (current frame, playback; key edits are History)
     "_brush",  # Brush Mode M1: the mode's controller (its session runs in the slot; the stroke is the session's)
+    "_face_mesh",  # AD-050: the session's face-mesh reference (view data, no interaction session, never saved)
+    "_face_mesh_overlay",  # AD-050: its viewport overlay (created with it)
+    "_face_mesh_overlay_type",  # AD-050: the GL sink from `GL_TYPES` (like the other `*_overlay_type` wiring)
     "_likeness_room",  # AD-042: the Likeness Room controller (view state, no interaction session; Application split
     # step 4, 2026-12-09 - its `.session`, the `LikenessSession`, is read directly by the camera-view code that stays)
     "_handlers", "_mode_policies", "tool_manager", "bindings", "keymap_load",
