@@ -1,2 +1,6 @@
 # Benchmark fixtures: byte-exact (sha256 in experiments/drag_cost/fixtures/README.md), no CRLF conversion.
 experiments/drag_cost/fixtures/*.obj -text
+
+# Windows launchers must keep CRLF (cmd labels and goto misread LF-only files).
+start/*.bat text eol=crlf
+start/*.cmd text eol=crlf

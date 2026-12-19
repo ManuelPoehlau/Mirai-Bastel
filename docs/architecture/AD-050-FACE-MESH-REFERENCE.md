@@ -223,6 +223,9 @@ cd ..\..
 python src\main.py
 ```
 
+Einfacher (ab 2026-12-19, [`start\`](../../start/README.md)): das Video auf `start\Video analysieren.bat` ziehen. Das macht
+die Arbeitskopie und analysiert genau diese, ohne venv-Umschalten; Mirai dann mit `start\Mirai starten.bat`.
+
 Am besten die **Arbeitskopie** analysieren, die du auch in Mirai lädst (`prepare_reference.py`), dann stimmen die Bilder
 genau. Es entsteht `recordings\<name>.facemesh.npz` neben der CSV. Ohne eigenes Video: die Beispieldatei
 `experiments\face_tracking_mediapipe\example\synthetic_face_mesh.facemesh.npz` (synthetisch, kein Mensch).

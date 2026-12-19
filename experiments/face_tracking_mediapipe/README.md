@@ -20,6 +20,10 @@ venv, nichts in `src/`, keine neue Abhängigkeit in Mirais `requirements*.txt`, 
 
 Alles in PowerShell, im Repo-Ordner. Mirais eigenes `.venv312` wird nicht angefasst.
 
+**Ohne venv-Umschalten (ab 2026-12-19):** Für den Alltag gibt es Startskripte in [`start\`](../../start/README.md)
+(„Mirai starten“, „Video analysieren“, „Keys schreiben“, „Live-Tracker Handy“). Sie rufen das Python des richtigen
+venvs direkt auf, ohne `Activate`. Die Befehle unten bleiben für Tests mit besonderen Schaltern.
+
 **1. Eigenes venv anlegen und installieren (einmalig, ca. 125 MB Download)**
 
 ```powershell
