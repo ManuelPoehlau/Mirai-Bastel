@@ -224,6 +224,37 @@ Frontkamera hochkant, etwa auf Augenhöhe direkt über/unter dem Bildschirm, ca.
 **Zurückschicken:** den Ordner `results\` (`.json`/`.md`, klein) und deine Notiz aus Schritt 5. Die Videos in
 `recordings\` bleiben auf deinem PC (dein Gesicht).
 
+**Praxistest 2 – Kiefer in Mirai (offline, ca. 20 Minuten)**
+
+Gleicher Ablauf wie Praxistest 1, jetzt schreibt `track_to_keys.py` zusätzlich den Kiefer-Regler „Öffnen“.
+Voraussetzung: In deiner Szene ist im Bone-Panel, Abschnitt „Kiefer“, der Knochen `Kiefer` gewählt und „Offen
+übernehmen“ gemacht, danach gespeichert. Sonst gibt es keine Kiefer-Keys, oder sie bewegen nichts. Das Werkzeug sagt
+es dir dann.
+
+1. Aufnahme wie in Praxistest 1, Handy auf Augenhöhe, 30–40 s. Der Mund muss am Anfang **einmal geschlossen** und
+   irgendwann **einmal ganz weit offen** sein. Dazwischen: normal sprechen (z. B. bis zehn zählen), kauen, langsam
+   öffnen und schließen, Mund zu bei gespannten Lippen, Kiefer offen bei geschlossenen Lippen (falls das geht),
+   einmal den Kopf drehen und nicken, während der Mund offen ist.
+2. Werte herausziehen, **mit dieser Version** (sie misst jetzt auch Kinn und Lippen): `python analyze_video.py`
+3. Drei Varianten in drei Kopien schreiben (Mirais Python, im Repo-Ordner):
+   ```powershell
+   python experiments\face_tracking_mediapipe\track_to_keys.py scenes\Gollum_Head_14.mirai.json --out scenes\Gollum_Head_14_kiefer_mp.mirai.json
+   python experiments\face_tracking_mediapipe\track_to_keys.py scenes\Gollum_Head_14.mirai.json --jaw chin --out scenes\Gollum_Head_14_kiefer_kinn.mirai.json
+   python experiments\face_tracking_mediapipe\track_to_keys.py scenes\Gollum_Head_14.mirai.json --jaw lips --out scenes\Gollum_Head_14_kiefer_lippen.mirai.json
+   ```
+   - `mp` = MediaPipes eigener Wert „jawOpen“.
+   - `kinn` = Abstand Kinn bis Nasenwurzel: der Kiefer selbst, egal was die Lippen machen.
+   - `lippen` = Spalt zwischen den Lippen: bleibt bei geschlossenen Lippen auf 0, auch wenn der Kiefer offen ist.
+   Jede Zeile sagt, welcher Wert als „zu“ und welcher als „offen“ genommen wurde. Bei `kinn` und `lippen` kommt das
+   aus der Aufnahme selbst (der geschlossenste und der weiteste Moment). Wirkt alles zu schwach oder zu stark:
+   `--jaw-closed <Zahl>` / `--jaw-open <Zahl>` mit Zahlen aus dieser Zeile. Bei `mp` sind es feste Werte (0,05 / 0,60).
+   Zappelt der Kiefer: `--jaw-smooth 3`. Blick und Lider werden wie in Praxistest 1 mitgeschrieben.
+4. In Mirai die drei Kopien nacheinander öffnen, das Video laden (wie Praxistest 1, Schritt 4–5) und vergleichen.
+
+**Was mich interessiert:** Welche Variante passt am besten zum Video? Geht der Kiefer weit genug auf und ganz zu?
+Zappelt er beim Sprechen? Was passiert beim Kopfdrehen und Nicken? Wie wirkt „Lippen zu, Kiefer offen“? Und ob der
+Kiefer allein schon trägt oder ob sofort Mundformen (Lippen, Mundwinkel) fehlen.
+
 **Optional:**
 
 - Eigenes Video analysieren (offline, jedes Bild): `python analyze_video.py mein_video.mp4 --calib results\calibration_<zeit>.json`
@@ -245,9 +276,9 @@ Aufräumen: Ordner `.venv-mp`, `models`, `results`, `recordings` löschen. Sonst
 | `eye_test.py` | self-paced guided protocol (space bar per step, start/end tones, W redoes a step; 30 steps, main movements twice, jumping dot), webcam or phone (`--phone-start`); records every source frame; separability d' (also per eye), blink count, wink side check and cross-talk, neutral jitter/drift, repeatability, lid vs vertical gaze, blink spikes, head coupling, response delay, degrees per unit (`--screen-cm/--distance-cm`); writes the per-person calibration; `--video` re-analyses a recorded protocol, every frame, at three sizes |
 | `analyze_video.py` | offline video file → export, every frame, each frame's own container time (`--time grid` = frame number / fps), timing regularity in the meta file, reports speed relative to real time |
 | `phone_source.py` | phone camera via the Darts capture service (`--flash`: screen-to-PC latency with a blinking screen): pulls the newest frame from `\\.\pipe\ScrcpyDartTrainerFrames` (`FrameFeedServer.hpp`), `--probe` measures delivery without MediaPipe; `--start` starts the service if needed (MSYS2 DLL path) and sends CONFIGURE/START like the Darts AHK; `PhoneSource` is the `tracker.py --phone` source (capture-time timestamps, frame = seq, waits and reconnects instead of ending) |
-| `track_to_keys.py` | Praxistest 1: a track CSV → gaze-pad and per-eye blink keys in a copy of a saved Mirai scene (Core `Animation`, AD-046; blink hold, key reduction); runs with Mirai's Python |
+| `track_to_keys.py` | Praxistest 1/2: a track CSV → gaze-pad, per-eye blink and jaw „Öffnen“ keys (`--jaw blendshape/chin/lips/off`) in a copy of a saved Mirai scene (Core `Animation`, AD-046; blink hold, key reduction); runs with Mirai's Python |
 | `replay.py` | plays an export without MediaPipe (proves recorded data stand alone) |
-| `gaze.py` | this spike's maths: iris position in the eye frame, calibration, lid closure, blendshape gaze, head angles from the matrix (pure NumPy) |
+| `gaze.py` | this spike's maths: iris position in the eye frame, calibration, lid closure, blendshape gaze, head angles from the matrix, jaw / lip opening from 3-D landmarks (pure NumPy) |
 | `export.py` | the proposed `mirai-face-track/0` CSV + `.meta.json` format, writer and reader |
 | `pipeline.py` | one frame → timed values for all three MediaPipe running modes |
 | `common.py`, `overlay.py` | model download (pinned, SHA-256 checked), camera, meters, statistics; drawing |

@@ -195,6 +195,36 @@ def head_angles(matrix: Optional[np.ndarray]) -> Optional[dict]:
                 scale=float((sx + sy + sz) / 3.0))
 
 
+# Mouth landmarks (MediaPipe face mesh): chin, nose bridge, inner lip centre top / bottom, outer eye corners (scale).
+CHIN, NOSE_BRIDGE, LIP_TOP, LIP_BOTTOM, EYE_OUTER_L, EYE_OUTER_R = 152, 168, 13, 14, 33, 263
+
+
+def landmarks_3d(landmarks, width: int, height: int) -> Optional[np.ndarray]:
+    """(N,3) in pixels; MediaPipe's z is on roughly the x scale (image width). None when the input has no z."""
+    if isinstance(landmarks, np.ndarray):
+        if landmarks.shape[1] < 3:
+            return None
+        arr = landmarks[:, :3].astype(np.float64)
+    else:
+        arr = np.array([(p.x, p.y, p.z) for p in landmarks], dtype=np.float64)
+    return arr * np.array([width, height, width], dtype=np.float64)
+
+
+def mouth_values(landmarks, width: int, height: int) -> Optional[dict]:
+    """Jaw and lip opening from the landmarks, as ratios of the outer-eye-corner span (resolution independent; in 3-D,
+    so a head turn or nod changes them much less than 2-D distances). ``jaw``: chin to nose bridge - grows when the jaw
+    drops, whatever the lips do. ``lips``: inner lip gap - 0 with closed lips, even when the jaw is open. Both are raw
+    (person-specific); track_to_keys maps them to 0-100 %."""
+    p = landmarks_3d(landmarks, width, height)
+    if p is None or len(p) <= max(CHIN, NOSE_BRIDGE, LIP_TOP, LIP_BOTTOM, EYE_OUTER_L, EYE_OUTER_R):
+        return None
+    span = float(np.linalg.norm(p[EYE_OUTER_L] - p[EYE_OUTER_R]))
+    if span <= 1e-9:
+        return None
+    return dict(jaw=float(np.linalg.norm(p[CHIN] - p[NOSE_BRIDGE])) / span,
+                lips=float(np.linalg.norm(p[LIP_TOP] - p[LIP_BOTTOM])) / span)
+
+
 def frame_values(landmarks, width: int, height: int, blendshapes=None, matrix=None,
                  calib: Optional[Calibration] = None, left_means: str = "subject") -> dict:
     """All per-frame values the tracker shows and exports, from one face's MediaPipe output."""
@@ -205,4 +235,4 @@ def frame_values(landmarks, width: int, height: int, blendshapes=None, matrix=No
     bs = blendshape_dict(blendshapes) if blendshapes is not None and not isinstance(blendshapes, dict) else (
         blendshapes or {})
     return dict(raw=raw, norm=norm, bs=bs, bs_gaze=blendshape_gaze(bs, left_means) if bs else None,
-                head=head_angles(matrix), iris_px={e: px[EYES[e]["iris"]] for e in EYES}, px=px)
+                head=head_angles(matrix), mouth=mouth_values(landmarks, width, height), iris_px={e: px[EYES[e]["iris"]] for e in EYES}, px=px)

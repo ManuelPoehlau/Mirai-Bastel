@@ -25,7 +25,8 @@ COLUMNS = [
     "L_blink", "R_blink",                    # MediaPipe eyeBlink blendshape, mapped to the viewer-relative eye
     "L_squint", "R_squint", "L_wide", "R_wide",
     "bs_gaze_x", "bs_gaze_y",                # the same gaze from MediaPipe's eyeLook* blendshapes (second estimate)
-    "jaw_open",
+    "jaw_open",                              # MediaPipe jawOpen blendshape 0..1
+    "jaw_lm", "lips_lm",                     # landmark jaw (chin - nose bridge) and inner lip gap / eye-corner span
     "head_yaw", "head_pitch", "head_roll",   # degrees, from the facial transformation matrix
     "head_tx", "head_ty", "head_tz",         # matrix translation (MediaPipe units, about cm)
     "L_raw_side", "L_raw_height", "L_raw_open", "R_raw_side", "R_raw_height", "R_raw_open",  # uncalibrated ratios
@@ -65,6 +66,10 @@ def row_from_values(t_ms: float, frame: int, values: Optional[dict], infer_ms: f
         row["bs_gaze_x"] = f(g["gaze_x"])
         row["bs_gaze_y"] = f(g["gaze_y"])
         row["jaw_open"] = f(bs.get("jawOpen", 0.0))
+    m = values.get("mouth")
+    if m:
+        row["jaw_lm"] = f(m["jaw"])
+        row["lips_lm"] = f(m["lips"])
     if head:
         for k in ("yaw", "pitch", "roll", "tx", "ty", "tz"):
             row[f"head_{k}"] = f"{head[k]:.3f}"
@@ -129,6 +134,8 @@ def standard_meta(source: str, width: int, height: int, model: str, calib_source
             head="yaw + face turned to viewer's right, pitch + up, roll + counter-clockwise as seen; degrees",
             closure="0 open (calibrated neutral) .. 1 closed, from lid landmarks",
             blink="MediaPipe eyeBlink blendshape score 0..1",
+            jaw_lm="chin to nose bridge / outer eye-corner span, 3-D landmarks (raw, person-specific)",
+            lips_lm="inner lip gap / outer eye-corner span, 3-D landmarks (raw; 0 = lips closed)",
         ),
         validity=dict(min_eye_width_px=MIN_EYE_WIDTH_PX, max_closure_for_gaze=MAX_CLOSURE_FOR_GAZE,
                       note="MediaPipe's Tasks API returns no per-frame confidence; 'face' and 'gaze_valid' are "

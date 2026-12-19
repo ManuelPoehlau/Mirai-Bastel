@@ -445,3 +445,28 @@ die Grenze bei den FPS, die wir zur Verfügung haben. […] Um die Lider herum i
 an der noch nicht fertigen Weight-Painting- und Morph-Deformation liegt.“ That run needed two fixes first: the
 portrait video was squashed by `--res` (db9ae38) and the export's 18 px gate was replaced (e5c6472); gaze held in 16 %
 of the frames (closed lids only), yaw −44…+37°.
+
+### 12.10 Praxistest 2 – tracked jaw as keys in Mirai (built 2026-12-19, Manu: „OK, starten wir mit dem Kiefer“)
+
+Order of the next regions (agent's proposal 2026-12-19, Manu chose to start with the jaw): Mirai keys only `jaw.open`,
+`lid`, `gaze` and `morph` (`src/mirai/animation/channels.py`). The jaw needs no product change; the head (bone `Hals`)
+has no animation kind (AD-046 option D rejected bone keys for slider-driven bones, a free head bone is a new case), and
+brows / mouth shapes need sculpted morphs first. The head pose is already the reference frame of the gaze (§12.8).
+
+Built (experiment only, no `src/` change):
+- `gaze.mouth_values`: from the 3-D landmarks (z on the x scale), as ratios of the outer-eye-corner span (33-263):
+  `jaw` = chin (152) to nose bridge (168), `lips` = inner lip gap (13-14). Exported as `jaw_lm`, `lips_lm` beside the
+  existing `jaw_open` (MediaPipe blendshape) — an additive column change of `mirai-face-track/0`; older CSVs still read.
+- `track_to_keys.py --jaw blendshape|chin|lips|off` (default `blendshape`): `jaw.open (bone,)` keys in whole percent on
+  every jaw control of the rig; no face → hold; `--jaw-smooth` (default off); same key reduction as the lids. Mapping
+  `PROVISIONAL`: blendshape 0.05 → 0 %, 0.60 → 100 %; chin / lips auto-range from the take (5th / 99th percentile),
+  overridable with `--jaw-closed` / `--jaw-open`, values printed. A jaw control without a captured open pose gets
+  keys and a warning.
+- Tests: `test_jaw_keys` (three sources on a synthetic opening, the repo's Gollum rig with a jaw control added),
+  `test_jaw_off_and_missing`, `test_mouth_values_ratios_and_scale`; folder suite 51 passed (mediapipe venv, Linux).
+
+Container check on MediaPipe's test portrait [C], not evidence of quality: resolution-independent (half size: jaw 1.538
+vs 1.524); image roll ±15° moves `jaw` by about −4 %, `lips` by +4 %; a crude warp that stretches the lower face
+raises `lips` (0.165 → 0.227) and `jawOpen` (0.12 → 0.26) but not `jaw` (1.52 → 1.52) — the warp is no real jaw drop,
+so the chin variant is untested until Manu's take. The portrait's closed-ish smile already reads `jawOpen` 0.12, so
+the blendshape's 0 % point may need raising. Steps for Manu: README „Praxistest 2“.

@@ -1,5 +1,6 @@
 """Praxistest 1 (offline, route B): a face track (``mirai-face-track/0`` CSV from ``analyze_video.py``) becomes keys
-in a saved Mirai scene - the gaze pad (yaw, optional pitch) and the blink of each eye's lid control. Nothing in
+in a saved Mirai scene - the gaze pad (yaw, optional pitch), the blink of each eye's lid control and the jaw
+control's „Öffnen“. Nothing in
 ``src/`` changes: the keys are the Core's own ``Animation`` (AD-046), written through ``core.serialization``.
 
     python experiments/face_tracking_mediapipe/track_to_keys.py scenes/Gollum_Head_09_rigging_02.mirai.json \
@@ -7,6 +8,7 @@ in a saved Mirai scene - the gaze pad (yaw, optional pitch) and the blink of eac
     ... --pitch                 # also the vertical gaze (less reliable, report §12.8)
     ... --gain 35 --gain-y 20   # degrees per calibrated gaze unit (±1 = the person's own extremes)
     ... --every-frame           # a key on every frame instead of the reduced curve
+    ... --jaw chin|lips|off     # jaw source (default: MediaPipe's jawOpen blendshape)
 
 Run it with Mirai's own Python (it imports ``src/``; no MediaPipe, no OpenCV). Writes ``<scene>_tracked.mirai.json``
 (or ``--out``) beside the scene; the original stays untouched. Then in Mirai: open the new scene, load the same video in
@@ -24,6 +26,14 @@ Mapping (report §12.4, ``PROVISIONAL``):
   ``--lids blendshapes``). Export "L" = the viewer's left eye = the eye bone with the left side token (``_Links`` /
   ``_L`` / ``_Left``, Manu 2026-12-17). The performer's right eye drives the character's right eye. An eye without a
   lid control gets no lid key (set one up in the Bone panel and save first).
+- **Jaw** (Praxistest 2): ``open % = 100 · clamp((v − closed) / (open − closed))`` on every jaw control of the rig.
+  ``--jaw blendshape`` (default): MediaPipe's ``jawOpen`` score, ``--jaw-bs-closed`` / ``--jaw-bs-open``.
+  ``--jaw chin``: the landmark distance chin - nose bridge (``jaw_lm``), the jaw itself, whatever the lips do.
+  ``--jaw lips``: the inner lip gap (``lips_lm``) - 0 with closed lips even when the jaw drops. ``chin`` and ``lips``
+  are raw ratios that differ per face: by default closed = the take's 5th percentile, open = its 99th (the take
+  should contain a closed mouth and one wide opening); ``--jaw-closed`` / ``--jaw-open`` fix them, and the tool prints
+  the values it used. Frames without a face hold the last value; ``--jaw-smooth`` averages (default off).
+  ``chin`` / ``lips`` need a CSV from this version of ``analyze_video.py`` (columns ``jaw_lm``, ``lips_lm``).
 - **Time:** each scene frame ``f`` samples the track at ``(f − start) / fps`` seconds (+ ``--offset-ms``), between the
   two nearest tracked frames by their real times (VFR). The scene's fps and start are kept when it already has an
   animation; otherwise ``--fps`` (default 30) from frame ``--start`` (default 1: animation frames count from 1, the
@@ -32,7 +42,7 @@ Mapping (report §12.4, ``PROVISIONAL``):
   side; a working copy at the same fps (``prepare_reference.py --fps 30``) keeps the frame numbers aligned.
 - **Keys:** linear; by default only the keys a straight line between its neighbours cannot reproduce within
   ``--tol-deg`` / ``--tol-pct`` are kept (``--every-frame`` keeps all). Other tracks of the scene stay as they are;
-  gaze and blink tracks this tool writes replace earlier ones on the same channel.
+  gaze, blink and jaw tracks this tool writes replace earlier ones on the same channel.
 """
 
 from __future__ import annotations
@@ -53,7 +63,8 @@ import export  # noqa: E402  (this folder: the CSV reader, stdlib only)
 from core.animation import Animation, Channel, Key, Track  # noqa: E402
 from core.serialization import ANIMATION_FORMAT_VERSION, scene_from_dict  # noqa: E402
 
-GAZE, LID, YAW, PITCH, BLINK = "gaze", "lid", "yaw", "pitch", "blink"  # mirai.animation.channels names
+GAZE, LID, YAW, PITCH, BLINK, JAW_OPEN = "gaze", "lid", "yaw", "pitch", "blink", "jaw.open"  # mirai.animation.channels
+JAW_COLUMNS = {"blendshape": "jaw_open", "chin": "jaw_lm", "lips": "lips_lm"}
 
 
 def pad_degrees():
@@ -151,6 +162,38 @@ def reduce_keys(frames, values, tol):
 # -- main -----------------------------------------------------------------------------------------------------------
 
 
+def percentile(values, q):
+    v = sorted(values)
+    if not v:
+        return None
+    i = (len(v) - 1) * q / 100.0
+    lo = int(math.floor(i))
+    hi = min(lo + 1, len(v) - 1)
+    return v[lo] + (v[hi] - v[lo]) * (i - lo)
+
+
+def jaw_range(rows, a, log=print):
+    """-> (column, closed, open) or None when the CSV has no such values."""
+    name = JAW_COLUMNS[a.jaw]
+    vals = [r[name] for r in rows if r.get(name) is not None and (r.get("face") or 0.0) >= 0.5]
+    if not vals:
+        log(f"  Kiefer: die Spur hat keine Werte in {name!r}"
+            + (" - mit dieser Version von analyze_video.py neu herausziehen" if a.jaw != "blendshape" else ""))
+        return None
+    if a.jaw == "blendshape":
+        lo = a.jaw_bs_closed if a.jaw_closed is None else a.jaw_closed
+        hi = a.jaw_bs_open if a.jaw_open is None else a.jaw_open
+    else:
+        lo = percentile(vals, 5) if a.jaw_closed is None else a.jaw_closed
+        hi = percentile(vals, 99) if a.jaw_open is None else a.jaw_open
+    log(f"  Kiefer ({a.jaw}, Spalte {name}): zu = {lo:.4f}, offen = {hi:.4f}; Spur {min(vals):.4f} .. {max(vals):.4f}, "
+        f"Median {percentile(vals, 50):.4f}")
+    if hi - lo < 1e-6:
+        log("  ACHTUNG: zu und offen sind gleich - der Mund ist in der Aufnahme kaum aufgegangen; keine Kiefer-Keys.")
+        return None
+    return name, lo, hi
+
+
 def build_tracks(rows, rig, fps, start, a, log=print):
     """-> (end frame, {Channel: [(frame, value)]})."""
     rows = [r for r in rows if r.get("t_ms") is not None]
@@ -212,6 +255,22 @@ def build_tracks(rows, rig, fps, start, a, log=print):
         pct = [int(round(100.0 * max(0.0, min(1.0, (x - lo) / (hi - lo))))) if fc and fc > 0.5 else 0
                for x, fc in zip(v, face)]
         out[Channel(LID, (int(eye), BLINK))] = list(zip(frames, pct))
+
+    # jaw
+    jaws = list(rig.jaw_controls) if rig is not None else []
+    if a.jaw != "off" and not jaws:
+        log("  Kein Kiefer-Regler in der Szene: keine Kiefer-Keys (Bone-Panel, Abschnitt „Kiefer“, speichern).")
+    rng = jaw_range(rows, a, log) if a.jaw != "off" and jaws else None
+    if rng is not None:
+        name, lo, hi = rng
+        src = held(col(name), [(r.get("face") or 0.0) < 0.5 or r.get(name) is None for r in rows], 0)
+        v = smooth([sample(times, src, t) for t in ts], a.jaw_smooth)
+        pct = [int(round(100.0 * max(0.0, min(1.0, (x - lo) / (hi - lo))))) for x in v]
+        for control in jaws:
+            if control.open_rotation is None:
+                log(f"  Kiefer {rig.bone(control.bone).name!r}: noch keine Stellung „Offen übernehmen“ - die Keys "
+                    "stehen drin, bewegen aber erst nach dem Übernehmen etwas.")
+            out[Channel(JAW_OPEN, (int(control.bone),))] = list(zip(frames, pct))
     return frames[-1], out
 
 
@@ -235,6 +294,15 @@ def main(argv=None) -> int:
     ap.add_argument("--lid-closed", type=float, default=0.85, help="landmark closure that is 100 %%")
     ap.add_argument("--bs-open", type=float, default=0.10, help="eyeBlink score that is 0 %%")
     ap.add_argument("--bs-closed", type=float, default=0.65, help="eyeBlink score that is 100 %%")
+    ap.add_argument("--jaw", default="blendshape", choices=["blendshape", "chin", "lips", "off"],
+                    help="jaw source: MediaPipe jawOpen, chin landmark distance, inner lip gap, or no jaw keys")
+    ap.add_argument("--jaw-bs-closed", type=float, default=0.05, help="jawOpen score that is 0 %% (PROVISIONAL)")
+    ap.add_argument("--jaw-bs-open", type=float, default=0.60, help="jawOpen score that is 100 %% (PROVISIONAL)")
+    ap.add_argument("--jaw-closed", type=float, default=None,
+                    help="raw value that is 0 %% (chin/lips: default the take's 5th percentile)")
+    ap.add_argument("--jaw-open", type=float, default=None,
+                    help="raw value that is 100 %% (chin/lips: default the take's 99th percentile)")
+    ap.add_argument("--jaw-smooth", type=int, default=1, help="jaw moving average width in frames (1 = off)")
     ap.add_argument("--fps", type=float, default=30.0, help="scene fps when the scene has no animation yet")
     ap.add_argument("--start", type=int, default=1,
                     help="frame of the video's time 0 when the scene has no animation yet (Mirai counts from 1)")
@@ -262,7 +330,8 @@ def main(argv=None) -> int:
             keys = reduce_keys([k[0] for k in keys], [k[1] for k in keys],
                                a.tol_deg if ch.kind == GAZE else a.tol_pct)
         tracks.append(Track(ch, tuple(Key(f, float(v), "linear") for f, v in keys)))
-        label = f"Blick {ch.ref[0]}" if ch.kind == GAZE else f"Lid {scene.rig.bone(ch.ref[0]).name}"
+        label = (f"Blick {ch.ref[0]}" if ch.kind == GAZE else f"Lid {scene.rig.bone(ch.ref[0]).name}" if ch.kind == LID
+                 else f"Kiefer {scene.rig.bone(ch.ref[0]).name}")
         vals = [v for _, v in keys]
         summary.append(f"  {label}: {len(keys)} Keys, {min(vals):+.1f} .. {max(vals):+.1f}")
     anim = Animation(fps=fps, start=start, end=max(end, old.end if old is not None else end),

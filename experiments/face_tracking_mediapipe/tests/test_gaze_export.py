@@ -146,3 +146,21 @@ def test_export_round_trip(tmp_path):
     assert rows[0]["jaw_open"] == pytest.approx(0.4)
     assert rows[0]["gaze_x"] == pytest.approx(v["norm"]["gaze_x"], abs=1e-4)
     assert rows[1]["face"] == 0 and rows[1]["gaze_x"] is None
+
+
+def test_mouth_values_ratios_and_scale():
+    import numpy as np
+    lm = np.full((478, 3), 0.5)
+    lm[gaze.EYE_OUTER_L] = (0.40, 0.40, 0.0)
+    lm[gaze.EYE_OUTER_R] = (0.60, 0.40, 0.0)
+    lm[gaze.NOSE_BRIDGE] = (0.50, 0.40, 0.0)
+    lm[gaze.CHIN] = (0.50, 0.70, 0.0)
+    lm[gaze.LIP_TOP] = (0.50, 0.58, 0.0)
+    lm[gaze.LIP_BOTTOM] = (0.50, 0.62, 0.0)
+    a = gaze.mouth_values(lm, 1000, 1000)
+    assert abs(a["jaw"] - 1.5) < 1e-9 and abs(a["lips"] - 0.2) < 1e-9
+    b = gaze.mouth_values(lm, 640, 640)                   # resolution independent
+    assert abs(b["jaw"] - a["jaw"]) < 1e-9
+    assert gaze.mouth_values(lm[:, :2], 1000, 1000) is None
+    row = export.row_from_values(0.0, 0, gaze.frame_values(lm, 1000, 1000), 1.0, "subject")
+    assert row["jaw_lm"] == "1.50000" and row["lips_lm"] == "0.20000"
