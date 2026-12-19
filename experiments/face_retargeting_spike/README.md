@@ -20,7 +20,7 @@ ins Git, `out/` ist ausgeschlossen):
 
 ```
 cd C:\...\Mirai-Bastel
-python experiments\face_retargeting_spike\run_spike.py --facemesh recordings\DEINE_AUFNAHME.facemesh.npz --by-frame --neutral-row 12 --deformed-rows 42,118
+python experiments\face_retargeting_spike\run_spike.py --facemesh experiments\face_tracking_mediapipe\recordings\DEINE_AUFNAHME.facemesh.npz --by-frame --neutral-row 12 --deformed-rows 42,118
 ```
 
 `--by-frame`: die Zahlen sind die Bildnummern aus den Namen der eingefrorenen Objekte („Face Mesh Frame 042“); erst

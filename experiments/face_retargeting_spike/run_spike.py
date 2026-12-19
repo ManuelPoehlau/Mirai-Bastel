@@ -298,6 +298,16 @@ def main(argv=None) -> int:
     if a.list_objects:
         _print_objects(a.scene)
         return 0
+    for label, path in (("--scene", a.scene), ("--facemesh", a.facemesh), ("--frozen-scene", a.frozen_scene)):
+        if path and not Path(path).is_file():
+            hint = ""
+            if label == "--facemesh":
+                hint = " (analyze_video writes into experiments/face_tracking_mediapipe/recordings/)"
+            print(f"{label}: file not found: {path}{hint}")
+            return 2
+    if a.facemesh and a.deformed_rows is None or a.frozen_scene and a.deformed is None:
+        print("give the two deformed shapes: --deformed-rows C,S (with --facemesh) or --deformed \"C,S\"")
+        return 2
     ids = {row[0] for row in io.load_scene(a.scene).objects}
     if a.object not in ids:
         print(f"Object {a.object} is not in {Path(a.scene).name}. Pick the visible head with skin and pass --object N:")
