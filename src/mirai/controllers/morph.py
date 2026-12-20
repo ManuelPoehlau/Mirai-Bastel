@@ -135,6 +135,9 @@ class MorphController:
         #: it ends in `update_driven` again)
         self.gaze_gate_stale = lambda: False
         self.reshow_pose = lambda: None
+        #: AD-051 §6.2 (A-6): a temporary filter over the derived overlay ({ObjectId: {LayerId: weight}} -> the same) set
+        #: by the Face Mapping room while „Kiefer-Korrektur mitzeigen“ is off; None = the weights as derived
+        self.driven_filter = None
         # what the open view's pose context was last computed from (rig, shown pose, base placement, weights, target)
         self._follow_key: tuple | None = None
         self.display.after_refresh = self.follow_pose
@@ -279,6 +282,8 @@ class MorphController:
                     if gazing and any(d.dead is None and obj.mesh.point_layer_info(lid).driver.kind
                                       in morph_drivers.GAZE_DRIVER_KINDS for lid, d in found.items()):
                         gaze_held.add(oid)
+        if self.driven_filter is not None:
+            driven = self.driven_filter(driven)  # AD-051 §6.2 (A-6 OFF): the preview holds the jaw corrective at 0 %
         self.display.provider.set_gaze_hold(gaze_held)
         changed = self.display.provider.set_driven(driven, dead)
         if changed:

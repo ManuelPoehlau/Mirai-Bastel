@@ -1,7 +1,9 @@
 # AD-051 — Face Mapping, Phase 1: artist-controlled MediaPipe → Gollum correspondence
 
-**Status:** **PROPOSAL (2026-12-20), awaiting Manu's decision (§13).** Nothing is built. No engineering value below is
-`PROVISIONAL`-approved; every look, text and threshold is `PROVISIONAL` until Manu's Praxistest.
+**Status:** **IMPLEMENTED — Phase 1 built 2026-12-20** on branch `claude/project-thread-me3zls` (no PR, house rule)
+after Manu approved A-1…A-6 as recommended (2026-12-20: „APPROVED – Implement AD-051 Face Mapping Phase 1“). What was
+built, measured and where it deviates: **§17**. **Open:** Manu's Praxistest §14 and the reference-PC rows of §10 (both on
+his PC with Head_14; nothing here is Artist-validated). Every look, text and threshold stays `PROVISIONAL` until then.
 **Mode (M5):** Type C architecture gate. After approval: one Production package up to the Definition of Done (§15).
 **Baseline:** `main` @ `b96c3d5`.
 **Asked by:** Manu, 2026-12-20 (follow-up „Refine Face Mapping Design and Prepare Phase-1 Architecture Decision“).
@@ -22,6 +24,11 @@ slot) · [AD-025](AD-025-TOPOLOGY-PROVENANCE-AND-POINT-LAYERS.md) (IDs never reu
 ---
 
 ## Kurzfassung für Manu (Deutsch)
+
+**Stand 20.12.: Stufe 1 ist gebaut** (§17), nach deiner Freigabe A-1 … A-6. Du findest den Raum im SPACE-Menü unter
+„Gesicht zuordnen…“ (keine Taste). Im Container gemessen: erster Vorschlag plus Rechnung 15–20 s, Schnellvorschau
+0,2 s, Wiederöffnen 0,04 s. Auf deinem PC ist noch nichts gemessen und nichts von dir geprüft: der Praxistest (§14)
+und die Zeiten auf deinem PC (§17.6) sind offen.
 
 **Was Stufe 1 kann:** Ein Raum **„Gesicht zuordnen“** für Gollums Kopf. Er öffnet in **Neutral**. Gollum steht im
 Viewport, daneben klein MediaPipes Standardgesicht. Die Liste zeigt jede **Zuordnung**: welcher MediaPipe-Punkt
@@ -449,5 +456,130 @@ Praxistest §14 recorded by Manu, `docs/ATELIER.md` line updated.
 
 Stop and report if: the promoted code cannot reproduce the spike (§12 equivalence); a change to `src/core` appears
 necessary; the preview needs a write to the scene or a morph-architecture change; the reference PC misses the §10
-budgets by more than 2× (then the quick tier becomes the default and the full build moves to a background job, its
-own decision).
+budgets by more than 2× (then the quick tier becomes the default, its own decision; the full build already runs in the
+background worker, §9.1).
+
+## 17. Implementation status (Phase 1 built 2026-12-20)
+
+Built after Manu's approval of A-1…A-6 as recommended (2026-12-20). Branch `claude/project-thread-me3zls` (from the
+preflight commit `543324c`); no PR (house rule). Nothing here is Artist-validated; every look, text, threshold and
+placement is `PROVISIONAL` until the Praxistest §14.
+
+### 17.1 What exists
+
+| Part | Where | Notes |
+|---|---|---|
+| maths (A-1) | `src/mirai/face_retarget/` — `geometry`, `canonical` (+ `data/mediapipe_canonical_face.npz`, `data/NOTICE`, Apache-2.0), `source`, `proposer`, `register`, `transfer`, `jaw`, `groups`, `target`, `retargeter` (`propose` / `build` / `quick` / `frame`), `take`, `worker` | NumPy only; imports nothing from `controllers` / `viewport` / `gui` / `experiments` / `core.Mesh` (test). Extensions of §9: barycentric anchors, disabled and ⚠ entries leave both terms, extra landmarks |
+| value + groups | `src/mirai/face_mapping.py` | immutable `FaceMapping` / `Correspondence` / `SourceRef` / `TargetAnchor`, `GROUPS`, `MARKERS`, exact-pair confirmation, fingerprints, `inputs_sha256` |
+| sidecar (A-2) | `src/mirai/face_mapping_files.py` | `<stem>.facemap.json`, head by index in the file's object list, states new / ok / review / refused / unreadable, atomic writes, unknown keys kept, `derived` written empty (Phase 1 keeps derived data in memory) |
+| preview stage | `src/mirai/face_map_preview.py` (`FaceMapPreviewProvider`) | H7 stage between morph and skin: input rows + residual offsets, never writes the mesh |
+| room | `src/mirai/controllers/face_map_room.py` (`FaceMapRoom`, `FaceMapSession`, `FaceMappingCommand`, `FaceMapHost`) | one History step per finished action (A-3), exclusive session `face_map`, the worker poll in `frame()` |
+| app wiring | `src/mirai/application.py` (section „the Face Mapping room“), `controllers/morph.py` (`driven_filter`, A-6 OFF) | open / close / refusal, view state saved and restored, sidecar on load / save (Save As = same function) |
+| GUI | `src/gui/face_map_model.py`, `face_map_panel.py`, `imgui_layer.py`, `zone_layout.py`, `menus.py` (SPACE row „Gesicht zuordnen…“), `src/hud.py`, `src/main.py` (anchors, lines, inset drawn with pyglet shapes) | no key binding (no „Taste passt“ yet) |
+| tests | `tests/test_face_retarget.py` (12), `tests/test_face_mapping.py` (15), `tests/test_face_map_room.py` (15 + 1 opt-in), `experiments/face_retargeting_spike/tests/test_promotion_equivalence.py` (5) | §17.4 |
+
+### 17.2 Deviations from this AD (all `PROVISIONAL`, engineering)
+
+1. **No „F“ over the inset** (§5): no new key bindings without „Taste passt“. Selecting a list row or an anchor scrolls
+   the inset to its landmark instead; a double click in the inset resets its view.
+2. **First open makes the proposal as one Undo step** („Face mapping: proposal“, status „Strg+Z nimmt ihn zurück“), so
+   it is undoable like every other change; the full build follows in the worker.
+3. **Re-snap on open is a load normalisation** (design §7.3): anchors whose corner vertices are gone are re-snapped and
+   marked `tracked` (?) without a History step; the document is dirty. Above 20 % tracked the room is read-only until
+   „Alle prüfen“ (one step).
+4. **Contours are split at the current corner anchors** even when a corner entry is disabled (the contour is anatomy,
+   not a correspondence).
+5. **The preview jaw is set in whole percent** (the jaw control's unit); the residual uses the exact fraction
+   (difference ≤ 0.5 % of the opening).
+6. **An Undo back to the value of the last full build shows that full result again** (badge „vollständig“) instead of a
+   quick re-solve of the same input.
+7. **Proposer z-buffer vectorised** (`proposer.zbuffer`): the spike's per-triangle loop held the GIL for ~4 s and the
+   window's tick fell to median 91 ms / p95 145 ms during the proposer. The vectorised version is bit-identical
+   (z-buffer = per-pixel maximum; equivalence test green) and 3× faster; the spike file is unchanged.
+8. **Quick-tier bug fixed in the promoted extension** (`transfer.with_anchors` kept a stale `anchor_terms` cache, so an
+   anchor edit had no effect on the quick tier). Found by the extra-landmark test; the spike never re-anchors, so the
+   oracle is unaffected.
+9. **Jaw invariant test** (§12): Head_09's menton is a held row of the anchored solve, so the „double application“
+   comparison of the spike is not observable there; the test checks the AD's criterion directly (residual menton offset
+   ≤ 0.05 r and Kabsch angle of the residual over the chin landmarks < 0.5°), plus in the app that the jaw bone is
+   posed once, by the jaw control.
+10. **The equivalence test lives in the spike's test folder** (it imports the spike; runs only when named, AGENTS.md
+    §8a).
+11. **Status and list texts use „(!)“ and „->“**: the GUI font has no ⚠ / → glyphs.
+12. **Inset placement:** bottom-left of the free viewport (right of the left zone, above the HUD strip).
+13. **A-6 toggle** keeps its last state across close / re-open within a session (session state, never saved; the
+    default at app start is ON).
+
+### 17.3 Measured [M] (container, 4 cores, software GL / llvmpipe, window 1280 × 800 with the GUI, Head_09 3001 V)
+
+| Operation | Measured | Budget (§10, reference PC) |
+|---|---|---|
+| scene load | 2.1 s | — |
+| open the room (the call) | 0.04–0.06 s; proposer + build run in the worker | — |
+| first open: proposer + full build, wall | 14.6–19.8 s (build alone 11.0–13.6 s) | ≤ 70 s [RP open] |
+| re-open with a valid cache | 0.04 s | ≤ 3 s |
+| „Neu anpassen“ (full build) | 13.6 s | ≤ 60 s [RP open] |
+| quick tier after a release | 0.17–0.20 s | ≤ 1.5 s [RP open] |
+| one preview expression | 35–39 ms | ≤ 0.3 s |
+| drag move (pick + `face_hit`) / anchor projection | 1.2 ms / 0.16 ms | 60 Hz [RP open] |
+| window tick, room closed (baseline) | median 19.7, p95 24.8 ms | — |
+| window tick during the proposer (after 17.2-7) | median 24.9, p95 32.2 ms | p95 ≤ 35 ms [RP open] |
+| window tick during fit / correspondence / factorisation | p95 42.4 / 32.2 / 56.2 ms (median 26 / 28 / 48) | p95 ≤ 35 ms [RP open] |
+| memory of the derived data | 103 MB on Head_09 (17.5) | ≤ 120 MB on Head_14 |
+
+The window ticks here include software rasterisation on the same 4 cores the worker uses; the fit and factorisation
+p95 are above the reference-PC budget in this container. Python's switch interval (tried 1 ms instead of 5 ms) made no
+difference, so the cost is CPU sharing, not the GIL. Whether the reference PC (GPU drawing) holds p95 ≤ 35 ms is one of
+Manu's rows (§17.6).
+
+### 17.4 Tests (automated)
+
+- **Spike equivalence** (`experiments/face_retargeting_spike/tests`, 13 = 8 spike + 5 equivalence): canonical arrays and
+  proposer equal, fit / correspondence equal, Compressed / Stretched residual ≤ 1e-9 r and jaw fraction equal, Neutral
+  identity on the full and the quick path — green after every change to the promoted code (last run after 17.2-7).
+- **Maths** (`tests/test_face_retarget.py`, 12): pair order, Neutral identity, barycentric (1, 0, 0) = vertex, disabled
+  = removed, extra landmark reach, group table against MediaPipe's loops, automatic markers pass and the two wrong cases
+  of `constraint_probe.py` are caught, jaw invariant, `BuildInput` holds arrays only, cancel between stages returns
+  nothing, worker thread + pending, import boundary.
+- **Value and sidecar** (`tests/test_face_mapping.py`, 15): invariants, weights, partners, exact-pair confirmation
+  (L does not carry to R), profile round trip with unknown keys, concept C parsed and refused, hash ignores names,
+  sidecar path, round trip by index with duplicate names, validation rows (ok / review form / topology / rig /
+  canonical, renamed head ok, other head refused), refused written back unchanged, unreadable kept then renamed, head
+  deleted writes the last binding, Save As.
+- **Room through `Application`** (`tests/test_face_map_room.py`, 15): one shared real build (applied on `MainThread`);
+  open / close restores the view (jaw, lids, sliders) and the scene dict is byte-equal before / after a preview session;
+  refusal; drag = 1 step, Esc = 0, Undo refused during the drag, Undo / Redo identical, the selection mirror keeps pace
+  with History; disable / enable / remove / add / place / adopt / re-propose each one step, re-propose keeps artist
+  entries, ten Undos give the first value back; the preview never changes the value and a press in a preview switches
+  to Neutral (A-5); A-4 wrong group excluded until confirmed, a new anchor drops the confirmation, Undo restores it;
+  save → load with new ObjectIds resolves the head by index despite a duplicate name, the file's view keeps the restored
+  jaw, Save As leaves the old sidecar; no mapping → no sidecar; a stale build result is dropped and a build of the
+  current value starts, close cancels; a stale result arriving after an edit is never shown; A-6 ON = driven weight
+  equals the preview jaw percent, OFF = 0, close restores the saved jaw's weight; re-snapped anchors read-only until
+  „Alle prüfen“; the panel model.
+- **Whole suite once** (`tests/` + `experiments/morph_lab/tests`, 3 file shards + the GL shard under xvfb): 9 917
+  passed, 10 skipped; 1 failure, `test_gui_zone_layout::test_every_panel_of_the_handoff_has_a_title_and_a_slot`, which
+  lists the right-zone panels and needed the new `face_map` key (updated, file re-run green).
+- **Opt-in, skipped here:** `test_a_local_scene_opens_proposes_and_builds` (Head_14, `MIRAI_FACE_MAP_SCENE`).
+- **GUI in a real window** (xvfb, software GL): panel, anchors, lines and inset render (screenshots checked by the
+  agent, not by Manu).
+
+### 17.5 Memory
+
+Measured [M] on Head_09 (1879 free rows): one full `Derived` holds **103 MB** of arrays, almost all in three dense
+1879² matrices of the anchored solve (28 MB each: the solver, `Lff`, the anchored system) plus one 1879 × 1122 block
+(17 MB). While a quick result and the last full result are both kept (§17.2-6), the quick one shares those matrices
+except its own anchored system: +28 MB. **Head_14 estimate [H]:** the dense blocks grow with the square of the free rows;
+at ~2400 free rows (3775 V) that is ~165–195 MB, **above the 120 MB budget of §10** (which assumed one dense inverse).
+On the 8 GB reference PC this is not a blocker for Phase 1, but it is a finding: Manu's run measures it (task manager
+while the room is open), and a sparse factorisation instead of the dense blocks would be the fix, its own decision.
+
+### 17.6 Open for Manu (on his PC; not done here)
+
+- the Praxistest §14 with Head_14 (`Gollum_Kopf`, its real `Jaw_Open`; point 12 = A-6 by eye);
+- the reference-PC rows of §10 / §17.3: time to the first full result, „Neu anpassen“, the quick tier, whether turning
+  the view stays smooth while it computes;
+- optional automated run of the same on his scene:
+  `set MIRAI_FACE_MAP_SCENE=scenes\Gollum_Head_14.mirai.json` then
+  `python -m pytest tests\test_face_map_room.py -k local -s -q` (prints the times; the head is found by the name
+  `Gollum_Kopf`, else `MIRAI_FACE_MAP_HEAD`).

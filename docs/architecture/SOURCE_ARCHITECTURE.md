@@ -238,6 +238,13 @@ dünner Einstieg.
   `set_likeness_photo_fit` → `set_photo_fit`, `reset_likeness_photo_fit` → `reset_photo_fit`,
   `likeness_exif_suggestion` → `exif_suggestion`, `adopt_likeness_exif` → `adopt_exif`, `dolly_zoom_likeness` →
   `dolly_zoom`, `_load_likeness_section` → `load_section`. `application.py`: 7 680 → 7 388 Zeilen.
+- *Neuer Raum nach dieser Regel (2026-12-20, AD-051 Phase 1):* `controllers/face_map_room.FaceMapRoom` („Gesicht
+  zuordnen“) mit eigener Session (`FaceMapSession`, Owner `face_map`) und Host-Rückrufen (`FaceMapHost`) für alles, was
+  die Ansicht anfasst (Ruhe-Ansicht sichern/zurück, Vorschau-Kiefer, A-6-Filter auf die getriebenen Morph-Gewichte);
+  `Application` behält Refusal, Öffnen/Schließen und die Sidecar-Datei beim Laden/Speichern. Die Rechnung liegt in
+  `src/mirai/face_retarget/` (nur NumPy, importiert nichts aus `controllers` / `viewport` / `gui`), der Wert in
+  `mirai/face_mapping.py`, die Datei in `mirai/face_mapping_files.py`, die Vorschau als H7-Stufe zwischen Morph und Skin
+  in `mirai/face_map_preview.py`.
 
 Die Application-Schicht soll nicht zum Ersatz für Core, Viewport oder Tools
 werden.

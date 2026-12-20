@@ -173,6 +173,9 @@ from .controllers.lookdev_room import LookdevRoom
 from .controllers.morph import MorphController
 from .controllers.paint_room import RESOLUTIONS as PAINT_RESOLUTIONS, PaintRoomController
 from .controllers.weight_room import WeightRoomController
+from .controllers.face_map_room import FaceMapHost, FaceMapRoom
+from .face_map_preview import FaceMapPreviewProvider
+from . import face_mapping_files
 from .controllers.objects import OBJECT_MODE_ROUTES, PLACEMENT_COMMANDS, ObjectController, selection_state
 from .controllers.pointer_tools import PointerToolsController
 from .controllers.skeleton import SHARE_VIEW_MODE, ShareCache, SkeletonController
@@ -207,7 +210,7 @@ from .topology.loop_ring import LoopRingError, edge_loop, edge_ring, edges_betwe
 from .topology import selection_steps
 from .subdivision import SUBD_COMMANDS, SubdivisionPreview, install_subd_bindings
 from .morph_targets import MORPH_COMMANDS, MorphDisplay, TranslatingHistory, install_morph_bindings, morph_target_ids
-from . import morph_drivers
+from . import jaw_controls, morph_drivers
 from .morph_drivers import DriverInputs
 from .skinning import SkinDisplay, skin_layer
 from .surface_chain import SurfaceChain
@@ -712,7 +715,11 @@ class Application:
         # AD-025 Phase 4 (H5b): the viewport's replacement surface as a chain - the morph mix, the skin
         # (AD-028), then the SubD preview of the cage before it (`mirai.surface_chain`); one alone sits in
         # the slot itself.
-        self.surface_chain = SurfaceChain((self.morph.provider, self.skin.provider, self.subdivision.provider))
+        # AD-051 §2 item 5: the Face Mapping preview (rest + residual) between the mix and the skin, wanted only while the
+        # room shows an expression
+        self.face_map_preview = FaceMapPreviewProvider(lambda: self.scene)
+        self.surface_chain = SurfaceChain((self.morph.provider, self.face_map_preview, self.skin.provider,
+                                           self.subdivision.provider))
         self.morph.chain = self.surface_chain
         self.skin.chain = self.surface_chain
         self.subdivision.chain = self.surface_chain
@@ -761,6 +768,13 @@ class Application:
         self._paint_room = PaintRoomController(self._services, self._objects)
         # The Weight Room (AD-041 §4): its session, the weight brush, the strokes and the heatmap model.
         self._weight_room = WeightRoomController(self._services, self._skeleton)
+        # The Face Mapping room (AD-051): its session, the scene's mapping document, the background build and the preview.
+        self._face_map = FaceMapRoom(self._services, FaceMapHost(
+            preview=self.face_map_preview, refresh_preview=self._face_map_refresh_preview,
+            rest_view=self._face_map_rest_view, restore_view=self._face_map_restore_view,
+            set_jaw_percent=self._face_map_jaw, set_jaw_corrective=self._face_map_corrective,
+            jaw_corrective_names=self._face_map_corrective_names, face_mesh=lambda: self._face_mesh,
+            shown_surface=self._query_cage, close=lambda: self.close_face_map()))
         # The Brush Mode (Manu 2026-11-29, M1): its session in the slot, the per-brush settings and the button-free stroke.
         self._brush = BrushModeController(self._services, self._gestures)
         # The LookDev room (AD-038 §2): view configuration + session studio and materials; no interaction session.
@@ -912,6 +926,8 @@ class Application:
             self.close_paint_room()
         if self._weight_room.session is not None:  # AD-041: the room ends with its object
             self.close_weight_room()
+        self._face_map.release()  # AD-051 §8.2: the document, its build and its derived data go with the scene
+        self.face_map_preview.reset()
         self.close_brush_mode(status=None)  # the mode ends with its object
         if self._lookdev.open:  # AD-038 §2.1: the room closes before the scene is replaced
             self.close_lookdev()
@@ -2146,6 +2162,222 @@ class Application:
         the object) by the write rule - one Undo step; masked points keep theirs. In the room and outside it (1/2/3)."""
         return self._weight_room.clean(threshold)
 
+    # -- the Face Mapping room (AD-051 Phase 1, A-1…A-6 Manu 2026-12-20: a configuration of the same window) ---------
+
+    @property
+    def face_map(self) -> FaceMapRoom:
+        """The room (document, build, preview, inset) - read by the panel; changed through the methods below."""
+        return self._face_map
+
+    @property
+    def face_map_open(self) -> bool:
+        return self._face_map.open
+
+    def face_map_refusal(self) -> str | None:
+        """Why the room cannot open on the edit object now (None = it can): another interaction or a held gesture, a
+        morph target's editing view (the `model_refusal` rule), then the room's own rows (AD-051 §11)."""
+        session = self.interaction.session
+        if session is not None and session.owner not in ("face_map", "weight", "paint"):
+            return f"Gesicht zuordnen: nicht während {session.owner or session.label} läuft"
+        if self._paint_room.stroking or self._weight_room.stroking or self._gesture is not None:
+            return "Gesicht zuordnen: nicht während eines Strichs oder einer Geste"
+        if self.morph_view_open:
+            return "Gesicht zuordnen: nicht während ein Morph-Ziel bearbeitet wird"
+        return self._face_map.refusal(self.scene.edit_object)
+
+    def open_face_map(self) -> bool:
+        """„Gesicht zuordnen…“ (SPACE row; no key until „Taste passt“) on the edit object (the head): an open Paint /
+        Weight Room, LookDev or Eye Lab closes first. View state only; every mapping edit is one Undo step. True = open."""
+        if self._face_map.open:
+            return True
+        refusal = self.face_map_refusal()
+        if refusal is not None:
+            self._set_status(refusal)
+            return False
+        if self._weight_room.session is not None:
+            self.close_weight_room(status=None)
+        if self._paint_room.session is not None:
+            self.close_paint_room(status=None)
+        if self._lookdev.open:
+            self.close_lookdev(status=None)
+        if self.eye_lab_open:
+            self.close_eye_lab()
+        self._face_map.enter(self.scene.edit_object)
+        return True
+
+    def close_face_map(self, status: str | None = "Gesicht zuordnen geschlossen") -> bool:
+        return self._face_map.leave(status)
+
+    @property
+    def face_map_text(self) -> str | None:
+        """The HUD's entry while the room is open, else None."""
+        return self._face_map.hud_text() if self._face_map.open else None
+
+    def face_map_draw_items(self):
+        """What the window draws for the room (`face_map_room.FaceMapDraw`), None while closed."""
+        return self._face_map.draw_items() if self._face_map.open and self.viewport is not None else None
+
+    def face_map_action(self, name: str, *args) -> bool:
+        """The panel's buttons (one call per action; History steps per AD-051 §7): ``propose`` („Vorschlag
+        erstellen“), ``repropose`` (all, or a cid), ``rebuild`` („Neu anpassen“), ``cancel`` („Abbrechen“),
+        ``check_all`` („Alle prüfen“), ``enable`` / ``disable`` / ``remove`` / ``confirm`` / ``select`` (cid), ``preview`` (choice), ``compare``
+        (bool), ``corrective`` (bool), ``frames`` (neutral range, compressed, stretched)."""
+        room = self._face_map
+        if not room.open:
+            return False
+        if name == "propose":
+            room.propose_new()
+            return True
+        if name == "repropose":
+            return room.repropose(*(args or ("all",)))
+        if name == "rebuild":
+            return room.request_build()
+        if name == "cancel":
+            return room.cancel_build()
+        if name in ("enable", "disable"):
+            return room.set_enabled(args[0], name == "enable")
+        if name == "remove":
+            return room.remove(args[0])
+        if name == "confirm":
+            return room.confirm(args[0])
+        if name == "select":
+            room.select(args[0])
+            return True
+        if name == "check_all":
+            return room.check_all()
+        if name == "preview":
+            return room.set_preview(args[0])
+        if name == "compare":
+            room.set_compare(bool(args[0]))
+            return True
+        if name == "corrective":
+            room.set_jaw_corrective(bool(args[0]))
+            return True
+        if name == "frames":
+            return room.set_take_frames(*args)
+        raise ValueError(f"unknown face map action {name!r}")
+
+    def set_face_map_inset_offset(self, left: float, bottom: float) -> None:
+        """The GUI's free viewport corner (the left zone's right edge, the HUD strip's top), in window px."""
+        self._face_map.inset_offset = (float(left), float(bottom))
+
+    # the room's host (`FaceMapHost`): view state it may change, saved and restored
+
+    def _face_map_refresh_preview(self) -> None:
+        self.surface_chain.want(self.face_map_preview, self.face_map_preview.wants_surface())
+        self.skin.refresh()
+        self.morph.refresh()
+
+    def _face_map_rest_view(self, head) -> dict:
+        """AD-051 §5 "Open": the pose to rest, the head's manual morph weights to 0 (their mix not shown), jaw and lids
+        at rest. Returns what `_face_map_restore_view` puts back and the view sections a save writes meanwhile."""
+        captured = view_state.capture(self)
+        patch = {key: captured[key] for key in ("jaw", "lids", "morph")}
+        posed = self._skeleton.posed()
+        if posed:
+            self._skeleton.toggle_rest()
+        provider = self.morph.provider
+        manual = dict(provider.weights.get(head.id, {}))
+        for lid in manual:
+            provider.set_weight(head.id, 0, lid)
+        self.morph.refresh()
+        return {"patch": patch, "posed": posed, "manual": manual, "head": head.id}
+
+    def _face_map_restore_view(self, saved: dict) -> None:
+        skeleton = self._skeleton
+        self._morph.driven_filter = None
+        skeleton.jaw_values = jaw_controls.ZERO
+        provider = self.morph.provider
+        if saved["head"] in self.scene.objects:
+            for lid, weight in saved["manual"].items():
+                provider.set_weight(saved["head"], weight, lid)
+        if saved["posed"] and not skeleton.posed():
+            skeleton.toggle_rest()
+        else:
+            skeleton.show_pose()
+        self.morph.refresh()
+
+    def _face_map_jaw(self, percent: int) -> None:
+        """The preview's temporary jaw value (view state; the slider's own rule without the interaction gate)."""
+        control = self.scene.rig.jaw_controls[0] if self.scene.rig is not None and self.scene.rig.jaw_controls else None
+        if control is None:
+            return
+        skeleton = self._skeleton
+        values = skeleton.jaw_values.with_value(control.bone, max(0, min(100, int(percent))))
+        if values != skeleton.jaw_values:
+            skeleton.jaw_values = values
+            skeleton.show_pose()
+
+    def _face_map_corrective(self, on: bool) -> None:
+        """A-6: OFF holds the head's `jaw_open`-driven targets at 0 % (a filter on the derived overlay, §6.2)."""
+        head = self._face_map.head
+        if on or head is None:
+            self._morph.driven_filter = None
+        else:
+            names = self._face_map_corrective_lids(head)
+            head_id = head.id
+
+            def held(driven: dict) -> dict:
+                per = driven.get(head_id)
+                if not per:
+                    return driven
+                out = dict(driven)
+                out[head_id] = {lid: (0 if lid in names else w) for lid, w in per.items()}
+                return out
+
+            self._morph.driven_filter = held
+        self._morph.update_driven()
+
+    def _face_map_corrective_lids(self, head) -> set:
+        mesh = head.mesh
+        out = set()
+        for lid in mesh.point_layer_ids():
+            driver = getattr(mesh.point_layer_info(lid), "driver", None)
+            if driver is not None and driver.kind == morph_drivers.JAW_OPEN:
+                out.add(lid)
+        return out
+
+    def _face_map_corrective_names(self, head) -> tuple:
+        return tuple(head.mesh.point_layer_info(lid).name for lid in sorted(self._face_map_corrective_lids(head), key=int))
+
+    def _face_map_fingerprints(self, obj) -> dict:
+        from .controllers.face_map_room import fingerprints
+
+        return fingerprints(self.scene, obj)
+
+    def _face_map_load(self, path: Path) -> None:
+        """AD-051 §8.2: the sidecar beside a loaded scene, resolved by the head's index in the file's object list."""
+        from .face_retarget import canonical
+
+        objects = list(self.scene.objects.items())
+        try:
+            document = face_mapping_files.read(path, objects, self._face_map_fingerprints, canonical.ARRAYS_SHA256)
+        except OSError as exc:
+            document = None
+            self._set_status(f"Zuordnung: Datei nicht lesbar ({exc})")
+        self._face_map.set_document(document)
+        if document is not None and document.state != face_mapping_files.OK and document.reasons:
+            self._set_status(document.reasons[0])
+
+    def _face_map_save(self, path: Path, object_order: list) -> str | None:
+        """AD-051 §8.2: the sidecar after the scene file (the same save; Save As writes beside the new path)."""
+        from .controllers.face_map_room import target_block
+        from .face_retarget import canonical
+
+        document = self._face_map.document
+        if document is None:
+            return None
+
+        def block(index, oid):
+            obj = self.scene.objects[oid]
+            return target_block(index, obj, self._face_map_fingerprints(obj), self.scene)
+
+        try:
+            return face_mapping_files.write(path, document, object_order, block, self._face_map.algorithm.to_dict(),
+                                            canonical.ARRAYS_SHA256)
+        except OSError as exc:
+            return f"Zuordnung nicht gespeichert ({exc})"
+
     # -- the LookDev room (AD-038 §2: a configuration of the same window, no interaction session) -----------------
 
     # The room runs itself (`controllers.lookdev_room.LookdevRoom`, Application split step 1, 2026-12-08). Here: what
@@ -3176,6 +3408,8 @@ class Application:
             if skipped:
                 self._set_status(f"Scene view: could not restore {', '.join(skipped)}")
         self._morph.update_driven()  # AD-045 §4: the loaded links and slider values
+        if geometry_type == "file" and self.scene_path is not None:
+            self._face_map_load(self.scene_path)  # AD-051 §8.2: after the History is replaced and the view applied
 
     def restore_camera_state(self) -> None:
         """The camera's fields were set from outside (`view_state`): leave a snapped standard view, refresh derived
@@ -3203,6 +3437,8 @@ class Application:
             owner = None  # AD-041: the Weight Room too
         if owner == "brush" and not self._brush.held:
             owner = None  # Brush Mode: between strokes the scene saves (the mode is view state)
+        if owner == "face_map" and not self._face_map.dragging:
+            owner = None  # AD-051: the Face Mapping room saves between drags (its preview is view state)
         if owner is not None:
             self._set_status(f"Save scene: not while the {owner} interaction runs")
             return False
@@ -3226,6 +3462,9 @@ class Application:
                                                          region_tint=lookdev["regions"])
         if self._likeness_room.session.view is not None:  # AD-042 §5.5: the file keeps the free view, never the likeness camera's
             data[view_state.VIEW_KEY]["camera"] = view_state.camera_fields(self._likeness_room.session.view.saved)
+        face_saved = self._face_map.saved_view
+        if face_saved is not None:  # AD-051: the file keeps the jaw, lids and sliders the room restores, not its preview
+            data[view_state.VIEW_KEY].update(face_saved["patch"])
         room = self._paint_room.saved_view
         if room is not None:  # AD-037: the file keeps the view the room restores, not the room's own
             data[view_state.VIEW_KEY]["display"].update(mode=room["mode"].name, wireframe_overlay=room["wire"],
@@ -3267,6 +3506,9 @@ class Application:
             self._objects.sync_views()  # the entries draw from the copy from now on
         self.scene_path = path
         notes = []
+        face_note = self._face_map_save(path, list(document.objects))  # AD-051 §8.2: the sidecar after the scene
+        if face_note:
+            notes.append(face_note)
         folder = texture_files.scene_texture_dir(path).name
         if copies:
             notes.append(f"iris image copied to {folder}/")
@@ -5435,7 +5677,7 @@ class Application:
         skin stage's posed surface, else the morph mix; None = the rest shape. The face shading sits on it (GUI Phase A3)."""
         chain = self.surface_chain
         cage = None
-        for stage in (self.morph.provider, self.skin.provider):
+        for stage in (self.morph.provider, self.face_map_preview, self.skin.provider):
             if stage.surface_mesh is not None and chain.holds(stage):
                 cage = stage.surface_mesh
         return cage
@@ -5683,6 +5925,7 @@ class Application:
         self._update_orbit_focus(self._focus_tracker.take(), (self._selection_snapshot(),), source="undo")
         self._skeleton.after_history()
         self._animation.after_history()  # AD-046 §6: the restored curves at the current frame
+        self._face_map.after_history()  # AD-051 §7: re-validated, the quick preview refreshed
         self._prune_ghost_selection()
         # AD-021 §4.6: refresh the view of the objects an object step touched; an object step
         # may be a placement (M2-2), so the pick caches re-project too (`ObjectController.placement_changed`).
@@ -6892,7 +7135,7 @@ class Application:
         Live radius (AD-020, `PROVISIONAL`): während einer begonnenen Soft-Geste (Move/Rotate/Scale,
         auch per Gizmo/Tweak) ist das Zoom-Rad die Radius-Stufe dieser Geste und zoomt nicht."""
         command = self.bindings.command_for(input)
-        if self.interaction.owner in ("paint", "weight", "brush"):
+        if self.interaction.owner in ("paint", "weight", "brush", "face_map"):
             grabbed = self.interaction.grab(Wheel(input, command))  # AD-037 / AD-041 / Brush Mode: radius / opacity-strength wheel
             if grabbed is not PASS:
                 return grabbed
@@ -7053,6 +7296,9 @@ class Application:
         skin = self.skin.provider
         if skin.surface_mesh is not None and self.surface_chain.holds(skin) and skin.posed():
             return skin.surface_mesh
+        preview = self.face_map_preview  # AD-051: the shown expression (rest + residual), never written back
+        if preview.surface_mesh is not None and self.surface_chain.holds(preview):
+            return preview.surface_mesh
         morph = self.morph.provider
         if morph.surface_mesh is None or not self.surface_chain.holds(morph):
             return None
@@ -7066,7 +7312,7 @@ class Application:
         if viewport is None:
             return self.scene.mesh
         if (viewport.cage_mesh is None and not self.morph.provider.object_weights(self.scene.edit_object_id)
-                and not self.skin.provider.pose):
+                and not self.skin.provider.pose and self.face_map_preview.offsets is None):
             return self.scene.mesh  # no target above 0 % and no pose: nothing is synced early, exactly as before
         cage = viewport.sync_cage()
         return cage if cage is not None else self.scene.mesh
@@ -7870,6 +8116,7 @@ class Application:
         self._paint_room.frame()  # AD-037 §12: the stroke's placements within the frame budget (and its finish)
         self._weight_room.frame()  # AD-041 §4: the weight stroke's placements within the frame budget
         self._brush.frame()  # Brush Mode: a coalesced stroke's step for this frame (time-budgeted dabs)
+        self._face_map.frame()  # AD-051 §9.1: a finished build is applied here, on the main thread
         if self._likeness_room.session.pending_photo is not None:
             self._likeness_room.photo_step()  # AD-042 §8.1: the decode after the frame that showed the status line
         if self._likeness_room.session.pending_video is not None:
@@ -7893,6 +8140,8 @@ class Application:
                     self.close_weight_room("Weight Room geschlossen: das Edit-Objekt hat gewechselt")
                 else:
                     self._weight_room.show_heat()  # AD-041 §5: the current bone, its layer, the hidden faces
+            if self._face_map.open and self._face_map.head is not self.scene.edit_object:
+                self.close_face_map("Gesicht zuordnen geschlossen: das Edit-Objekt hat gewechselt")
             if self._lookdev.preparing:
                 self._lookdev.prepare_step()
             self._objects.sync_highlight()
@@ -7901,6 +8150,7 @@ class Application:
             self._objects.sync_gaze()
             self._push_region_tints()
             # skin first: the morph stage keeps its surface while a later stage (skin, SubD) reads it
+            self.surface_chain.want(self.face_map_preview, self.face_map_preview.wants_surface())
             self.skin.refresh()
             self.morph.refresh()
             self.viewport.sync()
@@ -7915,6 +8165,8 @@ class Application:
             self.close_paint_room()
         if self._weight_room.session is not None:
             self.close_weight_room()
+        self._face_map.release()
+        self._face_map.shutdown()
         self.close_brush_mode(status=None)
         if self._lookdev.open:
             self.close_lookdev()

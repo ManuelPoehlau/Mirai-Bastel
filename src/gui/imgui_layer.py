@@ -222,6 +222,7 @@ class ImguiLayer:
         self._release_paint = False
         self.paint = None  # AD-037 Phase 2: das Paint-Room-Panel, offen solange `app.paint_room_open`
         self.weight = None  # AD-041 §7: das Weight-Room-Panel, offen solange `app.weight_room_open`
+        self.face_map = None  # AD-051: das Panel „Gesicht zuordnen“, offen solange `app.face_map_open`
         self.brush = None  # Brush Mode M1: das Brush-Mode-Panel, offen solange `app.brush_mode_open` (Knopf „Brush“ schaltet)
         self.lookdev = None  # AD-038: das LookDev-Fenster, offen solange `app.lookdev_open`
         self.zone = zl.RightZone()  # AD-030 §15: Variante, gewählter Reiter, eingeklappt (Sitzungszustand)
@@ -283,6 +284,9 @@ class ImguiLayer:
         from .weight_panel import WeightPanel
 
         self.weight = WeightPanel(imgui, self.app, self)
+        from .face_map_panel import FaceMapPanel
+
+        self.face_map = FaceMapPanel(imgui, self.app, self)
         from .brush_panel import BrushPanel
 
         self.brush = BrushPanel(imgui, self.app, self)
@@ -593,6 +597,9 @@ class ImguiLayer:
                                     tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane),
                                     self.open_panel, bool(listed) and self.zone.open)
         self.zone_rect_now = {"left": left, "right": right}
+        if self.app.face_map_open:  # AD-051 §5: the inset sits in the free corner, right of the Outliner
+            self.app.set_face_map_inset_offset(0.0 if left is None else left[0] + left[2],
+                                               tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane))
         self._drawn = set()
         if left is not None:
             rects.append(self._zone_window("Outliner", left, self._left_zone))
@@ -629,6 +636,7 @@ class ImguiLayer:
             "eye_lab": self.eye_lab is not None and app.eye_lab_open,
             "paint": self.paint is not None and app.paint_room_open,
             "weight": self.weight is not None and app.weight_room_open,
+            "face_map": self.face_map is not None and app.face_map_open,
             "lookdev": self.lookdev is not None and app.lookdev_open,
             "brush": self.brush is not None and app.brush_mode_open,
             "morph": self.morph is not None and self.morph_open,
@@ -640,7 +648,8 @@ class ImguiLayer:
         return [k for k, on in flags.items() if on]
 
     def _panel(self, key: str):
-        return {"eye_lab": self.eye_lab, "paint": self.paint, "weight": self.weight, "lookdev": self.lookdev,
+        return {"eye_lab": self.eye_lab, "paint": self.paint, "weight": self.weight, "face_map": self.face_map,
+                "lookdev": self.lookdev,
                 "brush": self.brush, "morph": self.morph, "bone": self.bone, "eye": self.eye, "likeness": self.likeness,
                 "goz": self.goz}[key]
 
@@ -648,6 +657,7 @@ class ImguiLayer:
         """Der Schließen-Knopf eines Raums / des Brush Mode: derselbe Weg wie vor den Zonen."""
         app = self.app
         {"eye_lab": app.close_eye_lab, "paint": app.close_paint_room, "weight": app.close_weight_room,
+         "face_map": app.close_face_map,
          "lookdev": app.close_lookdev, "brush": app.close_brush_mode}[key]()
 
     def _zone_window(self, name: str, rect: tuple, body: Callable[[], None]) -> tuple:

@@ -57,8 +57,8 @@ def test_entries_keep_one_order_with_the_room_first_and_rooms_and_brush_are_clos
 
 
 def test_every_panel_of_the_handoff_has_a_title_and_a_slot():
-    assert set(zl.TITLES) == set(zl.ORDER) == {"eye_lab", "paint", "weight", "lookdev", "brush", "morph", "bone", "eye",
-                                                "likeness", "goz"}
+    assert set(zl.TITLES) == set(zl.ORDER) == {"eye_lab", "paint", "weight", "face_map", "lookdev", "brush", "morph",
+                                                "bone", "eye", "likeness", "goz"}
 
 
 def test_the_first_frame_selects_the_first_entry_and_a_newly_opened_one_is_selected():

@@ -732,6 +732,9 @@ def install_handlers(
         lasso = app.selection_lasso
         if lasso is not None:
             draw_selection_lasso(lasso, through=app.selection_through)
+        face_map = app.face_map_draw_items()  # AD-051: anchors, the correspondence line and the inset
+        if face_map is not None or _FACE_MAP_DRAW["batch"] is not None:
+            draw_face_map(face_map)
         marks = app.likeness_mark_items()  # AD-042 §20.5: the photo marks over the frame (camera view only)
         if marks or _MARKS_DRAW["marks"]:
             draw_likeness_marks(marks)
@@ -966,6 +969,134 @@ def _move_shapes(prev, m, parts) -> None:
             part.position = (part.x + dx, part.y + dy, part.z)
         else:
             part.position = (part.x + dx, part.y + dy)
+
+
+#: AD-051 (design §4.4, `PROVISIONAL`): anchor colours by state - auto cyan, artist orange, disabled grey, ⚠ yellow,
+#: ? (re-snapped) magenta, confirmed green; the inset's landmarks without a correspondence dim grey
+FACE_MAP_RGB = {"auto": (70, 210, 255), "artist": (255, 165, 60), "disabled": (140, 140, 148),
+                "warn": (255, 230, 50), "tracked": (240, 110, 240), "confirmed": (190, 245, 110), "": (150, 150, 160)}
+FACE_MAP_HALF = 4.0
+_FACE_MAP_DRAW: dict = {"batch": None, "groups": None, "anchors": [], "dots": [], "frame": None, "line": None,
+                        "label": None, "key": None}
+
+
+def _face_map_reset() -> None:
+    cache = _FACE_MAP_DRAW
+    for parts in cache["anchors"]:
+        for part in parts[1]:
+            part.delete()
+    for dot in cache["dots"]:
+        dot.delete()
+    for name in ("frame", "line", "label"):
+        if cache[name] is not None:
+            for part in (cache[name] if isinstance(cache[name], tuple) else (cache[name],)):
+                part.delete()
+    cache.update(batch=None, groups=None, anchors=[], dots=[], frame=None, line=None, label=None, key=None)
+
+
+def _face_anchor_shapes(a, batch, groups) -> list:
+    from pyglet import shapes
+
+    rgb = FACE_MAP_RGB.get(a.look, FACE_MAP_RGB[""])
+    h = FACE_MAP_HALF + (1.5 if a.selected else 0.0)
+    rim = (255, 255, 255, 255) if a.selected else (0, 0, 0, 190)
+    made = [shapes.Rectangle(a.x - h - 1.5, a.y - h - 1.5, 2 * h + 3.0, 2 * h + 3.0, color=rim, batch=batch,
+                             group=groups["back"])]
+    if a.hollow:  # A-5: in a preview the anchor is shown at its displayed place and takes no press
+        made.append(shapes.Box(a.x - h, a.y - h, 2 * h, 2 * h, thickness=1.5, color=(*rgb, 255), batch=batch,
+                               group=groups["front"]))
+    else:
+        made.append(shapes.Rectangle(a.x - h, a.y - h, 2 * h, 2 * h, color=(*rgb, 255), batch=batch,
+                                     group=groups["front"]))
+    return made
+
+
+def draw_face_map(draw) -> None:
+    """AD-051 §5: the Face Mapping room's anchors on the head (squares, colour by state), the selected / hovered
+    correspondence's line from its inset landmark, and the inset (the canonical face's 468 landmarks in the main view's
+    orientation) with its hover label. Window pixels; persistent shapes, moved or recoloured, never rebuilt per frame
+    (the inset's dots are created once)."""
+    from pyglet import gl, graphics, shapes, text
+
+    cache = _FACE_MAP_DRAW
+    if draw is None:
+        _face_map_reset()
+        return
+    if cache["batch"] is None:
+        cache["batch"] = graphics.Batch()
+        cache["groups"] = {name: graphics.Group(order=i)
+                           for i, name in enumerate(("inset_bg", "inset_dot", "inset_hi", "line", "back", "front",
+                                                     "label"))}
+    batch, groups = cache["batch"], cache["groups"]
+    old = cache["anchors"]
+    anchors = []
+    for i, a in enumerate(draw.anchors):
+        if i < len(old) and old[i][0] == a:
+            anchors.append(old[i])
+            continue
+        if i < len(old):
+            for part in old[i][1]:
+                part.delete()
+        anchors.append((a, _face_anchor_shapes(a, batch, groups)))
+    for _a, parts in old[len(anchors):]:
+        for part in parts:
+            part.delete()
+    cache["anchors"] = anchors
+    inset = draw.inset
+    if inset is not None:
+        x, y, w, h = inset.box
+        if cache["frame"] is None:
+            cache["frame"] = (shapes.Rectangle(x, y, w, h, color=(18, 18, 22, 215), batch=batch, group=groups["inset_bg"]),
+                              shapes.Box(x, y, w, h, thickness=1.0, color=(90, 90, 100, 255), batch=batch,
+                                         group=groups["inset_bg"]))
+        bg, border = cache["frame"]
+        if (bg.x, bg.y, bg.width, bg.height) != (x, y, w, h):
+            for part in (bg, border):
+                part.x, part.y, part.width, part.height = x, y, w, h
+        dots = cache["dots"]
+        if not dots:
+            for _k in range(len(inset.px)):
+                dots.append(shapes.Rectangle(0, 0, 2.0, 2.0, color=(150, 150, 160, 255), batch=batch,
+                                             group=groups["inset_dot"]))
+        key = (inset.key, inset.looks, inset.selected, inset.hovered)
+        if key != cache["key"]:
+            cache["key"] = key
+            for k, dot in enumerate(dots):
+                px, py = float(inset.px[k, 0]), float(inset.px[k, 1])
+                look = inset.looks[k]
+                size = 6.0 if k in (inset.selected, inset.hovered) else 4.0 if look else 2.0
+                visible = x <= px <= x + w and y <= py <= y + h
+                dot.visible = visible
+                dot.x, dot.y, dot.width, dot.height = px - size / 2, py - size / 2, size, size
+                rgb = (255, 255, 255) if k in (inset.selected, inset.hovered) else FACE_MAP_RGB.get(look, FACE_MAP_RGB[""])
+                dot.color = (*rgb, 255)
+        label = cache["label"]
+        if inset.label:
+            if label is None:
+                label = cache["label"] = text.Label("", x=x + 6, y=y + h - 16, font_size=MARK_FONT_SIZE,
+                                                    color=(255, 255, 255, 255), batch=batch, group=groups["label"])
+            if label.text != inset.label:
+                label.text = inset.label
+            label.x, label.y = x + 6, y + h - 16
+        elif label is not None:
+            label.text = ""
+    line = draw.line
+    if line is not None:
+        x0, y0, x1, y1, look = line
+        rgb = FACE_MAP_RGB.get(look, FACE_MAP_RGB[""])
+        if cache["line"] is None:
+            cache["line"] = shapes.Line(x0, y0, x1, y1, thickness=1.5, color=(*rgb, 200), batch=batch,
+                                        group=groups["line"])
+        seg = cache["line"]
+        seg.visible = True
+        seg.x, seg.y, seg.x2, seg.y2 = x0, y0, x1, y1
+        seg.color = (*rgb, 200)
+    elif cache["line"] is not None:
+        cache["line"].visible = False
+    gl.glDisable(gl.GL_DEPTH_TEST)
+    gl.glEnable(gl.GL_BLEND)
+    gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA)
+    batch.draw()
 
 
 def draw_likeness_marks(items) -> None:

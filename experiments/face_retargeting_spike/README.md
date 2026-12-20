@@ -54,6 +54,7 @@ Das MediaPipe-Modell muss in `experiments\face_tracking_mediapipe\models\face_la
 | `constraint_probe.py` | measurement for the design's revision 2 (§6.1a): lip / lid groups on source and Gollum, mismatches with automatic and deliberately wrong markers, the per-marker group check vs the fit residual, a group-restricted dense match; prints only |
 | `worker_probe.py` | measurement for AD-051 §9.1: the full build (proposer, fit, correspondence, factorisation) in a worker thread while a 60 Hz main thread ticks; tick gaps per stage; prints only |
 | `tests/test_spike.py` | 8 checks, run only when named: `python -m pytest experiments/face_retargeting_spike/tests -q` |
+| `tests/test_promotion_equivalence.py` | the **equivalence oracle** for the promoted code in `src/mirai/face_retarget/` (AD-051 §12, A-1 2026-12-20): canonical arrays, proposer, fit, correspondence and the Compressed / Stretched residual (≤ 1e-9 r) and jaw fraction equal to this spike's; 5 checks, run with the line above. The spike files stay unchanged so they keep that role |
 
 ## Running (container / Linux)
 
