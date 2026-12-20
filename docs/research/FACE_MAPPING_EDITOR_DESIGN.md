@@ -1,10 +1,13 @@
 # Face Mapping editor: artist-controlled MediaPipe → Gollum mapping (research and UX design, 2026-12-20)
 
 **Status:** research, audit and design (Type B/C input). No decision, no Artist verdict. Nothing in `src/`, no scene,
-no rig, no morph architecture and no spike code path changed. One read-only measurement script was added
-([`mapping_probe.py`](../../experiments/face_retargeting_spike/mapping_probe.py)).
+no rig, no morph architecture and no spike code path changed. Two read-only measurement scripts were added
+([`mapping_probe.py`](../../experiments/face_retargeting_spike/mapping_probe.py),
+[`constraint_probe.py`](../../experiments/face_retargeting_spike/constraint_probe.py)).
+**Revision 2 (2026-12-20):** refined after Manu's follow-up; see the change log below. The Phase-1 proposal is
+[AD-051](../architecture/AD-051-FACE-MAPPING-PHASE1.md) (PROPOSAL).
 **Asked by:** Manu, 2026-12-20 (project thread „Face-Mapping-Editor für Künstlerkontrolle entwerfen“).
-**Baseline:** `main` @ `1a557a5` (= spike branch `claude/project-thread-w61xbn`, jaw fix included).
+**Baseline:** revision 1 on `main` @ `1a557a5`; revision 2 on `main` @ `b96c3d5` (= revision 1, no change since).
 **Builds on:** [FACE_DEFORMATION_RETARGETING_MEDIAPIPE_TO_GOLLUM.md](FACE_DEFORMATION_RETARGETING_MEDIAPIPE_TO_GOLLUM.md)
 (the spike and its measurements; not repeated here), [AD-050](../architecture/AD-050-FACE-MESH-REFERENCE.md),
 [AD-042 §21](../architecture/AD-042-LIKENESS-CAMERA-M1.md) (model points), [AD-041](../architecture/AD-041-WEIGHT-PAINTING.md)
@@ -54,10 +57,33 @@ brauchte dort 61 s). Eine **Schnellvorschau** ohne Neuanpassen kostet hier 0,2�
 liegt höchstens 0,06 r neben dem vollen Ergebnis. Also: Beim Loslassen eines Markers sofort die Schnellvorschau, und
 „Neu anpassen“ als eigener Knopf.
 
-**Was du entscheiden müsstest** (§11.3): ob der Editor in Mirai gebaut wird (das ist eine Übernahme von Spike-Code
-nach `src/` und braucht eine AD), wo das Profil liegt (neben der Szene oder in ihr) und ob Marker-Änderungen
-Strg+Z bekommen (die Modellpunkte haben keins, auf deinen Wunsch). Dazu bleiben O-1 (welche Szene) und O-3 (wie viel
-Bewegung Gollum übernimmt) aus dem Spike-Bericht offen.
+**Was du entscheiden müsstest** (Revision 2, gesammelt in [AD-051 „Decisions required from Manu“](../architecture/AD-051-FACE-MAPPING-PHASE1.md#13-decisions-required-from-manu)):
+ob die Rechnung nach Mirai übernommen wird, wo das Profil liegt und wie streng die Lippen-/Lid-Prüfung sein soll.
+Strg+Z empfehle ich jetzt für Stufe 1 (dein Vorschlag, technisch sauber machbar). Offen bleiben O-1 und O-3 aus dem
+Spike-Bericht.
+
+### Revision 2 auf einen Blick (Deutsch)
+
+- **Drei Begriffe statt „eigener Marker“:** (A) ein vorhandener MediaPipe-Punkt, (B) der Ankerpunkt auf Gollum, den du
+  setzt oder ziehst, (C) ein eigener Punkt auf dem MediaPipe-Gesicht selbst. A und B gehören in Stufe 1. C kommt
+  später, das Profil kann ihn aber schon ab Stufe 1 aufnehmen, ohne neues Format (§5.0).
+- **Anatomische Gruppen schon in Stufe 1, aber nur als Prüfung:** Oberlippe, Unterlippe, Mundwinkel und Ober- und
+  Unterlid je Auge. Gemessen: Ein Oberlippen-Marker auf der Unterlippe hat einen Anpassungsfehler von nur 0,011 r
+  und fällt damit sonst nicht auf. Die Gruppenprüfung erkennt ihn sicher (§6.1a). Das dichte Zuordnen
+  einzuschränken hat in den Messungen nichts verbessert. Darum gibt es in Stufe 1 die Prüfung und noch keinen
+  Regionseditor. Gollums Polygruppen bleiben unberührt.
+- **Anker hängen an der neutralen Form:** Gespeichert wird nur Dreieck plus Gewichte. Die Vorschau, die Pose und der
+  Kiefer verschieben nur das Bild, nie die gespeicherten Daten. Gesetzt und gezogen wird in Stufe 1 nur in „Neutral“
+  (§5.5).
+- **Strg+Z ist machbar,** mit Mirais vorhandenem Muster (wie Rig und Animation: ein unveränderlicher Wert vorher und
+  nachher). Ein Schritt pro fertigem Ziehen, Esc bricht ohne Schritt ab (§4.5).
+
+### Change log
+
+| Rev. | Date | What changed |
+|---|---|---|
+| 1 | 2026-12-20 | first version (`b96c3d5`) |
+| 2 | 2026-12-20 | §5.0 source/target terminology (A existing landmark, B target anchor, C custom source point) and a profile form that holds C without a redesign; §5.5 stored vs evaluated vs displayed vs derived anchor data, neutral authoring; §6.1a minimal anatomical correspondence groups for Phase 1, measured with `constraint_probe.py`; §4.4/§4.5 UI states refined and Undo/Redo designed on the existing History pattern; §7 fingerprints split into explicit responsibilities with a validation table; §11.3 / §12 / final recommendation updated; Phase-1 AD proposal [AD-051](../architecture/AD-051-FACE-MAPPING-PHASE1.md) |
 
 ---
 
@@ -132,7 +158,7 @@ figures. A wrong marker can only be fixed by editing `features.py`.
 | Morph output, drivers | VECTOR point layers, mix −100…200 %, AD-045 drivers (`jaw_open`, lids, gaze) | AD-025, AD-045 | the retarget output stays an ordinary target |
 | Jaw / lids as articulation | `JawControl` (AD-044), `LidControl` (AD-043) | `mirai/jaw_controls.py`, `lid_controls.py` | direct |
 | MediaPipe source in the viewport | `FaceMeshReference` (image / free / frontal), „Bild einfrieren“ = mesh object in landmark order | `controllers/face_mesh.py`, AD-050 | direct (source display) |
-| Undo | Mesh change journal → `MeshDeltaCommand`; view-section data (cameras, marks, model points) deliberately **without** Undo | CLAUDE.md, AD-042 E2 | both patterns exist |
+| Undo | one linear `HistoryStack` per scene (`core/history.py`, Command = `undo`/`redo`/`description`; the app's `TranslatingHistory`, fresh on scene replacement, `application.py:3163`); mesh steps via the change journal → `MeshDeltaCommand`; **non-mesh values** as before/after commands of an immutable value (`RigCommand`, `AnimationCommand`: `scene.rig` / `scene.animation`), pushed together with `services.record_selection_history(…, mesh_step=False)`; view-section data (cameras, marks, model points) deliberately **without** Undo | `core/history.py`, `controllers/skeleton.py:191`, `controllers/animation.py:46`, AD-042 E2 | the value-command pattern fits the mapping (§4.5) |
 | Room = window configuration with one exclusive session | Paint Room, Weight Room, LookDev, Likeness, Eye Lab (`controllers/*_room.py`) | AD-027 split, SOURCE_ARCHITECTURE §2 | **the frame for the editor** |
 | Immutable source + artist correction layer bound by hash | AD-050 §7 Phase-3 proposal (`.facemesh-edit.npz`, `geometry_sha256`) | AD-050 §7 | the same principle for the profile |
 
@@ -243,26 +269,77 @@ a viewport overlay (`GLLineOverlay` / `gl_reference_lines` with AD-050's frontal
 | click a list entry | selects, frames it (optional) |
 | „aus“ toggle | disables the correspondence (it no longer enters fit or anchors) |
 | „Neu vorschlagen“ on one / all | re-runs the rule; **never overwrites origin = artist** unless the artist confirms per marker |
-| „+ eigener Punkt“ | click a landmark on the inset (468 picks on a 2-D projection), then click on Gollum |
+| „+ Zuordnung“ (concept A + B, §5.0) | click any of the 468 landmarks on the inset (the nearest projected point), then click on Gollum |
 | symmetry on | a drag on `…_R` moves `…_L` mirrored (pair by name, the `likeness_marks.pair_of` rule) |
 
 Contours (lid margins, lip line) stay automatic in the first version: their ends are the corner markers, so moving a
 corner re-traces the contour between the new corners along the rim. Editing contour vertices is phase 4.
 
-### 4.4 Feedback states
+### 4.4 Feedback states (revision 2)
 
-| State | Look (`PROVISIONAL`) | Rule |
+Three things are drawn and must never look alike: **source points** (on the inset), **target anchors** (on Gollum) and
+the **correspondence** (the line between them). Shape says what it is, colour says its state.
+
+| Element | Shape | Where |
 |---|---|---|
-| auto, ok | small dot | rule result, fit residual < 0.05 r |
-| artist | diamond | placed or confirmed by the artist |
-| unreliable ⚠ | amber | fit residual at the marker > 0.05 r, or L/R mirror mismatch > 0.15 r, or off the outer skin |
-| missing ✖ | listed, not drawn | the rule found no candidate |
-| disabled | hollow, grey | artist switched off |
-| tracked ? | magenta „?“ | after a topology change the anchor was re-snapped (`likeness_points.resnap`) |
+| MediaPipe landmark (A) | small round dot | inset only |
+| custom source point (C, later phase) | small round dot with a ring | inset only |
+| target anchor (B) | square | Gollum only |
+| correspondence | thin line inset → Gollum, **selected and hovered only** by default; „alle Linien“ toggle | across |
 
-Thresholds are engineering values (the fit's marker rms is 0.004 r and the surface median 0.033 r [M, spike]).
+| State of a correspondence | Look on the anchor and its list row (`PROVISIONAL`) | Rule |
+|---|---|---|
+| automatic proposal | grey-blue square, row „auto“ | made by a rule, untouched |
+| artist (moved, placed or confirmed) | white square with a dark rim, row „gesetzt“ | any artist action on it |
+| disabled | hollow grey square, row struck through | `enabled = false`; still saved |
+| unreliable ⚠ | amber square | group check fails (§6.1a), or fit residual > 0.05 r, or L/R mismatch > 0.15 r, or off the outer skin |
+| missing ✖ | row only | a rule found no candidate |
+| tracked ? | magenta „?“ | re-snapped after a topology change (§7.2) |
 
-### 4.5 Preview
+| Result state (status line + a badge in the panel) | Meaning |
+|---|---|
+| „Vorschau: schnell“ (amber badge) | the shown result uses the quick anchor-only update; a full fit is pending |
+| „Vorschau: vollständig“ (green badge) | the derived data match the current intent (input hash equal) |
+| „Neu anpassen nötig“ (red badge) | a change the quick tier can't show (target geometry changed, group of an entry changed, a correspondence added) |
+
+Thresholds are engineering values (the fit's marker rms is 0.004 r and the surface median 0.033 r [M, spike]). The
+measurement in §6.1a shows why the fit residual alone is not enough: a marker on the wrong lip stays at 0.011 r.
+
+### 4.5 Undo / Redo (revision 2) [V][R]
+
+Mirai's History is one linear stack per scene; a non-mesh change is an immutable value with a before/after command
+(`RigCommand`, `AnimationCommand`), pushed with `record_selection_history(…, mesh_step=False)` so the selection mirror
+stays in step [V]. The mapping fits this exactly: the room holds one immutable `FaceMapping` value (the profile's
+`intent` block) and every artist action replaces it with a new value and pushes one `FaceMappingCommand(before,
+after)`. No second history system.
+
+| Action | History |
+|---|---|
+| drag an anchor | nothing while dragging; **one step on release** (before = value at the press) |
+| Esc during a drag | anchor back to the press value; **no step** |
+| place a new anchor / add a correspondence | one step |
+| disable / enable / remove | one step each |
+| replace an automatic proposal by an artist position | the drag's step (origin auto → artist is part of the value) |
+| „Neu vorschlagen“ (all or one) | one step; artist-origin entries are not touched (§5.4) |
+| „Neu anpassen“ (full fit) | **no step**: it changes derived data only; Undo of an intent step makes the derived data stale, shown by the badge |
+| quick preview, expression choice, A/B | no step (view state) |
+
+Undo / Redo run while the room is open and no drag is held (a held drag refuses them, as the Weight Room does
+during a stroke); after Undo the room re-reads the value and refreshes the quick preview (`after_history` hook, as
+`AnimationController.after_history`). A mapping step undone outside the room simply restores the value the room will
+show next time (the same as an animation step undone outside the timeline). The History is replaced with the scene, so
+the mapping value must be released with the scene too (AD-050's lifecycle rule for the face mesh). The morph
+editing view's `TranslatingHistory.translate` would see the push: the room is refused while a morph target is edited
+(the `LikenessRoom.model_refusal` rule).
+
+### 4.6 Preview
+
+**Authoring happens in Neutral (revision 2, §5.5).** The room opens with the head at rest (pose rest, the head's
+morph mix not shown, jaw and lids at rest; the display state is saved and restored on close, the Weight Room rule).
+While a preview expression is shown the anchors are drawn where they ride on the previewed surface, hollow, and do not
+take presses; a press on one switches back to Neutral with a status line (`PROVISIONAL`; the alternative — dragging on
+the deformed preview — is safe for the data, because a hit stores triangle + barycentric only, but it makes the
+artist judge a position on a stretched face; not recommended for Phase 1).
 
 The preview shows Gollum's **shown** surface with the retargeted residual as a temporary morph (not a scene layer
 until baked) and the jaw slider at the measured value. Selector: Neutral (must be identical to rest: a check, not a
@@ -274,21 +351,46 @@ phase 2.
 
 ## 5. Landmark and surface correspondence design
 
+### 5.0 Three concepts (revision 2) [R]
+
+„Custom marker“ was ambiguous. Three different things:
+
+| | Concept | Lives on | Artist action | Evaluated per frame as |
+|---|---|---|---|---|
+| **A** | an **existing MediaPipe landmark** (one of 468) chosen as the source of a correspondence | the source | pick it on the inset | `S[i]` |
+| **B** | a **target anchor**: where that source lands on Gollum | Gollum's base cage | place / drag on the surface | not per frame: a fixed attachment (3 VertexIds + barycentric, `ModelPoint` principle) |
+| **C** | a **custom source point**: a point on MediaPipe's canonical surface between landmarks | a source triangle (3 landmark indices + barycentric) | click on the inset's surface | `Σ wₖ·S[iₖ]` over the animated source triangle |
+
+A **correspondence** is always one source (A or C) plus one target anchor (B). A and C differ only in how the source
+point is evaluated; B is the same for both.
+
+**Is C needed now? [M]** The canonical face's edges are 0.80 cm in the median (10–90 %: 0.33–1.74 cm), i.e. 0.33 r
+on Gollum's scale (similarity 0.0668 head units / cm). A wanted source position is therefore at most about half an
+edge (~0.4 cm, ~0.17 r) from the nearest of the 468 landmarks. With A + B the artist can already pick that nearest
+landmark and put its anchor exactly where he wants on Gollum. C adds sub-landmark precision on the *source* side,
+which matters where MediaPipe's points are sparse (lip roll, lid crease, spike §11.1) and where the motion differs
+strongly between neighbouring landmarks. **[R]** A and B in Phase 1, C deferred; the profile holds C from the start
+(the `source` field below is a tagged union), so adding C needs no format redesign. The algorithm change for C is
+small: `marker_pairs` and the anchor term evaluate `Σ wₖ·S[iₖ]` instead of `S[i]`.
+
 ### 5.1 What is stored [R]
 
-The **source side is never moved**: a correspondence names a MediaPipe landmark by its index in a named scheme
+The **source side is never moved** by the artist: a correspondence names its source in a named scheme
 (`mediapipe-face-mesh-468`, the canonical model identified by the hash of `face_landmarker.task`'s geometry
-metadata). The artist decides only **where it lands on Gollum** (the task's distinction).
+metadata). The artist decides **which source** (A, later C) and **where it lands on Gollum** (B).
 
 ```
 Correspondence:
+  id          7                        # stable within the profile (Undo, list selection, contours)
   name        "Mundwinkel R"           # display name; L/R pair by suffix
-  landmark    78                       # MediaPipe index (source, fixed)
+  source      {kind: landmark, index: 78}                     # A
+            | {kind: surface, corners: [[78, .6], [95, .3], [88, .1]]}   # C (later): source triangle + barycentric
+  group       "mouth_corner_R"         # semantic correspondence group (§6.1a); from the source, never from Gollum
   kind        point | contour_end      # contours are derived between their ends
-  target      SurfaceAnchor            # see 5.2
+  target      {corners: [[vid, w] ×3], rest: [x, y, z]}         # B, see 5.2 and 5.5
   origin      auto | artist
   enabled     true
-  rule        "mouth_corner"           # which proposal rule made it (for „Neu vorschlagen“)
+  rule        "mouth_corner"           # which proposal rule made it (for „Neu vorschlagen“); null for artist-added
 ```
 
 ### 5.2 Target representation: triangle + barycentric [R]
@@ -332,6 +434,27 @@ shape as the stiffness reference), so it is **not** a substitute for „Neu anpa
 unique extreme, distance to the next candidate, L/R agreement). The editor shows them; nothing else changes in the
 rules. The fit residual per marker (after the full fit) is the second signal. Both feed §4.4.
 
+**„Neu vorschlagen“ (revision 2):** runs the rules again and rewrites only entries with `origin = auto`; an entry with
+`origin = artist` is never moved, and a disabled entry stays disabled. When the new rule result for an artist entry
+differs by more than 0.1 r, the row shows „Vorschlag weicht ab“ with a one-click „Vorschlag übernehmen“ (its own Undo
+step). Artist-added correspondences have no rule and are never touched.
+
+### 5.5 Stored, evaluated, displayed, derived (revision 2) [V][R]
+
+The artist's anchor must mean "this point of Gollum's **neutral** face". Four things are kept apart:
+
+| Layer | What | Changes when | Never changes when |
+|---|---|---|---|
+| **stored intent** | `corners` (3 VertexIds + barycentric) and `rest` (Σ w·p on the base cage, kept to re-snap) | the artist places, drags, re-proposes; a topology review re-snaps; `rest` follows a base-cage edit (refreshed as `LikenessRoom.model_points_step` does, so a re-snap starts from the last good place) | a preview, a pose, the jaw / lid rig, morph sliders, SubD, a full re-fit |
+| **evaluated rest position** | Σ w·p over the **base mesh** positions | the base cage itself is edited (sculpt, Move) | preview, pose, morph mix |
+| **displayed position** | Σ w·p over the **shown** stage (`query_mesh`: morph mix, posed skin, the preview stage) | every frame the display changes | — (drawing only, never written back) |
+| **derived** | fit, dense correspondence, factorisations, quick-preview solver | its input hash changes (§7.2) | — |
+
+Rules: a hit on the shown surface stores only `corners` (the hit triangle's ids and weights); `rest` is computed from
+the base mesh, not from the shown surface (`LikenessRoom.place_model_point` already does this [V]). No code path
+writes `corners` or `rest` from a displayed position. Authoring is done in Neutral (§4.6); a re-fit consumes the
+evaluated rest positions only.
+
 ---
 
 ## 6. Region and influence editing design
@@ -351,7 +474,7 @@ Storage options:
 | Option | For | Against |
 |---|---|---|
 | `Mesh.face_regions` (polygroups) | Undo, inheritance, file for free | slot holds ZBrush polygroups on object 9; app enforces one group per face; mapping regions would erase them |
-| a second, mapping-owned set of `FaceRegion` values (FaceIds) in the profile, inheritance via `regions.inherit` on load | no clash, reuses value type and rule | Undo only if the profile edit is journaled (open D-3) |
+| a second, mapping-owned set of `FaceRegion` values (FaceIds) in the profile, inheritance via `regions.inherit` on load | no clash, reuses value type and rule | Undo through the mapping value's commands (§4.5) |
 | per-vertex labels | simple | borders between vertices undefined; faces are what the artist selects |
 
 **[R]** the second option. Regions do three jobs, each switchable:
@@ -362,6 +485,53 @@ Storage options:
 2. **Gain** per region (0–150 %, `PROVISIONAL` range).
 3. **Handling mode** per region: *transfer* (DT + anchors), *rig* (jaw/chin, lids later: articulation through the
    controls, residual only), *locked* (no motion), *follow* (no own motion, smooth fill, e.g. scalp edge).
+
+### 6.1a Minimal correspondence groups for Phase 1 (revision 2) [M][R]
+
+Influence ("how strongly") and correspondence constraints ("what may match what") are different things. The second one
+is needed early; the first one can wait.
+
+**Measured** with [`constraint_probe.py`](../../experiments/face_retargeting_spike/constraint_probe.py) (input:
+MediaPipe canonical face, Head_09 object 9, the synthetic Stretched; container, Python 3.13, NumPy 2.5). Groups: upper /
+lower lip, upper / lower lid per eye; source triangles labelled by the side of their centroid against MediaPipe's inner
+lip loop / lid loop, Gollum vertices against his own lip line / lid margin (the spike's contours). 400 source
+triangles and 756 Gollum vertices fall into a group.
+
+| Case | dense vertex mismatches | triangle mismatches (what DT reads) | marker's group check | fit residual at the marker | Stretched change vs auto, plain / dense match restricted to compatible groups |
+|---|---|---|---|---|---|
+| automatic markers | 5 (all 0.27–0.77 r from a mouth / eye corner) | 0 | — | — | — |
+| `stomion_up` (landmark 13, upper lip) dragged onto the lower lip | 7 | 3 | **upper → lower: caught** | 0.011 r | 0.054 / 0.054 r |
+| `lid_up_R` (159) dragged onto the lower lid | 5 | 0 | **upper → lower: caught** | 0.027 r | 0.073 / 0.073 r |
+| `mouth_R` dragged 0.3 r up | 5 | 1 | corner (no group) | 0.003 r | 0.087 / 0.088 r |
+
+Reading:
+- The automatic correspondence is already group-consistent where DT reads it (0 triangle mismatches); the 5 vertex
+  mismatches sit at the corners, where "upper" and "lower" meet by definition.
+- A **wrong marker** is the real danger, and the fit residual **does not reveal it** (0.011 / 0.027 r, below any useful
+  threshold: the marker weight forces the fit onto it). The group check catches both cases with no false alarm on the
+  automatic markers.
+- Restricting the **dense** match to compatible groups changed nothing measurable (the error sits in the marker's own
+  anchor, and the contours dominate the fit). So a dense restriction is not the Phase-1 fix; it stays a Phase-2 option
+  with a seam band at the corners.
+- On the synthetic Stretched the visible effect of a wrong marker is small (≤ 0.09 r) because the jaw rig opens the
+  mouth; on a real take with lip motion it can be larger [H]. The check is cheap and binary, so it is worth having
+  from the start.
+
+**[R] Phase 1:** a fixed table of **semantic groups** per source scheme, assigned by the source (never by the artist):
+`lip_upper`, `lip_lower`, `mouth_corner_R/L` (compatible with both lips), `lid_upper_R/L`, `lid_lower_R/L`,
+`eye_corner_in/out_R/L` (compatible with both lids), `none` (brows, nose, cheeks, chin, …). The corners are explicit
+entries, not a majority vote: by majority the inner mouth corner 78 came out "lower" [M]. Gollum's side is found
+automatically from his lip line and lid margins (the spike's contours) and stored as **derived** data. Each
+correspondence is validated on place, drag, re-propose and load: an anchor in the opposite group is shown ⚠ with the
+reason („Oberlippen-Punkt liegt auf der Unterlippe“) and is **excluded from the fit until confirmed** (a confirm is an
+Undo step; Manu may want a hard refusal instead, AD-051 decision). No region editor, no painting.
+
+**Jaw (Phase 1):** not a group but an invariant: the whole rigid jaw is always removed from the source and given to
+the jaw control (`jaw.remove`, spike §6.3), and no correspondence or setting can switch that off. When the head has a
+morph driven by `jaw_open` (Head_14's `Jaw_Open`), the room shows it and offers the preview with and without it.
+
+**Polygroups:** nothing of this touches `Mesh.face_regions`. The target-side groups are vertex labels in the derived
+block; the Phase-2 regions are a separate, mapping-owned face set (§6.1).
 
 ### 6.2 Influence: where the mask acts [M][R]
 
@@ -392,7 +562,7 @@ The realised gain at 0.5 is 0.6 because the smoothing widens the band: the UI mu
 
 Reuse the Weight Room's footprint, stroke buffer, ray sampling, symmetry and heatmap (AD-041); Add / Subtract /
 Replace / Smooth become `soft_target(old, goal, S)` on one scalar per vertex (no bone remainder rule). One History
-entry per stroke if the mask is journaled (D-3/D-4). Heatmap colours: grey = 0 (protected), blue → red = 0 → 1, a
+entry per stroke through the mapping value's commands (§4.5; storage D-4). Heatmap colours: grey = 0 (protected), blue → red = 0 → 1, a
 hatch or outline for *locked* and for *rig*-handled regions (jaw), so "this area moves through the jaw control, not
 the morph" is visible.
 
@@ -408,59 +578,90 @@ the morph" is visible.
 
 ---
 
-## 7. Mapping profile structure [R]
+## 7. Mapping profile structure [R] (revised in revision 2)
 
-Principle: **artist intent** and **derived data** are separate blocks. Intent is never rewritten by an algorithm;
-derived data carries the fingerprint of everything it was computed from and is recomputed when that changes.
+Principle: three blocks with different owners. **`intent`** is the artist's work and is never rewritten by an
+algorithm. **`algorithm`** names the method and its parameters. **`derived`** is everything computed from the two plus
+the target geometry; it carries the hash of exactly those inputs and is dropped and recomputed when they change.
+
+### 7.1 Schema
 
 ```jsonc
 {
-  "schema": "mirai-face-mapping/1",                      // evolves the spike's mirai-face-retarget-profile/0
+  "schema": "mirai-face-mapping/1",                       // evolves the spike's mirai-face-retarget-profile/0
   "source": {
     "scheme": "mediapipe-face-mesh-468",
-    "canonical_sha256": "…",                              // geometry metadata inside face_landmarker.task
-    "requirements": { "neutral_frames_min": 15, "matrix": true }   // what a take must provide; no take data here
+    "canonical_sha256": "…",                               // geometry metadata inside face_landmarker.task
+    "groups_version": 1,                                   // the fixed semantic group table of this scheme (§6.1a)
+    "requirements": { "neutral_frames_min": 15, "matrix": true }   // what a take must provide; no take data
   },
   "target": {
     "object_name": "Gollum_Kopf", "object_id": 18,
-    "topology": { "vertices": 3775, "faces": "…", "sha256": "…" },  // over sorted VertexIds + face→vertex lists
-    "rest_sha256": "…",                                   // rest positions; mismatch = warning, not refusal
-    "eye_objects": ["Auge_Links", "Auge_Rechts"], "jaw_control_bone": 1, "lid_controls": [ … ]
+    "topology_sha256": "…",                                // §7.2: sorted VertexIds + every face's vertex-id cycle
+    "rest_sha256": "…",                                    // §7.2: rest positions of the cage, quantised to 1e-6
+    "rig_sha256": "…",                                     // jaw open pose, lid controls, eye centres/radii used
+    "eye_objects": ["Auge_Links", "Auge_Rechts"]
   },
-  "intent": {                                             // ← the artist's work
+  "intent": {                                              // ← the artist's work; Undo steps change only this
+    "next_id": 31,
     "correspondences": [
-      { "name": "Mundwinkel R", "landmark": 78, "kind": "point",
+      { "id": 7, "name": "Mundwinkel R",
+        "source": { "kind": "landmark", "index": 78 },     // A; later C: {"kind": "surface", "corners": [[i, w] ×3]}
+        "group": "mouth_corner_R",
+        "kind": "point",
         "target": { "corners": [[1201, 0.62], [1202, 0.21], [1310, 0.17]], "rest": [-0.31, 0.12, 0.44] },
-        "origin": "artist", "enabled": true, "rule": "mouth_corner" } ],
-    "regions":   [ { "name": "Oberlippe", "faces": [ … ], "mode": "transfer", "gain": 0.9 } ],
-    "influence": { "values": { "1201": 0.6 }, "falloff": 2 },    // sparse; default 1 inside coverage
-    "global":    { "strength": 1.0, "jaw_mapping": { "mode": "same_angle" }, "lids": "guard" }
+        "origin": "artist", "enabled": true, "confirmed_group_override": false, "rule": "mouth_corner" } ],
+    "global": { "strength": 1.0, "jaw_mapping": { "mode": "same_angle" } }
+    // phase 2: "regions" (mapping-owned face sets), phase 3: "influence" (sparse per VertexId)
   },
   "algorithm": { "name": "hybrid", "version": 1,
                  "params": { "anchor_mu": 4.0, "coverage_near_r": 0.25, "coverage_far_r": 0.9,
                              "oval_band_r": 1.2, "inner_stiffness": 0.02 } },
-  "derived": {                                           // ← recomputable cache, may be dropped
-    "inputs_sha256": "…",                                 // hash(intent + target.topology + algorithm)
-    "fit": "…", "correspondence": "…"                     // optional; recomputed when the hash differs
+  "derived": {                                             // ← may be dropped at any time
+    "inputs_sha256": "…",                                  // hash(intent minus names, algorithm, target.*_sha256)
+    "target_groups": "…",                                  // Gollum-side group labels (§6.1a)
+    "fit": "…", "correspondence": "…"                      // optional cache
   }
 }
 ```
 
-**Validation on load [R]:** same topology hash → apply. Different hash but the anchors' VertexIds alive → apply,
-re-evaluate rests, mark changed anchors *tracked*. Dead VertexIds → `resnap` from the stored rest and mark *tracked*;
-more than a few tracked or a different object → **refuse** with a status line, never apply silently. Regions keep dead
-FaceIds and filter on read (AD-REGIONS-01 §1.5).
+Unknown keys are kept on save (a newer phase's blocks survive an older reader). A key whose meaning would change gets a
+new name, never a new meaning. No take path, no frame, no performer neutral, no image is ever stored.
 
-**Reuse across recordings and performers:** the profile holds no frame, no take path, no performer neutral. A take
-needs its own neutral range (spike §5.1); that belongs to the take (a frame range next to the `.facemesh.npz`), not to
-the character.
+### 7.2 Fingerprints and their responsibilities
 
-**Algorithm upgrades:** a new algorithm version reads `intent` unchanged, ignores `derived` (hash mismatch) and
-recomputes. Parameters whose meaning changes are renamed, not reinterpreted. Region modes and gains are defined on
-the residual (§6.2), so they mean the same for any transfer method.
+| Fingerprint | Covers | Answers |
+|---|---|---|
+| `topology_sha256` | the set of live VertexIds and each face's vertex-id cycle | "do the stored anchors still name real triangles?" |
+| `rest_sha256` | rest positions of the base cage | "is the shape the derived data were fitted to still the same?" |
+| `rig_sha256` | jaw open pose and curve, lid controls, eye centres and radii | "do the jaw split and the eye guard still see the same rig?" |
+| `inputs_sha256` (in `derived`) | intent (without display names) + algorithm + the three above | "may this cache be reused?" |
 
-**Where it lives** is open (D-2): a sidecar next to the scene (`<scene>.facemap.json`, the AD-050 §7 sidecar
-principle) or a section of the scene file (the AD-042 model-point precedent). This task introduces neither.
+### 7.3 Validation on load and on every return to the room
+
+| Case | Anchors (intent) | Derived | Artist is told |
+|---|---|---|---|
+| everything equal | used as stored | reused | nothing |
+| other object, or `object_name` differs and no matching topology | not applied | not used | refusal: „Profil gehört zu einem anderen Kopf“ |
+| topology changed, an anchor's 3 VertexIds alive | kept (barycentric unchanged; `rest` re-evaluated); if the three no longer share a face (a split ran between them, the point may lift off a little, AD-042 §21) it is marked ? | **dropped** | „Topologie geändert – Zuordnung prüfen“ |
+| topology changed, an anchor's ids dead | `resnap` from the stored `rest` to the nearest base-surface point, marked tracked ? (needs confirm) | **dropped** | count of tracked anchors; above 20 % of the enabled ones (`PROVISIONAL`) the profile opens read-only until „Alle prüfen“ |
+| topology equal, rest geometry changed (sculpt, Move) | kept (same triangle, same barycentric); `rest` re-evaluated | **dropped** | „Form geändert – Neu anpassen nötig“ (red badge) |
+| rig changed only | kept | jaw/eye parts of derived **dropped** | „Rig geändert – Neu anpassen nötig“ |
+| algorithm version newer than the cache | kept | **dropped** | nothing beyond the badge |
+| source canonical hash differs | kept | **dropped** | „Anderes MediaPipe-Modell – Neu anpassen nötig“ |
+
+Never: reuse a derived cache whose `inputs_sha256` differs; move an anchor whose ids are alive; apply anything
+silently to another object. A re-snapped anchor keeps `origin` but is not `confirmed` until the artist touches or
+confirms it (the AD-042 „Nachgeführte bestätigen“ rule).
+
+### 7.4 Reuse and upgrades
+
+The profile is per character and reusable for every take and performer: a take brings its own neutral range. A new
+algorithm version reads `intent` unchanged, finds `inputs_sha256` different and recomputes. Region modes, gains and
+influence (later phases) act on the rest-space residual (§6.2), so they mean the same for any transfer method.
+
+**Where it lives** is a Phase-1 decision (AD-051): a sidecar next to the scene or a section of the scene file. This
+research task introduces neither.
 
 ---
 
@@ -518,7 +719,7 @@ Output stays an ordinary morph target (path A) or the offline cache (path B, nee
 | Preview | morph mix as a temporary target, jaw slider value, A/B | preview target slot |
 | Retarget computation | spike `register`, `transfer`, `jaw`, `features` (NumPy only) | **promotion** into `src/mirai/face_retarget/` (AD, Manu) |
 | Persistence | view-section (AD-042) or sidecar (AD-050 §7) | profile reader/writer |
-| Undo | Mesh journal (if regions/influence live in the mesh) or none (AD-042 E2) | depends on D-3 |
+| Undo | History value commands (`RigCommand` / `AnimationCommand` pattern, §4.5) | `FaceMappingCommand` |
 | Panel | AD-030 ImGui panel; a panel reads state and calls `Application` | one panel |
 
 Not needed: a separate editor, a node system, new picking, new GL features, SciPy.
@@ -574,52 +775,46 @@ Not needed: a separate editor, a node system, new picking, new GL features, SciP
 | Stability over frames | per-frame residual on a take with a fixed profile; jitter vs source noise | test (needs a take) |
 | Gollum's topology and proportions | same VertexIds, morph on the head object only, proportion ratios | test |
 
-### 11.3 Offene Entscheidungen für Manu (Deutsch)
+### 11.3 Offene Entscheidungen für Manu (Deutsch, Revision 2)
 
-- **D-1 Übernahme nach Mirai:** Der Editor braucht Mirais Viewport, also müsste die Rechnung des Spikes nach `src/`
-  wandern (mit AD). Ja, und wann?
-- **D-2 Wo liegt das Profil?** Als eigene Datei neben der Szene (wie für die Face-Mesh-Korrekturen vorgeschlagen)
-  oder in der Szene (wie die Modellpunkte)?
-- **D-3 Strg+Z für Marker?** Die Modellpunkte haben bewusst keins („wie die Kameras“). Für eine längere
-  Zuordnungsarbeit wäre Undo vielleicht wertvoll. Gleich wie die Modellpunkte oder mit Undo?
-- **D-4 Einfluss-Werte** (erst Stufe 3): im Profil oder als Punkt-Layer am Kopf (dann Undo und Topologie gratis, aber
-  eine neue Bedeutung im Szenenformat)?
-- Weiter offen aus dem Spike: **O-1** welche Szene (Head_14 liegt nicht im Git), **O-3** wie viel Bewegung Gollum
-  übernimmt (mit Regionen später pro Region), **O-4** Lider über die Lid-Regler, **O-5** Kiefer gleicher Winkel oder
-  gleiche Öffnung.
+Für Stufe 1 gesammelt mit Empfehlung in [AD-051 §13](../architecture/AD-051-FACE-MAPPING-PHASE1.md#13-decisions-required-from-manu):
+Übernahme der Rechnung nach `src/` (A-1, früher D-1), Ort des Profils (A-2, früher D-2), Strg+Z (A-3, früher D-3,
+Empfehlung: ja, wie bei Rig und Animation), Strenge der Lippen-/Lid-Prüfung (A-4), Ziehen nur in „Neutral“ (A-5). Später: **D-4** Einfluss-Werte (Stufe 3), eigene
+Quellpunkte C (Stufe 2). Weiter offen aus dem Spike: **O-1** welche Szene, **O-3** wie viel Bewegung Gollum
+übernimmt, **O-4** Lider über die Lid-Regler, **O-5** Kiefer gleicher Winkel oder gleiche Öffnung.
 
 ---
 
-## 12. Phased implementation roadmap
+## 12. Phased implementation roadmap (revision 2)
 
 | Phase | Content | Mirai change | Decision needed |
 |---|---|---|---|
-| **0** (spike, 1 session, optional) | spike reads a profile (`--profile`): enabled flags, artist anchors (barycentric), extra landmarks; writes the topology fingerprint; the ⚠ rule printed per marker | none (experiment) | — |
-| **1 smallest useful editor** | room „Gesicht zuordnen“; markers from the proposer; select / drag / disable / add / „Neu vorschlagen“ (artist wins); inset + selected line; quick preview on release; „Neu anpassen“; global strength and jaw mapping; preview Neutral / Compressed / Stretched with A/B; profile save / load with validation | `src/mirai/face_retarget/` (promoted hybrid) + room + tool + panel | **D-1 (AD), D-2, D-3** |
-| 2 regions | regions proposed from MediaPipe labels; boundary correction with face selection; region modes (transfer / rig / locked / follow); per-region gain; region constraint in the correspondence | profile regions | O-3 |
-| 3 influence brush | scalar influence painting (Weight Room brush), heatmap of the effective mask, locks with outward falloff | brush write rule | D-4 |
-| 4 refinement | contour editing; lids via lid controls (O-4); takes as preview source (frame scrub); bake set of expressions | lid split | O-4 |
+| 0 (spike, optional) | the spike reads a profile (`--profile`): enabled flags, barycentric anchors, extra landmarks, group check, fingerprints | none (experiment) | — |
+| **1 smallest coherent editor** ([AD-051](../architecture/AD-051-FACE-MAPPING-PHASE1.md)) | room „Gesicht zuordnen“ in Neutral; A + B correspondences: select, drag, disable / enable, add (landmark on the inset → anchor on Gollum), remove, „Neu vorschlagen“ (artist wins); semantic group check (lips, corners, lids) with ⚠ and exclusion until confirmed; jaw invariant; inset + selected line; quick preview on release, „Neu anpassen“, badges; Neutral / Compressed / Stretched with A/B; Undo / Redo per action; profile save / load with the §7.3 validation | `src/mirai/face_retarget/` (promoted hybrid) + room + tool + panel + preview stage | AD-051 §13 |
+| 2 regions + C | regions proposed from MediaPipe labels; boundary correction with face selection; modes (transfer / rig / locked / follow) and per-region gain; dense match restricted with a corner seam band; custom source points (C) | profile regions | O-3 |
+| 3 influence brush | scalar influence painting (Weight Room brush), effective-mask heatmap, locks with outward falloff | brush write rule | D-4 |
+| 4 refinement | contour editing; lids via lid controls (O-4); takes as preview source; bake a set of expressions | lid split | O-4 |
 | 5 performances | offline cache playback (spike §10.2) | own AD | O-6 |
 
-### Final recommendation: the smallest useful first implementation [R]
+### Final assessment (revision 2) [R]
 
-**Phase 1, and nothing more:** a Face Mapping room that shows the proposed markers on Gollum, lets the artist drag
-them over the surface, switch them off, add a missing one and re-propose the rest without losing his corrections,
-previews Compressed / Stretched before and after with a ~1 s quick update on release and an explicit „Neu
-anpassen“, and saves all of it as a validated profile.
-
-- **Minimum controls:** drag, disable, add, re-propose (artist wins), preview with A/B, global strength, jaw mapping,
-  save / load. That addresses L1, L3, L6, L7, L8 and L9; L4 and L5 wait for phase 2.
-- **Existing viewport:** yes. The AD-042 model point (triangle + barycentric, resnap, tracked) and the marks tool are
-  the template; `pick_face` / `face_hit` and the GL point and line overlays do the rest. No new picking, no new GL.
-- **Regions and painting:** later. Influence acts on the residual after the transfer (measured, §6.2), so phase 1
-  needs no hook for it, and regions can be proposed automatically from MediaPipe's labels in phase 2.
-- **Profiles that survive better algorithms:** intent (correspondences, regions, influence, global choices) separate
-  from derived data (fit, correspondence) with an input hash and an algorithm version; influence and regions defined
-  on the residual; topology fingerprint with resnap-or-refuse.
-
-Phase 1 needs D-1 first (promotion into `src/`, Type C architecture gate, Opus 5.5 high). Phase 0 can run before it
-in the experiment without any decision (Sonnet 5 high), if Manu wants marker overrides in the spike right away.
+1. **Is the Phase-1 scope enough for genuine control?** Yes, once it includes what revision 2 adds: the artist chooses
+   *which* source landmark drives *which* point of Gollum (A + B, any of the 468), can switch any pair off, his work is
+   never overwritten by a re-proposal, every step is undoable, and an anatomically wrong pair is flagged instead of
+   silently fitted. Strength per region (O-3) is the one control it still lacks; that is Phase 2.
+2. **Essential anatomical constraints from the start:** upper vs lower lip with explicit mouth corners, upper vs lower
+   lid per eye with explicit eye corners, checked per correspondence; and the jaw invariant (the rigid jaw always goes
+   to the rig). Measured: the group check catches a wrong-lip or wrong-lid marker that the fit residual hides. A
+   dense-match restriction is not needed in Phase 1.
+3. **Custom source points (C):** deferred to Phase 2. The nearest of the 468 landmarks is at most ~0.4 cm (~0.17 r)
+   away, and A + B already let the artist place its target freely. The profile's `source` union holds C from day one.
+4. **Undo / Redo:** feasible without bending the architecture: one immutable mapping value, one before/after command
+   per action (the `RigCommand` / `AnimationCommand` pattern), pushed with the selection mirror, refused only during a
+   held drag. Esc cancels a drag without a step; a full re-fit is not a step.
+5. **Smallest coherent first implementation:** [AD-051](../architecture/AD-051-FACE-MAPPING-PHASE1.md) — the room,
+   the correspondence list with A + B, the group check, the quick / full preview tiers, Undo, and a validated profile;
+   the hybrid maths promoted unchanged into `src/mirai/face_retarget/` with the three small extensions it needs
+   (barycentric anchors, enable flags, group check).
 
 ## References
 
