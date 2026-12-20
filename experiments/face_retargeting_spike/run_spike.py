@@ -75,28 +75,56 @@ class Character:
         self.partners = mt.mirror_partners(self.tm.V)
         self.jaw_info = io.jaw_info(self.info)
         self.mandible = jaw.mandible_landmarks(neutral, self.Tm)
-        self.jaw_w = jaw.weights(neutral)
+        self.jaw_w_modes = dict(height=jaw.weights_by_height(neutral), topology=jaw.weights(neutral, self.Tm))
+        rig_w = self.rig_jaw_weights()
+        if rig_w is not None:
+            self.jaw_w_modes["rig"] = rig_w
+        self.jaw_max_deg = None  # --jaw-max-deg: the performer's angle that gives Gollum's 100 % (O-5)
+        self.jaw_mode = "measured"  # per frame (jaw.participation); the fixed maps stay for the comparison
         self.face_tris = (self.corr.v_weight[self.tm.T] > 0).any(1)
+
+    def rig_jaw_weights(self):
+        """Per MediaPipe landmark, the jaw-bone skin weight of Gollum at the landmark's place on his skin (the fit):
+        the source jaw motion is removed exactly where and as much as Gollum's own rig will put it back, so the morph
+        keeps only what the rig does not do (no double jaw, no missing jaw at the lips and corners). None without a
+        jaw control or skin."""
+        if not (self.jaw_info and self.tm.skin):
+            return None
+        bone = int(self.jaw_info["bone_id"])
+        wv = np.zeros(len(self.tm.V))
+        for row, pairs in self.tm.skin.items():
+            wv[row] = sum(float(w) for b, w in pairs if int(b) == bone)
+        To = self.tm.T[self.mk["outer"][self.tm.T].all(1)]
+        tri, bary, _, _ = G.closest_on_triangles(self.fit.S_fit, self.tm.V, To)
+        return np.clip((bary * wv[To[tri]]).sum(1), 0.0, 1.0)
 
     # -- transfer ------------------------------------------------------------------------------------------------------
 
     def plain(self, method, S0, S1):
         return tr.METHODS[method](self.setup, S0, S1)
 
-    def hybrid(self, S0, S1, method="dt_anchored", guard=True):
+    def hybrid(self, S0, S1, method="dt_anchored", guard=True, jaw_max_deg=None, partial=False):
         """Jaw separated: (jaw fraction, rest-space residual target positions, final posed positions, angle). The rest
-        space residual is kept off the eyeballs (`transfer.eye_guard`)."""
+        space residual is kept off the eyeballs (`transfer.eye_guard`).
+
+        The performer's **whole** rigid jaw motion is always taken out of the source; the jaw slider gets
+        angle / `jaw_max_deg` clamped to 0..100 % (default `jaw_max_deg` = Gollum's own open angle = "same angle").
+        An opening beyond Gollum's range is therefore lost, not pushed into the morph: Manu's take (25° against
+        Gollum's range) showed that a jaw remainder in the morph drags the lower lip down to the chin while the chin,
+        held by the neck, cannot follow (research doc §6.3). `partial=True` keeps the old behaviour for comparison."""
         angle, R, t = jaw.estimate(S0, S1, self.mandible)
-        open_deg = self.jaw_info["open_degrees"] if self.jaw_info else 0.0
-        f = min(max(jaw.gollum_fraction(angle, open_deg), 0.0), 1.0)
+        open_deg = (self.jaw_info or {}).get("open_degrees") or 0.0
+        ref = jaw_max_deg or self.jaw_max_deg or open_deg
+        f = min(max(jaw.gollum_fraction(angle, ref), 0.0), 1.0)
         S_res = S1
         if f > 0:
-            q = min(1.0, f * open_deg / angle)  # the part of the rotation Gollum's jaw takes over
-            if q >= 1.0:
-                S_res = jaw.remove(S1, R, t, self.jaw_w)
-            else:
-                Rq = _rot_fraction(R, q)
-                S_res = jaw.remove(S1, Rq, _partial_t(S0[self.mandible], R, t, q, Rq), self.jaw_w)
+            q = min(1.0, f * open_deg / angle) if partial else 1.0
+            Rq, tq = (R, t) if q >= 1.0 else (_rot_fraction(R, q), None)
+            if tq is None:
+                tq = _partial_t(S0[self.mandible], R, t, q, Rq)
+            w = (jaw.participation(S0, S1, Rq, tq, self.Tm) if self.jaw_mode == "measured"
+                 else self.jaw_w_modes[self.jaw_mode])
+            S_res = jaw.remove(S1, Rq, tq, w)
         X_res = self.plain(method, S0, S_res)
         if guard:
             X_res = tr.eye_guard(self.tm.V, X_res, self.eyes, T=self.tm.T)
@@ -289,6 +317,8 @@ def main(argv=None) -> int:
     ap.add_argument("--deformed-rows", default=None, help="comma-separated row numbers")
     ap.add_argument("--vfov", type=float, default=mf.MEDIAPIPE_VERTICAL_FOV_DEG,
                     help="vertical field of view the matrices were computed with (MediaPipe: 63)")
+    ap.add_argument("--jaw-max-deg", type=float, default=None,
+                    help="performer jaw angle that opens Gollum's jaw 100 %% (default: Gollum's own open angle)")
     ap.add_argument("--by-frame", action="store_true",
                     help="--neutral-row / --deformed-rows are source frame numbers (as in 'Face Mesh Frame 042')")
     ap.add_argument("--no-figures", action="store_true", help="skip the pictures (no matplotlib needed)")
@@ -324,6 +354,7 @@ def main(argv=None) -> int:
     C = mf.canonical(a.model)
     log(f"Scene {Path(a.scene).name}, object {a.object}")
     ch = Character(a.scene, a.object, C, log)
+    ch.jaw_max_deg = a.jaw_max_deg
     log(f"  target '{ch.tm.name}': {len(ch.tm.V)} vertices, {len(ch.tm.faces)} faces, {len(ch.tm.T)} triangles; "
         f"skin rows {len(ch.tm.skin)}; morphs {list(ch.tm.morphs)}; eye radius r = {ch.r:.4f}")
     log(f"  setup timing: " + ", ".join(f"{k} {v:.2f}" for k, v in ch.timing.items()))

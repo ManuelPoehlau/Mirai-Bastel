@@ -102,3 +102,18 @@ def test_gollum_identity_and_scene_copy(tmp_path):
     tm2 = io.target_mesh(info2, rs.DEFAULT_OBJECT)
     assert "spike test" in tm2.morphs
     assert np.allclose(tm2.morphs["spike test"], d)
+
+
+@needs_model
+def test_jaw_participation_never_amplifies():
+    """Points that rode on the jaw lose their jaw motion; points that stayed are not thrown back (the bug that
+    pulled Gollum's lower lip to the chin on Manu's take, research doc §6.3)."""
+    C = mf.canonical(MODEL)
+    T = mf.topology()
+    S = mf.expression(C, "stretched", jaw_deg=25.0)
+    angle, R, t = jaw.estimate(C, S, jaw.mandible_landmarks(C, T))
+    w = jaw.participation(C, S, R, t, T)
+    assert w[mf.LOWER_LIP_IN] > 0.9 and w[mf.CHIN_FRONT] > 0.9 and w[mf.UPPER_LIP_IN] < 0.05
+    r = jaw.remove(S, R, t, w) - C
+    d = S - C
+    assert (np.linalg.norm(r, axis=1) <= np.linalg.norm(d, axis=1) + 1e-9).all()

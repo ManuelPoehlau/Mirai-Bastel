@@ -239,7 +239,7 @@ def _rot_x(P, angle, y0, z0, w):
     return out
 
 
-def expression(C: np.ndarray, kind: str, amount: float = 1.0) -> np.ndarray:
+def expression(C: np.ndarray, kind: str, amount: float = 1.0, jaw_deg: float = 14.0) -> np.ndarray:
     """A synthetic expression on the canonical face `C` (cm). ``stretched``: jaw dropped 14°, brows and forehead up,
     upper lids up, lower lids down, mouth corners in and down, cheeks pulled down. ``compressed``: brows down and
     together, squint, nose wrinkled, upper lip raised, lips pushed forward and narrowed, cheeks raised, chin up.
@@ -297,7 +297,7 @@ def expression(C: np.ndarray, kind: str, amount: float = 1.0) -> np.ndarray:
     if kind == "stretched":  # the jaw turns about an axis near the ears (TMJ): lower lip, chin, lower cheeks
         band = 0.55 + 0.45 * np.abs(x)  # wider transition toward the sides (masseter), no shear at the outline
         w = _smooth((C[UPPER_LIP_IN, 1] - 0.05 - y) / band)
-        P = _rot_x(P, math.radians(14.0) * amount, 0.3, -6.5, w)
+        P = _rot_x(P, math.radians(jaw_deg) * amount, 0.3, -6.5, w)
     return P
 
 

@@ -1,6 +1,7 @@
 # Face deformation retargeting: MediaPipe → Gollum (research, 2026-12-19)
 
 **Status:** research and feasibility spike (Type B). No decision, no Artist verdict, nothing in `src/` changed.
+**Updated 2026-12-20:** jaw split reworked after Manu's first run on his own take (§6.3, §7.5); numbers re-measured.
 **Asked by:** Manu, 2026-12-19 (project thread "Gesichtsdeformation von MediaPipe auf Gollum übertragen").
 **Baseline:** `main` @ `ebad9e2` (2026-12-19). **Prototype:** [`experiments/face_retargeting_spike/`](../../experiments/face_retargeting_spike/README.md).
 **Pictures:** [`face_retargeting_assets_2026-12-19/`](face_retargeting_assets_2026-12-19/) (synthetic input only).
@@ -29,6 +30,10 @@ verlässlichste Grundlage ist aber **weder reiner Deformation Transfer noch rein
    die Brauen kamen ohne Anker nur zu ~20–30 % an, mit Anker zu ~70–80 % (gemessen, §3.4).
 4. Die **Augäpfel** sind Gollums eigene; die Lider werden nur daran gehindert, in den Augapfel zu tauchen.
    Zähne, Zunge und Mundinnenraum bleiben unangetastet; die Unterzähne folgen dem Kiefer wie heute.
+
+**Erster Lauf mit deiner Aufnahme (20.12.):** die Unterlippe zog bei Stretched fast bis zur Kinnspitze. Ursache und
+Behebung in §6.3/§7.5 (Bild 11): der Kieferanteil wird jetzt je Punkt aus der Aufnahme gemessen und ganz an Gollums
+Kiefer-Regler gegeben; eine Öffnung über Gollums Bereich hinaus geht verloren statt die Lippe zu ziehen.
 
 **Was du siehst** (Bild 6): Compressed zieht Brauen runter und zusammen, kneift die Lider, schiebt Lippen und Wangen
 vor; Stretched hebt Brauen und Oberlider, öffnet den Mund über Gollums Kiefer (86 %). Das ist ein **synthetischer**
@@ -64,7 +69,7 @@ gedämpft/verstärkt nach seiner Anatomie).
 | one-time **correspondence** (markers + lid/lip contours → TPS → regularised closest-point fit, on MediaPipe's *canonical* face) | maps MediaPipe's 468-point surface onto Gollum's outer skin, with coverage weights | — (needed by every method) |
 | **jaw separation** (rigid mandible motion measured on the source, removed, handed to Gollum's jaw control AD-044) | the articulation goes through Gollum's own rig; teeth and tongue follow it (AD-036) | DT alone barely opens the mouth (anchored lower face); dense/RBF shear the chin and leave the lower teeth behind |
 | **Deformation Transfer in the local surface frame** (Sumner & Popović 2004, gradients rotated into the fit's frame) | carries *shape change* proportionally to Gollum's anatomy, smooth, few flips | under-transfers large sliding motions (brows over the skull) when the region border is held fixed: brow lift 18–28 % of the dense reference [M] |
-| **soft marker anchors** (μ = 4 at the 29 marker vertices) | restores the sliding motions (brows 68–80 %, eye aperture 83–106 %, mouth width 89–92 % of the dense reference) | anchors alone (RBF) give blobby, unanatomical fields (pointed chin, Fig. 4) |
+| **soft marker anchors** (μ = 4 at the 29 marker vertices) | restores the sliding motions (brows 68–80 %, eye aperture 83–105 %, mouth width 89–93 % of the dense reference) | anchors alone (RBF) give blobby, unanatomical fields (pointed chin, Fig. 4) |
 | **eye guard** (radial, rest-space) | lids slide over Gollum's own eyeballs instead of entering them | — (a constraint, not a transfer) |
 
 Output for static expressions: an ordinary morph target (VECTOR point layer, AD-025) in rest space plus a suggested
@@ -163,8 +168,8 @@ MediaPipe's scale"; ratios measured on Gollum's own proportions).
 | C dense | 1.40 r | 93 | 4.64 | 0.254 | 3 | 1 | 1 | 1 |
 | A DT | 0.38 r | 1 | 1.97 | 0.105 | 0 | — | — | — |
 | A' DT local | 0.42 r | 1 | 1.83 | 0.095 | 0 | 0.18 / 0.20 | 0.65 / 0.32 | 0.30 |
-| D hybrid, no anchors | 1.67 r | 43 (rig alone: 34) | 2.41 | 0.077 | 0 | 0.28 / 0.27 | 1.10 / 0.91 | 0.63 |
-| **D hybrid** | 1.89 r | 45 (rig alone: 34) | 2.54 | **0.084** | **0** | **0.68 / 0.70** | **1.06 / 0.98** | **0.92** |
+| D hybrid, no anchors | 1.20 r | 36 (rig alone: 34) | 2.29 | 0.078 | 0 | 0.26 / 0.27 | 1.00 / 0.81 | 0.65 |
+| **D hybrid** | 1.21 r | 30 (rig alone: 34) | 2.29 | **0.082** | **0** | **0.68 / 0.70** | **1.05 / 0.98** | **0.93** |
 
 | Compressed (jaw −2.8° → 0 %) | max disp | flips | aspect p99 | smooth | eye | brow lowering vs dense | eye aperture vs dense | mouth width vs dense |
 |---|---|---|---|---|---|---|---|---|
@@ -178,15 +183,15 @@ MediaPipe's scale"; ratios measured on Gollum's own proportions).
 
 Reading [M]:
 - **Gollum's own jaw rig folds 34 triangles at 86 % and 44 at 100 %** (9 on the outer skin), with no transfer at
-  all. The hybrid adds 11 (rest-space residual: 13 flips, at the lower lip). The rig's folds are in the mouth bag /
-  mouth corners — a skinning matter, not a transfer one.
+  all. The hybrid has 30, fewer than the rig alone; its rest-space residual has none. The rig's folds are in the
+  mouth bag / mouth corners — a skinning matter, not a transfer one.
 - **Dense** is the only method that carries the full amount, but with 93 flips, the roughest field and a shear band
   under the chin where the MediaPipe mesh ends (Fig. 4, Fig. 8). **RBF** pulls a point, not a surface: a pointed chin
   and smeared cheeks (Fig. 4/5).
 - **DT** (A, A') is the smoothest and keeps Gollum's anatomy, but loses most of the brow lift and opens the mouth
   only 23 % of the dense amount: the lower face is anchored to the fixed neck. Holding the jaw in the rig (D)
   fixes the mouth; the anchors fix the brows and mouth width.
-- New self-intersections (beyond the 128 at rest): stretched hybrid 16 (the mouth opens, the lips separate), dense
+- New self-intersections (beyond the 128 at rest): stretched hybrid 11 (the mouth opens, the lips separate), dense
   261; compressed hybrid 112, dense 72 — the compressed counts are dominated by the lips pressing forward on lips
   that already cross at rest; the metric is unreliable there, look at Fig. 10.
 
@@ -206,7 +211,8 @@ Gollum's covered region ends and the scalp is held fixed the slide is absorbed b
 measured symptom is the 18–28 % brow lift]. Sumner & Popović hold uncovered triangles to identity too, so this is
 inherent to the classical method with a partial face mask. Sweeping the anchor weight μ (hybrid, stretched):
 μ = 2 → brows 0.53, μ = 4 → 0.68, μ = 8 → 0.80 of the dense amount, at flips 44 / 45 / 45 and new intersections
-7 / 16 / 20. μ = 4 is the spike's PROVISIONAL default. Moving the fixed border further back (letting the scalp follow)
+7 / 16 / 20 (measured with the first jaw split; the brow values do not depend on it). μ = 4 is the spike's
+PROVISIONAL default. Moving the fixed border further back (letting the scalp follow)
 is the other lever; not tried.
 
 ## 4. Correspondence and calibration workflow (the character mapping profile)
@@ -346,15 +352,29 @@ the rest pose already has crossing lips (§2.2), so pressed lips cannot be judge
 - **Articulation** (the mandible's rigid rotation) → Gollum's jaw control. The angle is estimated by Kabsch on ten
   chin/jaw-line landmarks: 14.05° measured for a 14.0° synthetic jaw on clean data, 12.9° after capture with noise.
   Mapping **same angle**: fraction = angle / 14.894°, clamped to the slider's 0…100 % (Compressed: −2.8° → 0 %;
-  Stretched: 12.9° → 86 %). The alternative "same visible opening" is an artistic choice ([O] O-5).
-- **Soft tissue and expression** → the transferred residual: the rigid jaw motion is removed from the source with a
-  smooth jaw weight map (lower lip, chin, lower cheeks), the rest goes through DT + anchors **in rest space**, and
-  Mirai applies it the normal way, morph first then skin (AD-028 §5.1).
+  Stretched: 12.9° → 86 %). `--jaw-max-deg A` instead maps the performer's angle A to 100 % ("same visible
+  opening", [O] O-5).
+- **The whole rigid jaw motion is taken out of the source**, and how much each landmark rode on the jaw is
+  **measured per frame** (`jaw.participation`): its displacement projected onto the jaw's rigid motion at that
+  point, clamped 0…1. Removing that part can never make a displacement longer, so a point that did not follow the
+  jaw is not thrown the other way. What remains (lip shape, corners, cheeks) goes through DT + anchors **in rest
+  space**, and Mirai applies it the normal way, morph first then skin (AD-028 §5.1). An opening beyond Gollum's
+  range is **lost**, not pushed into the morph; to get it, widen Gollum's jaw open pose or use `--jaw-max-deg`.
+- **Why (2026-12-20, Manu's take, §7.5):** the first version (a) weighted the jaw by *height* (1 below the inner
+  lower lip): the inner lower lip, 0.55 cm under the upper one, got only 0.36, and (b) left the part of a large
+  opening beyond Gollum's 100 % in the morph. Both put jaw rotation into the morph; with the chin held by the neck,
+  the lower lip was dragged down to the chin. Reproduced synthetically with a 25° jaw (Fig. 11): lower lip to menton
+  0.36 r (rest 1.20 r), inner lower lip 0.13 r (rest 1.46 r). Two fixed maps were tried and rejected: weights *by
+  topology* (harmonic, lower lip line = 1) and *Gollum's own jaw skin weights* at the landmarks — both disagree with
+  the face somewhere (here at the corners) and throw those points by Δw × the jaw's arc (lip sheets, 95 / 140 flips,
+  256 / 294 new intersections). Measured per frame: 1.13 / 1.43 r (lip stays on the jaw), 49 flips (rig alone at
+  100 %: 44), 8 new intersections, residual max 0.28 r instead of 1.62 r. At 14° the same.
 - **Double application** (a displacement that already contains the jaw, with the rig on top): menton drops 0.85 r
   extra [M] (Fig. 8). The jaw-separated source prevents it; disabling the rig instead would lose the teeth/tongue
   link and the artist's jaw control — not recommended.
-- When the source opens further than Gollum's 14.9° range, only Gollum's range is removed and the rest stays in the
-  residual (`_rot_fraction`); the morph then carries part of the opening.
+- **Open [H]:** Manu's Head_14 has a `Jaw_Open` morph that follows the jaw slider (AD-045 driver). The transferred
+  residual already carries the performer's soft tissue around the open mouth; that corrective adds Gollum's own on
+  top. Whether that doubles visibly is for Manu's eye (switch the driver off to compare).
 
 ## 7. First experiment: Compressed → Stretched
 
@@ -381,16 +401,29 @@ VECTOR point layers on object 9, read back by Mirai's reader:
 `MP Compressed (Kiefer 0 %)`, `MP Stretched (Kiefer 86 %)`, `MP Compressed-Stretched (Kiefer 100 % bei 100 %)`
 (one bipolar morph), `MP Stretched dense (Vergleich, ohne Kiefer)`. To see the Stretched result: morph 100 % and the
 jaw slider at the value in the name. Exaggeration (linear morph, as Mirai plays it): stable from −100 % to 150 % for
-Compressed apart from the lids (§6.1); for Stretched 150–200 % adds the jaw's own folds (74 / 81 flips, rig at 100 %:
+Compressed apart from the lids (§6.1); for Stretched 150–200 % adds the jaw's own folds (46 / 49 flips, rig at 100 %:
 44), and at 200 % the brow region folds visibly above the lids (Fig. 7). The copy (synthetic, 8.7 MB) is in the
 project files, not in Git.
 
 ### 7.4 Without a neutral [M]
 
 Midpoint of Compressed and Stretched as a stand-in neutral, against the true neutral: mean 0.07 / 0.09 r over the
-face, max 0.55 / 0.82 r, and the jaw opens 53 % instead of 86 % (the midpoint is half-open). One bipolar morph
-C → S: at +50 % it is 0.85 r from the true Stretched. **[R]** Capture a neutral: a few seconds of relaxed face at the
+face, max 0.55 / 0.52 r, and the jaw opens 53 % instead of 86 % (the midpoint is half-open). One bipolar morph
+C → S: at +50 % it is 0.56 r from the true Stretched. **[R]** Capture a neutral: a few seconds of relaxed face at the
 start of the take, eyes open, mouth closed, looking at the camera. Nothing else extra is needed for this experiment.
+
+### 7.5 First run on Manu's take (2026-12-19/20) [V][M]
+
+Manu ran the spike himself on the reference PC (`.venv312`, NumPy 2.2.6, no matplotlib → no pictures) with his
+current scene and take; nothing of it is in Git. From his log: `scenes\Gollum_Head_14.mirai.json`, head object 18
+`Gollum_Kopf`, **3775 points**, morphs Target 1–3 and `Jaw_Open` (follows the jaw), eye radius r = 0.1284; source
+`session.facemesh.npz` (720p, focal 587 px at 63°), neutral frame 92, Compressed 373, Stretched 337; depth calibration
+k = 0.998; fit marker rms 0.0047 r, surface median 0.039 r, 445 / 468 points. Jaw: Compressed −1.2° → 0 %,
+**Stretched 25.0° → 100 %** (Gollum's range is smaller). Setup on the reference PC: load 2.3 s, markers 16.9 s, fit
+30.5 s, correspondence 9.5 s, factorisation 2.4 s (≈ 61 s).
+**Manu's verdict** (2026-12-20, screenshot of `MP Stretched` 100 % with the jaw at 100 %): „der Mund wirkt sehr
+seltsam. Die untere Lippe zieht sich bei Stretch fast bis zur Kinnspitze herunter.“ Cause and fix: §6.3, Fig. 11.
+Re-run with the fix: open.
 
 ## 8. Visual evidence
 
@@ -407,6 +440,7 @@ painter's algorithm, flat shading with wireframe; heatmaps in units of r.
 8. [Jaw: dense without rig / dense + rig (double) / hybrid](face_retargeting_assets_2026-12-19/fig08_jaw_double.jpg)
 9. [Without a neutral](face_retargeting_assets_2026-12-19/fig09_no_neutral.jpg)
 10. [Close-ups: eye and mouth](face_retargeting_assets_2026-12-19/fig10_closeups.jpg)
+11. [Jaw 25° against Gollum's 14.9°: first jaw split / Gollum's skin weights / measured per frame](face_retargeting_assets_2026-12-19/fig11_jaw_25deg.jpg)
 
 What the pictures show that the numbers do not: RBF's pointed chin; dense's shear sheet under the lower lip and the
 lower teeth left behind; DT's mouth that hardly opens; the hybrid's coherent jaw. What they cannot show: whether the
@@ -414,15 +448,15 @@ result reads as Gollum's expression — that is Manu's judgement.
 
 ## 9. Performance
 
-### 9.1 Measured on the container [M]
+### 9.1 Measured on the container [M] and once on the reference PC
 
-| Step | Container | Reference PC estimate [H] (×1.6–2.8, REFERENCE_HARDWARE.md) |
+| Step | Container (Head_09, 3001 points) | Reference PC (estimate [H] ×2–4: REFERENCE_HARDWARE.md says ×1.6–2.8 for GL frames; the one measured row here came out ×4 on a 26 % larger mesh) |
 |---|---|---|
-| one-time setup (load, markers, fit, correspondence, factorisation) | ~15 s | 25–40 s |
-| DT local per shape (one dense matrix product) | 5.6–8.5 ms | 10–25 ms |
-| hybrid per shape (jaw estimate, Mirai jaw affines, DT, guard) | ~40 ms | 65–110 ms |
-| first anchored solve (second dense inverse) | ~0.25 s once | ~0.5 s once |
-| a 1-minute take at 30 fps, offline (1800 frames, hybrid) | ~70 s | 2–3.5 min |
+| one-time setup (load, markers, fit, correspondence, factorisation) | ~15 s | **measured: ≈ 61 s** (Head_14, 3775 points, §7.5) |
+| DT local per shape (one dense matrix product) | 5.6–8.5 ms | 15–35 ms |
+| hybrid per shape (jaw estimate, Mirai jaw affines, DT, guard) | ~40 ms | 80–160 ms |
+| first anchored solve (second dense inverse) | ~0.25 s once | ~1–2 s once |
+| a 1-minute take at 30 fps, offline (1800 frames, hybrid) | ~70 s | 2.5–5 min |
 
 Memory: the free block has 1879 rows → each dense inverse 1879² × 8 B = 28 MB (two: plain and anchored). Fine on
 8 GB.
@@ -439,7 +473,7 @@ choice **inside the isolated tool** only.
 A vertex cache is 36 KB per frame for 3001 points (float32), 65 MB per minute at 30 fps (38 MB for the 1752 covered
 points as offsets). Per frame playback = read offsets + add + Mirai's existing skinning + one VBO upload of 36 KB —
 smaller than what posing Gollum already costs. Offline compute, not live: MediaPipe inference alone measured ~44 ms
-per frame (feasibility report §12.7), and the hybrid adds 65–110 ms on the reference PC [H].
+per frame (feasibility report §12.7), and the hybrid adds 80–160 ms on the reference PC [H].
 
 ## 10. Implementation architecture (proposal, nothing built)
 

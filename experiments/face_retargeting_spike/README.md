@@ -47,10 +47,10 @@ Das MediaPipe-Modell muss in `experiments\face_tracking_mediapipe\models\face_la
 | `features.py` | Gollum's markers and contours found from his geometry (outer skin by z-buffer, lid margins at the eyeballs, mouth bag, lip line, midline profile, brows, cheeks) |
 | `register.py` | marker + contour pairs, similarity → TPS → Laplacian-regularised closest-point fit of the MediaPipe surface onto Gollum's outer skin; correspondence + coverage weights |
 | `transfer.py` | the methods: `rbf`, `dense`, `dt`, `dt_local`, `dt_anchored` (DT + soft marker constraints); `eye_guard` |
-| `jaw.py` | jaw angle from the mandible landmarks (Kabsch), removing the rigid jaw from the source, Gollum jaw fraction |
+| `jaw.py` | jaw angle from the mandible landmarks (Kabsch), how much each landmark rode on the jaw in this frame (`participation`), removing it from the source, Gollum jaw fraction (`--jaw-max-deg`) |
 | `metrics.py` | triangle quality / flips, self-intersections (new vs. rest), eye clearance, smoothness, edge strain, L/R symmetry, feature proportions |
 | `render.py`, `figures.py` | matplotlib pictures (painter's algorithm; teeth culled against a z-buffer) |
-| `tests/test_spike.py` | 7 checks, run only when named: `python -m pytest experiments/face_retargeting_spike/tests -q` |
+| `tests/test_spike.py` | 8 checks, run only when named: `python -m pytest experiments/face_retargeting_spike/tests -q` |
 
 ## Running (container / Linux)
 
