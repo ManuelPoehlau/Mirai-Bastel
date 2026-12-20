@@ -50,6 +50,7 @@ Das MediaPipe-Modell muss in `experiments\face_tracking_mediapipe\models\face_la
 | `jaw.py` | jaw angle from the mandible landmarks (Kabsch), how much each landmark rode on the jaw in this frame (`participation`), removing it from the source, Gollum jaw fraction (`--jaw-max-deg`) |
 | `metrics.py` | triangle quality / flips, self-intersections (new vs. rest), eye clearance, smoothness, edge strain, L/R symmetry, feature proportions |
 | `render.py`, `figures.py` | matplotlib pictures (painter's algorithm; teeth culled against a z-buffer) |
+| `mapping_probe.py` | measurements for the Face Mapping editor design ([FACE_MAPPING_EDITOR_DESIGN.md](../../docs/research/FACE_MAPPING_EDITOR_DESIGN.md)): marker edit → re-fit / quick-preview cost and reach, regional influence after vs. inside the solve; prints only, uses the spike read-only |
 | `tests/test_spike.py` | 8 checks, run only when named: `python -m pytest experiments/face_retargeting_spike/tests -q` |
 
 ## Running (container / Linux)
