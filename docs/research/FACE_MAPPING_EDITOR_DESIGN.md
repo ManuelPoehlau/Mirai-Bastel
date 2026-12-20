@@ -84,6 +84,7 @@ Spike-Bericht.
 |---|---|---|
 | 1 | 2026-12-20 | first version (`b96c3d5`) |
 | 2 | 2026-12-20 | §5.0 source/target terminology (A existing landmark, B target anchor, C custom source point) and a profile form that holds C without a redesign; §5.5 stored vs evaluated vs displayed vs derived anchor data, neutral authoring; §6.1a minimal anatomical correspondence groups for Phase 1, measured with `constraint_probe.py`; §4.4/§4.5 UI states refined and Undo/Redo designed on the existing History pattern; §7 fingerprints split into explicit responsibilities with a validation table; §11.3 / §12 / final recommendation updated; Phase-1 AD proposal [AD-051](../architecture/AD-051-FACE-MAPPING-PHASE1.md) |
+| 2.1 | 2026-12-20 | AD-051 preflight: profile references the head by its position in the scene file's object list (runtime ObjectIds are re-assigned on load), confirmation bound to the exact pair, background build measured; schema in §7.1 adjusted. Details in AD-051 §0 |
 
 ---
 
@@ -596,7 +597,7 @@ the target geometry; it carries the hash of exactly those inputs and is dropped 
     "requirements": { "neutral_frames_min": 15, "matrix": true }   // what a take must provide; no take data
   },
   "target": {
-    "object_name": "Gollum_Kopf", "object_id": 18,
+    "object_index": 17, "object_name": "Gollum_Kopf",       // position in the scene file's object list (AD-051 §8.1); runtime ObjectIds are never stored
     "topology_sha256": "…",                                // §7.2: sorted VertexIds + every face's vertex-id cycle
     "rest_sha256": "…",                                    // §7.2: rest positions of the cage, quantised to 1e-6
     "rig_sha256": "…",                                     // jaw open pose, lid controls, eye centres/radii used
@@ -610,7 +611,7 @@ the target geometry; it carries the hash of exactly those inputs and is dropped 
         "group": "mouth_corner_R",
         "kind": "point",
         "target": { "corners": [[1201, 0.62], [1202, 0.21], [1310, 0.17]], "rest": [-0.31, 0.12, 0.44] },
-        "origin": "artist", "enabled": true, "confirmed_group_override": false, "rule": "mouth_corner" } ],
+        "origin": "artist", "enabled": true, "confirmation": null, "rule": "mouth_corner" } ],   // confirmation = the exact pair it was given for (AD-051 §6.1)
     "global": { "strength": 1.0, "jaw_mapping": { "mode": "same_angle" } }
     // phase 2: "regions" (mapping-owned face sets), phase 3: "influence" (sparse per VertexId)
   },
@@ -739,8 +740,9 @@ Not needed: a separate editor, a node system, new picking, new GL features, SciP
 | influence (smoothed post-scale) | 0.04 ms | < 1 ms [H] | live while painting |
 | marker drag (pick + `face_hit` + draw) | — | as the likeness model points [H] | live |
 
-- Interactive: drawing, picking, dragging, influence and switching expressions. Offline-ish: „Neu anpassen“ (keep the
-  last result visible, show progress; NumPy releases the GIL in `linalg`, so a worker thread is possible [H]).
+- Interactive: drawing, picking, dragging, influence and switching expressions. Offline-ish: „Neu anpassen“ in one
+  worker thread, the last result visible, progress and cancel; measured: a 60 Hz main thread keeps p95 ≤ 26 ms per tick
+  during the build (AD-051 §9.1, `worker_probe.py`) [M].
 - Memory: two dense inverses of the free block; 1879 rows on Head_09 = 28 MB each; Head_14 is ~26 % larger
   (~45 MB each [H]). Fine on 8 GB. A much denser head needs a sparse factorisation (spike §9.2).
 - GPU: points, lines and one heatmap; all within the existing GL 3.3 overlays. No new GPU feature.

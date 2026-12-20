@@ -52,6 +52,7 @@ Das MediaPipe-Modell muss in `experiments\face_tracking_mediapipe\models\face_la
 | `render.py`, `figures.py` | matplotlib pictures (painter's algorithm; teeth culled against a z-buffer) |
 | `mapping_probe.py` | measurements for the Face Mapping editor design ([FACE_MAPPING_EDITOR_DESIGN.md](../../docs/research/FACE_MAPPING_EDITOR_DESIGN.md)): marker edit → re-fit / quick-preview cost and reach, regional influence after vs. inside the solve; prints only, uses the spike read-only |
 | `constraint_probe.py` | measurement for the design's revision 2 (§6.1a): lip / lid groups on source and Gollum, mismatches with automatic and deliberately wrong markers, the per-marker group check vs the fit residual, a group-restricted dense match; prints only |
+| `worker_probe.py` | measurement for AD-051 §9.1: the full build (proposer, fit, correspondence, factorisation) in a worker thread while a 60 Hz main thread ticks; tick gaps per stage; prints only |
 | `tests/test_spike.py` | 8 checks, run only when named: `python -m pytest experiments/face_retargeting_spike/tests -q` |
 
 ## Running (container / Linux)
