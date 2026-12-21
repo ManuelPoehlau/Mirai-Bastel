@@ -87,6 +87,11 @@ class AppServices:
         return self._app.interaction_owner
 
     @property
+    def face_map_dragging(self) -> bool:
+        """An anchor drag or a region stroke runs in the Face Mapping room (the lid sliders wait for its release)."""
+        return self._app.face_map.dragging
+
+    @property
     def weight_stroking(self) -> bool:
         """A Weight Room stroke runs. Reason for the member (AD-041 §3.4): the room's panel fills from the selection
         while the room owns the slot, never while one of its strokes runs."""

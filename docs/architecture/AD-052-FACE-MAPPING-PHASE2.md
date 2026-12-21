@@ -380,6 +380,12 @@ Artist-validated yet.
    group (shown in the panel; no automatic action, §6 item 7).
 6. A full build after a topology edit re-labels everything; until then the proposal of the other topology is dropped
    (all faces shown as „keine“ except the overrides) — found by the split test, fixed in the room.
+7. **Panels beside the room (fix after Manu's Praxistest, 2026-12-21: „Im Face Mapping Raum sind andere Panels
+   gesperrt“):** the lid sliders (Bone panel) now move while the room is open, like beside the Weight Room, not during
+   an anchor drag or region stroke; closing the room puts them back to the values at opening (the room's view rule).
+   The camera view („Kamera“ panel) can be entered and left in the room. The jaw slider stays locked with a reason (the
+   preview sets the jaw per expression). Morph weights and the gaze were already free. Test
+   `test_the_lid_sliders_and_the_camera_view_work_beside_the_room`.
 
 ### 17.3 Measured [M] (container, 4 cores, Head_09 3001 V / 3008 faces)
 

@@ -15,6 +15,7 @@ it on close. While it is open one **exclusive session** runs (`FaceMapSession`, 
   it). Hover shows „index · name · group“ and highlights the anchor. No editing on the inset.
 - **Allowed** (`FACE_MAP_ALLOWS`): Undo / Redo (not during a drag), Esc, the views and display state, the SubD keys,
   the symmetry cycle. Everything else is silent. Alt+LMB orbit / pan and the wheel stay navigation.
+  Beside the room (panels): the lid sliders and the camera view work, not during a drag; the jaw is the preview's.
 
 The room owns the scene's `face_mapping_files.FaceMapDocument` while it lives (released with the scene) and the
 background build (`face_retarget.worker.BuildWorker`, AD-051 §9.1): the result is applied in `frame()` (the main

@@ -434,7 +434,7 @@ def jaw_panel_state(app) -> JawPanelState:
         bone_choices=tuple((b.id, b.name) for b in rig.bones if b.id not in taken),
         posed=js.posed,
         busy=None if owner is None else f"not while the {owner} interaction runs",
-        value_busy=app.pose_value_blocker,
+        value_busy=app.jaw_value_blocker,
         followers=followers_text(app.morph_followers((md.JAW_OPEN,))),
     )
 
