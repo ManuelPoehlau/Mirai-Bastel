@@ -210,7 +210,7 @@ from .topology.loop_ring import LoopRingError, edge_loop, edge_ring, edges_betwe
 from .topology import selection_steps
 from .subdivision import SUBD_COMMANDS, SubdivisionPreview, install_subd_bindings
 from .morph_targets import MORPH_COMMANDS, MorphDisplay, TranslatingHistory, install_morph_bindings, morph_target_ids
-from . import jaw_controls, morph_drivers
+from . import jaw_controls, lid_controls, morph_drivers
 from .morph_drivers import DriverInputs
 from .skinning import SkinDisplay, skin_layer
 from .surface_chain import SurfaceChain
@@ -1231,9 +1231,9 @@ class Application:
         """Why the camera view cannot be entered now (None = it can): an exclusive interaction (Knife, Bone chain, ...),
         a paint or weight stroke, a held gesture, the LookDev room preparing its shaders (the `lookdev_refusal` shape)."""
         session = self.interaction.session
-        if session is not None and session.owner not in ("paint", "weight", likeness_marks_tool.OWNER):
+        if session is not None and session.owner not in ("paint", "weight", "face_map", likeness_marks_tool.OWNER):
             return f"Kameraansicht: nicht während {session.owner or session.label} läuft"
-        if self._paint_room.stroking or self._weight_room.stroking:
+        if self._paint_room.stroking or self._weight_room.stroking or self._face_map.dragging:
             return "Kameraansicht: nicht während eines Strichs"
         if self._gesture is not None:
             return "Kameraansicht: nicht während einer Geste"
@@ -2298,17 +2298,19 @@ class Application:
         posed = self._skeleton.posed()
         if posed:
             self._skeleton.toggle_rest()
+        lids = self._skeleton.lid_values  # the lid sliders move in the room (by hand, for a comparison); put back on close
         provider = self.morph.provider
         manual = dict(provider.weights.get(head.id, {}))
         for lid in manual:
             provider.set_weight(head.id, 0, lid)
         self.morph.refresh()
-        return {"patch": patch, "posed": posed, "manual": manual, "head": head.id}
+        return {"patch": patch, "posed": posed, "manual": manual, "head": head.id, "lids": lids}
 
     def _face_map_restore_view(self, saved: dict) -> None:
         skeleton = self._skeleton
         self._morph.driven_filter = None
         skeleton.jaw_values = jaw_controls.ZERO
+        skeleton.lid_values = saved.get("lids", lid_controls.ZERO)
         provider = self.morph.provider
         if saved["head"] in self.scene.objects:
             for lid, weight in saved["manual"].items():
@@ -3060,9 +3062,16 @@ class Application:
 
     @property
     def pose_value_blocker(self) -> str | None:
-        """Why the jaw / lid „Öffnen“ sliders are locked now (None = they move): an interaction runs - beside the Weight
-        Room they move (AD-041 §4 „Timeline“), only not during its stroke. Pure, for the panel."""
+        """Why the lid sliders are locked now (None = they move): an interaction runs - beside the Weight Room
+        (AD-041 §4 „Timeline“) and the Face Mapping room they move, only not during a stroke or drag. Pure, for the
+        panel."""
         return self._skeleton._busy_reason(beside_room=True)
+
+    @property
+    def jaw_value_blocker(self) -> str | None:
+        """Why the jaw „Öffnen“ sliders are locked now: as `pose_value_blocker`, and in the Face Mapping room (its
+        preview sets the jaw). Pure, for the panel."""
+        return self._skeleton._busy_reason(beside_room=True, jaw=True)
 
     def jaw_state(self):
         """What the „Kiefer“ panel reads (`jaw_controls.JawState`): per control the bone, „Öffnen“, the captured angle

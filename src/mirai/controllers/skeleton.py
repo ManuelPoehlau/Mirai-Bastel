@@ -1057,19 +1057,25 @@ class SkeletonController:
             return self.reset_bone()
         return False
 
-    def _busy_reason(self, beside_room: bool = False) -> Optional[str]:
+    def _busy_reason(self, beside_room: bool = False, jaw: bool = False) -> Optional[str]:
         """Why a rig edit or pose value is refused now (None = it may run): an interaction runs. `beside_room`: a pose
         value (jaw / lid „Öffnen“, view state like `6`) may change beside the Weight Room - the timeline drives the jaw
         while its deformation is painted (Manu 2026-12-16) - but not during a stroke, whose surface is frozen at its
-        press."""
+        press. Beside the Face Mapping room the lid sliders move too (Manu 2026-12-21: lock the lids there and pose them
+        by hand to compare), not during an anchor drag or a region stroke; the `jaw` stays the preview's (each
+        expression sets its own opening, AD-051 §5)."""
         services = self.services
         owner = services.interaction_owner
         if beside_room and owner == "weight":
             return "nicht während eines Strichs" if services.weight_stroking else None
+        if beside_room and owner == "face_map":
+            if jaw:
+                return "im Raum „Gesicht zuordnen“ stellt die Vorschau den Kiefer"
+            return "nicht während eines Ziehens im Raum „Gesicht zuordnen“" if services.face_map_dragging else None
         return None if owner is None else f"not while the {owner} interaction runs"
 
-    def _busy(self, label: str, beside_room: bool = False) -> bool:
-        reason = self._busy_reason(beside_room)
+    def _busy(self, label: str, beside_room: bool = False, jaw: bool = False) -> bool:
+        reason = self._busy_reason(beside_room, jaw)
         if reason is not None:
             self.services.status(f"{label}: {reason}")
             return True
@@ -1782,7 +1788,7 @@ class SkeletonController:
     def _jaw_known(self, label: str, bone, beside_room: bool = False) -> Optional[Rig]:
         """The rig when `bone` has a jaw control and no interaction runs (`_busy`), else None (status set)."""
         services = self.services
-        if self._busy(label, beside_room):
+        if self._busy(label, beside_room, jaw=True):
             return None
         rig = self.rig
         if rig is None or bone is None or not rig.has_bone(bone) or rig.jaw_control(bone) is None:

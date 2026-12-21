@@ -678,6 +678,37 @@ def test_the_region_panel_model_and_the_display(built):
     app.shutdown()
 
 
+def test_the_lid_sliders_and_the_camera_view_work_beside_the_room(built):
+    """Manu 2026-12-21 (Praxistest): the other panels were locked in the room. The lid sliders move beside it (to lock
+    the lids and pose them by hand for a comparison), not during a drag; the jaw stays the preview's; the camera view
+    can be entered; closing puts the lids back."""
+    from mirai import lid_controls
+
+    app, room = _regions_room(built)
+    lids_before = app.lid_values
+    assert app.pose_value_blocker is None
+    control = app.scene.rig.lid_controls[0]
+    assert app.set_lid_value((control.eye, "upper"), 40), app.status_message
+    assert app.set_lid_value(lid_controls.BLINK, 30), app.status_message
+    assert app._skeleton.lid_channels()  # the shown pose has the lids
+    assert app.jaw_value_blocker is not None and "Vorschau" in app.jaw_value_blocker
+    assert not app.set_jaw_value(app.scene.rig.jaw_controls[0].bone, 30)
+    (x, y), _i = _face_px(room, "cheek_R")
+    app.pointer_press(LMB, x, y)
+    assert app.pose_value_blocker is not None and not app.set_lid_value(lid_controls.BLINK, 10)
+    assert app.likeness_refusal() is not None
+    app.pointer_release("LEFT", x, y)
+    assert app.new_likeness_camera() and app.look_through(0), app.status_message
+    assert app.face_map_open
+    app.pointer_press(LMB, x, y)  # the brush still paints in the camera view
+    app.pointer_release("LEFT", x, y)
+    assert room.mapping.regions.overrides
+    assert app.leave_camera_view() and app.face_map_open
+    app.close_face_map()
+    assert app.lid_values == lids_before
+    app.shutdown()
+
+
 # -- Manu's scene (opt-in) ---------------------------------------------------------------------------------------------
 
 
