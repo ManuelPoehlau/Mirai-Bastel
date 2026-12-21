@@ -14,8 +14,11 @@ def area(key) -> tuple:
 
 
 def short(key) -> tuple:
-    """The inverse of `area` for a 17-value AREA_SPEC key: the full 15 values without their trailing False."""
+    """The inverse of `area` for a 17-value AREA_SPEC key: the full 15 values without their trailing False. An
+    18-value key (AD-040 §15.17: a Stage-3 sample's `OCCLUSION` variant) names its frame's configuration."""
     key = tuple(key)
+    if len(key) == FULL + 3 and key[-1]:
+        key = key[:-1]
     assert len(key) == FULL + 2 and key[-1] and not key[-2], key
     key = key[:FULL]
     while len(key) > 5 and not key[-1]:

@@ -563,7 +563,7 @@ class LookdevRoom:
             self.start_quality()
         self.quality_clock += max(0.0, float(dt))
         viewport.lookdev_timing = True
-        self.ceiling.limit_ms = ceiling_ms(q.idle_tier)  # AD-040 §15.14.6: 100 ms for the jittered-key tiers
+        self.ceiling.limit_ms = ceiling_ms(q.idle_tier)  # AD-040 §15.14.6 / §15.17.5: 200 ms for the jittered-key tiers
         for tag, ms in viewport.take_lookdev_gpu_times():
             if not isinstance(tag, tuple):
                 continue  # a frame drawn without the room's configuration

@@ -353,18 +353,19 @@ def test_the_idle_ceiling_drops_one_knob_per_measured_window():
     assert ceiling.drops == () and ceiling.note() == ""
 
 
-def test_the_jittered_key_tiers_have_a_100_ms_ceiling():
-    """AD-040 §15.14.6 (Manu 2026-12-15): Maximal, Maximal 64 / 128 drop only above 100 ms; Hoch keeps 50 ms."""
+def test_the_jittered_key_tiers_have_a_200_ms_ceiling():
+    """AD-040 §15.14.6 / §15.17.5 (Manu 2026-12-15: 100 ms, 2026-12-21: 200 ms): Maximal, Maximal 64 / 128 drop only
+    above 200 ms; Hoch keeps 50 ms."""
     assert lq.ceiling_ms("hoch") == 50.0
     for idle in ("maximal", "maximal64", "maximal128"):
-        assert lq.ceiling_ms(idle) == 100.0
+        assert lq.ceiling_ms(idle) == 200.0
         ceiling = IdleCeiling(limit_ms=lq.ceiling_ms(idle))
         for _ in range(lq.IDLE_CEILING_FRAMES):
-            ceiling.feed(80.0)
+            ceiling.feed(160.0)
         assert ceiling.drops == ()
         for _ in range(lq.IDLE_CEILING_FRAMES):
-            ceiling.feed(120.0)
-        assert ceiling.drops == ("key_samples",) and ceiling.note() == "ohne Wandernder Key: 120 ms > 100 ms"
+            ceiling.feed(220.0)
+        assert ceiling.drops == ("key_samples",) and ceiling.note() == "ohne Wandernder Key: 220 ms > 200 ms"
 
 
 # -- G-12: the machine setting ----------------------------------------------------------------------------------------

@@ -1700,7 +1700,9 @@ einschaltest.
   (mean −0.6 / 255); Gollum_Head_09_angry_test (jaw open), face: the mouth's interior and tongue dark under Dramatic
   (max −145 / 255), slightly darker even in its saved studio (fill / rim on there).
 
-Runs (container, llvmpipe): every `tests/test_gl_*.py` in its own xvfb process (41 files) 558 passed, 1 skipped; the
+Runs (container, llvmpipe): every `tests/test_gl_*.py` in its own xvfb process (41 files) 559 passed, 1 skipped (after
+the §15.17.5 fix of `tests/_lookdev_keys.short` for 18-value keys; the first run had missed
+`test_gl_lookdev_quality.py::test_entwurf_draws_no_shadow_and_a_tier_change_compiles_nothing`); the
 other files in 3 shards 9,238 passed, 13 skipped, 1 failed - `test_face_mesh_reference.py::test_the_frozen_object_sculpts_and_saves`,
 failing identically on `main` 41a3f06 (not this change); `experiments/lookdev_progressive/tests` and
 `experiments/lookdev_occlusion/tests` 71 passed, 1 failed - `test_occ_gl.py::test_terms_add_up_to_today`, failing
@@ -1733,3 +1735,20 @@ Praxistest (etwa 15 Minuten; LookDev, „In Ruhe verfeinern“ an, Ruhe-Qualitä
    Rim beleuchtet. Ist das so, wie du es auf den Tafeln (Spalte 3 / 4) gemeint hast?
 4. **Augen:** unverändert (sie bekommen Fill und Rim weiter unverdeckt – sag, wenn dir das auffällt).
 5. **Vergleich ohne Verdeckung** (nur zum Vergleichen): App mit `set MIRAI_LD_NO_OCCLUSION=1` starten.
+
+#### 15.17.5 Follow-up — the jittered-key ceiling at 200 ms (2026-12-21)
+
+**Observed (Manu, 2026-12-21, maximised window, close up, Rim alone, mesh closed):** the mouth's interior still lit;
+the status line read „Maximal 64 (ohne Wandernder Key: 159 ms …)“, with Maximal 112 ms - the ceiling (100 ms, §15.14.6)
+had dropped the jittered key, and the occlusion with it (O-6): the image was the one from before §15.17. Whether the
+atlas pass alone pushes the sample over 100 ms is not yet known (Manu's number without occlusion,
+`MIRAI_LD_NO_OCCLUSION=1`, is open).
+
+**Decision:** Manu, 2026-12-21: „ok, nehmen wir 200. Den Ruckler müssen wir in Kauf nehmen bei der alten Grafikkarte“.
+
+**Built:** `IDLE_CEILING_KEY_MS = 200` (Maximal, Maximal 64 / 128; Hoch keeps 50 ms). Cost accepted: the first frame
+after a move during a refinement may take up to ≈ 0.2 s; at 112 ms per sample Maximal reaches „Fertig“ in ≈ 7 s,
+Maximal 64 in ≈ 29 s (25 % duty). Test: `tests/test_lookdev_quality.py::test_the_jittered_key_tiers_have_a_200_ms_ceiling`.
+
+Practical test: as §15.17.4 step 3 in the same view - the status line without „ohne Wandernder Key“, after „Fertig“ the
+mouth's interior dark under the rim alone.

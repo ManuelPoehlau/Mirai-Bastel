@@ -78,8 +78,10 @@ AUTO_PACE_S = 2.0
 #: without accumulation since Stage 3, Q-LD3B-3).
 IDLE_CEILING_MS = 50.0
 #: AD-040 §15.14.6 (Manu 2026-12-15, „Grenze 100 ms bei Maximal“): the ceiling of the jittered-key idle tiers (Maximal,
-#: Maximal 64 / 128) - a maximised window close up passes 50 ms per sample even without the highlight sets
-IDLE_CEILING_KEY_MS = 100.0
+#: Maximal 64 / 128) - a maximised window close up passes 50 ms per sample even without the highlight sets.
+#: AD-040 §15.17.5 (Manu 2026-12-21, „ok, nehmen wir 200. Den Ruckler müssen wir in Kauf nehmen“): 200 ms - with the
+#: fill / rim occlusion a maximised close-up sample measured 112 ms (Maximal) / 159 ms (Maximal 64)
+IDLE_CEILING_KEY_MS = 200.0
 IDLE_CEILING_FRAMES = 5
 IDLE_DROPS = ("key_samples", "soft_shadow", "shadow_size")
 IDLE_DROP_LABELS = {"key_samples": "Wandernder Key", "soft_shadow": "Weicher Schatten", "shadow_size": "Schatten 2048²"}
@@ -200,7 +202,7 @@ def resolve(tier: str, allowed: LookdevEffects, features=None, refine: bool = Fa
 
 
 def ceiling_ms(idle_tier: str) -> float:
-    """AD-040 §4.2 / §15.14.6: the idle ceiling of `idle_tier` - 100 ms for the jittered-key tiers, 50 ms for Hoch."""
+    """AD-040 §4.2 / §15.14.6: the idle ceiling of `idle_tier` - 200 ms (§15.17.5) for the jittered-key tiers, 50 ms for Hoch."""
     return IDLE_CEILING_MS if idle_tier == "hoch" else IDLE_CEILING_KEY_MS
 
 
