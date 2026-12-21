@@ -1700,6 +1700,12 @@ einschaltest.
   (mean −0.6 / 255); Gollum_Head_09_angry_test (jaw open), face: the mouth's interior and tongue dark under Dramatic
   (max −145 / 255), slightly darker even in its saved studio (fill / rim on there).
 
+Runs (container, llvmpipe): every `tests/test_gl_*.py` in its own xvfb process (41 files) 558 passed, 1 skipped; the
+other files in 3 shards 9,238 passed, 13 skipped, 1 failed - `test_face_mesh_reference.py::test_the_frozen_object_sculpts_and_saves`,
+failing identically on `main` 41a3f06 (not this change); `experiments/lookdev_progressive/tests` and
+`experiments/lookdev_occlusion/tests` 71 passed, 1 failed - `test_occ_gl.py::test_terms_add_up_to_today`, failing
+identically on `main` (the experiment's term split predates AD-049).
+
 Not measured: the cost on the reference PC (below). Estimate [E]: one depth pass of the casters per sample for both
 lights (the key map's pass, 0.5–1.2 ms alone [M-RPC], but §15.13.4's sample cost more than its pass predicted) plus 18
 more compare fetches per pixel; time to „Fertig“ ≈ +0.1 … +0.6 s; VRAM +8 MiB. Hard fill and rim (size 0) render the
