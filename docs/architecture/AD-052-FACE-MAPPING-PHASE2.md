@@ -386,6 +386,12 @@ Artist-validated yet.
    The camera view („Kamera“ panel) can be entered and left in the room. The jaw slider stays locked with a reason (the
    preview sets the jaw per expression). Morph weights and the gaze were already free. Test
    `test_the_lid_sliders_and_the_camera_view_work_beside_the_room`.
+8. **Proposer midline band (fix after Manu's Praxistest, 2026-12-21: „Rechnung fehlgeschlagen (ValueError: attempt
+   to get argmax of an empty sequence)“ after he reshaped the lips in the default state):** the rule markers took the
+   lip line and the profile only from vertices exactly on x = 0 (± 1e-4 of the head's diagonal); reshaped lips left
+   none there. The rules now retry with a wider band (1e-3, 3e-3, 1e-2 of the diagonal); a symmetric head stays at the
+   first band (spike equivalence green). A rule that still finds nothing names itself („Vorschlag: Regel … findet
+   keinen Kandidaten“). Test `test_reshaped_lips_off_the_midline_still_get_a_proposal`.
 
 ### 17.3 Measured [M] (container, 4 cores, Head_09 3001 V / 3008 faces)
 

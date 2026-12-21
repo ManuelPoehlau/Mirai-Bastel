@@ -166,6 +166,14 @@ def angular_extreme(V, ring, centre, angle_deg):
     return int(ring[np.argmin(diff)])
 
 
+def _best(rows: np.ndarray, score: np.ndarray, rule: str, lowest: bool = False) -> int:
+    """`rows[argmax(score)]` (`lowest`: argmin) of a rule's candidates; a rule that finds no candidate on this head
+    raises `NoCandidate` (a `ValueError`) naming the rule (the build reports it instead of numpy's "argmax of an empty sequence")."""
+    if len(rows) == 0:
+        raise NoCandidate(f"Vorschlag: Regel „{rule}“ findet keinen Kandidaten auf diesem Kopf")
+    return rows[np.argmin(score) if lowest else np.argmax(score)]
+
+
 def gollum_markers(V, faces, T, eyes, eye_meshes) -> dict:
     """Markers on a Gollum-like head (object space). `eyes`: [(name, centre, radius)] with the eye on -x first;
     `eye_meshes`: [(P, T)] occluders in object space. Returns dict(points={name: xyz}, rows={name: row},
@@ -173,8 +181,29 @@ def gollum_markers(V, faces, T, eyes, eye_meshes) -> dict:
     E = edges_of(faces)
     outer = outer_skin(V, T, eye_meshes)
     rim = border_of(outer, E)
-    pts, rows, contours = {}, {}, {}
     ext = np.linalg.norm(V.max(0) - V.min(0))
+    # The midline rules take the vertices on x = 0. A head sculpted without symmetry (or brought back from elsewhere)
+    # has its middle column a little off x = 0 (Manu 2026-12-21: "argmax of an empty sequence"): the rules run again
+    # with a wider midline band. A symmetric head succeeds at the first band, bit-identical to the spike.
+    error = None
+    for band in MIDLINE_BANDS:
+        try:
+            return _rules(V, E, outer, rim, eyes, ext, band * ext)
+        except NoCandidate as exc:
+            error = exc
+    raise error
+
+
+#: the midline band as a fraction of the head's bounding diagonal, tried in order (the first = the spike's 1e-4)
+MIDLINE_BANDS = (1e-4, 1e-3, 3e-3, 1e-2)
+
+
+class NoCandidate(ValueError):
+    """A marker rule found no vertex on this head."""
+
+
+def _rules(V, E, outer, rim, eyes, ext, tol) -> dict:
+    pts, rows, contours = {}, {}, {}
 
     # eyes: lid margin = rim vertices near the eyeball, in front of its centre
     for side, (name, c, r) in zip("RL", sorted(eyes, key=lambda e: e[1][0])):
@@ -199,46 +228,46 @@ def gollum_markers(V, faces, T, eyes, eye_meshes) -> dict:
     eye_y = float(np.mean([e[1][1] for e in eyes]))
     eye_r = float(np.mean([e[2] for e in eyes]))
     # midline profile (outer, front-facing)
-    mid = np.where(outer & (np.abs(V[:, 0]) < 1e-4 * ext) & (V[:, 2] > 0))[0]
+    mid = np.where(outer & (np.abs(V[:, 0]) < tol) & (V[:, 2] > 0))[0]
     mid = mid[np.argsort(-V[mid, 1])]
     my, mz = V[mid, 1], V[mid, 2]
     below_eyes = my < eye_y - 0.2 * eye_r
-    tip = mid[below_eyes][np.argmax(mz[below_eyes])]
+    tip = _best(mid[below_eyes], mz[below_eyes], "nose_tip (Mittellinie unter den Augen)")
     rows["nose_tip"] = int(tip)
     seg = (my > V[tip, 1]) & (my < eye_y + 0.8 * eye_r)
-    rows["nasion"] = int(mid[seg][np.argmin(mz[seg])])
+    rows["nasion"] = int(_best(mid[seg], mz[seg], "nasion (Mittellinie)", lowest=True))
     # mouth: the mouth bag = the non-outer component behind the lips; the lip line = outer vertices next to it
     comp = components(~outer, E)
-    probe = np.where((~outer) & (np.abs(V[:, 0]) < 1e-4 * ext) & (V[:, 1] < V[tip, 1] - 0.4 * eye_r)
+    probe = np.where((~outer) & (np.abs(V[:, 0]) < tol) & (V[:, 1] < V[tip, 1] - 0.4 * eye_r)
                      & (V[:, 1] > V[tip, 1] - 3.0 * eye_r))[0]
-    bag_id = comp[probe[np.argmax(V[probe, 2])]]
+    bag_id = comp[_best(probe, V[probe, 2], "Mundsack (Mittellinie hinter den Lippen)")]
     bag = comp == bag_id
     lip = np.where(outer & _touches(bag, E))[0]
-    lip_mid = lip[np.abs(V[lip, 0]) < 1e-4 * ext]
+    lip_mid = lip[np.abs(V[lip, 0]) < tol]
+    rows["stomion_up"] = int(_best(lip_mid, V[lip_mid, 1], "stomion (Lippenlinie auf der Mittellinie)"))
     stomion_y = float(V[lip_mid, 1].mean())
-    rows["stomion_up"] = int(lip_mid[np.argmax(V[lip_mid, 1])])
-    rows["stomion_lo"] = int(lip_mid[np.argmin(V[lip_mid, 1])])
+    rows["stomion_lo"] = int(_best(lip_mid, V[lip_mid, 1], "stomion (Lippenlinie auf der Mittellinie)", lowest=True))
     seg = (my < V[tip, 1]) & (my > stomion_y)
-    sub = mid[seg][np.argmin(mz[seg])]
+    sub = _best(mid[seg], mz[seg], "subnasale (Mittellinie)", lowest=True)
     rows["subnasale"] = int(sub)
     seg = (my < V[sub, 1]) & (my > stomion_y)
-    rows["lip_up_out"] = int(mid[seg][np.argmax(mz[seg])])
+    rows["lip_up_out"] = int(_best(mid[seg], mz[seg], "lip_up_out (Mittellinie)"))
     seg = (my < stomion_y) & (my > stomion_y - 1.2 * eye_r)
-    lo_out = mid[seg][np.argmax(mz[seg])]
+    lo_out = _best(mid[seg], mz[seg], "lip_lo_out (Mittellinie)")
     rows["lip_lo_out"] = int(lo_out)
     # menton: the profile point below the lower lip furthest down-and-forward (direction (0, -0.8, 0.6); on
     # MediaPipe's canonical face this rule picks landmark 152)
     below = mid[my < V[lo_out, 1]]
-    men = int(below[np.argmax(-0.8 * V[below, 1] + 0.6 * V[below, 2])])
+    men = int(_best(below, -0.8 * V[below, 1] + 0.6 * V[below, 2], "menton (Mittellinie)"))
     rows["menton"] = men
     # chin front: on the profile at MediaPipe's proportion (175 lies 84 % of the way from lip 17 down to menton 152)
     y_cf = V[lo_out, 1] + 0.84 * (V[men, 1] - V[lo_out, 1])
     seg = (my <= V[lo_out, 1]) & (my >= V[men, 1])
-    rows["chin_front"] = int(mid[seg][np.argmin(np.abs(my[seg] - y_cf))])
+    rows["chin_front"] = int(_best(mid[seg], np.abs(my[seg] - y_cf), "chin_front (Mittellinie)", lowest=True))
     # mouth corners: lateral extremes of the lip line; the lip line split into upper / lower by stomion height
     for side, sx in (("R", -1.0), ("L", 1.0)):
         half = lip[(sx * V[lip, 0]) > -1e-9]
-        rows[f"mouth_{side}"] = int(half[np.argmax(sx * V[half, 0])])
+        rows[f"mouth_{side}"] = int(_best(half, sx * V[half, 0], f"mouth_{side} (Lippenlinie)"))
     corner_R, corner_L = V[rows["mouth_R"]], V[rows["mouth_L"]]
     upper = lip[V[lip, 1] >= np.interp(V[lip, 0], [corner_R[0], 0, corner_L[0]],
                                        [corner_R[1], stomion_y, corner_L[1]]) - 1e-9]
@@ -258,12 +287,14 @@ def gollum_markers(V, faces, T, eyes, eye_meshes) -> dict:
             if nm == "brow_out":  # the tail: not above the brow's middle, above the outer corner
                 y_lo, y_hi = V[rows[f"eye_out_{side}"], 1] + 0.3 * eye_r, V[rows[f"brow_mid_{side}"], 1] + 0.05 * eye_r
             cand = np.where(outer & (np.abs(V[:, 0] - x) < 0.3 * eye_r) & (V[:, 1] > y_lo) & (V[:, 1] < y_hi))[0]
-            rows[f"{nm}_{side}"] = int(cand[np.argmax(V[cand, 2] - 1.5 * np.abs(V[cand, 0] - x))])
+            rows[f"{nm}_{side}"] = int(_best(cand, V[cand, 2] - 1.5 * np.abs(V[cand, 0] - x), f"{nm}_{side}"))
         # ala: slice at the subnasale height + a bit, the first depth minimum outward from the midline (alar groove)
         ys = V[rows["subnasale"], 1] + 0.25 * eye_r
         cand = np.where(outer & (np.abs(V[:, 1] - ys) < 0.12 * eye_r) & (sx * V[:, 0] > 0.05 * eye_r)
                         & (sx * V[:, 0] < 1.6 * eye_r) & (V[:, 2] > V[tip, 2] - 2.0 * eye_r))[0]
         cand = cand[np.argsort(sx * V[cand, 0])]
+        if len(cand) == 0:
+            raise NoCandidate(f"Vorschlag: Regel „ala_{side}“ findet keinen Kandidaten auf diesem Kopf")
         zc = V[cand, 2]
         k = next((i for i in range(1, len(cand) - 1) if zc[i] <= zc[i - 1] and zc[i] <= zc[i + 1]), int(np.argmin(zc)))
         rows[f"ala_{side}"] = int(cand[k])
@@ -271,7 +302,7 @@ def gollum_markers(V, faces, T, eyes, eye_meshes) -> dict:
         lo_lid = V[rows[f"lid_lo_{side}"]]
         cand = np.where(outer & (np.abs(V[:, 0] - (lo_lid[0] + sx * 0.1 * eye_r)) < 0.35 * eye_r)
                         & (V[:, 1] < lo_lid[1] - 0.55 * eye_r) & (V[:, 1] > lo_lid[1] - 1.1 * eye_r))[0]
-        rows[f"cheek_{side}"] = int(cand[np.argmax(V[cand, 2])])
+        rows[f"cheek_{side}"] = int(_best(cand, V[cand, 2], f"cheek_{side}"))
     for k, r in rows.items():
         pts[k] = V[r].copy()
     return dict(points=pts, rows=rows, contours=contours, outer=outer, rim=rim)

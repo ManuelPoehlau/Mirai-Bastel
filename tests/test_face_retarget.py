@@ -170,6 +170,31 @@ def test_the_residual_carries_no_rigid_jaw(head09):
 _ALLOWED = (np.ndarray, tuple, list, dict, str, int, float, bool, type(None), np.generic)
 
 
+def test_reshaped_lips_off_the_midline_still_get_a_proposal(head09):
+    """Manu 2026-12-21: after reshaping the lips in the default state the build failed with numpy's "argmax of an
+    empty sequence" - no lip vertex lay on x = 0 any more. The midline rules retry with a wider band; a symmetric head
+    keeps the first band (the spike's), so its markers are unchanged."""
+    from dataclasses import replace
+
+    from mirai.face_retarget import proposer
+
+    t = head09["target"]
+    ext = float(np.linalg.norm(t.V.max(0) - t.V.min(0)))
+    on_mid = np.abs(t.V[:, 0]) < 1e-4 * ext
+    lips = np.zeros(len(t.V), dtype=bool)
+    lips[[head09["proposal"]["rows"][k] for k in ("stomion_up", "stomion_lo", "lip_up_out", "lip_lo_out")]] = True
+    lip_rows = np.flatnonzero(on_mid & (np.abs(t.V[:, 1] - t.V[lips, 1].mean()) < 1.5 * head09["r"]))
+    V = t.V.copy()
+    V[lip_rows, 0] += 2e-3 * ext * np.where(np.arange(len(lip_rows)) % 2, 1.0, -1.0)  # the middle column pushed aside
+    with pytest.raises(proposer.NoCandidate, match="Regel"):
+        proposer._rules(V, proposer.edges_of(list(t.faces)), head09["proposal"]["outer"], head09["proposal"]["rim"],
+                        t.eyes, ext, 1e-4 * ext)  # the old single band: a named rule, not numpy's message
+    proposal = rt.propose(replace(t, V=V))
+    assert set(proposal["rows"]) == set(head09["proposal"]["rows"])
+    moved = [k for k in proposal["rows"] if proposal["rows"][k] != head09["proposal"]["rows"][k]]
+    assert len(moved) <= 8, moved  # the profile rules near the lips, nothing else
+
+
 def _arrays_only(value, path="job") -> None:
     if is_dataclass(value):
         for f in fields(value):
