@@ -39,6 +39,7 @@ class FaceMapPanel:
         if imgui.button("Raum schließen##fm_close"):
             app.close_face_map()
             self._note()
+        self.layer._remember("fm_close", 0)
 
     def _wrap(self, text: str, rgba=_WARN) -> None:
         imgui = self.imgui

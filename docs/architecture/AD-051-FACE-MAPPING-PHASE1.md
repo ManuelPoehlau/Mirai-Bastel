@@ -509,6 +509,14 @@ placement is `PROVISIONAL` until the Praxistest §14.
 12. **Inset placement:** bottom-left of the free viewport (right of the left zone, above the HUD strip).
 13. **A-6 toggle** keeps its last state across close / re-open within a session (session state, never saved; the
     default at app start is ON).
+14. **Panel buttons dead on the reference PC, fixed** (Manu's first Praxistest, 2026-12-20): `"face_map"` was missing
+    from `gui.imgui_layer.PANEL_USABLE_OWNERS`, so while the room's own interaction session owned the keys,
+    `_over_panel` was always `False` and every panel click — including „Raum schließen“, reachable only via Esc —
+    fell through to `Application` instead of ImGui. Placing / moving an anchor on the inset kept working: that path
+    is the session's own viewport handling (§5), not an ImGui panel click. Fixed by adding `"face_map"` to
+    `PANEL_USABLE_OWNERS`, next to `"paint"` / `"weight"` / `"bonechain"`, which have the same panel-plus-viewport
+    shape. Regression test: `tests/test_gui_face_map_window.py` (opens the room on `Gollum_Head_09`, clicks „Raum
+    schließen“ through the real pyglet window and `install_handlers`, fails without the fix).
 
 ### 17.3 Measured [M] (container, 4 cores, software GL / llvmpipe, window 1280 × 800 with the GUI, Head_09 3001 V)
 
@@ -576,9 +584,13 @@ while the room is open), and a sparse factorisation instead of the dense blocks 
 
 ### 17.6 Open for Manu (on his PC; not done here)
 
-- the Praxistest §14 with Head_14 (`Gollum_Kopf`, its real `Jaw_Open`; point 12 = A-6 by eye);
-- the reference-PC rows of §10 / §17.3: time to the first full result, „Neu anpassen“, the quick tier, whether turning
-  the view stays smooth while it computes;
+- **Reference-PC row recorded (2026-12-20):** first open (proposer + full build, wall) on Head_14 = **58.9 s**,
+  within the ≤ 70 s budget of §10. Same Praxistest found the panel buttons dead (17.2-14, fixed and pushed); Manu
+  could still place/move anchors on the inset (session path, unaffected).
+- the Praxistest §14 with Head_14 (`Gollum_Kopf`, its real `Jaw_Open`; point 12 = A-6 by eye) — re-run now that the
+  panel buttons work;
+- the rest of the reference-PC rows of §10 / §17.3: „Neu anpassen“, the quick tier, whether turning the view stays
+  smooth while it computes;
 - optional automated run of the same on his scene:
   `set MIRAI_FACE_MAP_SCENE=scenes\Gollum_Head_14.mirai.json` then
   `python -m pytest tests\test_face_map_room.py -k local -s -q` (prints the times; the head is found by the name
