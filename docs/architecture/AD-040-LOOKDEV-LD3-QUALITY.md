@@ -1753,13 +1753,13 @@ Maximal 64 in ≈ 29 s (25 % duty). Test: `tests/test_lookdev_quality.py::test_t
 Practical test: as §15.17.4 step 3 in the same view - the status line without „ohne Wandernder Key“, after „Fertig“ the
 mouth's interior dark under the rim alone.
 
-### 15.18 Proposal — fill and rim through thin parts in Stage-3 samples (PROPOSED 2026-12-21, not built)
+### 15.18 Fill and rim through thin parts in Stage-3 samples (proposed and BUILT 2026-12-21, §15.18.1)
 
 **Asked / decided (Manu, verbatim):** 2026-12-21, „Das Rimlight hat bisher keine Auswirkung auf "Durchscheinen" oder?“
 – answered: no, the skin's backscatter (S4 `THICKNESS`, or M1's proxy) reads only the key's direction, colour and map
 (`lookdev_shaders.py`, the `THICKNESS` block); „ja, bitte“ (plan it); on the card „Wann soll der Rim auf der Haut
 durchscheinen?“: **„Nur in Ruhe“**. The build waits for Manu's „los“, and should follow his §15.17.5 test (does the
-occlusion now hold close up?).
+occlusion now hold close up?). Manu said „los“ 2026-12-21 (before that test); built the same day, §15.18.1.
 
 **Kurzfassung (Deutsch):** In den Ruhe-Proben bekommen Fill und Rim dasselbe Durchscheinen wie der Key: wie dick die
 Haut zwischen Licht und Punkt ist, liest jede Probe aus der Fill-/Rim-Tiefenkarte, die es seit §15.17 gibt. Material-
@@ -1794,3 +1794,43 @@ rim off; the image check (`stage3_check.py`) with a rim-only row on Gollum's ear
 **Test points for Manu (Deutsch):** Rim allein von hinten, Material mit Durchscheinen > 0: nach „Fertig“ leuchten
 Ohrmuschel und Nasenflügel in der Rim-Farbe; beim Bewegen nicht (wie gewählt). Dicke Stellen (Hals, Hinterkopf)
 bleiben dunkel.
+
+#### 15.18.1 Build note (2026-12-21)
+
+**Built [M]** on branch `claude/fill-rim-occlusion`:
+- `lookdev_shaders.LD_OCC_THICKNESS_SRC` (`ld_occ_thickness(i, p)`, `ld_occ_transmission(i, p, face_l)`): S4's lookup
+  (four raw texel fetches, bilinear + farthest) on half i of the atlas, clamped to that half, then the same
+  `LD_THICKNESS_EDGE` / `LD_THICKNESS_FACE` / `LD_THICKNESS_SCALE` rule as `ld_key_transmission`. A point outside a
+  half's frustum transmits nothing. The `OCC_THICKNESS` body block adds, after the key's backscatter,
+  Σ fill / rim `colour × on × max(−n·l, 0) × transmission` × the translucency map × `u_backscatter` × its colour ×
+  albedo. `skin_sources(..., occ_thickness=True)` raises without `occlusion` and `thickness`.
+- `OCC_RAW_UNIT = 16`; `FillRimMaps.bind_raw` (the inherited compare-off sampler object) on it; `uniforms()` adds
+  `u_ld_occ_depth` and `u_ld_occ_range` (2 R, as the key's map).
+- `LookdevPass.program_key(..., occ_thickness)` appends True to the 18-value occlusion key (19 values), only with the
+  thickness; `draw` and `Viewport._lookdev_programs` set it when the thickness is on and
+  `lookdev_occlusion.raw_unit_available()`.
+
+**Deviation [D] from item 1:** `lookdev_features._texture_units` is NOT raised to 17 units. It gates the whole P3 set
+(a 16-unit GPU would lose every effect); instead `raw_unit_available()` (`GL_MAX_TEXTURE_IMAGE_UNITS` > 16, cached per
+process) drops `OCC_THICKNESS` alone. The reference PC reports 32, so there it is on.
+
+**Tests [M]** (`tests/test_gl_lookdev_occlusion.py`, now 7): the S4 slab / block scene with the rim straight behind and
+the key at 0 - the slab's front face reaches mean 91 / 255 in a sample with `OCC_THICKNESS`, the 0.8 block stays ≤ 2,
+occlusion off or the rim off leaves both ≤ 2; the 19-value key and the sources (pure). All 41 `test_gl_*` files green
+in the container (llvmpipe).
+
+**Image check [M]** (`experiments/lookdev_occlusion/stage3_check.py`, now three images per row: without occlusion /
+occlusion only / + translucency; new studio „Nur Rim“). Manu's Gollum scenes save the head skin's „Durchscheinen“
+(backscatter) at **0.0**: no light shines through it, the key included (key translucency on / off identical in a
+probe). Manu, Dramatic and Soft Studio rows: the translucency changes ≤ 8 / 255 (only teeth and tongue materials have
+backscatter > 0). „Nur Rim“ with the skin at 0.15 (Creature Skin's preset value): 998 / 2,418 / 5,852 pixels brighter
+by > 2 / 255 (max 22 / 11 / 16) on Head_08 „manu“, Head_08 „face“, Head_09 „face“ - the ear's rim and the head's
+silhouette; never darker anywhere; the occlusion alone still never brightens. Sheets in
+`/mnt/project-files/durchscheinen_fill_rim_2026-12-21/`.
+
+**Cost [E]:** 8 raw fetches more per pixel in a sample, no extra pass. Unmeasured on the reference PC (the probe's
+`S-2 occlusion` rows include it).
+
+**Praxistest (Deutsch):** Kopf-Material mit „Durchscheinen“ > 0 (z. B. 0,15–0,4; in Manus Szenen steht es auf 0,0),
+nur Rim an, Rim von hinten auf das Ohr: nach „Fertig“ leuchten Ohrmuschel und Nasenflügel leicht in der
+Durchscheinen-Farbe; beim Bewegen nicht. Hals und Hinterkopf bleiben dunkel.

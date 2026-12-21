@@ -62,7 +62,7 @@ nennt das Urteil nicht.
 die Verdeckung von Fill und Rim kommt in die Ruhe-Verfeinerung (Proben wie AD-040 Stufe 3), nicht ins Arbeitsbild.
 Der Bau in `src/` wartet auf Manus ausdrückliches „los“. **Gebaut 2026-12-21** nach Manus „los“:
 [AD-040 §15.17](../../docs/architecture/AD-040-LOOKDEV-LD3-QUALITY.md#1517-fill-and-rim-occluded-in-stage-3-samples-2026-12-21);
-Bildcheck `stage3_check.py`.
+Bildcheck `stage3_check.py`. Durchscheinen von Fill und Rim (Ruhe): [AD-040 §15.18](../../docs/architecture/AD-040-LOOKDEV-LD3-QUALITY.md#15181-build-note-2026-12-21), gebaut 2026-12-21; der Bildcheck zeigt es jetzt als dritte Spalte und mit der Zeile „Nur Rim“.
 
 **Nasenloch** (Nahansicht „face“)
 ![Nasenloch](../../docs/research/lookdev_occlusion_assets_2026-12-02/board_nostril.jpg)

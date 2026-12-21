@@ -419,10 +419,11 @@ def test_the_samples_programs_and_map_are_prepared_on_entry(gl_window):
         assert eyes.programs == programs and passes.sample_map is sample_map and sample_map._program is depth_program
         assert passes.programs == skin_programs
         # AD-049: the samples draw the frame's AREA_SPEC program - no KEY_SPEC_SET variant is compiled; AD-040 §15.17:
-        # beside it their OCCLUSION variant (18 values: KEY_SPEC_SET False, AREA_SPEC True, OCCLUSION True)
+        # beside it their OCCLUSION variant (18 values: KEY_SPEC_SET False, AREA_SPEC True, OCCLUSION True; §15.18: 19
+        # with OCC_THICKNESS when the thickness is on)
         assert skin_programs and all((len(p) == 17 and p[-2:] == (False, True))
-                                     or (len(p) == 18 and p[-3:] == (False, True, True)) for p in skin_programs)
-        assert any(len(p) == 18 for p in skin_programs)
+                                     or (len(p) in (18, 19) and p[15:18] == (False, True, True)) for p in skin_programs)
+        assert any(len(p) in (18, 19) for p in skin_programs)
         assert passes.occ_maps is not None and passes.occ_maps.prepared and passes.occ_maps is occ_maps
     finally:
         _release(viewport)

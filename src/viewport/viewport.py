@@ -598,7 +598,7 @@ class Viewport:
         AD-039 §5:
         the eyes receive the key's shadow when `shadow` and `eye_shadow` are in force and something casts it. AD-039
         §10: a LookDraw's maps with `maps` in force on a mesh with UVs."""
-        from .lookdev_pass import LookdevPass
+        from .lookdev_pass import LookdevPass, occ_thickness_available
 
         skin, eyes, eye_keys = [], [], []
         env_spec = self._lookdev_pass.env_spec if self._lookdev_pass is not None else True
@@ -649,7 +649,8 @@ class Viewport:
                                                             "translucency" in maps, cube, regions,
                                                             effects.area_diffuse, effects.soft_shadow,
                                                             "specular" in maps, "relief" in maps, self.flat,
-                                                            not area_spec, area_spec, True))
+                                                            not area_spec, area_spec, True,
+                                                            effects.thickness and occ_thickness_available()))
             eye_shadow = shadow and effects.eye_shadow and casts
             eye_keys.extend(e + (eye_shadow, effects.area_diffuse, False) for e in eyes)
             if effects in sampled:

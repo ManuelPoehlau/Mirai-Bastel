@@ -36,7 +36,8 @@
   sample's direction at full resolution) - the room's map stays cached through a refinement; deleted in `release()`.
   AD-040 §15.17: the samples' fill / rim occlusion atlas (`occlusion_maps()`, `lookdev_occlusion.FillRimMaps`) and the
   skin's `OCCLUSION` variant for a sample (a key of 18 values, the atlas on unit 15); `occlusion` (default on; the dev
-  switch `MIRAI_LD_NO_OCCLUSION=1` turns it off for comparison images); deleted in `release()`.
+  switch `MIRAI_LD_NO_OCCLUSION=1` turns it off for comparison images); deleted in `release()`. AD-040 §15.18: with
+  the thickness the variant adds `OCC_THICKNESS` (19 values) and the atlas's raw depth on unit 16.
 - The background (§8): a full-screen triangle (one empty VAO), depth test and write off, the colours as picked; the
   depth test, depth mask and program are left as found.
 
@@ -61,7 +62,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from .lookdev_shaders import (ALBEDO_UNIT, CUBE_UNIT, FACE_NORMALS_UNIT, LTC_UNIT, MAP_UNITS, OCC_UNIT, REGION_SLOTS,
+from .lookdev_shaders import (ALBEDO_UNIT, CUBE_UNIT, FACE_NORMALS_UNIT, LTC_UNIT, MAP_UNITS, OCC_RAW_UNIT, OCC_UNIT,
+                              REGION_SLOTS,
                               REGION_UNIT, SHADOW_RAW_UNIT, SHADOW_UNIT, TRIANGLE_FACES_UNIT, UV_UNIT, background_sources,
                               skin_sources)
 
@@ -76,6 +78,13 @@ def area_spec_default() -> bool:
 
 #: AD-040 §15.17: the dev switch that leaves fill and rim unoccluded in Stage-3 samples - comparison images only.
 NO_OCCLUSION_ENV = "MIRAI_LD_NO_OCCLUSION"
+
+
+def occ_thickness_available() -> bool:
+    """AD-040 §15.18: fill / rim through thin parts need `OCC_RAW_UNIT` (`lookdev_occlusion.raw_unit_available`)."""
+    from .lookdev_occlusion import raw_unit_available
+
+    return raw_unit_available()
 
 
 def occlusion_default() -> bool:
@@ -349,7 +358,7 @@ class LookdevPass:
                     translucency_map: bool = False, cube_env: bool = False, regions: bool = False,
                     area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
                     relief_map: bool = False, flat: bool = False, key_spec: bool = False,
-                    area_spec: bool = False, occlusion: bool = False) -> tuple:
+                    area_spec: bool = False, occlusion: bool = False, occ_thickness: bool = False) -> tuple:
         """The skin program's cache key: the 5 values of S4, plus the three map flags when a map is drawn (S7), plus
         those and `CUBE_ENV` when the cube is (S5; only with `env_spec`), plus those, the cube flag and `REGIONS` when
         region materials are (S6), plus all of those and `AREA_DIFFUSE` when the soft light is on (S8), plus all of
@@ -360,7 +369,8 @@ class LookdevPass:
         Stage-3 sample's skin, `KEY_SPEC_SET`) appends one more to the full 15-value key (16 values). AD-049:
         `area_spec` (`AREA_SPEC`) appends `KEY_SPEC_SET` False and True (17 values); with `key_spec` it is an error.
         AD-040 §15.17: `occlusion` (`OCCLUSION`, only with `shadow`) is the full key with `KEY_SPEC_SET` and `AREA_SPEC`
-        as they are, then True (18 values); every key without it stays as it was."""
+        as they are, then True (18 values); every key without it stays as it was. AD-040 §15.18: `occ_thickness`
+        (`OCC_THICKNESS`, with `occlusion` and `thickness`) appends True (19 values)."""
         key = (bool(albedo_map), bool(env_spec), bool(shadow), bool(dual_lobe), bool(thickness) and bool(shadow))
         maps = (bool(roughness_map), bool(normal_map), bool(translucency_map))
         cube = bool(cube_env) and bool(env_spec)
@@ -368,8 +378,10 @@ class LookdevPass:
         if occlusion and shadow:
             if area_spec and key_spec:
                 raise ValueError("AREA_SPEC and KEY_SPEC_SET exclude each other (AD-049 E3)")
-            return key + maps + (cube, bool(regions), bool(area_diffuse), bool(soft_shadow)) + painted \
+            full = key + maps + (cube, bool(regions), bool(area_diffuse), bool(soft_shadow)) + painted \
                 + (bool(flat), bool(key_spec), bool(area_spec), True)
+            # AD-040 §15.18: OCC_THICKNESS (with the thickness) appends one more (19 values)
+            return full + (True,) if occ_thickness and key[4] else full
         if area_spec:
             if key_spec:
                 raise ValueError("AREA_SPEC and KEY_SPEC_SET exclude each other (AD-049 E3)")
@@ -398,14 +410,14 @@ class LookdevPass:
                 translucency_map: bool = False, cube_env: bool = False, regions: bool = False,
                 area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
                 relief_map: bool = False, flat: bool = False, key_spec: bool = False, area_spec: bool = False,
-                occlusion: bool = False):
+                occlusion: bool = False, occ_thickness: bool = False):
         from pyglet.graphics.shader import Shader, ShaderProgram
 
         from .gl_render_store import GLRenderStore, _register_sampler_buffer_uniform
 
         key = self.program_key(albedo_map, env_spec, shadow, dual_lobe, thickness, roughness_map, normal_map,
                                translucency_map, cube_env, regions, area_diffuse, soft_shadow, specular_map,
-                               relief_map, flat, key_spec, area_spec, occlusion)
+                               relief_map, flat, key_spec, area_spec, occlusion, occ_thickness)
         program = self.programs.get(key)
         if program is None:
             _register_sampler_buffer_uniform()
@@ -467,10 +479,11 @@ class LookdevPass:
         cube = cube if cube is not None and cube.ready and self.env_spec else None
         area_spec = (self.area_spec if area_spec is None else bool(area_spec)) and not key_spec
         occlusion = occlusion if occlusion is not None and occlusion.ready and shadow is not None else None
+        occ_thickness = occlusion is not None and thickness and occ_thickness_available()  # AD-040 §15.18
         program = self.program(texture is not None, self.env_spec, shadow is not None, dual_lobe, thickness,
                                "roughness" in bound_maps, "normal" in bound_maps, "translucency" in bound_maps,
                                cube is not None, regions, area_diffuse, soft_shadow, "specular" in bound_maps,
-                               "relief" in bound_maps, flat, key_spec, area_spec, occlusion is not None)
+                               "relief" in bound_maps, flat, key_spec, area_spec, occlusion is not None, occ_thickness)
         faces = bool(flat) and hasattr(store, "bind_face_normals") \
             and store.bind_face_normals(FACE_NORMALS_UNIT, TRIANGLE_FACES_UNIT)
         program.use()
@@ -504,6 +517,8 @@ class LookdevPass:
         if occlusion is not None:
             set_uniforms(program, occlusion.uniforms(), active)
             occlusion.bind(OCC_UNIT)
+            if occ_thickness:
+                occlusion.bind_raw(OCC_RAW_UNIT)
         if area_spec:
             set_uniforms(program, {"u_ld_ltc": LTC_UNIT}, active)
             texture_ltc = self.ltc_texture()
@@ -559,6 +574,8 @@ class LookdevPass:
             gl.glActiveTexture(gl.GL_TEXTURE0)
         if occlusion is not None:
             occlusion.unbind(OCC_UNIT)
+            if occ_thickness:
+                occlusion.unbind_raw(OCC_RAW_UNIT)
         program.stop()
         self.draws += 1
         return True

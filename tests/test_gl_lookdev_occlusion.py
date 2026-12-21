@@ -27,6 +27,7 @@ from tests.test_gl_lookdev_accum import RECT, _meshes  # noqa: E402
 from tests.test_gl_lookdev_stage3 import QUALITY, SIZE, STAGE3, WORKING, _refine  # noqa: E402
 from viewport import lookdev_optics as lo  # noqa: E402
 from viewport import lookdev_quality as lq  # noqa: E402
+from viewport import lookdev_occlusion  # noqa: E402
 from viewport.lookdev_pass import LookdevPass  # noqa: E402
 from viewport.lookdev_shaders import skin_sources  # noqa: E402
 
@@ -81,7 +82,7 @@ def test_an_empty_atlas_changes_nothing(gl_window):
         drawn = viewport.lookdev_pass.draws
         occluded = _sample(gl_window, viewport)
         assert maps.renders == 1 and viewport.lookdev_pass.draws > drawn
-        assert any(len(k) == 18 and k[-1] for k in viewport.lookdev_pass.programs)
+        assert any(len(k) in (18, 19) and k[17] for k in viewport.lookdev_pass.programs)
         assert np.abs(occluded - plain).max() <= 1
     finally:
         _release(viewport)
@@ -189,3 +190,60 @@ def test_the_program_key_and_sources():
     assert "OCCLUSION" not in off and "u_ld_occ" not in off
     with pytest.raises(ValueError):
         skin_sources(locations, False, True, False, occlusion=True)
+
+
+# -- AD-040 §15.18: fill and rim through thin parts -----------------------------------------------------------------
+
+def _backlit_rim(gl_window, rim: float):
+    """The S4 scene (a thin slab and a thick block, seen face-on from +Z) with the key in front at zero intensity and
+    the rim straight behind them: their visible faces get no direct light, only what shines through."""
+    from tests.test_gl_lookdev_shadow import _backlit
+
+    viewport = _backlit(gl_window, ALL)
+    viewport.set_shading("lookdev", _state(0.0, 0.0, effects=ALL, env_intensity=0.0,
+                                           key=lo.StudioLight(True, 0.0, 0.0, 0.0, 6500.0, 0.0),
+                                           rim=lo.StudioLight(rim > 0.0, rim, 180.0, 0.0, 6500.0, 0.0)))
+    return viewport
+
+
+def test_the_rim_shines_through_a_thin_slab_and_not_a_thick_block(gl_window):
+    """With OCC_THICKNESS (occlusion on, thickness on) the rim behind the slab lights its front face by the key's S4
+    rule; the 0.8 block stays dark; occlusion off (or the rim off) leaves both dark: before §15.18 the rim never
+    reached the backscatter."""
+    from tests.test_gl_lookdev_shadow import BLOCK, SLAB, _front_pixels
+
+    if not lookdev_occlusion.raw_unit_available():
+        pytest.skip("no texture unit 16 in this context")
+    viewport = _backlit_rim(gl_window, 1.0)
+    try:
+        _with_occlusion(viewport, False)
+        off = _sample(gl_window, viewport)
+        _with_occlusion(viewport, True)
+        on = _sample(gl_window, viewport)
+        assert any(len(k) == 19 and k[18] for k in viewport.lookdev_pass.programs)
+        slab = _front_pixels(viewport, *SLAB)
+        block = _front_pixels(viewport, *BLOCK)
+        assert len(slab[0]) > 200 and len(block[0]) > 200
+        assert off[slab].max() <= 2 and off[block].max() <= 2
+        assert on[slab].mean() > 40, on[slab].mean()
+        assert on[block].max() <= 2, on[block].max()
+        viewport.set_shading("lookdev", _state(0.0, 0.0, effects=ALL, env_intensity=0.0,
+                                               key=lo.StudioLight(True, 0.0, 0.0, 0.0, 6500.0, 0.0)))
+        dark = _sample(gl_window, viewport)
+        assert dark[slab].max() <= 2
+    finally:
+        _release(viewport)
+
+
+def test_the_occ_thickness_key_and_sources():
+    full = dict(albedo_map=False, env_spec=True, shadow=True, dual_lobe=True, area_spec=True)
+    plain = LookdevPass.program_key(**full, thickness=True, occlusion=True)
+    key = LookdevPass.program_key(**full, thickness=True, occlusion=True, occ_thickness=True)
+    assert key[:-1] == plain and key[-1] is True and len(key) == 19
+    assert LookdevPass.program_key(**full, thickness=False, occlusion=True, occ_thickness=True) == \
+        LookdevPass.program_key(**full, thickness=False, occlusion=True)
+    locations = {"position": 0, "normal": 1}
+    on = skin_sources(locations, *key)[2][0]
+    off = skin_sources(locations, *plain)[2][0]
+    assert "#define OCC_THICKNESS 1" in on and "u_ld_occ_depth" in on
+    assert "OCC_THICKNESS" not in off and "u_ld_occ_depth" not in off

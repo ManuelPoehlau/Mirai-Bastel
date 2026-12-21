@@ -13,13 +13,17 @@ disc per sample, so the refinement's mean is the light's visibility over its dis
 - Owned by `LookdevPass` (`occlusion_maps()`, created on the room's entry when a jittered-key tier is reachable or on
   the first sample, deleted in its `release()`).
 
+AD-040 §15.18: the same atlas is read as raw depth on `OCC_RAW_UNIT` (`bind_raw`, a compare-off sampler object, as
+the key's S4) for fill and rim through thin parts (`OCC_THICKNESS`), where the context has that unit
+(`raw_unit_available`).
+
 Memory: 2048 x 1024 DEPTH_COMPONENT24 ≈ 8 MiB.
 """
 
 from __future__ import annotations
 
 from . import lookdev_optics as lo
-from .lookdev_shaders import OCC_UNIT
+from .lookdev_shaders import OCC_RAW_UNIT, OCC_UNIT
 from .lookdev_shadow import KeyShadow
 
 _IDENTITY_4 = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
@@ -70,7 +74,8 @@ class FillRimMaps(KeyShadow):
         """`LD_OCCLUSION_SRC`'s uniforms (the sampler on `OCC_UNIT`)."""
         return {"u_ld_occ": OCC_UNIT, "u_ld_occ_vp_fill": tuple(self._vps[0]), "u_ld_occ_vp_rim": tuple(self._vps[1]),
                 "u_ld_occ_on": self._on, "u_ld_occ_texel": 1.0 / float(self.size),
-                "u_ld_occ_offset": lo.SHADOW_NORMAL_OFFSET_TEXELS * 2.0 * self._sphere[1] / self.size}
+                "u_ld_occ_offset": lo.SHADOW_NORMAL_OFFSET_TEXELS * 2.0 * self._sphere[1] / self.size,
+                "u_ld_occ_depth": OCC_RAW_UNIT, "u_ld_occ_range": 2.0 * self._sphere[1]}  # §15.18: the raw depth
 
     def bind(self, unit: int = OCC_UNIT) -> None:
         super().bind(unit)
@@ -78,6 +83,27 @@ class FillRimMaps(KeyShadow):
     @staticmethod
     def unbind(unit: int = OCC_UNIT) -> None:
         KeyShadow.unbind(unit)
+
+
+_RAW_UNIT_OK = None
+
+
+def raw_unit_available() -> bool:
+    """AD-040 §15.18: the context has a fragment unit `OCC_RAW_UNIT` (`GL_MAX_TEXTURE_IMAGE_UNITS` > 16; the reference
+    PC reports 32). Queried once; False without a GL context."""
+    global _RAW_UNIT_OK
+    if _RAW_UNIT_OK is None:
+        try:
+            import ctypes
+
+            from pyglet import gl
+
+            units = gl.GLint()
+            gl.glGetIntegerv(gl.GL_MAX_TEXTURE_IMAGE_UNITS, ctypes.byref(units))
+            _RAW_UNIT_OK = units.value > OCC_RAW_UNIT
+        except Exception:  # no context (headless tests)
+            return False
+    return _RAW_UNIT_OK
 
 
 def _model_key(rm, scale: float) -> tuple:

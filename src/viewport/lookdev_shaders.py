@@ -76,7 +76,8 @@ Three strings, each with its NumPy twin in `lookdev_optics` (GPU parity: `tests/
 - `LD_OCCLUSION_SRC` (`OCCLUSION`, AD-040 §15.17): a Stage-3 sample's fill and rim occlusion - each light's hard
   depth map from one direction of its disc (`viewport.lookdev_occlusion.FillRimMaps`, one atlas on `OCC_UNIT`), read
   with the key's lookups; the `OCCLUSION` block subtracts each light's diffuse and highlight times (1 - visibility),
-  its wrap's excess at the lifted point (no NumPy twin: `tests/test_gl_lookdev_occlusion.py` checks it in GL).
+  its wrap's excess at the lifted point. `LD_OCC_THICKNESS_SRC` (`OCC_THICKNESS`, §15.18): the same atlas's raw depth
+  on `OCC_RAW_UNIT` - fill and rim through thin parts by S4's rules (no NumPy twin: `tests/test_gl_lookdev_occlusion.py` checks it in GL).
 
 Colour (AD-038 §5.5): every albedo is an sRGB artist value, decoded here; lights are linear; one `lookdev_output` per
 pixel. Directions are world space; `u_ld_env_rot` turns a world direction into the studio's frame (rotation, and the
@@ -113,6 +114,9 @@ CUBE_UNIT = 8
 #: AD-040 §15.17: the fill / rim occlusion atlas of a Stage-3 sample (`OCCLUSION`). Unit 15 is the accumulator's
 #: crossfade source (`lookdev_accum.FROM_UNIT`) only inside its own add / composite, which save and restore it.
 OCC_UNIT = 15
+#: AD-040 §15.18: the same atlas as raw depth (a compare-off sampler object) for fill / rim through thin parts
+#: (`OCC_THICKNESS`); drawn only where `GL_MAX_TEXTURE_IMAGE_UNITS` > 16 (the reference PC: 32).
+OCC_RAW_UNIT = 16
 #: AD-039 §2.4 / §9: the triangles' material slots (an R32F buffer texture), S6.
 REGION_UNIT = 12
 #: Flat shading (`FLAT`): the store's face normals and triangle -> face rows (the Worklight's own units, free in this
@@ -728,6 +732,20 @@ void main() {{
     back *= mix(1.0, texture(u_translucency_map, map_uv).r * u_translucency_map_scale, map_on);
 #endif
     colour += u_backscatter * back * srgb_decode(u_backscatter_color) * albedo * u_ld_light_color[0];
+#ifdef OCC_THICKNESS
+    // AD-040 §15.18: fill and rim through thin parts in a Stage-3 sample - the key's S4 rule on each light's half of
+    // the occlusion atlas (its raw depth), with the material's backscatter value, colour and map
+    {{
+        vec3 back_fr = u_ld_light_color[1] * (u_ld_occ_on[0] * max(-dot(n, u_ld_light_dir[1]), 0.0)
+                                              * ld_occ_transmission(0, v_world_pos, dot(n_face, u_ld_light_dir[1])))
+                     + u_ld_light_color[2] * (u_ld_occ_on[1] * max(-dot(n, u_ld_light_dir[2]), 0.0)
+                                              * ld_occ_transmission(1, v_world_pos, dot(n_face, u_ld_light_dir[2])));
+#ifdef TRANSLUCENCY_MAP
+        back_fr *= mix(1.0, texture(u_translucency_map, map_uv).r * u_translucency_map_scale, map_on);
+#endif
+        colour += u_backscatter * back_fr * srgb_decode(u_backscatter_color) * albedo;
+    }}
+#endif
     out_color = vec4(lookdev_output(colour), 1.0);
 }}
 """
@@ -1358,13 +1376,45 @@ float ld_occ_light_spec(int i, vec3 n, vec3 v, float nv, float rough, float f0) 
 """
 
 
+LD_OCC_THICKNESS_SRC = """
+// -- AD-040 §15.18: the occlusion atlas as raw depth (OCC_RAW_UNIT, a sampler object without compare) - fill / rim
+// through thin parts, by the rules of LD_THICKNESS_SRC (ld_key_thickness / ld_key_transmission) on half i
+uniform sampler2D u_ld_occ_depth;
+uniform float u_ld_occ_range;  // world units per unit of the atlas's depth
+vec2 ld_occ_thickness(int i, vec3 p) {
+    vec3 sp = ld_occ_coord(i, p, vec3(0.0), vec3(0.0), 0.0);
+    ivec2 full = textureSize(u_ld_occ_depth, 0);
+    int side = full.y;
+    ivec2 lo = ivec2(i * side, 0);
+    ivec2 hi = ivec2(i * side + side - 1, side - 1);
+    vec2 xy = sp.xy * float(side) - 0.5;
+    ivec2 c = ivec2(floor(xy)) + lo;
+    vec2 f = xy - floor(xy);
+    float d00 = texelFetch(u_ld_occ_depth, clamp(c, lo, hi), 0).r;
+    float d10 = texelFetch(u_ld_occ_depth, clamp(c + ivec2(1, 0), lo, hi), 0).r;
+    float d01 = texelFetch(u_ld_occ_depth, clamp(c + ivec2(0, 1), lo, hi), 0).r;
+    float d11 = texelFetch(u_ld_occ_depth, clamp(c + ivec2(1, 1), lo, hi), 0).r;
+    float stored = mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
+    float farthest = max(max(d00, d10), max(d01, d11));
+    float inside = float(all(greaterThanEqual(sp, vec3(0.0))) && all(lessThanEqual(sp, vec3(1.0))));
+    return mix(vec2(-1.0), vec2(max(sp.z - stored, 0.0), max(sp.z - farthest, 0.0)) * u_ld_occ_range, inside);
+}
+float ld_occ_transmission(int i, vec3 p, float face_l) {
+    vec2 t = ld_occ_thickness(i, p);
+    float tissue = max(smoothstep(0.0, LD_THICKNESS_EDGE, t.y), smoothstep(-LD_THICKNESS_FACE, 0.0, face_l));
+    return t.x < 0.0 ? 0.0 : exp(-t.x / LD_THICKNESS_SCALE) * tissue;
+}
+"""
+
+
 def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, shadow: bool = False,
                  dual_lobe: bool = False, thickness: bool = False, roughness_map: bool = False,
                  normal_map: bool = False, translucency_map: bool = False,
                  cube_env: bool = False, regions: bool = False,
                  area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
                  relief_map: bool = False, flat: bool = False, key_spec: bool = False,
-                 area_spec: bool = False, occlusion: bool = False) -> list[tuple[str, str]]:
+                 area_spec: bool = False, occlusion: bool = False,
+                 occ_thickness: bool = False) -> list[tuple[str, str]]:
     """The skin program (AD-038 §3.2): the textured Worklight program's vertex and geometry sources formatted with the
     Worklight program's attribute locations, the LookDev fragment source. Variants: `ALBEDO_MAP`, `ENV_SPEC`; P3
     (AD-039 §2.3): `SHADOW` (S1), `DUAL_LOBE` (S3), `THICKNESS` (S4, needs `shadow`); S7 (§10): `ROUGHNESS_MAP`,
@@ -1375,8 +1425,9 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
     Flat: one normal per polygon from the store's face normals); AD-040 §15.14: `KEY_SPEC_SET` (a Stage-3 sample's
     skin: the key's highlight as the mean over `u_ld_key_spec_dirs`, `LD_KEY_SPEC_SRC`); AD-049: `AREA_SPEC` (the
     lights' highlights as LTC integrals over their discs, `LD_LTC_SRC`; not with `KEY_SPEC_SET`); AD-040 §15.17:
-    `OCCLUSION` (a Stage-3 sample's fill and rim occluded through their maps, `LD_OCCLUSION_SRC`; needs `shadow`). An
-    effect that is
+    `OCCLUSION` (a Stage-3 sample's fill and rim occluded through their maps, `LD_OCCLUSION_SRC`; needs `shadow`);
+    AD-040 §15.18: `OCC_THICKNESS` (fill and rim through thin parts from the atlas's raw depth,
+    `LD_OCC_THICKNESS_SRC`; needs `occlusion` and `thickness`). An effect that is
     off leaves no text behind
     (its library string is not appended, its body blocks are resolved away), so every effect off = M1's sources."""
     from .eye_shaders import _without
@@ -1388,6 +1439,8 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
         raise ValueError("SOFT_SHADOW softens the key's map lookups: it needs SHADOW (AD-039 §24)")
     if cube_env and not env_spec:
         raise ValueError("CUBE_ENV is the studio's reflection: it needs ENV_SPEC (AD-039 §8)")
+    if occ_thickness and not (occlusion and thickness):
+        raise ValueError("OCC_THICKNESS reads the occlusion atlas with S4's rules: it needs OCCLUSION and THICKNESS")
     if occlusion and not shadow:
         raise ValueError("OCCLUSION uses the key map's lookups: it needs SHADOW (AD-040 §15.17)")
     if area_spec and key_spec:
@@ -1399,7 +1452,8 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
              ("REGIONS", regions), ("AREA_DIFFUSE", area_diffuse), ("SOFT_SHADOW", soft_shadow),
              ("SPECULAR_MAP", specular_map), ("RELIEF_MAP", relief_map),
              ("LD_GEO_NORMAL", normal_map or relief_map), ("FLAT", flat), ("KEY_SPEC_SET", key_spec),
-             ("AREA_SPEC", area_spec), ("OCCLUSION", occlusion))
+             ("AREA_SPEC", area_spec), ("OCCLUSION", occlusion),
+             ("OCC_THICKNESS", occ_thickness))
     defines = "".join(f"#define {name} 1\n" for name, on in flags if on)
     body = SKIN_BODY
     for name, on in flags[2:]:
@@ -1412,7 +1466,7 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
                + (LD_SOFT_SHADOW_SRC if soft_shadow else "")
                + (LD_NORMAL_MAP_SRC if normal_map or relief_map else "") + (LD_CUBE_SRC if cube_env else "")
                + (LD_KEY_SPEC_SRC if key_spec else "") + (LD_LTC_SRC if area_spec else "")
-               + (LD_OCCLUSION_SRC if occlusion else ""))
+               + (LD_OCCLUSION_SRC if occlusion else "") + (LD_OCC_THICKNESS_SRC if occ_thickness else ""))
     fragment = "#version 330 core\n" + defines + library + body
     return [(TEXTURED_VERTEX_SRC.format(**locations), "vertex"), (TEXTURED_GEOMETRY_SRC, "geometry"),
             (fragment, "fragment")]
