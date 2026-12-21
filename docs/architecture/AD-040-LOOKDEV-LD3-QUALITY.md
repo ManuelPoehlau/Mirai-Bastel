@@ -1752,3 +1752,45 @@ Maximal 64 in ≈ 29 s (25 % duty). Test: `tests/test_lookdev_quality.py::test_t
 
 Practical test: as §15.17.4 step 3 in the same view - the status line without „ohne Wandernder Key“, after „Fertig“ the
 mouth's interior dark under the rim alone.
+
+### 15.18 Proposal — fill and rim through thin parts in Stage-3 samples (PROPOSED 2026-12-21, not built)
+
+**Asked / decided (Manu, verbatim):** 2026-12-21, „Das Rimlight hat bisher keine Auswirkung auf "Durchscheinen" oder?“
+– answered: no, the skin's backscatter (S4 `THICKNESS`, or M1's proxy) reads only the key's direction, colour and map
+(`lookdev_shaders.py`, the `THICKNESS` block); „ja, bitte“ (plan it); on the card „Wann soll der Rim auf der Haut
+durchscheinen?“: **„Nur in Ruhe“**. The build waits for Manu's „los“, and should follow his §15.17.5 test (does the
+occlusion now hold close up?).
+
+**Kurzfassung (Deutsch):** In den Ruhe-Proben bekommen Fill und Rim dasselbe Durchscheinen wie der Key: wie dick die
+Haut zwischen Licht und Punkt ist, liest jede Probe aus der Fill-/Rim-Tiefenkarte, die es seit §15.17 gibt. Material-
+Werte (Durchscheinen, Farbe, Durchscheinen-Map) gelten für alle drei Lichter. Das Arbeitsbild bleibt wie heute; nach
+„Fertig“ leuchten Ohren und Nasenflügel gegen einen Rim von hinten.
+
+**M1:** exists – S4 thickness (AD-039 §7 / §19: raw depth of the key's map on unit 7 through a compare-off sampler
+object, `ld_key_transmission` with the §19.6–§19.8 opening / edge / facing rules), the translucency map (§10), the
+§15.17 atlas (fill / rim depth per sample, compare mode on unit 15). Tried and rejected: M1's view-rim proxy (replaced
+by S4). Nothing has ever been built for fill / rim.
+
+**Proposal [P]:**
+1. A define `OCC_THICKNESS` (only with `OCCLUSION` and `THICKNESS`): the atlas bound a second time on **unit 16**
+   through a compare-off sampler object (as `KeyShadow.bind_raw`); the reference PC reports 32 fragment units
+   (`experiments/lookdev_gpu_probe/RESULTS_REFERENCE_PC_2026-11-13.md`), `lookdev_features._texture_units` raised to
+   cover 16. (Correction of a remark in chat 2026-12-21: unit 15 is not the last free unit.)
+2. `ld_occ_transmission(i, p, face_l)` = `ld_key_transmission`'s rules on half i of the atlas (the same scale, edge and
+   facing constants); the backscatter term becomes Σ over key, fill, rim of `transmission_i × max(−n·l_i, 0) ×
+   colour_i`, times the material's backscatter value / colour / map as today. Fill and rim keep their own colour; no
+   new material value.
+3. The key's part is unchanged (the working frame and Hoch bit for bit as before; the pins hold).
+4. Cost [E]: 4 raw fetches per light per pixel in a sample (8 more), no extra pass (the atlas exists). Measured in the
+   probe's `S-2 occlusion` rows.
+
+**Not in scope:** the working frame (Manu: „Nur in Ruhe“); the eyes; the environment; a per-light translucency
+strength.
+
+**Tests:** a GL test with a thin slab between a rim from behind and the camera: the sample with `OCC_THICKNESS` adds
+light only on the slab's far side and only where it is thin (the key's S4 tests as the pattern); no change with fill /
+rim off; the image check (`stage3_check.py`) with a rim-only row on Gollum's ears.
+
+**Test points for Manu (Deutsch):** Rim allein von hinten, Material mit Durchscheinen > 0: nach „Fertig“ leuchten
+Ohrmuschel und Nasenflügel in der Rim-Farbe; beim Bewegen nicht (wie gewählt). Dicke Stellen (Hals, Hinterkopf)
+bleiben dunkel.
