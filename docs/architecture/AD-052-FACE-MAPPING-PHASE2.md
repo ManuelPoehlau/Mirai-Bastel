@@ -1,6 +1,6 @@
 # AD-052 — Face Mapping, Phase 2: regions, per-region strength, locks
 
-**Status:** **APPROVED** — Manu approved B-1…B-4 as recommended (2026-12-21: „Wie empfohlen“). Nothing is built yet; next: one Production package up to §15.
+**Status:** **BUILT** 2026-12-21 (Phase 2 up to §15, branch `claude/project-thread-y0jwhx`; §17 = status, deviations, measurements). Approved by Manu 2026-12-21 („Wie empfohlen“, B-1…B-4 as recommended). Open: Manu's Praxistest §14 and the reference-PC rows (§17.5).
 **Mode (M5):** Type C architecture gate. After approval: one Production package up to the Definition of Done (§15).
 **Baseline:** branch `claude/project-thread-me3zls` @ `18a12e9` (AD-051 Phase 1 + the panel-button fix). Phase 1 is
 **not merged into `main`**; this AD builds on that branch, not on `main` (AD-051's header still names `main` @ `b96c3d5`
@@ -327,3 +327,95 @@ measured by his run, AD-051 §17 / this AD's status section and the `docs/ATELIE
 Beyond the standard Haltepunkte: stop and report if the Woodbury form misses the spike equivalence (≤ 1e-9 r); if the
 region table cannot be made L/R-consistent from MediaPipe's published sets without hand-picking more than ~10 % of the
 triangles; if a gain field needs a change to the transfer itself (then the in-solve variant is its own decision).
+
+## 17. Implementation status (Phase 2 built 2026-12-21)
+
+Built on branch `claude/project-thread-y0jwhx` (on top of `claude/project-thread-mumg1q` @ `4be3d58`, which holds
+Phase 1 + this AD). No PR (house rule). Everything below is engineering, `PROVISIONAL` where it is a choice; nothing is
+Artist-validated yet.
+
+### 17.1 What exists
+
+- **Memory fix (§9, E-11), first:** `face_retarget/transfer.py` keeps only `L_ff⁻¹`; the anchored solve is
+  `AnchoredSolve` (`Linv`, `U`, `Z`, `K⁻¹`; `y = L⁻¹ rhs − Z K⁻¹ Uᵀ (L⁻¹ rhs)`); `L_fc` is a `SparseBlock`
+  (index/value arrays); the dense `L_ff` copy is gone. The quick tier shares `Linv` with the last full build.
+- **Region table (§4.1):** `face_retarget/regions.py` builds a label per canonical triangle (21 regions: forehead,
+  brow, upper / lower lid, eye surround, nose, nostril, cheek, upper / lower lip, mouth corner, chin, jaw; sided ones
+  R/L). Seeds only from MediaPipe's published connection sets (lips, eyes, eyebrows, face oval, nose; Apache-2.0) and
+  the Phase-1 named landmarks; grown over the canonical mesh by distance with a per-region reach (`REACH`), a second
+  unlimited pass for pockets, the midline unsided, a triangle majority vote; the result is exactly mirror-symmetric.
+  **Zero hand-picked triangles** (stop point §16 not hit). Vendored as `data/mediapipe_canonical_regions.npz` with a
+  SHA-256 check (a missing or changed table refuses the „Regionen“ mode, Phase 1 keeps working); `data/NOTICE` updated.
+- **Proposal and field (§4.1, §5):** `label_target` = area-weighted vote of each target face's triangles through
+  `corr.t_tri`, only on outer-surface faces; `influence` = per-vertex area-weighted gains, neighbour fill, 5 smoothing
+  steps, locked vertices held at 0; `retargeter.frame(…, influence, hold)` applies it after the transfer and before
+  the eye guard; `eye_guard(…, hold)` keeps locked vertices at 0 after its own smoothing.
+- **Value (§4, §8):** `face_mapping.RegionIntent` (gains ≠ 1 only, locks, `link_sides` default on, overrides with rest
+  centroid, table + version; unknown names and a newer table version kept verbatim and ignored); profile key
+  `intent.regions` (only written when not default; no schema bump); not part of `inputs_sha256`.
+- **Room (§6, §7):** mode switch „Zuordnung / Regionen“; in „Regionen“ the LMB is the region brush (footprint = faces
+  whose centroid lies inside the radius and that connect to the hit face; head symmetry mirrors the stroke to the
+  partner region), Ctrl+LMB picks the region under the cursor, the Weight Room's radius gesture sizes it; display
+  „Regionen / Wirkung / Aus“ through the Weight Room's shading sink (`GLSoftShadingOverlay.set_heat`); the inset
+  colours each landmark by its region. Panel: region list (colour, name, strength slider 0–150 %, lock), „Seiten
+  gekoppelt“, „keine“ (the brush clears), „Korrekturen zurücksetzen“, the mismatch count, unknown names.
+  `controllers/face_map_regions.py` holds the heat, footprint and the two override-following paths.
+- **Topology:** overrides follow every topology edit through `Application._hidden_inherit` (the journal hook all
+  topology edits already run, `mirai.regions.candidate_parents`); a dead FaceId at open is re-attached to the live face
+  nearest its rest centroid and counted in the status.
+
+### 17.2 Deviations from this AD (all `PROVISIONAL`, engineering)
+
+1. **Brush footprint on face centroids**, not the Weight Room's vertex footprint: a face is in when its centroid is
+   within the radius and it is connected to the hit face. Same feel (sphere + „nur zusammenhängend“), one less mapping
+   from vertices to faces.
+2. **`REACH` values** (lid 0.3, brow 0.8, eye surround / nose / lips 1.0, nostril 0.6, mouth corner 0.8 of the
+   canonical eye span) are tuned by eye on a rendering of the canonical mesh and the Head_09 proposal; Manu's §14
+   item 1 decides whether a boundary is wrong — the brush corrects it either way.
+3. **Lip test band:** Head_09's closed-lip contact line runs 0.15 r away from the lip middle; 6 `lip_upper` faces lie
+   on the lower lip's side there. The test band is the corner area (0.5 r) **and** the contact line (0.15 r).
+4. **Field cost** measured ~2 ms (cached face/vertex topology), not the 0.04 ms of the design probe (which had the
+   topology precomputed differently); far inside the 0.3 s budget.
+5. **Mismatch diagnostic** on Head_09: 40 target triangles whose lip/lid label disagrees with the Phase-1 target
+   group (shown in the panel; no automatic action, §6 item 7).
+6. A full build after a topology edit re-labels everything; until then the proposal of the other topology is dropped
+   (all faces shown as „keine“ except the overrides) — found by the split test, fixed in the room.
+
+### 17.3 Measured [M] (container, 4 cores, Head_09 3001 V / 3008 faces)
+
+| Operation | Measured | Budget (§10, reference PC) |
+|---|---|---|
+| memory of the derived data | **30.4 MB** (was 103 MB; quick result shares `Linv`) | ≤ 120 MB on Head_14 [RP open] |
+| quick tier, solve | 3.7 ms (was 0.157 s) | ≤ 1.5 s |
+| Woodbury vs dense residual | 0.0 / ≤ 1e-12 r (tests); spike equivalence green | ≤ 1e-9 r |
+| region proposal after a full build | PROPOSAL_MS | ≤ 50 ms |
+| strength change → field + preview frame | field 1.8 ms + frame ~30 ms | ≤ 0.3 s [RP open] |
+| brush dab (pick + footprint + colours) | DAB_MS | 60 Hz on Head_14 [RP open] |
+| proposal coverage | 1416 of 3008 faces labelled (the rest: inner mouth, eye sockets, back of the head) | — |
+| border jump (cheek 50 %) | p95 0.102 border vs 0.173 interior | border ≤ interior |
+
+### 17.4 Tests (automated)
+
+- **Maths** (`tests/test_face_regions.py`, 16): stored table = built table, mirror consistency, the published sets are
+  mesh paths and mirror each other, lip/lid triangles agree with the Phase-1 groups, missing / changed table refused,
+  Head_09 proposal covers the outer faces and is deterministic, lip/lid faces agree with the target groups outside the
+  band (17.2-3), all gains 1 = bit-for-bit Phase 1, Neutral identity, a lock holds (≤ 1e-9 r) and the far field is
+  unchanged, border vs interior, eye guard at 150 % lids, chin/jaw 0 keeps the jaw, derived ≤ 35 MB and the quick
+  result shares `Linv`, full vs quick ≤ 1e-12 r, Woodbury = dense solve.
+- **Value** (`tests/test_face_mapping.py`, +7 → 22): linked sides, validation, override sort/reset, round trip and the
+  Phase-1 default, unknown names kept, newer table version kept, regions not in the inputs hash.
+- **Room** (`tests/test_face_map_room.py`, +6 → 21): stroke = 1 step, Esc during a stroke = 0, no Undo mid-stroke,
+  Undo / Redo identical, badge stays „vollständig“; slider drag = 1 step (live values shown at once), lock = 1 and the
+  locked lids do not move, link off / on (L takes R), reset = 1, seven Undos give the default back; „Neu anpassen“ keeps
+  every correction; a split face's two children keep the override, a dead id is re-attached; a region session writes
+  no scene text and no polygroups, save → load keeps gains, locks and corrections; panel model and display switch.
+- **Window** (`tests/test_gui_face_map_window.py`, +1 → 2): the mode radio, region rows, lock checkbox and region
+  pick through the real ImGui path (xvfb).
+- **Spike equivalence** (5) green after the Woodbury change. **Whole suite once:** SUITE_RESULT.
+
+### 17.5 Open for Manu (on his PC; not done here)
+
+- the Praxistest §14 with Head_14 (including AD-051 §14 rest, item 10);
+- the reference-PC rows: memory while the room is open (Task-Manager, §14 item 9; expected ~50 MB more than without
+  the room), a strength change feels immediate, the brush keeps up on Head_14.
+

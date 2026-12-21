@@ -22,6 +22,15 @@ thread) only while its input hash equals the current one; otherwise it is droppe
 tier (`retargeter.quick`) runs synchronously after every mapping change. The preview (`face_map_preview`) shows the
 residual of the chosen expression in rest space; the skin stage poses it with a temporary jaw value. Nothing here
 writes a scene mesh, a layer or a saved slider.
+
+**Phase 2 (AD-052, B-1…B-4 Manu 2026-12-21): the mode „Regionen“.** The head's faces carry a region proposed from the
+correspondence (`face_retarget.regions`), corrected with a face brush; per region a strength 0–150 % (L/R linked by
+default) and a lock, applied as one smoothed per-vertex field after the transfer and before the eye guard - a change is
+shown at once, without „Neu anpassen“. In this mode the LMB is the **region brush** (the Weight Room's ray hit, stroke
+sampling and radius steps; Shift+wheel = radius; the faces under the footprint go to the active region; with the head's
+symmetry on the mirror image goes to the partner region; one History step per stroke; Esc cancels it), Ctrl+LMB picks
+the region under the cursor, the anchors and the inset stay visible but take no press on the head. The display (the
+Weight Room's shading sink): the regions as flat colours, the effective field as a heatmap, or off.
 """
 
 from __future__ import annotations
@@ -38,6 +47,7 @@ from .. import face_mapping_files as fmf
 from ..face_retarget import canonical as canon
 from ..face_retarget import groups as tg
 from ..face_retarget import register as rg
+from ..face_retarget import regions as rgn
 from ..face_retarget import retargeter as rt
 from ..face_retarget import source as mf
 from ..face_retarget import take as take_api
@@ -61,8 +71,14 @@ from ..interaction.session import (
     Wheel,
 )
 from ..likeness_points import SurfaceIndex
+from ..mesh_geometry import circle_segments, mesh_center_and_radius
+from ..paint import dynamics as dynamics_api
+from ..paint.brush import RADIUS_STEPS_PERCENT
 from ..subdivision import SUBD_COMMANDS
 from ..viewport.picking import face_hit
+from ..weight_paint import CageRays
+from viewport.overlay import TOOL_MIRROR_DIM_LAYER, TOOL_PREVIEW_LAYER
+from . import face_map_regions as fmr
 from .services import AppServices
 
 #: a press this close to an anchor (window px) takes it
@@ -87,9 +103,19 @@ PREVIEW_LABELS = {NEUTRAL: "Neutral", COMPRESSED: "Compressed (Aufnahme)", STRET
 #: the build badges (design §4.4)
 BADGE_FULL, BADGE_QUICK, BADGE_STALE, BADGE_NONE = "vollständig", "schnell", "Neu anpassen nötig", ""
 
+#: the room's two modes (session state): Phase 1's correspondences, Phase 2's regions (AD-052 §6 item 1)
+MODE_MAP, MODE_REGIONS = "map", "regions"
+MODE_LABELS = {MODE_MAP: "Zuordnungen", MODE_REGIONS: "Regionen"}
+#: the region brush's default radius: 5 % of the head's bounding radius (`PROVISIONAL`; the Weight Room's steps)
+REGION_RADIUS_STEP = RADIUS_STEPS_PERCENT.index(5.0)
+#: stroke sampling in brush diameters (the Weight Room's)
+REGION_SPACING = 0.25
+
 FACE_MAP_ALLOWS = frozenset(
     {
         commands.CANCEL,
+        commands.SOFT_RADIUS_UP,
+        commands.SOFT_RADIUS_DOWN,
         commands.UNDO,
         commands.REDO,
         commands.TOGGLE_ORTHO,
@@ -199,9 +225,10 @@ def snapshot(scene, head) -> TargetArrays:
     vids = list(mesh.all_vertex_ids())
     index = {v: i for i, v in enumerate(vids)}
     V = np.array([mesh.vertex_position(v) for v in vids], dtype=np.float64).reshape(-1, 3)
-    faces = [tuple(index[v] for v in mesh.face_vertices(f)) for f in mesh.all_face_ids()]
+    fids = list(mesh.all_face_ids())
+    faces = [tuple(index[v] for v in mesh.face_vertices(f)) for f in fids]
     _control, deg = jaw_of(scene.rig)
-    return target_arrays([int(v) for v in vids], V, faces, eyes_of(scene, head), deg)
+    return target_arrays([int(v) for v in vids], V, faces, eyes_of(scene, head), deg, [int(f) for f in fids])
 
 
 def fingerprints(scene, head, eyes=None) -> dict:
@@ -352,6 +379,8 @@ class InsetDraw:
     hovered: int = -1
     label: str = ""
     key: tuple = ()  # changes when px changed (the window rebuilds nothing else)
+    #: per landmark an RGB (0..255) for the dots without a correspondence look: the regions (AD-052 §6 item 4)
+    dot_rgb: Optional[tuple] = None
 
 
 @dataclass(frozen=True)
@@ -373,6 +402,7 @@ class FaceMapSession:
         self._room = room
         self.pressed: Optional[str] = None  # "LEFT" / "MIDDLE" while the session's own press is down
         self.dragging = False
+        self.stroking = False  # a region brush stroke runs (AD-052 §6 item 2)
         self._last_click = (0.0, -1e9, -1e9)  # time, x, y of the last inset press (double click)
 
     def grabs(self, event) -> bool:
@@ -381,7 +411,8 @@ class FaceMapSession:
             if event.input.kind != "mouse" or self.pressed is not None:
                 return False
             if event.input.value == "LEFT":
-                return event.input.modifiers == frozenset()
+                return event.input.modifiers == frozenset() or (
+                    room.mode == MODE_REGIONS and event.input.modifiers == frozenset({"ctrl"}))
             if event.input.value == "MIDDLE":
                 x, y = (event.x, event.y) if event.x is not None else room.services.cursor or (-1, -1)
                 return room.over_inset(x, y)
@@ -392,6 +423,8 @@ class FaceMapSession:
             return event.raw and self.pressed is not None and event.button == self.pressed
         if isinstance(event, Wheel):
             cursor = room.services.cursor
+            if room.mode == MODE_REGIONS and event.command in (commands.SOFT_RADIUS_UP, commands.SOFT_RADIUS_DOWN):
+                return True
             return cursor is not None and room.over_inset(*cursor)
         if isinstance(event, KeyPress):
             return room.services.bindings.command_for(event.input) == commands.CANCEL
@@ -400,7 +433,7 @@ class FaceMapSession:
     def allows(self, command: str, ctx: RunContext) -> Optional[Refusal]:
         if command not in FACE_MAP_ALLOWS:
             return SILENT
-        if command in _NOT_WHILE_DRAGGING and self.dragging:
+        if command in _NOT_WHILE_DRAGGING and (self.dragging or self.stroking):
             return SILENT
         return None
 
@@ -424,6 +457,12 @@ class FaceMapSession:
                         room.inset_pick(x, y)
                         self._last_click = (t, x, y)
                 return True
+            if event.input.value == "LEFT" and room.mode == MODE_REGIONS:
+                if event.input.modifiers:
+                    room.pick_region(x, y)
+                else:
+                    self.stroking = room.stroke_begin(x, y)
+                return True
             if event.input.value == "LEFT":
                 self.dragging = room.press(x, y)
             return True
@@ -432,26 +471,35 @@ class FaceMapSession:
                 room.inset_pan(event.dx, event.dy)
                 return True
             cursor = room.services.cursor
-            if self.dragging and cursor is not None:
+            if self.stroking and cursor is not None:
+                room.stroke_step(*cursor)
+            elif self.dragging and cursor is not None:
                 room.drag_to(*cursor)
             return True
         if isinstance(event, Release):
             self.pressed = None
+            if self.stroking:
+                self.stroking = False
+                return room.stroke_end()
             if self.dragging:
                 self.dragging = False
                 return room.release()
             return False
         if isinstance(event, Wheel):
             cursor = room.services.cursor
+            if event.command in (commands.SOFT_RADIUS_UP, commands.SOFT_RADIUS_DOWN) and room.mode == MODE_REGIONS \
+                    and not (cursor is not None and room.over_inset(*cursor)):
+                room.brush_step(1 if event.command == commands.SOFT_RADIUS_UP else -1)
+                return True
             room.inset_zoom(event.input.value == "UP", *cursor)
             return True
         if isinstance(event, KeyPress):
-            if self.dragging:
+            if self.dragging or self.stroking:
                 return self.cancel()
             room.host.close()
             return True
         if isinstance(event, (Motion, Hover)):
-            if not self.dragging:
+            if not self.dragging and not self.stroking:
                 room.hover(event.x, event.y)
             return False
         if isinstance(event, Leave):
@@ -460,7 +508,10 @@ class FaceMapSession:
         return False
 
     def cancel(self) -> bool:
-        """Esc during a drag: the press value back, no History step."""
+        """Esc during a drag or a stroke: the press value back, no History step."""
+        if self.stroking:
+            self.stroking = False
+            return self._room.stroke_cancel()
         if not self.dragging:
             return False
         self.dragging = False
@@ -527,6 +578,27 @@ class FaceMapRoom:
         self._repropose: Optional[object] = None  # "all" or a cid, waiting for a proposal
         #: thread names that applied a build result (tests: always the main thread)
         self.applied_in: list = []
+        # -- Phase 2: regions (AD-052) --
+        self.mode = MODE_MAP
+        self.region_display = fmr.DISPLAY_REGIONS
+        self.active_region = "brow_R"
+        #: the canonical label table (None = missing: „Regionen“ refused, AD-052 §11)
+        self.region_table: Optional[np.ndarray] = None
+        self.region_error: Optional[str] = None
+        #: the proposed code per face (TargetArrays order) from the correspondence it was made for
+        self.region_proposal: Optional[np.ndarray] = None
+        self._proposal_corr = None
+        #: target triangles whose correspondence label (lip / lid) is the opposite of their own side (diagnostic)
+        self.region_mismatch: Optional[int] = None
+        self.region_heat = fmr.RegionHeat()
+        self.region_hover: Optional[tuple] = None  # (region name, effective value) under the cursor
+        self.brush_radius_step = REGION_RADIUS_STEP
+        self.region_reattached = 0
+        self._field_key = None
+        self._field: Optional[tuple] = None  # (f, hold)
+        self._gain_before: Optional[fm.FaceMapping] = None  # a slider drag in progress
+        self._stroke: Optional[dict] = None
+        self._bounding_radius = 1.0
 
     # -- state --------------------------------------------------------------------------------------------------
 
@@ -541,7 +613,8 @@ class FaceMapRoom:
 
     @property
     def dragging(self) -> bool:
-        return self._drag is not None
+        """An anchor drag or a region stroke runs (the scene does not save meanwhile)."""
+        return self._drag is not None or self._stroke is not None
 
     @property
     def saved_view(self) -> Optional[dict]:
@@ -619,6 +692,7 @@ class FaceMapRoom:
         self.session = FaceMapSession(self)
         services.interaction.start(self.session)
         services.set_hovered(None)
+        self._enter_regions(head)
         self.host.set_jaw_corrective(self.jaw_corrective)
         self._show_preview()
         doc = self.document
@@ -640,11 +714,13 @@ class FaceMapRoom:
         if doc.mapping.object_id is None:
             doc.mapping = replace(doc.mapping, object_id=head.id)
         self._resnap()
+        self._reattach_regions()
         self._revalidate()
         if self.derived is None:
             self.request_build()
         elif self.derived.inputs_sha256 != self.inputs_hash():
             self._quick()  # the cached fit and correspondence, the anchors of now (an Undo while the room was closed)
+        self._update_region_proposal()
         self._show_preview()
         reasons = "; ".join(doc.reasons) if doc.state == fmf.REVIEW else ""
         text = f"Gesicht zuordnen: {head.name!r} – Anker ziehen, Esc schließt"
@@ -656,6 +732,10 @@ class FaceMapRoom:
         services = self.services
         if self._drag is not None:
             self.cancel_drag()
+        if self._stroke is not None:
+            self.stroke_cancel()
+        self.commit_region_gain()
+        self._leave_regions()
         self.worker.cancel()
         self._pending_propose, self._repropose = False, None
         self._keep_cache()
@@ -699,6 +779,8 @@ class FaceMapRoom:
         self.derived = self.full = self.proposal = self.contours = None
         self.violations, self.differs = {}, {}
         self.target = None
+        self.region_proposal, self._proposal_corr, self.region_mismatch = None, None, None
+        self._field_key = self._field = None
 
     def shutdown(self) -> None:
         self.worker.shutdown()
@@ -735,6 +817,7 @@ class FaceMapRoom:
         self._revalidate()
         self._quick()
         self._show_preview()
+        self._show_regions()
 
     # -- validation (AD-051 §6) -------------------------------------------------------------------------------------
 
@@ -915,6 +998,7 @@ class FaceMapRoom:
         self.last_build_s = result.seconds
         self._keep_cache()
         self._revalidate()
+        self._update_region_proposal()
         self._show_preview()
         self.services.status(f"Gesicht zuordnen: vollständig angepasst ({result.seconds:.1f} s)")
 
@@ -1144,7 +1228,8 @@ class FaceMapRoom:
         S0, S1 = src
         mapping = self.mapping
         t0 = time.perf_counter()
-        result = rt.frame(self.derived, self.target, S0, S1, mapping.jaw_max_deg, mapping.strength)
+        f, hold = self.region_field() or (None, None)
+        result = rt.frame(self.derived, self.target, S0, S1, mapping.jaw_max_deg, mapping.strength, f, hold)
         self.last_frame_s = time.perf_counter() - t0
         return result
 
@@ -1397,10 +1482,19 @@ class FaceMapRoom:
             return
         if x is None:
             self.hover_landmark, self.hover_anchor = -1, None
+            self.region_hover = None
+            if self.mode == MODE_REGIONS:
+                self._show_cursor(None)
             return
         if self.over_inset(x, y):
             self.hover_landmark = self.inset_landmark_at(x, y)
             self.hover_anchor = None
+            if self.mode == MODE_REGIONS:
+                self.region_hover = None
+                self._show_cursor(None)
+        elif self.mode == MODE_REGIONS:
+            self.hover_landmark, self.hover_anchor = -1, None
+            self._region_hover(x, y)
         else:
             self.hover_landmark = -1
             self.hover_anchor = self.anchor_at(x, y)
@@ -1441,7 +1535,7 @@ class FaceMapRoom:
         box = self.inset_box()
         inset = InsetDraw(box, inset_px, tuple(looks), selected_lm, hovered, label,
                           key=(box, self.inset_view.zoom, self.inset_view.pan, inset_px[:3].tobytes(),
-                               inset_px[-1].tobytes()))
+                               inset_px[-1].tobytes()), dot_rgb=self.inset_region_rgb())
         line = None
         focus = hovered if hovered >= 0 else selected_lm
         cid = by_landmark.get(focus)
@@ -1450,6 +1544,489 @@ class FaceMapRoom:
             x1, y1 = px[cid]
             line = (float(x0), float(y0), float(x1), float(y1), self.look(mapping.entry(cid)))
         return FaceMapDraw(tuple(anchors), line, inset)
+
+    # -- Phase 2: regions (AD-052) ---------------------------------------------------------------------------------
+
+    def _enter_regions(self, head) -> None:
+        """Opening: the table checked, the display rows built, the brush sized to the head."""
+        try:
+            self.region_table = np.asarray(rgn.load_table())
+            self.region_error = None
+        except rgn.RegionTableMissing as exc:
+            self.region_table, self.region_error = None, str(exc)
+            self.mode = MODE_MAP
+        _c, radius = mesh_center_and_radius(head.mesh)
+        self._bounding_radius = radius or 1.0
+        if self.region_proposal is not None and len(self.region_proposal) != len(self.target.faces):
+            self.region_proposal, self._proposal_corr = None, None  # from a build on another topology
+        self.region_heat.build(head.mesh, self.target)
+        self.region_hover = None
+        self._field_key = self._field = None
+        self._show_regions()
+
+    def _leave_regions(self) -> None:
+        self.services.set_weight_heat(None)
+        self._clear_cursor()
+        self.region_hover = None
+
+    @property
+    def regions(self) -> Optional[fm.RegionIntent]:
+        mapping = self.mapping
+        return None if mapping is None else mapping.regions
+
+    def regions_refusal(self) -> Optional[str]:
+        """Why „Regionen“ cannot be edited now (None = it can)."""
+        if self.region_table is None:
+            return f"Regionen: {self.region_error or 'Tabelle fehlt'}"
+        if self.mapping is None:
+            return "Regionen: noch keine Zuordnung"
+        if not self.mapping.regions.readable:
+            return "Regionen: aus einer neueren Mirai-Version – nur behalten, nicht bearbeitet"
+        return None
+
+    def set_mode(self, mode: str) -> bool:
+        if mode not in MODE_LABELS:
+            raise ValueError(mode)
+        if mode == self.mode:
+            return False
+        if mode == MODE_REGIONS and self.region_table is None:
+            self.services.status(self.regions_refusal())
+            return False
+        if self._drag is not None:
+            self.cancel_drag()
+        if self._stroke is not None:
+            self.stroke_cancel()
+        self.mode = mode
+        self.source_pick = None
+        self._clear_cursor()
+        self._show_regions()
+        if mode == MODE_REGIONS:
+            self.services.status("Gesicht zuordnen: Regionen – LMB malt die aktive Region, Strg+LMB wählt sie, "
+                                 "Shift+Rad Radius")
+        return True
+
+    def set_region_display(self, display: str) -> None:
+        if display not in fmr.DISPLAY_LABELS:
+            raise ValueError(display)
+        self.region_display = display
+        self._show_regions()
+
+    def set_active_region(self, name: str) -> None:
+        if name not in rgn.NAMES and name != fm.REGION_NONE:
+            raise ValueError(name)
+        self.active_region = name
+
+    def _update_region_proposal(self) -> None:
+        """The proposal from the current correspondence (only when that changed: a full build), the diagnostic count."""
+        d = self.derived
+        if d is None or self.region_table is None or self.target is None:
+            return
+        if self._proposal_corr is d.corr and self.region_proposal is not None:
+            return
+        t = self.target
+        T = t.T
+        area = 0.5 * np.linalg.norm(np.cross(t.V[T[:, 1]] - t.V[T[:, 0]], t.V[T[:, 2]] - t.V[T[:, 0]]), axis=1)
+        outer_face = np.zeros(len(t.faces), dtype=bool)
+        outer_face[t.tri_face[np.asarray(d.outer)[T].all(1)]] = True
+        self.region_proposal = rgn.label_target(d.corr.t_tri, d.corr.t_weight, t.tri_face, area, len(t.faces),
+                                                outer_face, self.region_table)
+        self._proposal_corr = d.corr
+        self._field_key = self._field = None
+        self.region_mismatch = self._mismatch(d, area)
+        self._show_regions()
+
+    def _mismatch(self, d, area) -> Optional[int]:
+        """Target triangles whose correspondence label is a lip / lid region and whose own side (the Phase-1 target
+        groups) is the opposite one (AD-052 §6 item 7: a diagnostic instead of a dense-match restriction)."""
+        if self.contours is None:
+            return None
+        table = self.region_table
+        t = self.target
+        count = 0
+        cen = t.V[t.T].mean(1)
+        for i in np.flatnonzero(d.corr.t_weight > 0.0):
+            name = rgn.NAMES[int(table[d.corr.t_tri[i]])]
+            if name not in fm.OPPOSITE:
+                continue
+            if tg.target_group(cen[i], self.contours) == fm.OPPOSITE[name]:
+                count += 1
+        return count
+
+    def face_codes(self) -> Optional[np.ndarray]:
+        """The shown code per face: the artist's correction where there is one, else the proposal (AD-052 §4)."""
+        if self.target is None or self.region_table is None:
+            return None
+        proposal = self.region_proposal
+        codes = (proposal.copy() if proposal is not None and len(proposal) == len(self.target.faces)
+                 else np.full(len(self.target.faces), rgn.NONE_CODE, dtype=np.int64))
+        regions = self.regions
+        if regions is not None and regions.overrides:
+            index = {f: i for i, f in enumerate(self.target.fids)}
+            for face, name in regions.override_of().items():
+                i = index.get(face)
+                if i is not None:
+                    codes[i] = rgn.CODE.get(name, rgn.NONE_CODE)
+        return codes
+
+    def region_field(self) -> Optional[tuple]:
+        """(f, hold) of the current regions, None when they change nothing (all gains 1, no lock) or are unavailable.
+        Cached on the value (a gain change costs one field, well under a millisecond on Head_09)."""
+        regions = self.regions
+        if regions is None or self.region_table is None or self.target is None or not regions.readable:
+            return None
+        if not regions.gains and not regions.locks:
+            return None
+        key = (regions.gains, regions.locks, regions.overrides, id(self.region_proposal))
+        if key != self._field_key:
+            t = self.target
+            codes = self.face_codes()
+            gains = np.array([regions.gain(n) for n in rgn.NAMES])
+            locked = np.array([regions.locked(n) for n in rgn.NAMES])
+            if getattr(self, "_topo_for", None) is not t:
+                self._topo, self._areas, self._topo_for = rgn.topology(t.T, t.tri_face, len(t.V)), t.face_areas, t
+            f = rgn.influence(len(t.V), t.T, t.tri_face, self._areas, codes, gains, locked, topo=self._topo)
+            hold = rgn.held_rows(t.T, t.tri_face, codes, locked, len(t.V), topo=self._topo)
+            self._field_key, self._field = key, (f, hold)
+        return self._field
+
+    def effect_at_rows(self) -> np.ndarray:
+        field = self.region_field()
+        return np.ones(len(self.target.V)) if field is None else field[0]
+
+    def _show_regions(self) -> None:
+        """The display on the head (only in „Regionen“; the Weight Room's sink)."""
+        if self.session is None:
+            return
+        services = self.services
+        if self.mode != MODE_REGIONS or self.region_display == fmr.DISPLAY_OFF or self.region_table is None:
+            services.set_weight_heat(None)
+            return
+        f = self.effect_at_rows() if self.region_display == fmr.DISPLAY_EFFECT else None
+        self.region_heat.set_colors(self.face_codes(), f, self.region_display)
+        services.set_weight_heat(self.region_heat)
+
+    def inset_region_rgb(self) -> Optional[tuple]:
+        """Per landmark the colour of its region (the inset in „Regionen“), None otherwise."""
+        if self.mode != MODE_REGIONS or self.region_table is None or self.region_display == fmr.DISPLAY_OFF:
+            return None
+        if self._inset_rgb is None:
+            _C, T = canon.load()
+            labels = rgn.vertex_labels(T, self.region_table, canon.LANDMARKS)
+            self._inset_rgb = tuple(tuple(int(255 * c) for c in fm.REGION_RGB[rgn.NAMES[k]]) for k in labels)
+        return self._inset_rgb
+
+    _inset_rgb = None
+
+    # the intent: gains, locks, link, corrections (one History step each, AD-052 §7)
+
+    def _push_regions(self, regions: fm.RegionIntent, description: str, before=None) -> bool:
+        refusal = self.regions_refusal()
+        if refusal is not None:
+            self.services.status(refusal)
+            return False
+        mapping = self.mapping if before is None else before
+        after = self.document.mapping.with_regions(regions)
+        return self._push(after, description, before=mapping)
+
+    def set_region_gain(self, name: str, gain: float, live: bool = False) -> bool:
+        """A strength slider: `live` while dragging (shown at once, no step), the release commits one step
+        (`commit_region_gain`); without `live` one step at once."""
+        if self.regions_refusal() is not None or name not in rgn.NAMES:
+            return False
+        doc = self.document
+        regions = doc.mapping.regions.with_gain(name, gain)
+        if live:
+            if self._gain_before is None:
+                self._gain_before = doc.mapping
+            doc.mapping = doc.mapping.with_regions(regions)
+            self._show_preview()
+            self._show_regions()
+            return True
+        before, self._gain_before = self._gain_before, None
+        return self._push_regions(regions, f"Face mapping: strength {name}", before=before)
+
+    def commit_region_gain(self) -> bool:
+        before, self._gain_before = self._gain_before, None
+        if before is None or self.document is None:
+            return False
+        after = self.document.mapping
+        changed = [n for n in rgn.NAMES if after.regions.gain(n) != before.regions.gain(n)]
+        return self._push(after, f"Face mapping: strength {changed[0] if changed else ''}".rstrip(), before=before)
+
+    def set_region_lock(self, name: str, on: bool) -> bool:
+        regions = self.regions
+        if regions is None or name not in rgn.NAMES or regions.locked(name) == bool(on):
+            return False
+        pushed = self._push_regions(regions.with_lock(name, on), f"Face mapping: {'lock' if on else 'unlock'} {name}")
+        if pushed:
+            self.services.status(f"Gesicht zuordnen: {fm.region_label(name)} "
+                                 f"{'gesperrt – bewegt sich nicht' if on else 'frei'}")
+        return pushed
+
+    def set_link_sides(self, on: bool) -> bool:
+        regions = self.regions
+        if regions is None or regions.link_sides == bool(on):
+            return False
+        return self._push_regions(regions.with_link(on), f"Face mapping: link sides {'on' if on else 'off'}")
+
+    def reset_overrides(self, name: Optional[str] = None) -> bool:
+        """„Korrekturen zurücksetzen“: the corrections to `name` (linked: its partner's too), or all (None)."""
+        regions = self.regions
+        if regions is None or not regions.overrides:
+            return False
+        out = regions
+        if name is None:
+            out = regions.without_overrides()
+        else:
+            for n in {name, fm.region_partner(name) if regions.link_sides else name}:
+                out = out.without_overrides(n)
+        if out == regions:
+            return False
+        return self._push_regions(out, f"Face mapping: reset corrections {name or 'all'}")
+
+    # the brush (E-10)
+
+    def brush_radius(self) -> float:
+        return RADIUS_STEPS_PERCENT[self.brush_radius_step] / 100.0 * self._bounding_radius
+
+    def brush_step(self, step: int) -> bool:
+        k = min(max(self.brush_radius_step + int(step), 0), len(RADIUS_STEPS_PERCENT) - 1)
+        changed = k != self.brush_radius_step
+        self.brush_radius_step = k
+        self.services.status(f"Gesicht zuordnen: Pinsel {RADIUS_STEPS_PERCENT[k]:g} %")
+        cursor = self.services.cursor
+        if cursor is not None and self._stroke is None:
+            self.hover(*cursor)
+        return changed
+
+    def _shown_rows(self) -> np.ndarray:
+        """The shown surface's positions in the target's rows (the preview deforms it; painting works in every
+        preview, AD-052 §6 item 2)."""
+        from core.ids import VertexId
+
+        t = self.target
+        shown = self.services.query_mesh
+        ids = [VertexId(v) for v in t.vids]
+        if hasattr(shown, "table_slots"):
+            try:
+                return np.asarray(shown.position_array()[shown.table_slots(ids)], dtype=np.float64)
+            except KeyError:
+                pass
+        return np.asarray(t.V, dtype=np.float64)
+
+    def _rays(self, P: np.ndarray) -> CageRays:
+        t = self.target
+        return CageRays(P, t.T, np.asarray(t.fids, dtype=np.int64)[t.tri_face])
+
+    def _ray(self, x: float, y: float):
+        width, height = self.services.viewport_size
+        return self.services.edit_camera.screen_to_ray(x, y, width, height)
+
+    def _region_hit(self, x: float, y: float, P=None):
+        P = self._shown_rows() if P is None else P
+        return self._rays(P).hit(*self._ray(x, y)), P
+
+    def pick_region(self, x: float, y: float) -> bool:
+        """Ctrl+LMB: the region under the cursor becomes the active one."""
+        hit, _P = self._region_hit(x, y)
+        codes = self.face_codes()
+        if hit is None or codes is None:
+            self.services.status("Gesicht zuordnen: nichts vom Kopf unter dem Cursor")
+            return False
+        i = self.target.fids.index(int(hit.face))
+        code = int(codes[i])
+        self.active_region = rgn.NAMES[code] if code >= 0 else fm.REGION_NONE
+        self.services.status(f"Gesicht zuordnen: aktive Region {fm.region_label(self.active_region)}")
+        return True
+
+    def stroke_begin(self, x: float, y: float) -> bool:
+        refusal = self.regions_refusal()
+        if refusal is not None:
+            self.services.status(refusal)
+            return False
+        P = self._shown_rows()
+        rays = self._rays(P)
+        origin, direction = self._ray(x, y)
+        hit = rays.hit(origin, direction)
+        if hit is None:
+            self.services.status("Gesicht zuordnen: nichts vom Kopf unter dem Cursor")
+            return False
+        radius = self.brush_radius()
+        footprint = fmr.RegionFootprint(self.target, P)
+        definition = self.head.mesh.symmetry_definition
+        stroke = {"before": self.document.mapping, "assigned": {}, "footprint": footprint, "rays": rays,
+                  "radius": radius, "mirror": definition, "region": self.active_region,
+                  "index": {f: i for i, f in enumerate(self.target.fids)}, "screen": (x, y)}
+        self._stroke = stroke
+        stroke["queue"] = dynamics_api.StrokeQueue(lambda o, d: rays.hit(o, d), REGION_SPACING * 2.0 * radius,
+                                                   4.0 * radius, directed=False, evaluate=self._dab, radius=radius)
+        stroke["queue"].add_ray(origin, direction)
+        stroke["queue"].run(None)
+        self._show_cursor(hit)
+        return True
+
+    def _dab(self, placement) -> None:
+        stroke = self._stroke
+        if stroke is None:
+            return
+        fp = stroke["footprint"]
+        faces = fp.faces(placement.point, stroke["radius"])
+        region = stroke["region"]
+        assigned = stroke["assigned"]
+        for i in faces:
+            assigned[self.target.fids[i]] = region
+        if stroke["mirror"] is not None:
+            mirrored = mirror_point(stroke["mirror"], placement.point)
+            other = fm.region_partner(region) if region != fm.REGION_NONE else region
+            for i in fp.faces(mirrored, stroke["radius"]):
+                assigned.setdefault(self.target.fids[i], other)
+
+    def stroke_step(self, x: float, y: float) -> None:
+        stroke = self._stroke
+        if stroke is None:
+            return
+        sx, sy = stroke["screen"]
+        distance = math.hypot(x - sx, y - sy)
+        if distance <= 0.0:
+            return
+        origin, direction = self._ray(x, y)
+        stroke["queue"].add_ray(origin, direction, samples=max(1, math.ceil(distance / 4.0)))
+        stroke["queue"].run(None)
+        stroke["screen"] = (x, y)
+        self._apply_stroke_live()
+        hit = stroke["rays"].hit(origin, direction)
+        if hit is not None:
+            self._show_cursor(hit)
+
+    def _stroke_value(self) -> fm.FaceMapping:
+        stroke = self._stroke
+        before = stroke["before"]
+        centroids = self._rest_centroids()
+        index = stroke["index"]
+        current = before.regions.override_of()
+        assigned = {f: (r, centroids[index[f]]) for f, r in stroke["assigned"].items() if current.get(f) != r}
+        return before.with_regions(before.regions.with_overrides(assigned)) if assigned else before
+
+    def _apply_stroke_live(self) -> None:
+        self.document.mapping = self._stroke_value()
+        self._show_regions()
+
+    def _rest_centroids(self) -> np.ndarray:
+        if getattr(self, "_centroids_for", None) is not self.target:
+            t = self.target
+            faces, rows = rgn.face_vertex_pairs(t.T, t.tri_face)
+            acc = np.zeros((len(t.faces), 3))
+            np.add.at(acc, faces, t.V[rows])
+            self._centroids = acc / np.bincount(faces, minlength=len(t.faces))[:, None]
+            self._centroids_for = t
+        return self._centroids
+
+    def stroke_end(self) -> bool:
+        stroke = self._stroke
+        if stroke is None:
+            return False
+        stroke["queue"].end_input()
+        stroke["queue"].run(None)
+        after = self._stroke_value()
+        self._stroke = None
+        before = stroke["before"]
+        if after == before:
+            self.document.mapping = before
+            self._show_regions()
+            self.services.status("Gesicht zuordnen: Strich ändert nichts")
+            return False
+        pushed = self._push(after, f"Face mapping: region stroke {stroke['region']}", before=before)
+        n = len(after.regions.overrides) - len(before.regions.overrides)
+        self.services.status(f"Gesicht zuordnen: {fm.region_label(stroke['region'])} gemalt "
+                             f"({max(n, 0)} neue Korrekturen; Strg+Z nimmt den Strich zurück)")
+        return pushed
+
+    def stroke_cancel(self) -> bool:
+        stroke, self._stroke = self._stroke, None
+        if stroke is None:
+            return False
+        self.document.mapping = stroke["before"]
+        self._show_regions()
+        self.services.status("Gesicht zuordnen: Strich abgebrochen")
+        return True
+
+    def _show_cursor(self, hit) -> None:
+        viewport = self.services.viewport
+        if viewport is None:
+            return
+        if hit is None:
+            viewport.set_tool_overlay()
+            return
+        radius = self.brush_radius()
+        segments = {TOOL_PREVIEW_LAYER: circle_segments(tuple(hit.point), tuple(hit.normal), radius)}
+        definition = self.head.mesh.symmetry_definition if self.head is not None else None
+        if definition is not None:
+            from ..paint.surface import mirror
+
+            point, normal = mirror(definition, hit.point, hit.normal)
+            segments[TOOL_MIRROR_DIM_LAYER] = circle_segments(tuple(point), tuple(normal), radius)
+        viewport.set_tool_overlay(segments=segments)
+
+    def _clear_cursor(self) -> None:
+        viewport = self.services.viewport
+        if viewport is not None:
+            viewport.set_tool_overlay()
+
+    def _region_hover(self, x: float, y: float) -> None:
+        hit, _P = self._region_hit(x, y)
+        codes = self.face_codes()
+        if hit is None or codes is None:
+            self.region_hover = None
+            self._show_cursor(None)
+            return
+        i = self.target.fids.index(int(hit.face))
+        code = int(codes[i])
+        name = rgn.NAMES[code] if code >= 0 else fm.REGION_NONE
+        rows = list(self.target.faces[i])
+        value = float(np.mean(self.effect_at_rows()[rows]))
+        self.region_hover = (name, value)
+        self._show_cursor(hit)
+
+    # topology (AD-052 §4)
+
+    def _reattach_regions(self) -> None:
+        """At open: corrections whose face went (an external round trip, an Undo past a cut) move to the nearest live
+        face by rest centroid (a load-time normalisation like `_resnap`: no History step)."""
+        doc = self.document
+        regions = doc.mapping.regions
+        if not regions.readable or not regions.overrides:
+            self.region_reattached = 0
+            return
+        live = {f: i for i, f in enumerate(self.target.fids)}
+        out, moved = fmr.reattach_overrides(regions, live, self._rest_centroids(), self.target.fids)
+        self.region_reattached = moved
+        if out != regions:
+            doc.mapping = doc.mapping.with_regions(out)
+            doc.dirty = True
+            if moved:
+                self.services.status(f"Gesicht zuordnen: {moved} Regionskorrektur(en) nachgeführt")
+
+    def inherit_topology(self, mesh, change) -> bool:
+        """After a topology edit of `mesh` inside its recording (`Application._hidden_inherit`): a new face whose
+        parents all carry the same correction takes it (view state of the document like the hidden faces: no step)."""
+        doc = self.document
+        mapping = None if doc is None else doc.mapping
+        if mapping is None or not mapping.regions.readable or not mapping.regions.overrides:
+            return False
+        head = self.services.scene.objects.get(mapping.object_id)
+        if head is None or head.mesh is not mesh:
+            return False
+
+        def centroid(face):
+            P = np.array([mesh.vertex_position(v) for v in mesh.face_vertices(face)], dtype=np.float64)
+            return tuple(float(x) for x in P.mean(0))
+
+        out = fmr.inherit_overrides(mapping.regions, mesh, change, centroid)
+        if out is None:
+            return False
+        doc.mapping = mapping.with_regions(out)
+        doc.dirty = True
+        return True
 
     # -- the panel's rows -----------------------------------------------------------------------------------------
 
@@ -1467,6 +2044,11 @@ class FaceMapRoom:
         badge = self.badge()
         stage = self.worker.stage if self.worker.busy else None
         parts = ["Gesicht zuordnen", PREVIEW_LABELS[self.preview] + (" · Vorher" if self.compare else "")]
+        if self.mode == MODE_REGIONS:
+            parts.insert(1, f"Regionen · Pinsel {fm.region_label(self.active_region)}")
+            if self.region_hover is not None:
+                name, value = self.region_hover
+                parts.append(f"{fm.region_label(name)} {100.0 * value:.0f} %")
         if stage:
             parts.append(f"rechnet: {stage}")
         elif badge:

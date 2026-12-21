@@ -533,7 +533,7 @@ placement is `PROVISIONAL` until the Praxistest §14.
 | window tick, room closed (baseline) | median 19.7, p95 24.8 ms | — |
 | window tick during the proposer (after 17.2-7) | median 24.9, p95 32.2 ms | p95 ≤ 35 ms [RP open] |
 | window tick during fit / correspondence / factorisation | p95 42.4 / 32.2 / 56.2 ms (median 26 / 28 / 48) | p95 ≤ 35 ms [RP open] |
-| memory of the derived data | 103 MB on Head_09 (17.5) | ≤ 120 MB on Head_14 |
+| memory of the derived data | 103 MB on Head_09 (17.5); **30.4 MB after AD-052 §9** | ≤ 120 MB on Head_14 |
 
 The window ticks here include software rasterisation on the same 4 cores the worker uses; the fit and factorisation
 p95 are above the reference-PC budget in this container. Python's switch interval (tried 1 ms instead of 5 ms) made no
@@ -581,6 +581,11 @@ except its own anchored system: +28 MB. **Head_14 estimate [H]:** the dense bloc
 at ~2400 free rows (3775 V) that is ~165–195 MB, **above the 120 MB budget of §10** (which assumed one dense inverse).
 On the 8 GB reference PC this is not a blocker for Phase 1, but it is a finding: Manu's run measures it (task manager
 while the room is open), and a sparse factorisation instead of the dense blocks would be the fix, its own decision.
+
+**Fixed 2026-12-21 by AD-052 §9 (E-11):** the anchored solve is a Woodbury update of `L_ff⁻¹`; only `L_ff⁻¹`, `Z`
+(free rows × anchors), `K⁻¹` and `L_fc` as index/value arrays are kept, and the quick result shares `L_ff⁻¹` with the
+last full build. Measured [M] on Head_09: **30.4 MB** instead of 103 MB, quick solve 3.7 ms instead of 0.157 s, residual
+unchanged (≤ 1e-12 r, spike equivalence green). Head_14 [H] ~50 MB, within the 120 MB budget. Details AD-052 §17.
 
 ### 17.6 Open for Manu (on his PC; not done here)
 

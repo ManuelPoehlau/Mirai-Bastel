@@ -94,3 +94,41 @@ def test_panel_buttons_reach_the_room_through_the_real_gui_path_including_raum_s
     finally:
         layer.close()
         window.close()
+
+
+def test_the_regions_part_of_the_panel_draws_and_its_clicks_reach_the_room(built):
+    """AD-052: the mode switch „Regionen“, the region list and a lock checkbox through the real ImGui path (catches
+    imgui-bundle call errors the headless panel model cannot)."""
+    from mirai.controllers import face_map_room as fr
+
+    try:
+        window, app, layer = run.build(argv=["cube"])
+    except Exception as exc:
+        pytest.skip(f"kein GL/Display: {exc}")
+    try:
+        app.load_scene("file", scene_path=str(SCENE), **production.GL_TYPES)
+        app.set_viewport_size(window.width, window.height)
+        head = _head(app)
+        mapping = replace(built["mapping"], object_id=head.id)
+        app.face_map.set_document(fmf.FaceMapDocument(mapping, fmf.OK, cache=dict(built["cache"])))
+        assert app.open_face_map(), app.status_message
+        _frame(window, 3)
+        assert ("fm_mode_regions", 0) in layer.item_rects
+        _click(window, _center(layer.item_rects[("fm_mode_regions", 0)]))
+        _frame(window, 3)
+        room = app.face_map
+        assert room.mode == fr.MODE_REGIONS, app.status_message
+        for key in ("fm_link", "fm_rs_brow_R", "fm_rl_brow_R", "fm_rg_brow_R"):
+            assert (key, 0) in layer.item_rects, key
+        steps = len(app.history)
+        _click(window, _center(layer.item_rects[("fm_rl_brow_R", 0)]))
+        _frame(window, 2)
+        assert room.mapping.regions.locked("brow_R") and room.mapping.regions.locked("brow_L")
+        assert len(app.history) == steps + 1
+        _click(window, _center(layer.item_rects[("fm_rs_nose", 0)]))
+        _frame(window, 2)
+        assert room.active_region == "nose"
+        assert app.face_map_open
+    finally:
+        layer.close()
+        window.close()

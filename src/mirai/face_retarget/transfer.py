@@ -12,6 +12,12 @@ unchanged; the comparison methods (rbf, dense) stay in the spike. The only chang
 a barycentric point on the target (three rows and weights) instead of one row - the constraint
 μ·‖Σ wₖ·x_cₖ − p‖² adds μ·w·wᵀ to the three rows; a vertex anchor (w = 1, 0, 0) adds exactly the spike's μ on its
 row, so the result is bit-identical (`tests/test_face_retarget_equivalence.py`).
+
+Memory (AD-052 §9, E-11): the anchored system is ``L_ff + μ·U·Uᵀ`` (U: free rows × anchors, the barycentric weights),
+solved with the Woodbury identity on the plain inverse - ``x = y − Z·K⁻¹·(Uᵀ·y)``, ``y = L_ff⁻¹·rhs``,
+``Z = L_ff⁻¹·U``, ``K = I/μ + Uᵀ·Z`` - so only ``L_ff⁻¹`` is held densely (no copy of ``L_ff``, no second inverse) and
+the free-fixed coupling ``L_fc`` (a few hundred non-zeros) is stored sparse. A new anchor set (the quick tier) costs one
+``L_ff⁻¹·U`` product instead of a dense inverse. Equal to the dense anchored inverse to ~1e-13 r (the spike oracle).
 """
 
 from __future__ import annotations
@@ -74,17 +80,18 @@ class TransferSetup:
 
     def solver(self):
         """(free rows, fixed rows, L_ff⁻¹, L_fc, g, area, stiffness) - the Poisson system factorised once (dense inverse:
-        the free block is ~1.5-2k rows for this head; per frame the solve is one matrix product)."""
+        the free block is ~1.5-2k rows for this head; per frame the solve is one matrix product). `L_fc` is a
+        `SparseBlock` (only its non-zeros are held, AD-052 §9)."""
         if "solver" not in self.cache:
             kappa = np.where(self.outer[self.T].all(1), self.skin_stiffness, self.inner_stiffness)
             L, g, area = G.poisson_matrix(self.V, self.T, kappa)
             fix = self.fixed()
             free = np.where(~fix)[0]
             fixed = np.where(fix)[0]
-            Lff = L[np.ix_(free, free)]
-            Linv = np.linalg.inv(Lff)
-            self.cache["solver"] = (free, fixed, Linv, L[np.ix_(free, fixed)], g, area, kappa)
-            self.cache["Lff"] = Lff
+            Linv = np.linalg.inv(L[np.ix_(free, free)])
+            Lfc = SparseBlock(L[np.ix_(free, fixed)])
+            del L  # the dense n × n matrix is not kept (AD-052 §9)
+            self.cache["solver"] = (free, fixed, Linv, Lfc, g, area, kappa)
         return self.cache["solver"]
 
     def anchor_terms(self):
@@ -97,25 +104,65 @@ class TransferSetup:
             self.cache["anchor_terms"] = pos[self.anchor_rows] if len(self.anchor_rows) else np.zeros((0, 3), np.int64)
         return self.cache["anchor_terms"]
 
-    def anchored_solver(self, mu):
-        """The same system with soft position constraints μ·‖Σ wₖ·x_cₖ − p‖² at the anchors (one more dense inverse,
-        once per anchor set and μ)."""
+    def anchor_basis(self) -> np.ndarray:
+        """U (free rows × k): column k holds anchor k's barycentric weights on its free rows (a row named twice adds
+        up), so the anchored matrix is ``L_ff + μ·U·Uᵀ`` - exactly the μ·wᵢ·wⱼ terms the dense form added."""
+        rows = self.anchor_terms()
+        W = self.anchor_weights
+        U = np.zeros((len(self.solver()[0]), len(rows)))
+        for k in range(len(rows)):
+            for i in range(3):
+                if rows[k, i] >= 0 and W[k, i] != 0.0:
+                    U[rows[k, i], k] += W[k, i]
+        return U
+
+    def anchored_solver(self, mu) -> "AnchoredSolve":
+        """The same system with soft position constraints μ·‖Σ wₖ·x_cₖ − p‖² at the anchors, as a low-rank update of
+        the plain inverse (Woodbury, AD-052 §9): once per anchor set and μ, one (free × k) product."""
         key = ("anchored", mu)
         if key not in self.cache:
-            self.solver()
-            A = self.cache["Lff"].copy()
-            rows = self.anchor_terms()
-            W = self.anchor_weights
-            for k in range(len(rows)):
-                for i in range(3):
-                    if rows[k, i] < 0 or W[k, i] == 0.0:
-                        continue
-                    for j in range(3):
-                        if rows[k, j] < 0 or W[k, j] == 0.0:
-                            continue
-                        A[rows[k, i], rows[k, j]] += mu * (W[k, i] * W[k, j])
-            self.cache[key] = np.linalg.inv(A)
+            Linv = self.solver()[2]
+            U = self.anchor_basis()
+            Z = Linv @ U
+            K = np.eye(U.shape[1]) / mu + U.T @ Z
+            self.cache[key] = AnchoredSolve(Linv, U, Z, np.linalg.inv(K) if len(K) else K)
         return self.cache[key]
+
+
+class SparseBlock:
+    """A mostly-zero dense block kept as its non-zeros (row, column, value); ``block @ X`` sums them per row."""
+
+    def __init__(self, M: np.ndarray) -> None:
+        self.shape = M.shape
+        self.rows, self.cols = np.nonzero(M)
+        self.vals = M[self.rows, self.cols]
+
+    def __matmul__(self, X: np.ndarray) -> np.ndarray:
+        X = np.asarray(X, dtype=np.float64)
+        out = np.zeros((self.shape[0],) + X.shape[1:])
+        np.add.at(out, self.rows, self.vals.reshape((-1,) + (1,) * (X.ndim - 1)) * X[self.cols])
+        return out
+
+    @property
+    def nbytes(self) -> int:
+        return int(self.rows.nbytes + self.cols.nbytes + self.vals.nbytes)
+
+
+@dataclass
+class AnchoredSolve:
+    """``(L_ff + μ·U·Uᵀ)⁻¹`` applied without forming it (Woodbury): ``x = y − Z·(K⁻¹·(Uᵀ·y))``, ``y = L_ff⁻¹·rhs``.
+    `Linv` is the plain inverse shared with the setup (not a copy)."""
+
+    Linv: np.ndarray
+    U: np.ndarray
+    Z: np.ndarray
+    Kinv: np.ndarray
+
+    def __matmul__(self, rhs: np.ndarray) -> np.ndarray:
+        y = self.Linv @ rhs
+        if not self.U.shape[1]:
+            return y
+        return y - self.Z @ (self.Kinv @ (self.U.T @ y))
 
 
 def _vertex_average(Q, T_mp, n):
@@ -184,13 +231,14 @@ def dt(setup: TransferSetup, S0, S1, local=False, weight_power=1.0, anchors=0.0)
     return X
 
 
-def eye_guard(V0, X, eyes, reach=1.6, smooth_steps=3, T=None):
+def eye_guard(V0, X, eyes, reach=1.6, smooth_steps=3, T=None, hold=None):
     """Keep the lids off the character's own eyeballs (research doc §6.1): no vertex near an eye may end up nearer the
     eyeball centre than min(its rest distance, the radius) - vertices that were outside stay outside, vertices that
     already sat inside at rest (socket lining) go no deeper. The correction is radial (the lid slides over the ball,
     as the lid bones do, AD-043) and is blended into the neighbours with a few uniform smoothing steps of the
     correction field, then enforced once more. A geometric guard, not a lid model: the eyeballs only rotate about
-    their centres (gaze), so it holds for every gaze."""
+    their centres (gaze), so it holds for every gaze. `hold` (n,) bool: rows the blending must not move (a locked
+    region, AD-052 §5) - only their own hard correction applies to them."""
     X = X.copy()
     for _ in range(2):
         corr = np.zeros_like(X)
@@ -218,6 +266,8 @@ def eye_guard(V0, X, eyes, reach=1.6, smooth_steps=3, T=None):
                 np.add.at(acc, E[:, 1], field[E[:, 0]])
                 avg = acc / np.maximum(deg, 1)[:, None]
                 field = np.where(hit[:, None], corr, 0.5 * field + 0.5 * avg)
+                if hold is not None:
+                    field[hold & ~hit] = 0.0
             corr = field
         X = X + corr
     for _, c, rad in eyes:  # hard guarantee after the blending

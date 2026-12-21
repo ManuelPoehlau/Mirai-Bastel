@@ -2221,7 +2221,9 @@ class Application:
         """The panel's buttons (one call per action; History steps per AD-051 §7): ``propose`` („Vorschlag
         erstellen“), ``repropose`` (all, or a cid), ``rebuild`` („Neu anpassen“), ``cancel`` („Abbrechen“),
         ``check_all`` („Alle prüfen“), ``enable`` / ``disable`` / ``remove`` / ``confirm`` / ``select`` (cid), ``preview`` (choice), ``compare``
-        (bool), ``corrective`` (bool), ``frames`` (neutral range, compressed, stretched)."""
+        (bool), ``corrective`` (bool), ``frames`` (neutral range, compressed, stretched); AD-052: ``mode``,
+        ``region_display``, ``active_region``, ``gain`` (name, value, live), ``gain_commit``, ``lock`` (name, bool),
+        ``link`` (bool), ``reset_regions`` (name or none = all)."""
         room = self._face_map
         if not room.open:
             return False
@@ -2255,6 +2257,26 @@ class Application:
             return True
         if name == "frames":
             return room.set_take_frames(*args)
+        # Phase 2 (AD-052 §6): mode, display, the active region, strength (a drag: ``live`` steps, then
+        # ``gain_commit`` = one History step), lock, the L/R link, „Korrekturen zurücksetzen“
+        if name == "mode":
+            return room.set_mode(args[0])
+        if name == "region_display":
+            room.set_region_display(args[0])
+            return True
+        if name == "active_region":
+            room.set_active_region(args[0])
+            return True
+        if name == "gain":
+            return room.set_region_gain(args[0], args[1], live=bool(args[2]) if len(args) > 2 else False)
+        if name == "gain_commit":
+            return room.commit_region_gain()
+        if name == "lock":
+            return room.set_region_lock(args[0], bool(args[1]))
+        if name == "link":
+            return room.set_link_sides(bool(args[0]))
+        if name == "reset_regions":
+            return room.reset_overrides(args[0] if args else None)
         raise ValueError(f"unknown face map action {name!r}")
 
     def set_face_map_inset_offset(self, left: float, bottom: float) -> None:
@@ -5033,6 +5055,8 @@ class Application:
         hidden = self._hiddens.get(self._hidden_owner)
         if guard and hidden and hidden.rewrites(mesh, change, guard):
             raise HiddenInTheWay(f"{label}: {IN_THE_WAY}")
+        # AD-052 §4: the Face Mapping's region corrections follow the same journal (a new face takes its parents')
+        self._face_map.inherit_topology(mesh, change)
         if not hidden or not hidden.inherit(mesh, change, parents):
             return False
         if push:

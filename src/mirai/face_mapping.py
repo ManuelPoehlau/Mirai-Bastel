@@ -17,6 +17,13 @@ the algorithm (`mirai.face_retarget`) only ever reads it as arrays (`FaceMapRoom
 
 Every constructor that changes an entry's source or target drops its confirmation; Undo restores the old value with
 its confirmation (it is part of the value). Values are replaced, never mutated.
+
+Phase 2 (AD-052 §4, E-8/E-9): `RegionIntent` - the per-region gains (0…1.5, only entries ≠ 1 stored), the locks, the
+L/R link and the artist's boundary corrections (`RegionOverride`: FaceId -> region or ``none``, with the face's rest
+centroid to re-attach a dead id). The proposal itself is derived (`face_retarget.regions`), never stored. Region names
+are the table's (`face_retarget.regions.NAMES`); unknown names from a newer file are kept verbatim and ignored, a newer
+table version keeps the whole block verbatim (read only). Regions never enter `inputs_sha256`: they act after the
+transfer, so a gain, a lock or a correction never needs „Neu anpassen“.
 """
 
 from __future__ import annotations
@@ -26,6 +33,11 @@ import json
 import math
 from dataclasses import dataclass, field, replace
 from typing import Iterable, Optional
+
+from .face_retarget.regions import NAMES as REGION_NAMES
+from .face_retarget.regions import TABLE as REGION_TABLE
+from .face_retarget.regions import TABLE_VERSION as REGION_TABLE_VERSION
+from .face_retarget.regions import partner as region_partner
 
 SCHEMA = "mirai-face-mapping/1"
 SCHEMA_FAMILY = "mirai-face-mapping/"
@@ -364,7 +376,264 @@ class Correspondence:
             extra=json.dumps(extra, sort_keys=True))
 
 
-_INTENT_KEYS = ("next_id", "correspondences", "global")
+# -- regions (AD-052 §4) ----------------------------------------------------------------------------------------------
+
+GAIN_MIN, GAIN_MAX = 0.0, 1.5  # B-2 (Manu 2026-12-21): 0–150 %
+REGION_NONE = "none"
+#: German names for the panel (`PROVISIONAL`); linked sides show the family name
+REGION_LABELS = {
+    "forehead": "Stirn", "brow_R": "Braue R", "brow_L": "Braue L", "lid_upper_R": "Oberlid R",
+    "lid_upper_L": "Oberlid L", "lid_lower_R": "Unterlid R", "lid_lower_L": "Unterlid L",
+    "eye_surround_R": "Augenumgebung R", "eye_surround_L": "Augenumgebung L", "nose": "Nase",
+    "nostril_R": "Nasenflügel R", "nostril_L": "Nasenflügel L", "cheek_R": "Wange R", "cheek_L": "Wange L",
+    "lip_upper": "Oberlippe", "lip_lower": "Unterlippe", "mouth_corner_R": "Mundwinkel R",
+    "mouth_corner_L": "Mundwinkel L", "chin": "Kinn", "jaw_R": "Kiefer R", "jaw_L": "Kiefer L", REGION_NONE: "keine",
+}
+#: display colours (RGB 0..1, `PROVISIONAL`): pastel, sides of one region alike, clearly not the polygroup palette
+REGION_RGB = {
+    "forehead": (0.55, 0.62, 0.95), "brow_R": (0.78, 0.48, 0.78), "brow_L": (0.86, 0.56, 0.86),
+    "lid_upper_R": (0.35, 0.78, 0.86), "lid_upper_L": (0.45, 0.86, 0.94), "lid_lower_R": (0.95, 0.55, 0.70),
+    "lid_lower_L": (1.0, 0.65, 0.78), "eye_surround_R": (0.98, 0.66, 0.45), "eye_surround_L": (1.0, 0.74, 0.55),
+    "nose": (0.92, 0.40, 0.55), "nostril_R": (0.62, 0.44, 0.88), "nostril_L": (0.70, 0.52, 0.94),
+    "cheek_R": (0.50, 0.82, 0.62), "cheek_L": (0.58, 0.90, 0.70), "lip_upper": (0.85, 0.88, 0.45),
+    "lip_lower": (0.98, 0.90, 0.30), "mouth_corner_R": (0.95, 0.45, 0.35), "mouth_corner_L": (1.0, 0.55, 0.45),
+    "chin": (0.60, 0.70, 0.40), "jaw_R": (0.40, 0.62, 0.55), "jaw_L": (0.48, 0.70, 0.62), REGION_NONE: (0.4, 0.4, 0.42),
+}
+
+
+def region_label(name: str) -> str:
+    return REGION_LABELS.get(name, name)
+
+
+def region_family_label(name: str) -> str:
+    """„Braue“ for brow_R / brow_L (the linked row), else the region's own label."""
+    label = region_label(name)
+    return label[:-2] if label.endswith((" R", " L")) and region_partner(name) != name else label
+
+
+@dataclass(frozen=True)
+class RegionOverride:
+    """The artist's correction of one face's region (`region` a table name or ``none``)."""
+
+    face: int
+    region: str
+    rest_centroid: tuple
+
+    def to_dict(self) -> dict:
+        return {"face": int(self.face), "region": self.region, "rest_centroid": [float(x) for x in self.rest_centroid]}
+
+
+@dataclass(frozen=True)
+class RegionIntent:
+    """The profile's ``intent.regions`` (module docstring). `gains` and `overrides` are sorted tuples (the value is
+    hashable and compares by content); `ignored` the entries a newer Mirai wrote that this one does not know
+    (canonical JSON, written back unchanged); `raw` the whole block when its table version is newer (then nothing
+    here is used and editing is refused)."""
+
+    gains: tuple = ()  # ((name, gain), ...) sorted, only gains ≠ 1
+    locks: frozenset = frozenset()
+    link_sides: bool = True  # B-2 (Manu 2026-12-21): linked by default
+    overrides: tuple = ()  # (RegionOverride, ...) sorted by face
+    table: str = REGION_TABLE
+    table_version: int = REGION_TABLE_VERSION
+    ignored: str = "{}"
+    raw: Optional[str] = None
+    extra: str = "{}"
+
+    def __post_init__(self) -> None:
+        if self.raw is not None:
+            return
+        for name, g in self.gains:
+            if name not in REGION_NAMES:
+                raise ProfileError(f"Region {name!r} gibt es nicht")
+            if not (isinstance(g, float) and math.isfinite(g) and GAIN_MIN <= g <= GAIN_MAX):
+                raise ProfileError(f"Stärke {name}: {g!r} außerhalb 0…1,5")
+        for name in self.locks:
+            if name not in REGION_NAMES:
+                raise ProfileError(f"Region {name!r} gibt es nicht")
+        faces = set()
+        for o in self.overrides:
+            if o.region not in REGION_NAMES and o.region != REGION_NONE:
+                raise ProfileError(f"Region {o.region!r} gibt es nicht")
+            if o.face in faces:
+                raise ProfileError(f"Fläche {o.face} doppelt korrigiert")
+            faces.add(o.face)
+
+    # -- reading -----------------------------------------------------------------------------------------------
+
+    @property
+    def readable(self) -> bool:
+        """False when a newer table version wrote the block (kept verbatim, regions ignored)."""
+        return self.raw is None
+
+    def gain(self, name: str) -> float:
+        return dict(self.gains).get(name, 1.0) if self.raw is None else 1.0
+
+    def locked(self, name: str) -> bool:
+        return self.raw is None and name in self.locks
+
+    def override_of(self) -> dict:
+        """FaceId (int) -> region name."""
+        return {o.face: o.region for o in self.overrides} if self.raw is None else {}
+
+    def unknown_names(self) -> tuple:
+        ign = json.loads(self.ignored)
+        names = set(ign.get("gains", {})) | set(ign.get("locks", []))
+        names |= {o.get("region") for o in ign.get("overrides", []) if isinstance(o, dict)}
+        return tuple(sorted(str(n) for n in names))
+
+    @property
+    def is_default(self) -> bool:
+        return self == RegionIntent()
+
+    # -- new values ------------------------------------------------------------------------------------------------
+
+    def _names(self, name: str) -> tuple:
+        other = region_partner(name)
+        return (name, other) if self.link_sides and other != name else (name,)
+
+    def with_gain(self, name: str, gain: float) -> "RegionIntent":
+        """`name`'s gain (and, linked, its partner's), clamped to 0…1.5."""
+        if name not in REGION_NAMES:
+            raise KeyError(name)
+        g = min(max(float(gain), GAIN_MIN), GAIN_MAX)
+        gains = dict(self.gains)
+        for n in self._names(name):
+            if g == 1.0:
+                gains.pop(n, None)
+            else:
+                gains[n] = g
+        return replace(self, gains=tuple(sorted(gains.items())))
+
+    def with_lock(self, name: str, on: bool) -> "RegionIntent":
+        if name not in REGION_NAMES:
+            raise KeyError(name)
+        locks = set(self.locks)
+        for n in self._names(name):
+            (locks.add if on else locks.discard)(n)
+        return replace(self, locks=frozenset(locks))
+
+    def with_link(self, on: bool) -> "RegionIntent":
+        """Switching the link on when R and L differ sets L to R's gain and lock (AD-052 §7, `PROVISIONAL`)."""
+        out = replace(self, link_sides=bool(on))
+        if not on:
+            return out
+        gains, locks = dict(self.gains), set(self.locks)
+        for name in REGION_NAMES:
+            if name.endswith("_R"):
+                left = region_partner(name)
+                if name in gains:
+                    gains[left] = gains[name]
+                else:
+                    gains.pop(left, None)
+                (locks.add if name in locks else locks.discard)(left)
+        return replace(out, gains=tuple(sorted(gains.items())), locks=frozenset(locks))
+
+    def with_overrides(self, assigned: dict) -> "RegionIntent":
+        """`assigned`: FaceId -> (region, rest centroid); replaces those faces' corrections."""
+        by_face = {o.face: o for o in self.overrides}
+        for face, (region, centroid) in assigned.items():
+            by_face[int(face)] = RegionOverride(int(face), region, tuple(float(x) for x in centroid))
+        return replace(self, overrides=tuple(by_face[f] for f in sorted(by_face)))
+
+    def without_overrides(self, region: Optional[str] = None, faces=None) -> "RegionIntent":
+        """Drop the corrections to `region` (None = all), or those of `faces`."""
+        keep = []
+        for o in self.overrides:
+            if faces is not None:
+                if o.face in faces:
+                    continue
+            elif region is None or o.region == region:
+                continue
+            keep.append(o)
+        return replace(self, overrides=tuple(keep))
+
+    # -- the profile block -------------------------------------------------------------------------------------------
+
+    def to_dict(self) -> dict:
+        if self.raw is not None:
+            return json.loads(self.raw)
+        out = json.loads(self.extra)
+        ign = json.loads(self.ignored)
+        gains = dict(ign.get("gains", {}))
+        gains.update({n: g for n, g in self.gains})
+        out.update({
+            "table": self.table, "table_version": self.table_version,
+            "gains": gains,
+            "locks": sorted(set(self.locks) | set(ign.get("locks", []))),
+            "link_sides": self.link_sides,
+            "overrides": [o.to_dict() for o in self.overrides] + list(ign.get("overrides", [])),
+        })
+        return out
+
+    @staticmethod
+    def from_dict(raw) -> "RegionIntent":
+        if raw is None:
+            return RegionIntent()
+        if not isinstance(raw, dict):
+            raise ProfileError("intent.regions ist kein Objekt")
+        version = raw.get("table_version", REGION_TABLE_VERSION)
+        if isinstance(version, bool) or not isinstance(version, int):
+            raise ProfileError("intent.regions.table_version ist keine ganze Zahl")
+        if raw.get("table", REGION_TABLE) != REGION_TABLE or version > REGION_TABLE_VERSION:
+            return RegionIntent(raw=json.dumps(raw, sort_keys=True))
+        gains_raw = raw.get("gains", {}) or {}
+        locks_raw = raw.get("locks", []) or []
+        over_raw = raw.get("overrides", []) or []
+        link = raw.get("link_sides", True)
+        if not isinstance(gains_raw, dict) or not isinstance(locks_raw, list) or not isinstance(over_raw, list) \
+                or not isinstance(link, bool):
+            raise ProfileError("intent.regions: gains / locks / overrides / link_sides ungültig")
+        ignored = {"gains": {}, "locks": [], "overrides": []}
+        gains = {}
+        for name, g in gains_raw.items():
+            if name not in REGION_NAMES:
+                ignored["gains"][name] = g
+                continue
+            g = _finite(g, f"regions.gains.{name}")
+            if not GAIN_MIN <= g <= GAIN_MAX:
+                raise ProfileError(f"Stärke {name}: {g} außerhalb 0…1,5")
+            if g != 1.0:
+                gains[name] = g
+        locks = set()
+        for name in locks_raw:
+            if name in REGION_NAMES:
+                locks.add(name)
+            else:
+                ignored["locks"].append(name)
+        overrides = {}
+        for o in over_raw:
+            if not isinstance(o, dict):
+                raise ProfileError("intent.regions.overrides: kein Objekt")
+            region = o.get("region")
+            if region not in REGION_NAMES and region != REGION_NONE:
+                ignored["overrides"].append(o)
+                continue
+            centroid = o.get("rest_centroid")
+            if not isinstance(centroid, list) or len(centroid) != 3:
+                raise ProfileError("intent.regions.overrides: rest_centroid fehlt")
+            face = _int(o.get("face"), "regions.overrides.face")
+            overrides[face] = RegionOverride(face, region, tuple(_finite(x, "rest_centroid") for x in centroid))
+        extra = {k: v for k, v in raw.items()
+                 if k not in ("table", "table_version", "gains", "locks", "link_sides", "overrides")}
+        ignored = {k: v for k, v in ignored.items() if v}
+        return RegionIntent(tuple(sorted(gains.items())), frozenset(locks), link,
+                            tuple(overrides[f] for f in sorted(overrides)), REGION_TABLE, version,
+                            json.dumps(ignored, sort_keys=True), None, json.dumps(extra, sort_keys=True))
+
+
+def check_region_invariants(regions: RegionIntent) -> None:
+    """AD-052 §4's invariants (tests): names known, gains finite and in range (`__post_init__`); linked sides equal."""
+    if regions.raw is not None or not regions.link_sides:
+        return
+    for name in REGION_NAMES:
+        if name.endswith("_R"):
+            left = region_partner(name)
+            if regions.gain(name) != regions.gain(left) or regions.locked(name) != regions.locked(left):
+                raise AssertionError(f"{name} / {left} differ while linked")
+
+
+_INTENT_KEYS = ("next_id", "correspondences", "global", "regions")
 
 
 @dataclass(frozen=True)
@@ -380,6 +649,7 @@ class FaceMapping:
     scheme: str = SCHEME
     groups_version: int = GROUPS_VERSION
     extra: str = "{}"
+    regions: RegionIntent = RegionIntent()
 
     def __post_init__(self) -> None:
         ids, names = set(), set()
@@ -459,7 +729,12 @@ class FaceMapping:
             "correspondences": [c.to_dict() for c in self.correspondences],
             "global": {"strength": self.strength, "jaw_mapping": dict(self.jaw_mapping)},
         })
+        if not self.regions.is_default:
+            out["regions"] = self.regions.to_dict()
         return out
+
+    def with_regions(self, regions: RegionIntent) -> "FaceMapping":
+        return replace(self, regions=regions)
 
     @staticmethod
     def from_intent(raw, object_id=None) -> "FaceMapping":
@@ -481,7 +756,8 @@ class FaceMapping:
             correspondences=tuple(Correspondence.from_dict(e) for e in entries),
             next_id=_int(raw.get("next_id"), "next_id"),
             strength=_finite(glob.get("strength", 1.0), "strength"),
-            jaw_mapping=tuple(sorted(jaw.items())), object_id=object_id, extra=json.dumps(extra, sort_keys=True))
+            jaw_mapping=tuple(sorted(jaw.items())), object_id=object_id, extra=json.dumps(extra, sort_keys=True),
+            regions=RegionIntent.from_dict(raw.get("regions")))
 
 
 def from_proposal(rows_vid: dict, rest_of: dict, object_id=None) -> FaceMapping:
@@ -541,6 +817,7 @@ def rig_sha256(jaw_open_deg, jaw_curve, lid_controls_text: str, eyes) -> str:
 def inputs_sha256(mapping: FaceMapping, algorithm: dict, fingerprints: dict, canonical_sha256: str) -> str:
     """design §7.2: the intent without display names + the algorithm + the target fingerprints + the canonical face."""
     intent = mapping.intent_dict()
+    intent.pop("regions", None)  # AD-052 §4: gains, locks and corrections act after the transfer
     for c in intent["correspondences"]:
         c.pop("name", None)
     return _sha({"intent": intent, "algorithm": algorithm, "target": fingerprints, "canonical": canonical_sha256})

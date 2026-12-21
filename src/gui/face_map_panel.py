@@ -1,7 +1,10 @@
 """The Face Mapping panel (AD-051 §5; layout `PROVISIONAL`): the build badge and stage with „Neu anpassen“ / „Abbrechen“,
 the preview (Neutral / Compressed / Stretched, take frame numbers, Vorher/Nachher, „Kiefer-Korrektur mitzeigen“), the
 correspondence list (colour by state, ⚠ reason, „Vorschlag weicht ab“) with the selected entry's buttons (ein / aus,
-entfernen, Gruppe bestätigen, Vorschlag übernehmen), „Neu vorschlagen“ and „Raum schließen“.
+entfernen, Gruppe bestätigen, Vorschlag übernehmen), „Neu vorschlagen“ and „Raum schließen“. AD-052: the mode switch
+„Zuordnungen“ / „Regionen“; in „Regionen“ the region list (colour, name - a click makes it the brush's region -,
+strength 0–150 %, lock, „Korrekturen zurücksetzen“), „Seiten gekoppelt“, the display (Regionen / Wirkung / Aus), the
+brush's region and size, the value under the cursor.
 
 Drawn while `app.face_map_open`; the logic is `gui.face_map_model` (headless). Every button is one
 `Application.face_map_action` call.
@@ -32,9 +35,14 @@ class FaceMapPanel:
         imgui.text(st.head)
         self._build(st)
         imgui.separator()
+        self._mode(st)
+        imgui.separator()
         self._preview(st)
         imgui.separator()
-        self._list(st)
+        if st.regions is not None and st.regions.mode == fr.MODE_REGIONS:
+            self._regions(st.regions)
+        else:
+            self._list(st)
         imgui.separator()
         if imgui.button("Raum schließen##fm_close"):
             app.close_face_map()
@@ -179,3 +187,88 @@ class FaceMapPanel:
             self._note()
         if imgui.is_item_hovered():
             imgui.set_tooltip("Nur die automatischen Vorschläge – deine gesetzten Punkte bleiben")
+
+    # -- Phase 2: regions (AD-052 §6) ----------------------------------------------------------------------------
+
+    def _mode(self, st: fmm.FaceMapPanelState) -> None:
+        imgui, app = self.imgui, self.app
+        rp = st.regions
+        if rp is None or not st.has_mapping:
+            return
+        for key, label in fmm.MODE_ROWS:
+            if imgui.radio_button(f"{label}##fm_mode_{key}", rp.mode == key):
+                app.face_map_action("mode", key)
+                self._note()
+            self.layer._remember(f"fm_mode_{key}", 0)
+            imgui.same_line()
+        imgui.new_line()
+
+    def _regions(self, rp: fmm.RegionPanel) -> None:
+        imgui, app = self.imgui, self.app
+        imgui.text_disabled("Zuordnungs-Regionen (nicht Polygruppen)")
+        if rp.refusal:
+            self._wrap(rp.refusal)
+        for key, label in fmm.DISPLAY_ROWS:
+            if imgui.radio_button(f"{label}##fm_disp_{key}", rp.display == key):
+                app.face_map_action("region_display", key)
+            imgui.same_line()
+        imgui.new_line()
+        changed, on = imgui.checkbox("Seiten gekoppelt##fm_link", rp.link)
+        if changed:
+            app.face_map_action("link", on)
+            self._note()
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Ein: R und L gemeinsam. Beim Einschalten übernimmt L die Werte von R.")
+        self.layer._remember("fm_link", 0)
+        imgui.text(f"Pinsel: {self._label_of(rp.active)} · {rp.brush_percent:g} % (Shift+Rad)")
+        if rp.hover:
+            imgui.text_disabled(rp.hover)
+        height = min(len(rp.rows), 14) * (imgui.get_frame_height_with_spacing()) + 6.0
+        imgui.begin_child("##fm_regions", imgui.ImVec2(_WIDTH + 60.0, height))
+        for row in rp.rows:
+            imgui.color_button(f"##fm_rc_{row.name}", imgui.ImVec4(*row.rgb, 1.0), 0, imgui.ImVec2(12.0, 12.0))
+            imgui.same_line()
+            if imgui.selectable(f"{row.label}##fm_rs_{row.name}", row.active, 0, imgui.ImVec2(96.0, 0.0))[0]:
+                app.face_map_action("active_region", row.name)
+            self.layer._remember(f"fm_rs_{row.name}", 0)
+            imgui.same_line()
+            imgui.set_next_item_width(80.0)
+            changed, value = imgui.slider_float(f"##fm_rg_{row.name}", 100.0 * row.gain, 0.0, 150.0, "%.0f %%")
+            if changed:
+                app.face_map_action("gain", row.name, value / 100.0, True)
+            if imgui.is_item_deactivated_after_edit():
+                app.face_map_action("gain_commit")
+                self._note()
+            self.layer._remember(f"fm_rg_{row.name}", 0)
+            imgui.same_line()
+            changed, locked = imgui.checkbox(f"##fm_rl_{row.name}", row.locked)
+            if changed:
+                app.face_map_action("lock", row.name, locked)
+                self._note()
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("Sperren: bewegt sich gar nicht")
+            self.layer._remember(f"fm_rl_{row.name}", 0)
+            if row.corrections:
+                imgui.same_line()
+                if imgui.small_button(f"x {row.corrections}##fm_rr_{row.name}"):
+                    app.face_map_action("reset_regions", row.name)
+                    self._note()
+                if imgui.is_item_hovered():
+                    imgui.set_tooltip("Korrekturen dieser Region zurücksetzen")
+        imgui.end_child()
+        if imgui.selectable(f"keine (Pinsel löscht die Region)##fm_rs_none", rp.active == "none")[0]:
+            app.face_map_action("active_region", "none")
+        if rp.corrections:
+            if imgui.button(f"Alle Korrekturen zurücksetzen ({rp.corrections})##fm_reset_all"):
+                app.face_map_action("reset_regions")
+                self._note()
+        if rp.mismatch:
+            imgui.text_disabled(f"{rp.mismatch} Dreiecke: Lippe/Lid der Quelle auf der Gegenseite")
+        if rp.unknown:
+            self._wrap(f"Unbekannte Regionen behalten (nicht gerechnet): {', '.join(rp.unknown)}")
+
+    @staticmethod
+    def _label_of(name: str) -> str:
+        from mirai import face_mapping as fm
+
+        return fm.region_label(name)
