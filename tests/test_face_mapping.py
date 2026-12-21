@@ -115,6 +115,87 @@ def test_inputs_hash_ignores_names_but_sees_anchors():
     assert fm.inputs_sha256(renamed, {}, {}, CANON) == h != fm.inputs_sha256(moved, {}, {}, CANON)
 
 
+# -- regions (AD-052 §4, §8) -------------------------------------------------------------------------------------
+
+
+def _regions() -> fm.RegionIntent:
+    r = fm.RegionIntent().with_gain("brow_R", 0.4).with_lock("lid_upper_R", True)
+    return r.with_overrides({12: ("cheek_R", (1.0, 2.0, 3.0)), 7: (fm.REGION_NONE, (0.0, 0.0, 0.0))})
+
+
+def test_linked_sides_stay_equal_and_unlinked_sides_split():
+    r = _regions()
+    fm.check_region_invariants(r)
+    assert r.gain("brow_L") == 0.4 and r.locked("lid_upper_L")
+    assert dict(r.gains).keys() == {"brow_R", "brow_L"}  # only gains ≠ 1 are stored
+    apart = r.with_link(False).with_gain("brow_R", 1.2)
+    assert apart.gain("brow_R") == 1.2 and apart.gain("brow_L") == 0.4
+    back = apart.with_link(True)  # switching the link on: L takes R's values (AD-052 §7)
+    assert back.gain("brow_L") == 1.2 and back.locked("lid_upper_L")
+    fm.check_region_invariants(back)
+    assert r.with_gain("brow_R", 9.0).gain("brow_R") == fm.GAIN_MAX and r.with_gain("nose", -1).gain("nose") == 0.0
+    assert r.with_gain("brow_R", 1.0).gains == ()  # back to 1: no entry
+
+
+def test_region_values_are_validated():
+    with pytest.raises(fm.ProfileError):
+        fm.RegionIntent(gains=(("brow_R", 1.6),))
+    with pytest.raises(fm.ProfileError):
+        fm.RegionIntent(locks=frozenset({"ear"}))
+    with pytest.raises(fm.ProfileError):
+        fm.RegionIntent(overrides=(fm.RegionOverride(1, "nose", (0, 0, 0)), fm.RegionOverride(1, "chin", (0, 0, 0))))
+
+
+def test_overrides_are_sorted_replaced_and_reset_per_region():
+    r = _regions()
+    assert [o.face for o in r.overrides] == [7, 12]
+    r2 = r.with_overrides({12: ("nose", (1.0, 2.0, 3.0))})
+    assert r2.override_of() == {7: "none", 12: "nose"}
+    assert r2.without_overrides("nose").override_of() == {7: "none"}
+    assert r2.without_overrides().overrides == ()
+    assert r2.without_overrides(faces={7}).override_of() == {12: "nose"}
+
+
+def test_the_regions_block_round_trips_and_a_phase_1_file_has_none():
+    m = _mapping().with_regions(_regions())
+    raw = json.loads(json.dumps(m.intent_dict()))
+    assert raw["regions"]["table"] == fm.REGION_TABLE and raw["regions"]["link_sides"] is True
+    back = fm.FaceMapping.from_intent(raw, object_id="H")
+    assert back == m and back.intent_dict() == raw
+    phase1 = _mapping()
+    assert "regions" not in phase1.intent_dict()  # a default value writes nothing new
+    plain = fm.FaceMapping.from_intent(phase1.intent_dict())
+    assert plain.regions == fm.RegionIntent() and plain.regions.gain("chin") == 1.0 and not plain.regions.locks
+
+
+def test_unknown_region_names_are_kept_verbatim_and_ignored():
+    raw = _mapping().with_regions(_regions()).intent_dict()
+    raw["regions"]["gains"]["ear_R"] = 0.5
+    raw["regions"]["locks"].append("ear_L")
+    raw["regions"]["overrides"].append({"face": 99, "region": "ear_R", "rest_centroid": [0, 0, 0]})
+    raw["regions"]["future"] = 1
+    back = fm.FaceMapping.from_intent(json.loads(json.dumps(raw)))
+    assert back.regions.unknown_names() == ("ear_L", "ear_R")
+    assert back.regions.gain("ear_R") == 1.0 and 99 not in back.regions.override_of()
+    raw["regions"]["locks"].sort()  # the locks are a set: written sorted
+    assert back.intent_dict()["regions"] == raw["regions"]  # written back unchanged
+
+
+def test_a_newer_table_version_is_ignored_and_kept():
+    raw = _mapping().with_regions(_regions()).intent_dict()
+    raw["regions"]["table_version"] = fm.REGION_TABLE_VERSION + 1
+    back = fm.FaceMapping.from_intent(json.loads(json.dumps(raw)))
+    r = back.regions
+    assert not r.readable and r.gain("brow_R") == 1.0 and not r.locked("lid_upper_R") and r.override_of() == {}
+    assert back.intent_dict()["regions"] == raw["regions"]
+
+
+def test_regions_never_enter_the_inputs_hash():
+    m = _mapping()
+    h = fm.inputs_sha256(m, {}, {}, CANON)
+    assert fm.inputs_sha256(m.with_regions(_regions()), {}, {}, CANON) == h
+
+
 # -- the sidecar (§8) ---------------------------------------------------------------------------------------------
 
 

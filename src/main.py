@@ -1058,17 +1058,19 @@ def draw_face_map(draw) -> None:
             for _k in range(len(inset.px)):
                 dots.append(shapes.Rectangle(0, 0, 2.0, 2.0, color=(150, 150, 160, 255), batch=batch,
                                              group=groups["inset_dot"]))
-        key = (inset.key, inset.looks, inset.selected, inset.hovered)
+        key = (inset.key, inset.looks, inset.selected, inset.hovered, inset.dot_rgb is not None)
         if key != cache["key"]:
             cache["key"] = key
             for k, dot in enumerate(dots):
                 px, py = float(inset.px[k, 0]), float(inset.px[k, 1])
                 look = inset.looks[k]
-                size = 6.0 if k in (inset.selected, inset.hovered) else 4.0 if look else 2.0
+                regional = inset.dot_rgb is not None and not look  # AD-052: the regions on the inset
+                size = 6.0 if k in (inset.selected, inset.hovered) else 4.0 if look or regional else 2.0
                 visible = x <= px <= x + w and y <= py <= y + h
                 dot.visible = visible
                 dot.x, dot.y, dot.width, dot.height = px - size / 2, py - size / 2, size, size
-                rgb = (255, 255, 255) if k in (inset.selected, inset.hovered) else FACE_MAP_RGB.get(look, FACE_MAP_RGB[""])
+                rgb = ((255, 255, 255) if k in (inset.selected, inset.hovered) else inset.dot_rgb[k] if regional
+                       else FACE_MAP_RGB.get(look, FACE_MAP_RGB[""]))
                 dot.color = (*rgb, 255)
         label = cache["label"]
         if inset.label:

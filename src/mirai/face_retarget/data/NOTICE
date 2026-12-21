@@ -10,3 +10,10 @@ the 852-triangle face-mesh tessellation are part of Google's MediaPipe:
     on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 Stored unchanged (float32 values widened to float64; triangle indices as int32). Mirai-Bastel AD-051 §9 (E-6).
+
+mediapipe_canonical_regions.npz
+
+One region label per triangle of the tessellation above (AD-052 §4.1, E-12), derived by `regions.build_table` from the
+canonical face and the landmark sets MediaPipe publishes in `FaceLandmarksConnections` (face_landmarker.py of the
+MediaPipe Tasks Python API, Copyright 2023 The MediaPipe Authors, Apache License 2.0 as above): lips, eyes, eyebrows,
+face oval and nose. The labels themselves are Mirai-Bastel's.

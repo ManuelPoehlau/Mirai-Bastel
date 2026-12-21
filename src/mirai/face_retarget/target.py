@@ -19,7 +19,7 @@ class TargetArrays:
     """The head at rest, object space, rows in VertexId order (`Mesh.all_vertex_ids()`): `vids` the VertexId of each
     row (ints), `V` (n, 3) positions, `faces` the polygons as row tuples, `T` / `tri_face` their triangles, `eyes`
     ((name, centre (3,), radius), ...) in the head's object space, `jaw_open_deg` the jaw control's captured open angle
-    (None = no jaw control)."""
+    (None = no jaw control), `fids` the FaceIds of `faces`."""
 
     vids: tuple
     V: np.ndarray
@@ -28,6 +28,15 @@ class TargetArrays:
     tri_face: np.ndarray
     eyes: tuple
     jaw_open_deg: float | None
+    #: the FaceId (int) of each polygon in `faces` (empty when the caller had none: the spike's reader)
+    fids: tuple = ()
+
+    @property
+    def face_areas(self) -> np.ndarray:
+        """Per face the summed area of its triangles."""
+        a = 0.5 * np.linalg.norm(np.cross(self.V[self.T[:, 1]] - self.V[self.T[:, 0]],
+                                          self.V[self.T[:, 2]] - self.V[self.T[:, 0]]), axis=1)
+        return np.bincount(self.tri_face, weights=a, minlength=len(self.faces))
 
     @property
     def eye_radius(self) -> float:
@@ -37,7 +46,7 @@ class TargetArrays:
         return {int(v): i for i, v in enumerate(self.vids)}
 
 
-def target_arrays(vids, V, faces, eyes, jaw_open_deg) -> TargetArrays:
+def target_arrays(vids, V, faces, eyes, jaw_open_deg, fids=()) -> TargetArrays:
     V = np.array(V, dtype=np.float64).reshape(-1, 3)
     faces = tuple(tuple(int(i) for i in f) for f in faces)
     T, owner = triangulate(V, list(faces))
@@ -45,7 +54,7 @@ def target_arrays(vids, V, faces, eyes, jaw_open_deg) -> TargetArrays:
     for a in (V, T, owner):
         a.flags.writeable = False
     return TargetArrays(tuple(int(v) for v in vids), V, faces, T, owner, eyes,
-                        None if jaw_open_deg is None else float(jaw_open_deg))
+                        None if jaw_open_deg is None else float(jaw_open_deg), tuple(int(f) for f in fids))
 
 
 def eye_sphere(local_points, scale: float, rotation, translation, pivot, to_head_object,

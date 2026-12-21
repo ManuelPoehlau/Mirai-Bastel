@@ -492,6 +492,192 @@ def test_the_panel_model_reads_the_room_and_the_menu_row_toggles(built):
     app.shutdown()
 
 
+# -- Phase 2: regions (AD-052 §12) -----------------------------------------------------------------------------------
+
+
+def _regions_room(built):
+    app = _opened(built)
+    room = app.face_map
+    assert app.face_map_action("mode", fr.MODE_REGIONS) and room.mode == fr.MODE_REGIONS
+    assert room.region_proposal is not None and (room.region_proposal >= 0).sum() > 1000
+    return app, room
+
+
+def _face_px(room, name):
+    """Window pixel and face index of the front-most face proposed as `name` near its region's centre."""
+    from mirai.face_retarget import regions as rgn
+
+    codes = room.face_codes()
+    idx = np.flatnonzero(codes == rgn.CODE[name])
+    cen = room._rest_centroids()[idx]
+    i = int(idx[np.argmin(np.linalg.norm(cen - cen.mean(0), axis=1))])
+    w, h = room.services.viewport_size
+    return room.services.edit_camera.project_to_screen(tuple(room._rest_centroids()[i]), w, h), i
+
+
+def _shown_residual(app):
+    return None if app.face_map_preview.offsets is None else np.array(app.face_map_preview.offsets)
+
+
+def test_a_region_stroke_is_one_step_esc_none_and_needs_no_rebuild(built):
+    app, room = _regions_room(built)
+    (x, y), i = _face_px(room, "cheek_R")
+    fid = room.target.fids[i]
+    room.set_active_region("nose")
+    before, steps, badge = room.mapping, _steps(app), room.badge()
+    app.pointer_press(LMB, x, y)
+    app.pointer_drag(3, 0, x + 3, y)
+    assert room.mapping.regions.override_of().get(fid) == "nose"  # shown while painting
+    assert not app.key_press(CTRL_Z)  # no Undo in the middle of a stroke
+    app.key_press(ESC)  # Esc during the stroke: nothing
+    assert room.mapping == before and _steps(app) == steps
+    app.pointer_release("LEFT", x + 3, y)
+    assert _steps(app) == steps
+    app.pointer_press(LMB, x, y)
+    app.pointer_drag(3, 0, x + 3, y)
+    app.pointer_release("LEFT", x + 3, y)
+    after = room.mapping
+    assert _steps(app) == (steps[0] + 1, steps[1] + 1)
+    assert after.regions.override_of().get(fid) == "nose"
+    assert int(room.face_codes()[i]) == fm.REGION_NAMES.index("nose")
+    assert room.badge() == badge == fr.BADGE_FULL and not room.worker.busy  # no „Neu anpassen nötig“
+    assert app.key_press(CTRL_Z) and room.mapping == before
+    assert app.key_press(CTRL_Y) and room.mapping == after
+    app.close_face_map()
+    app.shutdown()
+
+
+def test_strength_lock_link_and_reset_are_one_step_each_and_show_at_once(built):
+    app, room = _regions_room(built)
+    room.set_preview(fr.SYN_STRETCHED)
+    plain = _shown_residual(app)
+    steps = _steps(app)
+    for value in (0.8, 0.3, 0.0):  # a slider drag: live values, one step at the release
+        assert app.face_map_action("gain", "brow_R", value, True)
+    assert _steps(app) == steps and room.mapping.regions.gain("brow_L") == 0.0  # linked by default (B-2)
+    assert not np.array_equal(_shown_residual(app), plain)  # shown at once, no rebuild
+    assert app.face_map_action("gain_commit")
+    assert _steps(app) == (steps[0] + 1, steps[1] + 1) and room.badge() == fr.BADGE_FULL and not room.worker.busy
+    assert app.face_map_action("lock", "lid_upper_R", True)
+    assert room.mapping.regions.locked("lid_upper_L") and _steps(app)[0] == steps[0] + 2
+    f, hold = room.region_field()
+    assert np.all(f[hold] == 0.0)
+    shown = app.face_map_preview.offsets
+    assert np.abs(np.asarray(shown)[hold]).max() <= 1e-9  # the locked lids do not move
+    assert app.face_map_action("link", False) and _steps(app)[0] == steps[0] + 3
+    assert app.face_map_action("gain", "brow_R", 1.2)  # one step without a drag
+    assert room.mapping.regions.gain("brow_L") == 0.0 and _steps(app)[0] == steps[0] + 4
+    assert app.face_map_action("link", True)  # switching on: L takes R's values
+    assert room.mapping.regions.gain("brow_L") == 1.2
+    fm.check_region_invariants(room.mapping.regions)
+    (x, y), _i = _face_px(room, "cheek_R")
+    room.set_preview(fr.NEUTRAL)
+    app.pointer_press(LMB, x, y)
+    app.pointer_release("LEFT", x, y)
+    n = _steps(app)[0]
+    assert room.mapping.regions.overrides and app.face_map_action("reset_regions") and _steps(app)[0] == n + 1
+    assert not room.mapping.regions.overrides
+    for _ in range(7):
+        assert app.key_press(CTRL_Z)
+    assert room.mapping.regions == fm.RegionIntent()
+    app.close_face_map()
+    app.shutdown()
+
+
+def test_a_full_rebuild_keeps_every_correction(built):
+    app, room = _regions_room(built)
+    (x, y), i = _face_px(room, "cheek_L")
+    room.set_active_region("chin")
+    app.pointer_press(LMB, x, y)
+    app.pointer_release("LEFT", x, y)
+    corrections = room.mapping.regions
+    assert corrections.override_of()
+    assert room.request_build()
+    _wait(app)
+    assert room.badge() == fr.BADGE_FULL and room.mapping.regions == corrections
+    assert int(room.face_codes()[i]) == fm.REGION_NAMES.index("chin")
+    app.close_face_map()
+    app.shutdown()
+
+
+def test_corrections_follow_a_split_and_a_dead_face_is_reattached(built):
+    from core.ids import FaceId
+
+    app, room = _regions_room(built)
+    head = _head(app)
+    (_x, _y), i = _face_px(room, "cheek_R")
+    fid = room.target.fids[i]
+    regions = room.mapping.regions.with_overrides({fid: ("nose", tuple(room._rest_centroids()[i]))})
+    room.document.mapping = room.mapping.with_regions(regions)
+    app.close_face_map()
+    mesh = head.mesh
+    boundary = list(mesh.face_vertices(FaceId(fid)))
+    assert len(boundary) >= 4
+    change = mesh.begin_change()
+    _verts, _edges, a, b = mesh.split_face(FaceId(fid), boundary[0], boundary[2])
+    app._hidden_inherit(mesh, change, push=False)  # the journal hook every topology edit runs
+    mesh.end_change(change)
+    over = room.mapping.regions.override_of()
+    assert over.get(int(a)) == "nose" and over.get(int(b)) == "nose"  # both children
+    # a dead id in a loaded profile: re-attached to the live face nearest its rest centroid
+    j = (i + 7) % len(room.target.fids)
+    target_fid = room.target.fids[j]
+    centroid = tuple(np.asarray([mesh.vertex_position(v) for v in mesh.face_vertices(FaceId(target_fid))]).mean(0))
+    dead = room.mapping.regions.without_overrides().with_overrides({999999: ("chin", centroid)})
+    room.document.mapping = room.mapping.with_regions(dead)
+    assert app.open_face_map(), app.status_message
+    assert room.region_reattached == 1 and room.mapping.regions.override_of() == {target_fid: "chin"}
+    app.close_face_map()
+    app.shutdown()
+
+
+def test_a_region_session_writes_no_scene_and_no_polygroups(built, tmp_path):
+    app = _app()
+    head = _head(app)
+    scene_before = _scene_text(app)
+    groups_before = repr(head.mesh.face_regions)
+    app.face_map.set_document(fmf.FaceMapDocument(replace(built["mapping"], object_id=head.id), fmf.OK,
+                                                  cache=dict(built["cache"])))
+    assert app.open_face_map()
+    room = app.face_map
+    app.face_map_action("mode", fr.MODE_REGIONS)
+    app.face_map_action("gain", "cheek_R", 0.5)
+    app.face_map_action("lock", "chin", True)
+    (x, y), _i = _face_px(room, "forehead")
+    app.pointer_press(LMB, x, y)
+    app.pointer_release("LEFT", x, y)
+    app.face_map_action("region_display", "effect")
+    app.update_viewport(1 / 60)
+    regions = room.mapping.regions
+    app.close_face_map()
+    assert _scene_text(app) == scene_before and repr(head.mesh.face_regions) == groups_before
+    path = tmp_path / "head.mirai.json"
+    assert app.save_scene_file(path), app.status_message
+    app.shutdown()
+    again = _app(path)
+    assert again.face_map.document.mapping.regions == regions  # strengths, locks and corrections come back
+    again.shutdown()
+
+
+def test_the_region_panel_model_and_the_display(built):
+    from gui import face_map_model as fmm
+
+    app, room = _regions_room(built)
+    rp = fmm.state(app).regions
+    assert rp.mode == fr.MODE_REGIONS and rp.refusal is None and rp.link
+    assert len(rp.rows) == len(fm.REGION_NAMES) - sum(n.endswith("_L") for n in fm.REGION_NAMES)
+    assert next(r for r in rp.rows if r.name == "brow_R").label == "Braue"
+    heat = room.region_heat
+    assert app._soft_shading_overlay is None or app._soft_shading_overlay.heat is heat
+    assert len(heat.colors) == 3 * len(heat.tris) and heat.pending()
+    app.face_map_action("region_display", "off")
+    assert app._soft_shading_overlay is None or app._soft_shading_overlay.heat is None
+    app.face_map_action("mode", fr.MODE_MAP)
+    assert room.mode == fr.MODE_MAP and fmm.state(app).regions.mode == fr.MODE_MAP
+    app.close_face_map()
+    app.shutdown()
+
+
 # -- Manu's scene (opt-in) ---------------------------------------------------------------------------------------------
 
 

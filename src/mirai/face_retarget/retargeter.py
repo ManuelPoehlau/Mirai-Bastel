@@ -216,10 +216,13 @@ def quick(derived: Derived, pairs: PairSet, inputs_sha256: str = "") -> Derived:
 
 
 def frame(derived: Derived, target: TargetArrays, S0: np.ndarray, S1: np.ndarray, jaw_max_deg: float | None = None,
-          strength: float = 1.0) -> FrameResult:
+          strength: float = 1.0, influence: np.ndarray | None = None, hold: np.ndarray | None = None) -> FrameResult:
     """One source shape `S1` (aligned source space, cm) against its neutral `S0` -> the rest-space residual and the
     jaw fraction (spike `Character.hybrid`, method ``dt_anchored``, eye guard on, the whole jaw removed). `strength`
-    scales the residual before the eye guard (design §8.2 step 4; 1 = the spike)."""
+    scales the residual before the eye guard (design §8.2 step 4; 1 = the spike); `influence` (n,) the regional field
+    (`regions.influence`, AD-052 §5) multiplies it per vertex, `hold` (n,) the locked rows the eye guard's blending
+    leaves alone. The jaw is estimated before and given to the jaw control unchanged: the field scales the residual
+    only. No field (or a field of exactly 1) and strength 1: the arithmetic of Phase 1, bit for bit."""
     angle, R, t = jaw.estimate(S0, S1, derived.mandible)
     open_deg = target.jaw_open_deg or 0.0
     ref = jaw_max_deg or open_deg
@@ -229,7 +232,11 @@ def frame(derived: Derived, target: TargetArrays, S0: np.ndarray, S1: np.ndarray
         w = jaw.participation(S0, S1, R, t, derived.setup.T_mp)
         S_res = jaw.remove(S1, R, t, w)
     X = tr.dt(derived.setup, S0, S_res, local=True, anchors=derived.algorithm.anchor_mu)
-    if strength != 1.0:
+    scaled = influence is not None and not np.all(influence == 1.0)
+    if scaled:
+        X = target.V + (float(strength) * np.asarray(influence, dtype=np.float64))[:, None] * (X - target.V)
+    elif strength != 1.0:
         X = target.V + float(strength) * (X - target.V)
-    X = tr.eye_guard(target.V, X, list(target.eyes), T=target.T)
+    X = tr.eye_guard(target.V, X, list(target.eyes), T=target.T,
+                     hold=hold if hold is not None and hold.any() else None)
     return FrameResult(X, f, float(angle))

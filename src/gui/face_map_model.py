@@ -9,7 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from mirai import face_mapping as fm
+from mirai.controllers import face_map_regions as fmr
 from mirai.controllers import face_map_room as fr
+from mirai.face_retarget import regions as rgn
+from mirai.paint.brush import RADIUS_STEPS_PERCENT
 
 TITLE = "Gesicht zuordnen"
 MENU_OPEN = "Gesicht zuordnen…"
@@ -50,6 +54,69 @@ class Row:
 
 
 @dataclass(frozen=True)
+class RegionRow:
+    """One row of the region list (AD-052 §6 item 3): with linked sides one row per R/L pair (named by its R side)."""
+
+    name: str
+    label: str
+    rgb: tuple
+    gain: float
+    locked: bool
+    corrections: int
+    active: bool
+
+
+@dataclass(frozen=True)
+class RegionPanel:
+    mode: str
+    refusal: str | None
+    display: str
+    active: str
+    link: bool
+    rows: tuple
+    hover: str
+    mismatch: int | None
+    brush_percent: float
+    corrections: int
+    unknown: tuple
+    reattached: int
+
+
+def region_panel(room) -> RegionPanel:
+    regions = room.regions
+    rows = []
+    overrides = {} if regions is None else regions.override_of()
+    counts: dict = {}
+    for name in overrides.values():
+        counts[name] = counts.get(name, 0) + 1
+    link = True if regions is None else regions.link_sides
+    for name in rgn.NAMES:
+        if link and name.endswith("_L"):
+            continue
+        paired = link and name.endswith("_R")
+        label = fm.region_family_label(name) if paired else fm.region_label(name)
+        n = counts.get(name, 0) + (counts.get(fm.region_partner(name), 0) if paired else 0)
+        active = room.active_region in ((name, fm.region_partner(name)) if paired else (name,))
+        rows.append(RegionRow(name, label, fm.REGION_RGB[name], 1.0 if regions is None else regions.gain(name),
+                              False if regions is None else regions.locked(name), n, active))
+    hover = ""
+    if room.region_hover is not None:
+        name, value = room.region_hover
+        hover = f"{fm.region_label(name)} · Wirkung {100.0 * value:.0f} %"
+    return RegionPanel(
+        mode=room.mode, refusal=room.regions_refusal(), display=room.region_display, active=room.active_region,
+        link=link, rows=tuple(rows), hover=hover, mismatch=room.region_mismatch,
+        brush_percent=RADIUS_STEPS_PERCENT[room.brush_radius_step], corrections=len(overrides),
+        unknown=() if regions is None else regions.unknown_names(), reattached=room.region_reattached)
+
+
+MODE_ROWS = tuple(fr.MODE_LABELS.items())
+DISPLAY_ROWS = tuple(fmr.DISPLAY_LABELS.items())
+#: the brush's choices: every region and „keine“
+BRUSH_ROWS = tuple((n, fm.region_label(n)) for n in (*rgn.NAMES, fm.REGION_NONE))
+
+
+@dataclass(frozen=True)
 class FaceMapPanelState:
     open: bool
     head: str
@@ -72,6 +139,7 @@ class FaceMapPanelState:
     quick_s: float | None
     build_s: float | None
     read_only: bool = False
+    regions: RegionPanel | None = None
 
 
 def state(app) -> FaceMapPanelState:
@@ -90,7 +158,8 @@ def state(app) -> FaceMapPanelState:
         has_take=app.face_mesh is not None, frames=dict(room.take_frames), jaw_percent=room.preview_jaw_percent,
         error=room.last_error, source_pick=None if room.source_pick is None else room.landmark_label(room.source_pick),
         doc_state=None if doc is None else doc.state, reasons=() if doc is None else tuple(doc.reasons),
-        quick_s=room.last_quick_s, build_s=room.last_build_s, read_only=room.read_only)
+        quick_s=room.last_quick_s, build_s=room.last_build_s, read_only=room.read_only,
+        regions=region_panel(room) if room.open else None)
 
 
 def menu_label(app) -> str | None:
