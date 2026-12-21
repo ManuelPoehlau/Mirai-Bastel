@@ -46,6 +46,8 @@ Rows:
   timer, what its scheduler is fed), the tick interval while refining (p50 / max: the input waits at most one sample),
   the samples' GPU share of the refinement's wall time (the scheduler's duty is 25 %; the composites between are not
   timed by the room, ≈ 0.2 ms each), then 2 s still: the GPU busy share of the converged room (the probe's timer).
+  AD-040 §15.17: `s2` also runs Maximal under the Dramatic preset without / with the samples' fill / rim occlusion
+  per view („S-2 occlusion Dramatic ohne / mit“, with the atlas's renders); the saved studio is restored after.
 
 Each row prints at once; a failing row prints its error and the run goes on. Plain ASCII output.
 """
@@ -476,9 +478,46 @@ def s2(room: Room, args) -> None:
                         f"({room.state()}; {room.app.lookdev_quality_status()})")
 
                 guarded(f"S-2 {idle_tier} {view}", row)
+        occlusion_rows(room, args)
         room.set_quality(refine=False, idle_tier="hoch")
     finally:
         window.set_visible(False)
+
+
+def occlusion_rows(room: Room, args) -> None:
+    """AD-040 §15.17: Maximal under the Dramatic preset (fill and rim lit) without and with the samples' fill / rim
+    occlusion (the dev switch `LookdevPass.occlusion`): the sample's GPU time with and without the atlas's depth pass
+    and the extra lookups. The saved studio is restored afterwards."""
+    seconds, hz = args.loop_seconds, args.loop_hz
+    app = room.app
+    saved = app.lookdev.studio
+    passes = app.viewport.lookdev_pass
+    room.set_quality(tier="hoch", refine=True, idle_tier="maximal")
+    app.set_lookdev_studio_preset("Dramatic")
+    try:
+        for view in args.views:
+            room.view(view)
+            for occlusion in (False, True):
+                passes.occlusion = occlusion
+                if passes.accum is not None:
+                    passes.accum.key = None  # the mean's key does not hold the dev switch
+                maps = passes.occ_maps
+                before = maps.renders if maps is not None else 0
+                label = "mit" if occlusion else "ohne"
+
+                def row():
+                    r = refine_cycles(room, seconds, hz)
+                    after = passes.occ_maps.renders if passes.occ_maps is not None else 0
+                    say(f"  S-2 occlusion Dramatic {label:<4} {view:<6} cycles {len(r['converge'])} (not converged "
+                        f"{r['unconverged']})  to Converged p50 {ms(r['converge'])} ms  samples "
+                        f"{pm.p50(r['samples']):.0f}  sample GPU p50 {ms(r['sample_ms'])} ms  tick while refining "
+                        f"p50 {pm.p50(r['intervals']):5.1f} max {max(r['intervals'], default=float('nan')):6.1f} ms  "
+                        f"atlas renders {after - before}  ({room.state()}; {app.lookdev_quality_status()})")
+
+                guarded(f"S-2 occlusion {label} {view}", row)
+    finally:
+        passes.occlusion = True
+        app.lookdev.set_studio_state(saved)
 
 
 # -- E-2: copy and composite ------------------------------------------------------------------------------------------

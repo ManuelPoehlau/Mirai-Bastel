@@ -74,6 +74,9 @@ def _model(rm, scale: float = 1.0) -> tuple:
 
 
 class KeyShadow:
+    #: Maps side by side in one depth texture (AD-040 §15.17: `lookdev_occlusion.FillRimMaps` holds two).
+    columns = 1
+
     def __init__(self, size: int = lo.SHADOW_SIZE, maps: int = 1, flush: bool = False) -> None:
         if maps not in (1, 2):
             raise ValueError("maps: 1 or 2")
@@ -193,7 +196,7 @@ class KeyShadow:
             texture, fbo = gl.GLuint(), gl.GLuint()
             gl.glGenTextures(1, ctypes.byref(texture))
             gl.glBindTexture(gl.GL_TEXTURE_2D, texture.value)
-            gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_DEPTH_COMPONENT24, self.size, self.size, 0,
+            gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_DEPTH_COMPONENT24, self.size * self.columns, self.size, 0,
                             gl.GL_DEPTH_COMPONENT, gl.GL_FLOAT, None)
             for name, value in ((gl.GL_TEXTURE_MIN_FILTER, gl.GL_LINEAR), (gl.GL_TEXTURE_MAG_FILTER, gl.GL_LINEAR),
                                 (gl.GL_TEXTURE_WRAP_S, gl.GL_CLAMP_TO_BORDER),
@@ -220,7 +223,10 @@ class KeyShadow:
             return False
         return True
 
-    def _render(self, casters, fbo: int) -> None:
+    def _render(self, casters, fbo: int, views=None) -> None:
+        """One depth pass into `fbo`: the whole texture cleared (lit), then the casters drawn once per view - `views` a
+        list of (viewport x, view-projection), each viewport `_resolution` square at height 0; None = the map's own
+        (x 0, `_vp`)."""
         import ctypes
 
         from pyglet import gl
@@ -244,21 +250,22 @@ class KeyShadow:
                                                             gl.GL_CULL_FACE, gl.GL_POLYGON_OFFSET_FILL)}
         try:
             gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, fbo)
-            gl.glViewport(0, 0, self._resolution, self._resolution)  # the clear below covers the whole map: lit
             for cap in (gl.GL_SCISSOR_TEST, gl.GL_BLEND, gl.GL_CULL_FACE):
                 gl.glDisable(cap)
             gl.glEnable(gl.GL_DEPTH_TEST)
             gl.glDepthFunc(gl.GL_LESS)
             gl.glDepthMask(gl.GL_TRUE)
-            gl.glClear(gl.GL_DEPTH_BUFFER_BIT)
+            gl.glClear(gl.GL_DEPTH_BUFFER_BIT)  # the whole texture (no scissor): lit
             gl.glEnable(gl.GL_POLYGON_OFFSET_FILL)
             gl.glPolygonOffset(*lo.SHADOW_POLYGON_OFFSET)
             program = self._program
             program.use()
-            program["u_ld_shadow_vp"] = tuple(self._vp)
-            for rm, scale in casters:
-                program["u_model"] = _model(rm, scale)
-                rm.store.vertex_list().draw(gl.GL_TRIANGLES)
+            for x, vp in views if views is not None else ((0, self._vp),):
+                gl.glViewport(x, 0, self._resolution, self._resolution)
+                program["u_ld_shadow_vp"] = tuple(vp)
+                for rm, scale in casters:
+                    program["u_model"] = _model(rm, scale)
+                    rm.store.vertex_list().draw(gl.GL_TRIANGLES)
             self.renders += 1
             if self.flush:
                 gl.glFlush()

@@ -399,7 +399,7 @@ def test_the_samples_programs_and_map_are_prepared_on_entry(gl_window):
     try:
         viewport.set_lookdev_reachable(lq.reachable("hoch", ALL, None, True, "hoch"))
         _prepare(viewport)
-        assert viewport.lookdev_pass.sample_map is None
+        assert viewport.lookdev_pass.sample_map is None and viewport.lookdev_pass.occ_maps is None
         assert not any("SOFT_CENTRE" in key for key in viewport.eye_pass.programs)
         viewport.set_lookdev_reachable(lq.reachable("hoch", ALL, None, True, "maximal"))
         assert viewport.lookdev_prepare_needed()
@@ -408,6 +408,8 @@ def test_the_samples_programs_and_map_are_prepared_on_entry(gl_window):
         sample_map = passes.sample_map
         assert sample_map is not None and sample_map.prepared and sample_map.renders == 0
         assert any("SOFT_CENTRE" in key for key in eyes.programs) and eyes._table_program is not None
+        occ_maps = passes.occ_maps
+        assert occ_maps is not None and occ_maps.prepared and occ_maps.renders == 0  # AD-040 §15.17
         programs, depth_program = dict(eyes.programs), sample_map._program
         skin_programs = dict(passes.programs)
         for _ in range(lq.KEY_SAMPLES + 1):
@@ -416,8 +418,12 @@ def test_the_samples_programs_and_map_are_prepared_on_entry(gl_window):
         assert passes.accum.n == lq.KEY_SAMPLES
         assert eyes.programs == programs and passes.sample_map is sample_map and sample_map._program is depth_program
         assert passes.programs == skin_programs
-        # AD-049: the samples draw the frame's AREA_SPEC program - no KEY_SPEC_SET variant is compiled
-        assert skin_programs and all(len(p) == 17 and p[-1] for p in skin_programs)
+        # AD-049: the samples draw the frame's AREA_SPEC program - no KEY_SPEC_SET variant is compiled; AD-040 §15.17:
+        # beside it their OCCLUSION variant (18 values: KEY_SPEC_SET False, AREA_SPEC True, OCCLUSION True)
+        assert skin_programs and all((len(p) == 17 and p[-2:] == (False, True))
+                                     or (len(p) == 18 and p[-3:] == (False, True, True)) for p in skin_programs)
+        assert any(len(p) == 18 for p in skin_programs)
+        assert passes.occ_maps is not None and passes.occ_maps.prepared and passes.occ_maps is occ_maps
     finally:
         _release(viewport)
 

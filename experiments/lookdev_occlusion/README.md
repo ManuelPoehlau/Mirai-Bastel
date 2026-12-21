@@ -60,7 +60,9 @@ nennt das Urteil nicht.
 
 **Entscheidung Manu (2026-12-15, Karte „Wann soll die Verdeckung von Fill und Rim sichtbar sein?“): „Nur in Ruhe“** –
 die Verdeckung von Fill und Rim kommt in die Ruhe-Verfeinerung (Proben wie AD-040 Stufe 3), nicht ins Arbeitsbild.
-Der Bau in `src/` wartet auf Manus ausdrückliches „los“.
+Der Bau in `src/` wartet auf Manus ausdrückliches „los“. **Gebaut 2026-12-21** nach Manus „los“:
+[AD-040 §15.17](../../docs/architecture/AD-040-LOOKDEV-LD3-QUALITY.md#1517-fill-and-rim-occluded-in-stage-3-samples-2026-12-21);
+Bildcheck `stage3_check.py`.
 
 **Nasenloch** (Nahansicht „face“)
 ![Nasenloch](../../docs/research/lookdev_occlusion_assets_2026-12-02/board_nostril.jpg)

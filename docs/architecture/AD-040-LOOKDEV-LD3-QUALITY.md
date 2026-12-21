@@ -1643,3 +1643,87 @@ here:
 - The skin program key grows to 17 values with `AREA_SPEC` (the full 15, `KEY_SPEC_SET` False, True); the program union
   of §5 / I-10 lists the AREA_SPEC programs.
 
+
+### 15.17 Fill and rim occluded in Stage-3 samples (2026-12-21)
+
+**Decisions (Manu, verbatim):** 2026-12-15 on the occlusion boards (R-2 of the
+[renderer audit](../research/RENDERER_STRATEGY_AUDIT_2026-12-13.md); quote in the
+[experiment README](../../experiments/lookdev_occlusion/README.md#testpunkte-für-manu-etwa-10-minuten)): columns 3
+(the reference) and 4 (per vertex): „Spalte 3 und 4 sind wahrscheinlich das, was am ehesten helfen würde?! Dort sieht
+man zB, dass das Rimlight , das von hinten kommt, nicht durch den Kopf auf den Nasenflügel trifft. Auch wichtig für das
+Mundinnere, denn aktuell beleuchten Rim und Fill zB noch das Mundinnere“;
+2026-12-15 on the card „Wann soll die Verdeckung von Fill und Rim sichtbar sein?“: **„Nur in Ruhe“**; 2026-12-21: „los“.
+
+**Kurzfassung (Deutsch):** In den Ruhe-Stufen mit wanderndem Key (Maximal, Maximal 64 / 128) bekommt jetzt auch jede
+Probe eine Tiefenkarte von Fill und Rim, aus einer Richtung der jeweiligen Lichtscheibe. Fill und Rim werden damit nach
+derselben Regel verdeckt wie der Key: Licht, das durch den Kopf käme (Rim von hinten auf den Nasenflügel, Fill und Rim
+im Mund), fällt weg; nach „Fertig“ ist der Mittelwert die Verdeckung über die ganze Scheibe, also ein weicher Rand bei
+weichem Licht. Das Arbeitsbild bleibt unverändert. In deiner gespeicherten Einstellung von Gollum_Head_08 sind Fill und
+Rim aus – dort ändert sich nichts; sichtbar wird es bei Dramatic, Soft Studio und überall, wo du Fill oder Rim
+einschaltest.
+
+#### 15.17.1 What is built
+
+| Where | What |
+|---|---|
+| `viewport/lookdev_occlusion.py` (new) | `FillRimMaps(KeyShadow)`: one 2048 × 1024 DEPTH_COMPONENT24 atlas (fill left, rim right, 1024² each, ≈ 8 MiB), the key map's depth pass, frustum, polygon offset and casters (skins + shrunk eyeballs); `update_lights(casters, (fill dir, rim dir), (fill lit, rim lit))` re-renders only on a change of casters / directions / lit lights; an unlit light gets no view |
+| `viewport/lookdev_shadow.py` | `KeyShadow.columns` (texture width = size × columns) and `_render(..., views)` (one clear, the casters drawn once per (viewport x, view-projection)); the key's own maps unchanged (one view at x 0) |
+| `viewport/lookdev_shaders.py` | `OCC_UNIT = 15`; `LD_OCCLUSION_SRC` (`ld_occ_visibility`: the key's lookups – normal offset sideways, the wrap's lift, 3 × 3 PCF with the receiver-plane bias – into either half; `ld_occ_light_spec`: a light's highlight as the program draws it, LTC / dual / point); the `OCCLUSION` body block after the key's `SHADOW` block subtracts for fill and rim `colour × (albedo × ((1 − V) lambert + (1 − V_lifted)(wrap − lambert)) + (1 − V) spec)`; `skin_sources(..., occlusion)` (needs `shadow`) |
+| `viewport/lookdev_pass.py` | `occlusion` (default on; dev switch `MIRAI_LD_NO_OCCLUSION=1` for comparison images), `occlusion_maps()`, `program_key(..., occlusion)` → 18 values, `draw(..., occlusion=FillRimMaps)` binds the atlas on unit 15 and unbinds it; released with the pass |
+| `viewport/viewport.py` | `_occ_sample(k, N)`: direction k of the fill's and the rim's disc (`key_cap_directions`, the key's Vogel spiral, cached per lights / sizes / N) and which are lit; `_refine_step` passes it with the key sample; `_render_lookdev` updates the atlas after the sample's key map and draws the skins' `OCCLUSION` variant; `_lookdev_programs` / `prepare_lookdev` / `lookdev_prepare_needed` compile the variant and create the atlas on the room's entry when a jittered-key tier is reachable (I-10) |
+| `experiments/lookdev_occlusion/stage3_check.py` (new) | the image check below |
+| `experiments/lookdev_progressive/probe.py` | `--rows s2` adds Maximal under Dramatic without / with the occlusion per view (`occlusion_rows`) |
+
+#### 15.17.2 Choices made here (`PROVISIONAL`) and where the build differs from the proposal of 2026-12-15
+
+| # | Proposal (chat, 2026-12-15) | Built | Why |
+|---|---|---|---|
+| O-1 | the wrap's excess past Lambert takes the point's „openness“ (the reference's rule), from one environment direction per sample: 2–3 extra depth passes | the wrap's excess takes the light's own map **at the lifted point** – the key's rule (AD-039 §16.7); **one** atlas pass per sample for both lights | the openness needs a sphere of directions: with 16 samples about 8 per hemisphere, hard maps → visible steps in the cavities, and a per-sample weight above 1 clips in the 8-bit sample. The lifted lookup closes Manu's two cases (a point inside the mouth or behind the head stays in the head's shadow when lifted). Cost: the lift lets a little wrap light through, as for the key (4–5 % of the key's light in nostril / mouth corner, experiment 2026-12-02) |
+| O-2 | — (column 3 also occludes the environment) | the environment (SH9 + cube) is **not** occluded | Manu's card names fill and rim; the environment's occlusion is the HDRI step's (the same per-sample route with an environment direction set) |
+| O-3 | — | the eyes keep fill and rim unoccluded (eye shader unchanged) | the eye socket changes ≤ 2.3 / 255 with full occlusion (experiment 2026-12-02); the eye pins stay |
+| O-4 | — | fill / rim direction k = the key's spiral index k on their own discs | deterministic, no texture; correlation with the key's direction has no visible pattern (different discs) |
+| O-6 | — | the occlusion rides on the jittered key: when the idle ceiling drops the jittered key (§15.14.6), fill and rim are unoccluded again | no own knob in `IDLE_DROPS`; the container's probe run dropped the key (llvmpipe, 106 ms > 100 ms), so its occlusion rows carry no information |
+| O-5 | — | no NumPy twin | the rule is the key's (`ld_key_shadowed`'s twin covers it); `tests/test_gl_lookdev_occlusion.py` checks it in GL against the key's shadow |
+
+#### 15.17.3 Tests and image check (container, llvmpipe, 2026-12-21)
+
+- `tests/test_gl_lookdev_occlusion.py` (5): an empty atlas = the sample without `OCCLUSION` (≤ 1 / 255); a fill at the
+  key's direction loses exactly the pixels a key there shadows (IoU ≥ 0.98, eye taken out per O-3) and never brightens
+  one; the atlas renders once per refinement for size-0 lights, 16 times for soft ones, never for unlit ones and never
+  in the working frame; a soft fill's refined loss lies between none and the hard fill's; program key and sources.
+- `tests/test_gl_lookdev_stage3.py::test_the_samples_programs_and_map_are_prepared_on_entry`: the atlas and the
+  `OCCLUSION` program exist after the room's entry; a whole refinement compiles and creates nothing.
+- Image check (`stage3_check.py`, Maximal 16 samples, 768 × 576; sheets in
+  `/mnt/project-files/verdeckung_fill_rim_2026-12-21/` of the project, not checked in): **no pixel brighter in any
+  image**; Gollum_Head_08 as saved (fill / rim off): unchanged; Dramatic face: 59 905 px darker by > 8 / 255 (max 128),
+  the fill's cast shadow beside the nose and over the cheek, the rim gone from the far cheek and ear; Soft Studio: small
+  (mean −0.6 / 255); Gollum_Head_09_angry_test (jaw open), face: the mouth's interior and tongue dark under Dramatic
+  (max −145 / 255), slightly darker even in its saved studio (fill / rim on there).
+
+Not measured: the cost on the reference PC (below). Estimate [E]: one depth pass of the casters per sample for both
+lights (the key map's pass, 0.5–1.2 ms alone [M-RPC], but §15.13.4's sample cost more than its pass predicted) plus 18
+more compare fetches per pixel; time to „Fertig“ ≈ +0.1 … +0.6 s; VRAM +8 MiB. Hard fill and rim (size 0) render the
+atlas once per refinement.
+
+#### 15.17.4 Reference-PC run and practical test
+
+Run (about 2 minutes; NVIDIA „Maximale Leistung bevorzugen“, repository root, `.venv312`):
+
+```
+python experiments\lookdev_progressive\probe.py --rows s2 | Tee-Object -FilePath lookdev_occlusion_s2.txt
+```
+
+The new rows „S-2 occlusion Dramatic ohne / mit“ per view: expected the „mit“ row's sample GPU p50 a few ms above
+„ohne“, the same 16 samples, tick ≤ 100 ms (§15.14.6), „atlas renders“ = 16 per cycle when Dramatic's fill / rim are
+soft, 1 when hard.
+
+Praxistest (etwa 15 Minuten; LookDev, „In Ruhe verfeinern“ an, Ruhe-Qualität Maximal):
+1. **`scenes/Gollum_Head_08.mirai.json`, deine Einstellung:** nach „Fertig“ wie vorher (Fill und Rim sind dort aus).
+2. **Preset Dramatic, Nahansicht:** beim Bewegen wie bisher; nach „Fertig“ fällt der Fill nicht mehr durch die Nase
+   auf die abgewandte Wange, der Rim nicht mehr durch den Kopf auf Nasenflügel und Ohr. Fill- und Rim-„Weichheit“
+   größer stellen: der Rand ihres Schattens wird weich.
+3. **Gollum_Head_09_angry_test (Kiefer offen) oder Kiefer „Öffnen“ in deiner Szene, Dramatic und deine Einstellung mit
+   Fill und Rim an:** nach „Fertig“ ist das Mundinnere (Zunge, Rachen, Innenseite der Zähne) nicht mehr von Fill und
+   Rim beleuchtet. Ist das so, wie du es auf den Tafeln (Spalte 3 / 4) gemeint hast?
+4. **Augen:** unverändert (sie bekommen Fill und Rim weiter unverdeckt – sag, wenn dir das auffällt).
+5. **Vergleich ohne Verdeckung** (nur zum Vergleichen): App mit `set MIRAI_LD_NO_OCCLUSION=1` starten.

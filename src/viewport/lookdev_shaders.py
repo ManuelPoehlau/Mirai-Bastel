@@ -73,6 +73,11 @@ Three strings, each with its NumPy twin in `lookdev_optics` (GPU parity: `tests/
   widened point lobe and `KEY_SPEC_SET` (both stay reachable through the dev switch `MIRAI_LD_POINT_SPEC=1`). Twins:
   `lookdev_optics.ltc_disc_form` / `ld_ltc_direct` / `ld_specular_ltc` / `ld_key_shadowed(..., ltc=True)`.
 
+- `LD_OCCLUSION_SRC` (`OCCLUSION`, AD-040 §15.17): a Stage-3 sample's fill and rim occlusion - each light's hard
+  depth map from one direction of its disc (`viewport.lookdev_occlusion.FillRimMaps`, one atlas on `OCC_UNIT`), read
+  with the key's lookups; the `OCCLUSION` block subtracts each light's diffuse and highlight times (1 - visibility),
+  its wrap's excess at the lifted point (no NumPy twin: `tests/test_gl_lookdev_occlusion.py` checks it in GL).
+
 Colour (AD-038 §5.5): every albedo is an sRGB artist value, decoded here; lights are linear; one `lookdev_output` per
 pixel. Directions are world space; `u_ld_env_rot` turns a world direction into the studio's frame (rotation, and the
 camera's frame with "Licht folgt Kamera"), the lights arrive already turned (`lookdev_optics.frame_uniforms`).
@@ -105,6 +110,9 @@ SHADOW_RAW_UNIT = 7
 MAP_UNITS = {"roughness": 9, "normal": 10, "translucency": 11, "specular": 13, "relief": 14}
 #: AD-039 §2.4 / §8: the studio's prefiltered environment cube, S5.
 CUBE_UNIT = 8
+#: AD-040 §15.17: the fill / rim occlusion atlas of a Stage-3 sample (`OCCLUSION`). Unit 15 is the accumulator's
+#: crossfade source (`lookdev_accum.FROM_UNIT`) only inside its own add / composite, which save and restore it.
+OCC_UNIT = 15
 #: AD-039 §2.4 / §9: the triangles' material slots (an R32F buffer texture), S6.
 REGION_UNIT = 12
 #: Flat shading (`FLAT`): the store's face normals and triangle -> face rows (the Worklight's own units, free in this
@@ -654,6 +662,35 @@ void main() {{
 #endif
 #endif
 #endif
+    }}
+#endif
+#ifdef OCCLUSION
+    // AD-040 §15.17: in a Stage-3 sample fill and rim lose their own terms times (1 - visibility), by the key's rule
+    // above - the Lambert part and the highlight take the map's answer at the surface, the wrap's excess at the point
+    // lifted out along the normal; each light's map is rendered from one direction of its disc, so the samples' mean is
+    // the light's visibility over its disc (OCC_REF of experiments/lookdev_occlusion for fill and rim)
+    {{
+#ifdef LD_GEO_NORMAL
+        vec3 n_occ = n_geo;
+#else
+        vec3 n_occ = n;
+#endif
+        vec2 occ_vis[2];
+        occ_vis[0] = ld_occ_visibility(0, v_world_pos, n_occ, u_ld_light_dir[1]);
+        occ_vis[1] = ld_occ_visibility(1, v_world_pos, n_occ, u_ld_light_dir[2]);
+        for (int i = 1; i < LD_LIGHTS; ++i) {{
+            float ndl_o = dot(n, u_ld_light_dir[i]);
+            vec3 lambert_o = vec3(max(ndl_o, 0.0));
+#ifdef AREA_DIFFUSE
+            vec3 wrap_o = ld_area_wrap(ndl_o, u_wrap, u_ld_light_size[i]);
+#else
+            vec3 wrap_o = ld_wrap(ndl_o, u_wrap);
+#endif
+            vec2 vis_o = occ_vis[i - 1];
+            colour -= u_ld_light_color[i]
+                    * (albedo * ((1.0 - vis_o.x) * lambert_o + (1.0 - vis_o.y) * (wrap_o - lambert_o))
+                       + (1.0 - vis_o.x) * ld_occ_light_spec(i, n, v, nv, rough, u_f0));
+        }}
     }}
 #endif
 #ifdef ENV_SPEC
@@ -1260,13 +1297,74 @@ def shadow_depth_sources(locations: dict[str, int]) -> list[tuple[str, str]]:
     return [(SHADOW_DEPTH_VERTEX_SRC.format(**locations), "vertex"), (SHADOW_DEPTH_FRAGMENT_SRC, "fragment")]
 
 
+LD_OCCLUSION_SRC = """
+// -- AD-040 §15.17: fill and rim occluded in a Stage-3 sample. One hard depth map per light, rendered from one
+// direction of its disc; both in one atlas (fill the left half, rim the right; one unit). The lookups are the key's
+// (LD_SHADOW_SRC: the normal offset sideways, the wrap's lift, 3 x 3 bilinear-compare fetches with the receiver-plane
+// bias); outside a half = lit
+uniform sampler2DShadow u_ld_occ;
+uniform mat4 u_ld_occ_vp_fill;
+uniform mat4 u_ld_occ_vp_rim;
+uniform vec2 u_ld_occ_on;        // 1 = the light's half holds a map (a light that is off has none: visibility 1)
+uniform float u_ld_occ_offset;   // the normal offset, world units
+uniform float u_ld_occ_texel;    // one texel of a half, in the half's own UV
+vec3 ld_occ_coord(int i, vec3 p, vec3 n, vec3 l, float lift) {
+    vec4 lp = (i == 0 ? u_ld_occ_vp_fill : u_ld_occ_vp_rim)
+            * vec4(p + ((n - l * dot(n, l)) + n * lift) * u_ld_occ_offset, 1.0);
+    return lp.xyz / lp.w * 0.5 + 0.5;
+}
+float ld_occ_pcf(int i, vec3 sp, vec2 slope) {
+    float sum = 0.0;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            vec2 o = vec2(float(x), float(y)) * u_ld_occ_texel;
+            vec2 uv = sp.xy + o;
+            sum += texture(u_ld_occ, vec3((uv.x + float(i)) * 0.5, uv.y, sp.z - LD_SHADOW_BIAS + dot(slope, o)));
+        }
+    float inside = float(all(greaterThanEqual(sp, vec3(0.0))) && all(lessThanEqual(sp, vec3(1.0))));
+    return mix(1.0, sum / 9.0, inside);
+}
+// light i's (0 fill, 1 rim) visibility at the surface (x) and at the wrap's lifted point (y); call in uniform control
+// flow (the receiver-plane slope takes screen derivatives)
+vec2 ld_occ_visibility(int i, vec3 p, vec3 n, vec3 l) {
+    vec3 sp = ld_occ_coord(i, p, n, l, 0.0);
+    vec3 spl = ld_occ_coord(i, p, n, l, LD_SHADOW_WRAP_LIFT);
+    vec2 vis = vec2(ld_occ_pcf(i, sp, ld_shadow_slope(sp)), ld_occ_pcf(i, spl, ld_shadow_slope(spl)));
+    return mix(vec2(1.0), vis, u_ld_occ_on[i]);
+}
+// light i's (1 fill, 2 rim) highlight per unit of its colour, as this program draws it in `colour`
+float ld_occ_light_spec(int i, vec3 n, vec3 v, float nv, float rough, float f0) {
+#ifdef AREA_SPEC
+    mat3 frame = ld_ltc_frame(n, v);
+#ifdef DUAL_LOBE
+    float r0 = rough * LD_DUAL_SCALES.x;
+    float r1 = rough * LD_DUAL_SCALES.y;
+    return mix(ld_ltc_direct(n, v, frame, ld_ltc_matrix(r1, nv), ld_ltc_amplitude(r1, nv), u_ld_light_dir[i], r1,
+                             u_ld_light_size[i], f0),
+               ld_ltc_direct(n, v, frame, ld_ltc_matrix(r0, nv), ld_ltc_amplitude(r0, nv), u_ld_light_dir[i], r0,
+                             u_ld_light_size[i], f0), LD_DUAL_MIX);
+#else
+    return ld_ltc_direct(n, v, frame, ld_ltc_matrix(rough, nv), ld_ltc_amplitude(rough, nv), u_ld_light_dir[i],
+                         rough, u_ld_light_size[i], f0);
+#endif
+#else
+#ifdef DUAL_LOBE
+    return ld_direct_dual(n, v, u_ld_light_dir[i], rough, u_ld_light_size[i], f0);
+#else
+    return direct_specular(n, v, u_ld_light_dir[i], ld_lobe(rough, u_ld_light_size[i]), f0);
+#endif
+#endif
+}
+"""
+
+
 def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, shadow: bool = False,
                  dual_lobe: bool = False, thickness: bool = False, roughness_map: bool = False,
                  normal_map: bool = False, translucency_map: bool = False,
                  cube_env: bool = False, regions: bool = False,
                  area_diffuse: bool = False, soft_shadow: bool = False, specular_map: bool = False,
                  relief_map: bool = False, flat: bool = False, key_spec: bool = False,
-                 area_spec: bool = False) -> list[tuple[str, str]]:
+                 area_spec: bool = False, occlusion: bool = False) -> list[tuple[str, str]]:
     """The skin program (AD-038 §3.2): the textured Worklight program's vertex and geometry sources formatted with the
     Worklight program's attribute locations, the LookDev fragment source. Variants: `ALBEDO_MAP`, `ENV_SPEC`; P3
     (AD-039 §2.3): `SHADOW` (S1), `DUAL_LOBE` (S3), `THICKNESS` (S4, needs `shadow`); S7 (§10): `ROUGHNESS_MAP`,
@@ -1276,7 +1374,9 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
     channels): `SPECULAR_MAP`, `RELIEF_MAP` (`LD_GEO_NORMAL` with a normal or relief map); `FLAT` (the display mode
     Flat: one normal per polygon from the store's face normals); AD-040 §15.14: `KEY_SPEC_SET` (a Stage-3 sample's
     skin: the key's highlight as the mean over `u_ld_key_spec_dirs`, `LD_KEY_SPEC_SRC`); AD-049: `AREA_SPEC` (the
-    lights' highlights as LTC integrals over their discs, `LD_LTC_SRC`; not with `KEY_SPEC_SET`). An effect that is
+    lights' highlights as LTC integrals over their discs, `LD_LTC_SRC`; not with `KEY_SPEC_SET`); AD-040 §15.17:
+    `OCCLUSION` (a Stage-3 sample's fill and rim occluded through their maps, `LD_OCCLUSION_SRC`; needs `shadow`). An
+    effect that is
     off leaves no text behind
     (its library string is not appended, its body blocks are resolved away), so every effect off = M1's sources."""
     from .eye_shaders import _without
@@ -1288,6 +1388,8 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
         raise ValueError("SOFT_SHADOW softens the key's map lookups: it needs SHADOW (AD-039 §24)")
     if cube_env and not env_spec:
         raise ValueError("CUBE_ENV is the studio's reflection: it needs ENV_SPEC (AD-039 §8)")
+    if occlusion and not shadow:
+        raise ValueError("OCCLUSION uses the key map's lookups: it needs SHADOW (AD-040 §15.17)")
     if area_spec and key_spec:
         raise ValueError("AREA_SPEC integrates the whole key's disc: a sample needs no KEY_SPEC_SET (AD-049 E3)")
     maps = roughness_map or normal_map or translucency_map or specular_map or relief_map
@@ -1297,7 +1399,7 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
              ("REGIONS", regions), ("AREA_DIFFUSE", area_diffuse), ("SOFT_SHADOW", soft_shadow),
              ("SPECULAR_MAP", specular_map), ("RELIEF_MAP", relief_map),
              ("LD_GEO_NORMAL", normal_map or relief_map), ("FLAT", flat), ("KEY_SPEC_SET", key_spec),
-             ("AREA_SPEC", area_spec))
+             ("AREA_SPEC", area_spec), ("OCCLUSION", occlusion))
     defines = "".join(f"#define {name} 1\n" for name, on in flags if on)
     body = SKIN_BODY
     for name, on in flags[2:]:
@@ -1309,7 +1411,8 @@ def skin_sources(locations: dict[str, int], albedo_map: bool, env_spec: bool, sh
                + (LD_SOFT_SHADOW_DEPTH_SRC if soft_shadow and not thickness else "")
                + (LD_SOFT_SHADOW_SRC if soft_shadow else "")
                + (LD_NORMAL_MAP_SRC if normal_map or relief_map else "") + (LD_CUBE_SRC if cube_env else "")
-               + (LD_KEY_SPEC_SRC if key_spec else "") + (LD_LTC_SRC if area_spec else ""))
+               + (LD_KEY_SPEC_SRC if key_spec else "") + (LD_LTC_SRC if area_spec else "")
+               + (LD_OCCLUSION_SRC if occlusion else ""))
     fragment = "#version 330 core\n" + defines + library + body
     return [(TEXTURED_VERTEX_SRC.format(**locations), "vertex"), (TEXTURED_GEOMETRY_SRC, "geometry"),
             (fragment, "fragment")]
