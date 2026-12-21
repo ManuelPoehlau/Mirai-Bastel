@@ -1,6 +1,6 @@
 # AD-052 — Face Mapping, Phase 2: regions, per-region strength, locks
 
-**Status:** **PROPOSED** (2026-12-21). Nothing is built. Implementation starts only after Manu has answered B-1…B-4 (§13).
+**Status:** **APPROVED** — Manu approved B-1…B-4 as recommended (2026-12-21: „Wie empfohlen“). Nothing is built yet; next: one Production package up to §15.
 **Mode (M5):** Type C architecture gate. After approval: one Production package up to the Definition of Done (§15).
 **Baseline:** branch `claude/project-thread-me3zls` @ `18a12e9` (AD-051 Phase 1 + the panel-button fix). Phase 1 is
 **not merged into `main`**; this AD builds on that branch, not on `main` (AD-051's header still names `main` @ `b96c3d5`
@@ -287,6 +287,8 @@ quick tier's *meaning* is unchanged (fit and correspondence kept); only its cost
 | **B-2** (Product truth) | Strength range 0–150 % (above 100 % exaggerates), L/R linked by default (switchable)? | **Yes.** |
 | **B-3** (Product truth) | Correct boundaries with a face brush (Weight Room footprint) or with Mirai's normal face selection inside the room plus „Zur Region“? | **Brush.** One tool family with Phase 3; the room's session keeps the mouse, no hand-over to the selection system. |
 | **B-4** (Priority) | Custom source points on MediaPipe's surface (concept C) now or later? | **Later**, when a Praxistest shows a missing source point. The nearest of the 468 landmarks is ≤ ~0.4 cm (≤ 0.17 r) away [M, design §5.0]. |
+
+**Manu, 2026-12-21: „Wie empfohlen“** — B-1 regions now (brush Phase 3), B-2 0–150 % with L/R linked by default, B-3 brush, B-4 C later.
 
 Not asked (engineering, `PROVISIONAL`): the label list and colours, smoothing steps, „override wins over proposal“
 (the Phase-1 auto/artist rule), Woodbury (§9), the diagnostic instead of a dense restriction, painting allowed in every
