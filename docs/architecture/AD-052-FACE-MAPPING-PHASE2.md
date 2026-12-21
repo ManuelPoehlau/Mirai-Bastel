@@ -388,10 +388,10 @@ Artist-validated yet.
 | memory of the derived data | **30.4 MB** (was 103 MB; quick result shares `Linv`) | ≤ 120 MB on Head_14 [RP open] |
 | quick tier, solve | 3.7 ms (was 0.157 s) | ≤ 1.5 s |
 | Woodbury vs dense residual | 0.0 / ≤ 1e-12 r (tests); spike equivalence green | ≤ 1e-9 r |
-| region proposal after a full build | PROPOSAL_MS | ≤ 50 ms |
-| strength change → field + preview frame | field 1.8 ms + frame ~30 ms | ≤ 0.3 s [RP open] |
-| brush dab (pick + footprint + colours) | DAB_MS | 60 Hz on Head_14 [RP open] |
-| proposal coverage | 1416 of 3008 faces labelled (the rest: inner mouth, eye sockets, back of the head) | — |
+| region proposal after a full build | 36–42 ms (incl. the mismatch count) | ≤ 50 ms |
+| strength change → shown (field + preview frame + display) | 68–98 ms through `Application` (field ~2 ms, frame ~30 ms) | ≤ 0.3 s [RP open] |
+| brush dab (pick + footprint + colours) | median 1.6 ms, p95 2.2 ms; press (footprint build) 17 ms | 60 Hz on Head_14 [RP open] |
+| proposal coverage | 1416 of 3008 faces labelled (the rest lies outside MediaPipe's face or off the outer surface) | — |
 | border jump (cheek 50 %) | p95 0.102 border vs 0.173 interior | border ≤ interior |
 
 ### 17.4 Tests (automated)
@@ -411,7 +411,7 @@ Artist-validated yet.
   no scene text and no polygroups, save → load keeps gains, locks and corrections; panel model and display switch.
 - **Window** (`tests/test_gui_face_map_window.py`, +1 → 2): the mode radio, region rows, lock checkbox and region
   pick through the real ImGui path (xvfb).
-- **Spike equivalence** (5) green after the Woodbury change. **Whole suite once:** SUITE_RESULT.
+- **Spike equivalence** (5) green after the Woodbury change. **Whole suite once** (`tests/` in file shards + the GL shard under xvfb, + `experiments/morph_lab/tests`): **9 953 passed, 10 skipped, 0 failed** (non-GL 9 350 + 9 skipped, GL 554 + 1 skipped, morph_lab 49).
 
 ### 17.5 Open for Manu (on his PC; not done here)
 
