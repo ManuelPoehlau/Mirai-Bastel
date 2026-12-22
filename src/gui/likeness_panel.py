@@ -42,10 +42,14 @@ class LikenessPanel:
         self._check(st)
         self._marks(lm.marks_state(app))
         self._view(st)
-        changed, self.more = imgui.checkbox(f"{lm.MORE}##likeness_more", self.more)  # eigene ID: im Stapel-Layout steht auch Look-Devs „Mehr“ im Fenster
-        self.layer._remember("likeness_more", 0)
+        self.draw_more()
         imgui.text_disabled(lm.HINT_FOCAL)
         imgui.text_disabled(lm.HINT_SESSION)
+
+    def draw_more(self) -> None:
+        # eigene ID: im Stapel-Layout steht auch Look-Devs „Mehr“ im Fenster
+        _, self.more = self.imgui.checkbox(f"{lm.MORE}##likeness_more", self.more)
+        self.layer._remember("likeness_more", 0)
 
     def _cameras(self, st: lm.PanelState) -> None:
         imgui, app, layer = self.imgui, self.app, self.layer

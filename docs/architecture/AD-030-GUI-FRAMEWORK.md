@@ -313,3 +313,34 @@ Zonen und Rechtecke, T/S/T+M, Einklappen, Raum öffnet in die rechte Zone, Schli
 umgestellt (Klick in der Mitte statt bei x=700, ein Panel wird nach dem ersten Frame geöffnet wie vom Nutzer). Nicht geprüft: echte GPU, HiDPI, Manus Arbeitsfenster.
 Praxistest Manu offen; kein Artist-Urteil.
 
+
+## 16. Arbeitsbereiche statt Knopfreihe (2026-12-22, Manu; `PROVISIONAL`, Discovery M5, ein Praxistest von 20-40 Min.)
+
+**Entscheidung Manu (2026-12-22, Karte „Wie stark sollen die Arbeitsbereiche Mirai trennen?“):** „Nur sortieren“, nach seinem „Wir müssen das
+Programm mal komplett sortieren. Nach Modelling, Rigging, Skinning, Animation, LookDev“ (2026-12-21). Ein Bereich ordnet Panels und Leisten; er
+sperrt kein Werkzeug und ändert keine Taste. Das ist der in §15 angekündigte Schritt „Umsortieren“. Verworfen: Bereiche mit eigenen Werkzeugen und
+Tasten; Aufräumen ganz ohne Bereiche. Zuordnung, Texte und alles Weitere unten sind Engineering-Annahmen.
+
+| Was | Umsetzung |
+|---|---|
+| Code | `gui/area_model.py` (rein: Bereiche, Abschnitte, Anheften, Räume), `gui/area_panel.py` (zeichnet Teile der bestehenden Panels). `ImguiLayer(areas=...)`: `main.make_gui` an, sonst aus (§15) |
+| Rückweg | Knopf „Alte Anordnung“ in der Bereichszeile, „Bereiche“ in der alten Knopfreihe; Sitzungszustand, nichts gespeichert |
+| Inhalt | `area_model.SECTIONS`. Bone / Skin, Auge, Kamera und Morph sind nach Arbeit geteilt; „Kameras“ steht in jedem Bereich |
+| Anheften | Kiefer, Lider, Blick, Morph-Gewichte: oben in jedem Bereich, höchstens die halbe Zone, nie doppelt |
+| Zeitleiste | je Bereich auf / zu („Zeit“), am Anfang nur in Animation offen |
+| Räume | Ein frisch geöffneter Raum (auch über SPACE oder `Alt+B`) holt seinen Bereich nach vorn. Beim Wechsel enden Räume und Werkzeuge, die die linke Maustaste oder die Kamera belegen und deren Panel verschwände (Paint, Weight, Brush, Gesicht zuordnen, Eye Lab, Knochen-Kette, Merkpunkte). LookDev-Licht bleibt an, die Zeile zeigt dann „LookDev-Licht aus“ |
+
+**Nicht in diesem Schritt:** SPACE-Menü nach Bereichen, Modellierwerkzeuge als Liste, schmalere Panels, gespeicherter Bereich, Tasten.
+
+### Praxistest (Deutsch, ca. 25 Minuten)
+
+Start: `python src/main.py scenes\Gollum_Head_09_angry_test.mirai.json`
+
+1. Klicke die fünf Bereiche oben durch. Findest du rechts, was du dort erwartest? Was fehlt, was ist im falschen Bereich?
+2. **Animation:** Kiefer, Lider, Blick und Morph-Gewichte stehen untereinander, die Zeitleiste ist offen. Setze ein paar Keys.
+3. Klicke bei „Kiefer“ auf **Anheften** und wechsle zu **Skinning** → „Gewichte malen“. Öffne den Mund und male weiter. Reicht das, oder wechselst
+   du trotzdem zu oft?
+4. Wechsle beim Malen in einen anderen Bereich: das Malen endet. Ist das richtig so?
+5. **LookDev** → „LookDev öffnen“, dann zu **Modelling**. Das Licht bleibt an, bis du oben „LookDev-Licht aus“ klickst. Oder soll es mit dem Bereich
+   an- und ausgehen?
+6. Klicke **Alte Anordnung** und zurück auf **Bereiche**. Was willst du behalten?

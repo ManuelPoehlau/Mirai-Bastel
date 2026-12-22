@@ -17,6 +17,7 @@ from __future__ import annotations
 import time
 from typing import Callable
 
+from . import area_model as am
 from . import outliner_model as om
 from . import theme
 from . import timeline_model as tm
@@ -198,10 +199,12 @@ class ImguiLayer:
     ein kleiner Knopf links oben, der Layer belegt keine Taste, Manus Freigabe fehlt)."""
 
     def __init__(self, window, app, guard_gl: bool = True, open_panel: bool = True,
-                 blocked: Callable[[], bool] | None = None, services=None) -> None:
+                 blocked: Callable[[], bool] | None = None, services=None, areas: bool = False) -> None:
         """`blocked()`: True, solange etwas Modales (ein Menü) die Eingabe hat; das Panel fängt dann nichts.
         `services` (`gui.menus.Services`): schaltet Menüleiste, SPACE-Menü und GoZ-Panel ein; ohne bleibt es der Outliner."""
         self.window, self.app = window, app
+        self.areas = am.AreaState(areas)  # AD-030 §16: Arbeitsbereiche statt Knopfreihe und Reiter (`main.make_gui`: an)
+        self.area_panel = None
         self.services = services
         self.menus = None
         self.goz = None
@@ -305,6 +308,9 @@ class ImguiLayer:
         from .video_lane_panel import VideoLanePanel
 
         self.video_lane = VideoLanePanel(imgui, self.app, self)
+        from .area_panel import AreaPanel
+
+        self.area_panel = AreaPanel(imgui, self.app, self)
         if self.services is not None:
             from .goz_panel import GozPanel
             from .menus import Menus
@@ -536,11 +542,70 @@ class ImguiLayer:
         view = self.zone.update(listed, keep)
         if view.force_selected:
             self._pending_select = view.selected
+        if self.areas.follow_rooms(self.area_panel.open_rooms()) and self.areas.on:
+            self.zone.open = True
         imgui.set_next_window_pos(imgui.ImVec2(8, bar_h + 6), imgui.Cond_.always)
         flags = (imgui.WindowFlags_.no_decoration | imgui.WindowFlags_.no_background
                  | imgui.WindowFlags_.always_auto_resize | imgui.WindowFlags_.no_move
                  | imgui.WindowFlags_.no_saved_settings | imgui.WindowFlags_.no_nav)
         imgui.begin("##toggle", None, flags)
+        if self.areas.on:
+            self.area_panel.row()
+        else:
+            self._chip_row(bool(listed))
+        pos, size = imgui.get_window_pos(), imgui.get_window_size()
+        rects.append((pos.x, pos.y, size.x, size.y))
+        row_bottom = pos.y + size.y
+        imgui.end()
+        # AD-030 §15: the two zones (fixed windows). Between the bar, the chip row and the zones the centre is the viewport.
+        w, h = self.window.get_size()
+        inset_top, inset_bottom = self.hud_insets
+        areas = self.areas.on
+        timeline = self.timeline is not None and (self.areas.timeline_open if areas else self.timeline_open)
+        video_lane = self.video_lane is not None and vlm.visible(self.app)
+        self.lane_inset = tm.zone_bottom_inset(0.0, timeline, video_lane)
+        left, right = zl.zone_rects(w, h, max(row_bottom, float(inset_top)) + 4.0,
+                                    tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane),
+                                    self.open_panel, (areas or bool(listed)) and self.zone.open)
+        self.zone_rect_now = {"left": left, "right": right}
+        if self.app.face_map_open:  # AD-051 §5: the inset sits in the free corner, right of the Outliner
+            self.app.set_face_map_inset_offset(0.0 if left is None else left[0] + left[2],
+                                               tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane))
+        self._drawn = set()
+        if left is not None:
+            rects.append(self._zone_window("Outliner", left, self._left_zone))
+        if right is not None:
+            rects.append(self._zone_window("Properties", right, self.area_panel.draw if areas else lambda: self._right_zone(view)))
+        if timeline:  # AD-046 §12.3: the strip above the HUD, between the zones' ends and the HUD
+            rects.append(self._zone_window("Zeitleiste", tm.strip_rect(w, h, float(inset_bottom)), self.timeline.draw))
+        if video_lane:  # AD-047 §15: its own window right above the strip (or above the HUD while the strip is closed)
+            rects.append(self._zone_window("Videoleiste", tm.video_lane_rect(w, h, float(inset_bottom), timeline),
+                                           self.video_lane.draw))
+        if self.paint is not None and self.app.paint_room_open:
+            rects.extend(self.paint.extra_rects)  # AD-037 §14: the import card (a floating window)
+        # AD-037 §14: the picker's thumbnails live while the room is open. They are freed after the render: the frame that
+        # closed the room has already drawn them, and a deleted texture in the draw data is GL_INVALID_OPERATION.
+        self._release_paint = self.paint is not None and not self.app.paint_room_open
+        self.panel_rects = rects
+        if self.menus is not None:
+            self.menus.popups()
+        # AD-037 §14: the brush picker owns the mouse while it is open, like a menu (only while its panel is drawn)
+        self.popup_open = ((self.menus is not None and self.menus.popup_open)
+                           or (self.paint is not None and self.app.paint_room_open and "paint" in self._drawn
+                               and self.paint.popup_open))
+
+    def set_areas(self, on: bool) -> None:
+        """Arbeitsbereiche an / aus (Sitzungszustand). Ein offener Raum bleibt offen und ist in beiden Anordnungen zu sehen."""
+        self.areas.on = on
+        if on:
+            rooms = self.area_panel.open_rooms()
+            if rooms:
+                self.areas.area = am.ROOM_HOMES[rooms[0]][0]
+                self.areas.unfold |= {am.ROOM_HOMES[r][1] for r in rooms}
+
+    def _chip_row(self, listed: bool) -> None:
+        """Die Knopfreihe der Anordnung aus AD-030 §15."""
+        imgui = self._imgui
         if imgui.small_button("Outliner " + ("[-]" if self.open_panel else "[+]")):
             self.open_panel = not self.open_panel
         if self.goz is not None:
@@ -583,45 +648,10 @@ class ImguiLayer:
             if imgui.small_button("Properties " + ("[-]" if self.zone.open else "[+]")):
                 self.zone.open = not self.zone.open
             self._remember("toggle", "properties")
-        pos, size = imgui.get_window_pos(), imgui.get_window_size()
-        rects.append((pos.x, pos.y, size.x, size.y))
-        row_bottom = pos.y + size.y
-        imgui.end()
-        # AD-030 §15: the two zones (fixed windows). Between the bar, the chip row and the zones the centre is the viewport.
-        w, h = self.window.get_size()
-        inset_top, inset_bottom = self.hud_insets
-        timeline = self.timeline is not None and self.timeline_open
-        video_lane = self.video_lane is not None and vlm.visible(self.app)
-        self.lane_inset = tm.zone_bottom_inset(0.0, timeline, video_lane)
-        left, right = zl.zone_rects(w, h, max(row_bottom, float(inset_top)) + 4.0,
-                                    tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane),
-                                    self.open_panel, bool(listed) and self.zone.open)
-        self.zone_rect_now = {"left": left, "right": right}
-        if self.app.face_map_open:  # AD-051 §5: the inset sits in the free corner, right of the Outliner
-            self.app.set_face_map_inset_offset(0.0 if left is None else left[0] + left[2],
-                                               tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane))
-        self._drawn = set()
-        if left is not None:
-            rects.append(self._zone_window("Outliner", left, self._left_zone))
-        if right is not None:
-            rects.append(self._zone_window("Properties", right, lambda: self._right_zone(view)))
-        if timeline:  # AD-046 §12.3: the strip above the HUD, between the zones' ends and the HUD
-            rects.append(self._zone_window("Zeitleiste", tm.strip_rect(w, h, float(inset_bottom)), self.timeline.draw))
-        if video_lane:  # AD-047 §15: its own window right above the strip (or above the HUD while the strip is closed)
-            rects.append(self._zone_window("Videoleiste", tm.video_lane_rect(w, h, float(inset_bottom), timeline),
-                                           self.video_lane.draw))
-        if self.paint is not None and self.app.paint_room_open:
-            rects.extend(self.paint.extra_rects)  # AD-037 §14: the import card (a floating window)
-        # AD-037 §14: the picker's thumbnails live while the room is open. They are freed after the render: the frame that
-        # closed the room has already drawn them, and a deleted texture in the draw data is GL_INVALID_OPERATION.
-        self._release_paint = self.paint is not None and not self.app.paint_room_open
-        self.panel_rects = rects
-        if self.menus is not None:
-            self.menus.popups()
-        # AD-037 §14: the brush picker owns the mouse while it is open, like a menu (only while its panel is drawn)
-        self.popup_open = ((self.menus is not None and self.menus.popup_open)
-                           or (self.paint is not None and self.app.paint_room_open and "paint" in self._drawn
-                               and self.paint.popup_open))
+        imgui.same_line()
+        if imgui.small_button("Bereiche"):  # AD-030 §16: the way back to the work areas
+            self.set_areas(True)
+        self._remember("area_mode", 0)
 
     #: the zone bodies scroll in both directions (a panel wider than the zone is reachable, never cut off); no keyboard nav
     #: in them: it would scroll a clicked wide item into view and shift the whole panel sideways

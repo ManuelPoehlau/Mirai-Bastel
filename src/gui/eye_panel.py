@@ -65,8 +65,21 @@ class EyePanel:
         self._presets: list[str] = []
 
     def draw(self) -> None:
+        st = em.state(self.app)
+        self._view(st)
+        draw_gaze(self.imgui, self.app, st, self.PAD_SIZE, self.layer)
+        self.imgui.separator()
+        self._look(st)
+
+    def draw_look_part(self) -> None:
+        """Ohne den Blick (Abschnitt „Augen-Look“ der Bereiche, AD-030 §16)."""
+        st = em.state(self.app)
+        self._view(st)
+        self.imgui.separator()
+        self._look(st)
+
+    def _view(self, st: em.EyePanelState) -> None:
         imgui, app = self.imgui, self.app
-        st = em.state(app)
         imgui.text_disabled("Ansicht (alle Augen, nicht gespeichert)")
         changed, on = imgui.checkbox("Augen zeigen", st.eyes_shown)
         if changed:
@@ -82,8 +95,9 @@ class EyePanel:
                 em.set_view(app, tier=tier)
             if imgui.is_item_hovered():
                 imgui.set_tooltip(TIER_HINT)
-        draw_gaze(imgui, app, st, self.PAD_SIZE, self.layer)
-        imgui.separator()
+
+    def _look(self, st: em.EyePanelState) -> None:
+        imgui, app = self.imgui, self.app
         imgui.text_disabled(st.header)
         if not st.has_eyes:
             return

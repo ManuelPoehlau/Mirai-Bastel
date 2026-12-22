@@ -243,7 +243,7 @@ class BonePanel:
 
     # -- Skinning -----------------------------------------------------------------------------------------------
 
-    def _skin(self, st: bm.BonePanelState) -> None:
+    def _skin(self, st: bm.BonePanelState, room_button: bool = True) -> None:
         imgui, app = self.imgui, self.app
         imgui.text_disabled("Skinning (aktueller Knochen)")
         enabled = st.can_weights
@@ -280,6 +280,8 @@ class BonePanel:
         if changed:
             bm.toggle_weight_view(app)
             self.layer.last_note = app.status_message
+        if not room_button:  # AD-030 §16: der Bereich „Skinning“ hat dafür einen eigenen Abschnitt
+            return
         # AD-041 W-1: der Weight Room (Pinsel, Heatmap) - keine Taste, dieser Knopf und die SPACE-Zeile
         label = "Weight Room schließen" if st.weight_room_open else "Gewichte malen …"
         blocker = st.weight_room_blocker
@@ -297,6 +299,15 @@ class BonePanel:
         self.layer._remember("bone_lids", 0)
         if not opened:
             return
+        self.lid_values(ls)
+        if imgui.tree_node_ex("Einrichten##lids", imgui.TreeNodeFlags_.default_open):
+            self.lid_setup(ls)
+            imgui.tree_pop()
+        self.layer._remember("bone_lids_setup", 0)
+
+    def lid_values(self, ls: bm.LidPanelState) -> None:
+        """Die Regler ohne Kopf und Einrichtung (auch der Abschnitt „Lider“ der Bereiche, AD-030 §16)."""
+        imgui, app = self.imgui, self.app
         if ls.posed:
             imgui.text_colored(imgui.ImVec4(1.0, 0.7, 0.3, 1.0), "Lider geschlossen = Pose (6 = Ruhe)")
             if imgui.is_item_hovered():
@@ -310,14 +321,13 @@ class BonePanel:
         imgui.end_disabled()
         self._button("Lider auf 0", ls.any_value and ls.value_busy is None, "lids_zero", 0,
                      ls.value_busy or "Alle Lid-Regler auf 0 (Ansichtswerte, kein Undo-Schritt)", lambda: bm.lids_to_zero(app))
-        if imgui.tree_node_ex("Einrichten##lids", imgui.TreeNodeFlags_.default_open):
-            for row in ls.eyes:
-                imgui.push_id(f"lid{int(row.eye)}")
-                self._lid_eye(ls, row)
-                imgui.pop_id()
-            self._lid_new_eye(ls)
-            imgui.tree_pop()
-        self.layer._remember("bone_lids_setup", 0)
+
+    def lid_setup(self, ls: bm.LidPanelState) -> None:
+        for row in ls.eyes:
+            self.imgui.push_id(f"lid{int(row.eye)}")
+            self._lid_eye(ls, row)
+            self.imgui.pop_id()
+        self._lid_new_eye(ls)
 
     def _lid_slider(self, slider: bm.LidSlider, busy: str | None) -> None:
         imgui, app = self.imgui, self.app
@@ -457,6 +467,15 @@ class BonePanel:
         self.layer._remember("bone_jaw", 0)
         if not opened:
             return
+        self.jaw_values(js)
+        if imgui.tree_node_ex("Einrichten##jaw", imgui.TreeNodeFlags_.default_open):
+            self.jaw_setup(js)
+            imgui.tree_pop()
+        self.layer._remember("bone_jaw_setup", 0)
+
+    def jaw_values(self, js: bm.JawPanelState) -> None:
+        """Der Regler ohne Kopf und Einrichtung (auch der Abschnitt „Kiefer“ der Bereiche, AD-030 §16)."""
+        imgui, app = self.imgui, self.app
         if js.posed:
             imgui.text_colored(imgui.ImVec4(1.0, 0.7, 0.3, 1.0), "Kiefer offen = Pose (6 = Ruhe)")
             if imgui.is_item_hovered():
@@ -472,14 +491,13 @@ class BonePanel:
         imgui.end_disabled()
         self._button("Kiefer auf 0", js.any_value and js.value_busy is None, "jaw_zero", 0,
                      js.value_busy or "„Öffnen“ auf 0 (Ansichtswert, kein Undo-Schritt)", lambda: bm.jaw_to_zero(app))
-        if imgui.tree_node_ex("Einrichten##jaw", imgui.TreeNodeFlags_.default_open):
-            for row in js.jaws:
-                imgui.push_id(f"jaw{int(row.bone)}")
-                self._jaw_setup(js, row)
-                imgui.pop_id()
-            self._jaw_new(js)
-            imgui.tree_pop()
-        self.layer._remember("bone_jaw_setup", 0)
+
+    def jaw_setup(self, js: bm.JawPanelState) -> None:
+        for row in js.jaws:
+            self.imgui.push_id(f"jaw{int(row.bone)}")
+            self._jaw_setup(js, row)
+            self.imgui.pop_id()
+        self._jaw_new(js)
 
     def _jaw_slider(self, row: bm.JawRow, named: bool, busy: str | None) -> None:
         imgui, app = self.imgui, self.app

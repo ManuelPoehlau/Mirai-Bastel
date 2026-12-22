@@ -1,0 +1,114 @@
+"""Work areas (AD-030 §16) in the real pyglet window (xvfb): the row, the sections, pins, rooms, the way back.
+
+Needs pyglet, imgui-bundle and a display: `xvfb-run -a python -m pytest tests/test_gui_areas_window.py -q` (own process).
+"""
+
+from __future__ import annotations
+
+import pytest
+
+import tests._bootstrap  # noqa: F401
+
+pytest.importorskip("imgui_bundle")
+pyglet = pytest.importorskip("pyglet")
+
+try:
+    import main as production  # noqa: F401  (imports pyglet.window)
+except Exception as exc:  # no display
+    pytest.skip(f"kein GL/Display: {exc}", allow_module_level=True)
+
+from gui import area_model as am  # noqa: E402
+from mirai.interaction import commands  # noqa: E402
+
+from tests.test_gui_imgui_window import _center, _click, _frame, run  # noqa: E402
+
+
+@pytest.fixture()
+def env():
+    try:
+        window, app, layer = run.build(argv=["cube"], areas=True)
+    except Exception as exc:
+        pytest.skip(f"kein GL/Display: {exc}")
+    app.dispatch_command(commands.SET_VERTEX_MODE)
+    _frame(window, 3)
+    yield window, app, layer
+    layer.close()
+    window.close()
+
+
+def _press(window, layer, *item):
+    _click(window, _center(layer.item_rects[item]))
+    _frame(window, 2)
+
+
+def _shown(window, layer):
+    layer.item_rects.clear()
+    _frame(window, 2)
+    return {k for kind, k in layer.item_rects if kind == "area_section"}
+
+
+def test_each_area_draws_its_sections_and_changes_no_document_or_view_state(env):
+    window, app, layer = env
+    undo, camera, mode = app.history.can_undo(), app.camera.camera_revision, app.selection.mode
+    for area in am.AREAS:
+        if area != layer.areas.area:
+            _press(window, layer, "area", area)
+        assert layer.areas.area == area
+        layer.areas.unfold |= {s.key for s in am.SECTIONS[area]}  # every section draws unfolded too
+        assert _shown(window, layer) == {s.key for s in am.SECTIONS[area]}
+        assert (("tl_play", 0) in layer.item_rects) == (area == am.ANIMATION)
+    assert app.camera.camera_revision == camera and app.selection.mode is mode
+    assert app.history.can_undo() == undo
+
+
+def test_a_pinned_control_stays_in_every_area(env):
+    window, app, layer = env
+    _press(window, layer, "area", am.ANIMATION)
+    _press(window, layer, "area_pin", "jaw")
+    assert layer.areas.pinned == ["jaw"]
+    _press(window, layer, "area", am.MODELLING)
+    assert "jaw" in _shown(window, layer)
+    _press(window, layer, "area_pin", "jaw")
+    assert "jaw" not in _shown(window, layer)
+
+
+def test_a_mode_opened_elsewhere_brings_its_area_and_ends_when_the_artist_leaves(env):
+    window, app, layer = env
+    _press(window, layer, "area", am.RIGGING)
+    assert app.open_brush_mode(), app.status_message
+    _frame(window, 3)
+    assert layer.areas.area == am.MODELLING and "brush" in layer._drawn
+    _press(window, layer, "area", am.ANIMATION)
+    assert layer.areas.area == am.ANIMATION and not app.brush_mode_open
+
+
+def test_the_bone_chain_ends_with_its_panel(env):
+    window, app, layer = env
+    _press(window, layer, "area", am.RIGGING)
+    _press(window, layer, "bone_chain", 0)
+    assert app.bone_chain_active
+    _press(window, layer, "area", am.SKINNING)
+    assert not app.bone_chain_active
+
+
+def test_the_lookdev_light_stays_on_and_the_row_switches_it_off(env):
+    window, app, layer = env
+    _press(window, layer, "area", am.LOOKDEV)
+    _press(window, layer, "area_room", "lookdev")
+    assert app.lookdev_open, app.status_message
+    _press(window, layer, "area", am.MODELLING)
+    assert app.lookdev_open and layer.areas.area == am.MODELLING
+    _press(window, layer, "area_lookdev_off", 0)
+    assert not app.lookdev_open
+
+
+def test_the_old_arrangement_and_back(env):
+    window, app, layer = env
+    _press(window, layer, "area_mode", 0)
+    layer.item_rects.clear()
+    _frame(window, 2)
+    assert not layer.areas.on and ("toggle", "morph") in layer.item_rects and ("area", am.RIGGING) not in layer.item_rects
+    assert app.open_weight_room(), app.status_message
+    _frame(window, 2)
+    _press(window, layer, "area_mode", 0)
+    assert layer.areas.on and layer.areas.area == am.SKINNING and app.weight_room_open

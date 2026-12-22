@@ -27,7 +27,32 @@ class MorphPanel:
         `_remember` (Rechtecke für Tests)."""
         self.imgui, self.app, self.layer = imgui, app, layer
 
-    def draw(self) -> None:
+    def draw_weights(self) -> None:
+        """Nur Regler, Diamanten und „Alle 0 %“ (Abschnitt „Morph-Gewichte“ der Bereiche, AD-030 §16)."""
+        st = mm.state(self.app)
+        if not st.has_targets:
+            self.imgui.text_disabled("Keine Morph-Ziele (Strg+N)")
+            return
+        self._button("Alle 0 %", True, "zero", 0, None, self.app.zero_morph_weights)
+        self._table(st)
+
+    def draw_follow(self) -> None:
+        """Ziel wählen und „Folgt:“ (Abschnitt „Korrekturen“ der Bereiche, AD-030 §16)."""
+        imgui, app = self.imgui, self.app
+        st = mm.state(app)
+        current = st.current
+        if current is None:
+            imgui.text_disabled("Keine Morph-Ziele (Strg+N)")
+            return
+        if imgui.begin_combo("Ziel", current.name):
+            for row in st.rows:
+                if imgui.selectable(f"{row.name}##{row.lid}", row.current)[0]:
+                    app.select_morph_target(row.lid)
+            imgui.end_combo()
+        self._follow(st, current)
+
+    def draw(self, rows: bool = True, follow: bool = True) -> None:
+        """Das ganze Panel; `rows` / `follow` lassen weg, was ein anderer Abschnitt der Bereiche zeigt (AD-030 §16)."""
         imgui, app = self.imgui, self.app
         st = mm.state(app)
         imgui.text_disabled(st.header)
@@ -58,16 +83,11 @@ class MorphPanel:
                      "Gewählte Punkte des aktuellen Ziels wandern in ein neues Ziel (Soft-Abfall; Maske schützt; Strg+Z)",
                      app.split_morph_selection)
         imgui.separator()
-        flags = imgui.TableFlags_.sizing_fixed_fit | imgui.TableFlags_.no_saved_settings
-        if imgui.begin_table("##targets", 4, flags):
-            imgui.table_setup_column("name", imgui.TableColumnFlags_.width_stretch)
-            imgui.table_setup_column("weight", imgui.TableColumnFlags_.width_fixed, _SLIDER_WIDTH)
-            for row in st.rows:
-                self._row(row, st)
-            imgui.end_table()
+        if rows:
+            self._table(st)
         imgui.separator()
         current = st.current
-        if current is not None:
+        if follow and current is not None:
             self._follow(st, current)
         if current is not None:
             self._button(f"Löschen {current.name!r}", st.can_lifecycle, "delete", 0,
@@ -75,6 +95,16 @@ class MorphPanel:
                          lambda: app.delete_morph_target(current.lid))
             imgui.same_line()
         imgui.text_disabled(st.count_text)
+
+    def _table(self, st: mm.MorphPanelState) -> None:
+        imgui = self.imgui
+        flags = imgui.TableFlags_.sizing_fixed_fit | imgui.TableFlags_.no_saved_settings
+        if imgui.begin_table("##targets", 4, flags):
+            imgui.table_setup_column("name", imgui.TableColumnFlags_.width_stretch)
+            imgui.table_setup_column("weight", imgui.TableColumnFlags_.width_fixed, _SLIDER_WIDTH)
+            for row in st.rows:
+                self._row(row, st)
+            imgui.end_table()
 
     def _follow(self, st: mm.MorphPanelState, current: mm.MorphRow) -> None:
         """AD-045 §6: „Folgt:“ des aktuellen Ziels - „—“ oder eine Quelle (Kiefer Öffnen, Ober- / Unterlid); jede Wahl ist

@@ -422,6 +422,8 @@ def build(path: Path, share: int, panels: bool):
 
     window, app = build_app(path)
     gui = src_main.make_gui(window, app) if panels else None
+    if gui is not None:
+        gui.areas.on = False  # the recorded baselines are of the AD-030 §15 arrangement
     src_main.install_handlers(window, app, hud=Hud(app.bindings), triad=OrientationTriad(), gui=gui)
     app.gizmo_enabled = True  # the window draws the gizmo / bones (src/main.py `main`)
     weighted = rig_region(app, share)

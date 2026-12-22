@@ -1175,7 +1175,7 @@ def make_gui(window, app: Application, services=None):
         return None
     from gui.imgui_layer import ImguiLayer
 
-    return ImguiLayer(window, app, services=services)
+    return ImguiLayer(window, app, services=services, areas=True)
 
 
 def main() -> None:
