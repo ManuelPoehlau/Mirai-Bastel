@@ -9,6 +9,8 @@ control's „Öffnen“. Nothing in
     ... --gain 35 --gain-y 20   # degrees per calibrated gaze unit (±1 = the person's own extremes)
     ... --every-frame           # a key on every frame instead of the reduced curve
     ... --jaw chin|lips|off     # jaw source (default: MediaPipe's jawOpen blendshape)
+    ... --morph-map my_map.json                 # also key existing morph targets from track columns
+    ... --morph-map my_map.json --morph-variants  # 3 scene copies side by side: morph keys off / on / gain x1.5
 
 Run it with Mirai's own Python (it imports ``src/``; no MediaPipe, no OpenCV). Writes ``<scene>_tracked.mirai.json``
 (or ``--out``) beside the scene; the original stays untouched. Then in Mirai: open the new scene, load the same video in
@@ -34,6 +36,20 @@ Mapping (report §12.4, ``PROVISIONAL``):
   should contain a closed mouth and one wide opening); ``--jaw-closed`` / ``--jaw-open`` fix them, and the tool prints
   the values it used. Frames without a face hold the last value; ``--jaw-smooth`` averages (default off).
   ``chin`` / ``lips`` need a CSV from this version of ``analyze_video.py`` (columns ``jaw_lm``, ``lips_lm``).
+- **Morph** (``--morph-map``, Praxistest combined with jaw/lids/gaze, report §11.3): a small JSON mapping file
+  (``morph_map.example.json``) lists ``{"column": <a column of this CSV, e.g. "L_squint", "R_wide", "jaw_open">,
+  "target": <an existing morph target's name>, "object": <its object's name, only needed when two objects share that
+  target name>, "gain": <percent per unit, default 100>, "offset": <percent, default 0>}``. ``weight % = offset + gain
+  · column value``, clamped to the morph's own range (−100…200, AD-046 `morph` channel) and rounded like the other
+  channels. A target not named in the mapping is untouched (its track, if any, stays as it is); a mapping entry whose
+  target does not exist in the scene is skipped with a message. **No full MediaPipe blendshape set is recorded** (the
+  CSV schema does not change here): only columns this CSV already has drive a target - still useful for the
+  blendshape-derived ones (``jaw_open``, ``L_blink``/``R_blink``, ``L_squint``/``R_squint``, ``L_wide``/``R_wide``) and
+  the landmark ones (``L_closure``/``R_closure``, ``jaw_lm``, ``lips_lm``, ``head_yaw``/``head_pitch``/``head_roll``),
+  independently of the jaw/lid channels those same columns may also drive. Hold (no face / column empty, 0 frames
+  pad) and smoothing (``--morph-smooth``) as the jaw; key reduction at ``--tol-pct`` as the lids. ``--morph-variants``
+  writes three scene copies beside each other instead of one - ``_off`` (no morph keys), ``_on`` (the mapping's own
+  gain), ``_x1.5`` (every mapped gain × 1.5) - gaze/lid/jaw keys identical in all three, to judge the morph gain alone.
 - **Time:** each scene frame ``f`` samples the track at ``(f − start) / fps`` seconds (+ ``--offset-ms``), between the
   two nearest tracked frames by their real times (VFR). The scene's fps and start are kept when it already has an
   animation; otherwise ``--fps`` (default 30) from frame ``--start`` (default 1: animation frames count from 1, the
@@ -63,7 +79,8 @@ import export  # noqa: E402  (this folder: the CSV reader, stdlib only)
 from core.animation import Animation, Channel, Key, Track  # noqa: E402
 from core.serialization import ANIMATION_FORMAT_VERSION, scene_from_dict  # noqa: E402
 
-GAZE, LID, YAW, PITCH, BLINK, JAW_OPEN = "gaze", "lid", "yaw", "pitch", "blink", "jaw.open"  # mirai.animation.channels
+GAZE, LID, YAW, PITCH, BLINK, JAW_OPEN, MORPH = (
+    "gaze", "lid", "yaw", "pitch", "blink", "jaw.open", "morph")  # mirai.animation.channels
 JAW_COLUMNS = {"blendshape": "jaw_open", "chin": "jaw_lm", "lips": "lips_lm"}
 
 
@@ -73,6 +90,14 @@ def pad_degrees():
         return tuple(PAD_DEGREES)
     except Exception:  # noqa: BLE001 - the clamp is a safety net, the pad clamps again
         return (45.0, 35.0)
+
+
+def morph_weight_range():
+    try:
+        from mirai.morph_targets import MIN_WEIGHT, MAX_WEIGHT
+        return MIN_WEIGHT, MAX_WEIGHT
+    except Exception:  # noqa: BLE001 - the clamp is a safety net, the setter clamps again
+        return -100, 200
 
 
 def side_sign(rig, eye) -> float:
@@ -162,6 +187,17 @@ def reduce_keys(frames, values, tol):
 # -- main -----------------------------------------------------------------------------------------------------------
 
 
+def time_grid(rows, fps, start, a):
+    """``rows`` already filtered to a ``t_ms`` and sorted by it. -> ``(times, frames, ts)``: the real-time grid every
+    channel (gaze/lid/jaw and morph alike) samples onto, so they land on the same frames."""
+    t0 = rows[0]["t_ms"] if a.from_first_row else 0.0
+    times = [(r["t_ms"] - t0 + a.offset_ms) / 1000.0 for r in rows]
+    n_frames = int(math.floor(times[-1] * fps)) + 1
+    frames = [start + i for i in range(n_frames)]
+    ts = [i / fps for i in range(n_frames)]
+    return times, frames, ts
+
+
 def percentile(values, q):
     v = sorted(values)
     if not v:
@@ -195,20 +231,16 @@ def jaw_range(rows, a, log=print):
 
 
 def build_tracks(rows, rig, fps, start, a, log=print):
-    """-> (end frame, {Channel: [(frame, value)]})."""
+    """-> (end frame, {Channel: [(frame, value)]}, {Channel: label})."""
     rows = [r for r in rows if r.get("t_ms") is not None]
     rows.sort(key=lambda r: r["t_ms"])
     if not rows:
         raise SystemExit("Die Spur hat keine Zeilen.")
-    t0 = rows[0]["t_ms"] if a.from_first_row else 0.0
-    times = [(r["t_ms"] - t0 + a.offset_ms) / 1000.0 for r in rows]
-    n_frames = int(math.floor(times[-1] * fps)) + 1
-    frames = [start + i for i in range(n_frames)]
-    ts = [i / fps for i in range(n_frames)]
+    times, frames, ts = time_grid(rows, fps, start, a)
     col = lambda name: [r.get(name) for r in rows]  # noqa: E731
 
     face = [sample(times, [r.get("face") or 0.0 for r in rows], t) for t in ts]
-    out = {}
+    out, labels = {}, {}
     yaw_max, pitch_max = pad_degrees()
 
     # gaze
@@ -233,7 +265,9 @@ def build_tracks(rows, rig, fps, start, a, log=print):
         bad = [sample(times, [1.0 if b else 0.0 for b in bad_src], t) > 0.0 for t in ts]
         v = held(v, bad, a.hold_pad)
         v = smooth(v, a.smooth)
-        out[Channel(GAZE, (key,))] = [(f, max(-limit, min(limit, gain * x))) for f, x in zip(frames, v)]
+        ch = Channel(GAZE, (key,))
+        out[ch] = [(f, max(-limit, min(limit, gain * x))) for f, x in zip(frames, v)]
+        labels[ch] = f"Blick {key}"
 
     # lids
     eyes = []
@@ -254,7 +288,9 @@ def build_tracks(rows, rig, fps, start, a, log=print):
         v = [sample(times, src, t) for t in ts]
         pct = [int(round(100.0 * max(0.0, min(1.0, (x - lo) / (hi - lo))))) if fc and fc > 0.5 else 0
                for x, fc in zip(v, face)]
-        out[Channel(LID, (int(eye), BLINK))] = list(zip(frames, pct))
+        ch = Channel(LID, (int(eye), BLINK))
+        out[ch] = list(zip(frames, pct))
+        labels[ch] = f"Lid {rig.bone(eye).name}"
 
     # jaw
     jaws = list(rig.jaw_controls) if rig is not None else []
@@ -270,8 +306,119 @@ def build_tracks(rows, rig, fps, start, a, log=print):
             if control.open_rotation is None:
                 log(f"  Kiefer {rig.bone(control.bone).name!r}: noch keine Stellung „Offen übernehmen“ - die Keys "
                     "stehen drin, bewegen aber erst nach dem Übernehmen etwas.")
-            out[Channel(JAW_OPEN, (int(control.bone),))] = list(zip(frames, pct))
-    return frames[-1], out
+            ch = Channel(JAW_OPEN, (int(control.bone),))
+            out[ch] = list(zip(frames, pct))
+            labels[ch] = f"Kiefer {rig.bone(control.bone).name}"
+    return frames[-1], out, labels
+
+
+def load_morph_map(path):
+    """``path`` (JSON): a list of ``{"column", "target", "object"?, "gain"?, "offset"?}`` (or ``{"entries": [...]}``,
+    any other top-level key ignored - room for a comment). -> the list, gain/offset defaulted and floated."""
+    with open(path, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    entries = raw.get("entries", raw) if isinstance(raw, dict) else raw
+    if not isinstance(entries, list):
+        raise SystemExit(f"Mapping-Datei {path!r}: erwartet eine Liste von Einträgen (oder {{'entries': [...]}}).")
+    out = []
+    for i, e in enumerate(entries):
+        if not isinstance(e, dict) or "column" not in e or "target" not in e:
+            raise SystemExit(f"Mapping-Eintrag {i}: braucht 'column' und 'target': {e!r}")
+        out.append(dict(column=e["column"], target=e["target"], object=e.get("object"),
+                         gain=float(e.get("gain", 100.0)), offset=float(e.get("offset", 0.0))))
+    return out
+
+
+def resolve_morph_entries(scene, entries, log=print):
+    """``entries`` from ``load_morph_map`` -> the same, each with its ``object_id`` / ``layer_id`` / ``object_name``
+    (the morph target found in ``scene``); an entry whose target is not in the scene is dropped (logged), one found
+    on several objects without an ``object`` to pick raises (K1: no guessing which object Manu meant)."""
+    from mirai.morph_targets import morph_target_ids, target_name
+
+    out = []
+    for i, e in enumerate(entries):
+        object_name = e["object"]
+        hits = []
+        for oid, obj in scene.objects.items():
+            if object_name is not None and obj.name != object_name:
+                continue
+            for lid in morph_target_ids(obj.mesh):
+                if target_name(obj.mesh, lid) == e["target"]:
+                    hits.append((oid, lid, obj.name))
+        if not hits:
+            log(f"  Mapping {i} ({e['column']} -> {e['target']!r}): kein solches Morph-Ziel in der Szene"
+                + (f" auf {object_name!r}" if object_name else "") + " - übersprungen.")
+            continue
+        if len(hits) > 1:
+            names = ", ".join(sorted({name for _, _, name in hits}))
+            raise SystemExit(f"Mapping {i}: Morph-Ziel {e['target']!r} gibt es auf mehreren Objekten ({names}) - "
+                             "'object' im Mapping angeben.")
+        oid, lid, object_name = hits[0]
+        out.append(dict(e, object_id=oid, layer_id=lid, object_name=object_name))
+    return out
+
+
+def build_morph_tracks(rows, entries, fps, start, a, gain_scale=1.0, log=print):
+    """``entries`` from ``resolve_morph_entries``, sampled on the same real-time grid as ``build_tracks`` (hold on a
+    missing face or column value, 0 frames pad, then ``--morph-smooth``). -> ({Channel: [(frame, value)]},
+    {Channel: label}). ``gain_scale`` multiplies every entry's gain (the ``--morph-variants`` x1.5 copy)."""
+    if not entries:
+        return {}, {}
+    lo, hi = morph_weight_range()
+    rows = [r for r in rows if r.get("t_ms") is not None]
+    rows.sort(key=lambda r: r["t_ms"])
+    times, frames, ts = time_grid(rows, fps, start, a)
+    out, labels = {}, {}
+    for e in entries:
+        name = e["column"]
+        bad = [(r.get("face") or 0.0) < 0.5 or r.get(name) is None for r in rows]
+        if all(bad):
+            log(f"  Morph '{e['target']}' ({e['object_name']}) <- {name}: die Spur hat keine Werte in {name!r} - "
+                "übersprungen.")
+            continue
+        src = held([r.get(name) for r in rows], bad, 0)
+        v = smooth([sample(times, src, t) for t in ts], a.morph_smooth)
+        gain = e["gain"] * gain_scale
+        pct = [int(round(max(lo, min(hi, e["offset"] + gain * x)))) for x in v]
+        ch = Channel(MORPH, (int(e["layer_id"]),), object=e["object_id"])
+        out[ch] = list(zip(frames, pct))
+        labels[ch] = f"Morph '{e['target']}' ({e['object_name']})"
+        log(f"  Morph '{e['target']}' ({e['object_name']}) <- {name} (Gain {gain:g}, Offset {e['offset']:g}): "
+            f"{len(pct)} Keys, Rohwert {min(v):.3f} .. {max(v):.3f}, Gewicht {min(pct):+d} .. {max(pct):+d} %")
+    return out, labels
+
+
+def variant_out_path(out, suffix):
+    """``out`` with ``_<suffix>`` spliced in before its extension; ``out`` unchanged when ``suffix`` is None."""
+    if suffix is None:
+        return out
+    if out.endswith(".mirai.json"):
+        return out[: -len(".mirai.json")] + f"_{suffix}.mirai.json"
+    root, ext = os.path.splitext(out)
+    return f"{root}_{suffix}{ext}"
+
+
+def compose_and_write(data, old, fps, start, end, channels, labels, a, out_path, log=print):
+    """One scene copy: ``channels`` (gaze/lid/jaw, optionally plus morph) replace same-channel tracks of ``old``,
+    reduced to keys like ``main`` always has, written as Mirai's own loader would read it back. -> (Animation,
+    summary lines)."""
+    tracks = [t for t in (old.tracks if old is not None else ()) if t.channel not in channels]
+    summary = []
+    for ch, keys in channels.items():
+        if not a.every_frame:
+            tol = a.tol_deg if ch.kind == GAZE else a.tol_pct
+            keys = reduce_keys([k[0] for k in keys], [k[1] for k in keys], tol)
+        tracks.append(Track(ch, tuple(Key(f, float(v), "linear") for f, v in keys)))
+        vals = [v for _, v in keys]
+        summary.append(f"  {labels[ch]}: {len(keys)} Keys, {min(vals):+.1f} .. {max(vals):+.1f}")
+    anim = Animation(fps=fps, start=start, end=end, loop=old.loop if old is not None else False,
+                     tracks=tuple(tracks))
+    data["animation"] = anim.to_dict()
+    data["version"] = max(int(data["version"]), ANIMATION_FORMAT_VERSION)
+    scene_from_dict(data)  # the written file must load
+    with open(out_path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False)
+    return anim, summary
 
 
 def main(argv=None) -> int:
@@ -311,8 +458,18 @@ def main(argv=None) -> int:
                     help="start at the first tracked row instead of the video's time 0")
     ap.add_argument("--every-frame", action="store_true", help="a key on every frame")
     ap.add_argument("--tol-deg", type=float, default=0.3, help="key reduction tolerance for the gaze (degrees)")
-    ap.add_argument("--tol-pct", type=float, default=2.0, help="key reduction tolerance for the lids (percent)")
+    ap.add_argument("--tol-pct", type=float, default=2.0,
+                    help="key reduction tolerance for the lids and the morph weights (percent)")
+    ap.add_argument("--morph-map", default=None,
+                    help="JSON mapping file: existing morph targets keyed from track columns "
+                         "(morph_map.example.json shows the format); default off (no morph keys)")
+    ap.add_argument("--morph-smooth", type=int, default=1, help="morph moving average width in frames (1 = off)")
+    ap.add_argument("--morph-variants", action="store_true",
+                    help="needs --morph-map: write 3 scene copies side by side (_off / _on / _x1.5 gain) instead "
+                         "of one, gaze/lid/jaw keys identical in all three")
     a = ap.parse_args(argv)
+    if a.morph_variants and not a.morph_map:
+        raise SystemExit("--morph-variants braucht --morph-map.")
 
     with open(a.scene, encoding="utf-8") as fh:
         data = json.load(fh)
@@ -321,34 +478,33 @@ def main(argv=None) -> int:
     old = scene.animation
     fps = old.fps if old is not None else a.fps
     start = old.start if old is not None else a.start
-    end, channels = build_tracks(rows, scene.rig, fps, start, a)
+    end, channels, labels = build_tracks(rows, scene.rig, fps, start, a)
+    end = max(end, old.end if old is not None else end)
 
-    tracks = [t for t in (old.tracks if old is not None else ()) if t.channel not in channels]
-    summary = []
-    for ch, keys in channels.items():
-        if not a.every_frame:
-            keys = reduce_keys([k[0] for k in keys], [k[1] for k in keys],
-                               a.tol_deg if ch.kind == GAZE else a.tol_pct)
-        tracks.append(Track(ch, tuple(Key(f, float(v), "linear") for f, v in keys)))
-        label = (f"Blick {ch.ref[0]}" if ch.kind == GAZE else f"Lid {scene.rig.bone(ch.ref[0]).name}" if ch.kind == LID
-                 else f"Kiefer {scene.rig.bone(ch.ref[0]).name}")
-        vals = [v for _, v in keys]
-        summary.append(f"  {label}: {len(keys)} Keys, {min(vals):+.1f} .. {max(vals):+.1f}")
-    anim = Animation(fps=fps, start=start, end=max(end, old.end if old is not None else end),
-                     loop=old.loop if old is not None else False, tracks=tuple(tracks))
-    data["animation"] = anim.to_dict()
-    data["version"] = max(int(data["version"]), ANIMATION_FORMAT_VERSION)
-    scene_from_dict(data)  # the written file must load
+    morph_entries = resolve_morph_entries(scene, load_morph_map(a.morph_map)) if a.morph_map else []
+    if a.morph_map and not morph_entries:
+        print("  Mapping: kein Eintrag fand sein Ziel in der Szene - keine Morph-Keys.")
+
     out = a.out or (a.scene[:-len(".mirai.json")] if a.scene.endswith(".mirai.json")
                     else os.path.splitext(a.scene)[0]) + "_tracked.mirai.json"
     if os.path.abspath(out) == os.path.abspath(a.scene):
         raise SystemExit("--out darf nicht die Eingabe-Szene sein")
-    with open(out, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False)
+
     src = meta.get("source", "?")
-    print(f"Spur: {len(rows)} Zeilen ({src}); Szene: {fps:g} fps, Bild {start}..{anim.end}")
-    print("\n".join(summary))
-    print("Geschrieben:", out)
+    variants = [("off", None), ("on", 1.0), ("x1.5", 1.5)] if a.morph_variants else [(None, 1.0)]
+    written = []
+    for suffix, gain_scale in variants:
+        morph_channels, morph_labels = (build_morph_tracks(rows, morph_entries, fps, start, a, gain_scale)
+                                        if gain_scale and morph_entries else ({}, {}))
+        all_channels = {**channels, **morph_channels}
+        all_labels = {**labels, **morph_labels}
+        out_path = variant_out_path(out, suffix)
+        anim, summary = compose_and_write(data, old, fps, start, end, all_channels, all_labels, a, out_path)
+        tag = f" [{suffix}]" if suffix else ""
+        print(f"Spur: {len(rows)} Zeilen ({src}); Szene: {fps:g} fps, Bild {start}..{anim.end}{tag}")
+        print("\n".join(summary))
+        print("Geschrieben:", out_path)
+        written.append(out_path)
     return 0
 
 

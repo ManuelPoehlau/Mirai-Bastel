@@ -1,5 +1,6 @@
-"""track_to_keys.py (Praxistest 1): sampling by real time, the blink hold, key reduction, and a written scene that
-Mirai's loader accepts (on the repository's Gollum rig scene, gaze only - it has no lid controls). No MediaPipe."""
+"""track_to_keys.py (Praxistest 1 + the combined Praxistest's morph mapping): sampling by real time, the blink hold,
+key reduction, and a written scene that Mirai's loader accepts (on the repository's Gollum rig scene, gaze only - it
+has no lid controls). No MediaPipe."""
 
 from __future__ import annotations
 
@@ -165,3 +166,151 @@ def test_jaw_off_and_missing(tmp_path, capsys):
     # the repository scene has no jaw control
     assert ttk.main([SCENE, _jaw_track(tmp_path), "--out", out]) == 0
     assert "Kein Kiefer-Regler" in capsys.readouterr().out
+
+
+# -- morph mapping (combined Praxistest, report §11.3) ---------------------------------------------------------------
+
+
+def _gollum_targets(path=SCENE):
+    """-> (object id, {target name: layer id}) of the repository scene's head object."""
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    obj = next(o for o in data["objects"] if o["name"] == "Gollum")
+    targets = {p["name"]: p["id"] for p in obj["mesh"]["point_layers"] if p["kind"] == "vector"}
+    return obj["id"], targets
+
+
+def _morph_track(tmp_path, column="L_squint"):
+    """2 s: ``column`` ramps 0 -> 0.8 -> 0, with a no-face gap mid-ramp (held)."""
+    rows, t = [], 0.0
+    while t < 2000:
+        w = max(0.0, math.sin(t / 2000 * math.pi))
+        face = 0 if 900 <= t <= 1000 else 1
+        r = {c: "" for c in export.COLUMNS}
+        r.update(t_ms=f"{t:.3f}", frame=len(rows), face=face, gaze_valid=0, gaze_x="0", gaze_y="0",
+                 L_closure="0.02", R_closure="0.02")
+        if face:
+            r[column] = f"{0.8 * w:.4f}"
+        rows.append(r)
+        t += 33.3
+    base = str(tmp_path / "morph")
+    with open(base + ".csv", "w", newline="", encoding="utf-8") as fh:
+        wr = csv.DictWriter(fh, fieldnames=export.COLUMNS)
+        wr.writeheader()
+        wr.writerows(rows)
+    with open(base + ".meta.json", "w", encoding="utf-8") as fh:
+        json.dump({"schema": export.SCHEMA, "source": "test"}, fh)
+    return base + ".csv"
+
+
+def _write_map(tmp_path, entries, name="map.json"):
+    path = str(tmp_path / name)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(entries, fh)
+    return path
+
+
+@pytest.mark.skipif(not os.path.exists(SCENE), reason="the Gollum rigging scene is not in this checkout")
+def test_load_morph_map_list_and_entries_form(tmp_path):
+    a = ttk.load_morph_map(_write_map(tmp_path, [{"column": "L_squint", "target": "Smile", "gain": 50}]))
+    assert a == [{"column": "L_squint", "target": "Smile", "object": None, "gain": 50.0, "offset": 0.0}]
+    b = ttk.load_morph_map(_write_map(tmp_path, {"_hinweis": "comment", "entries": [
+        {"column": "R_wide", "target": "Brows_Up", "object": "Gollum", "offset": 5}]}, name="map2.json"))
+    assert b == [{"column": "R_wide", "target": "Brows_Up", "object": "Gollum", "gain": 100.0, "offset": 5.0}]
+    with pytest.raises(SystemExit):
+        ttk.load_morph_map(_write_map(tmp_path, [{"column": "L_squint"}], name="bad.json"))
+
+
+@pytest.mark.skipif(not os.path.exists(SCENE), reason="the Gollum rigging scene is not in this checkout")
+def test_resolve_morph_entries_skips_missing_target(capsys):
+    from core.serialization import scene_from_dict
+    with open(SCENE, encoding="utf-8") as fh:
+        scene = scene_from_dict(json.load(fh))
+    out = ttk.resolve_morph_entries(scene, [{"column": "L_squint", "target": "Keinsoeintarget", "object": None,
+                                              "gain": 100.0, "offset": 0.0}])
+    assert out == []
+    assert "übersprungen" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(not os.path.exists(SCENE), reason="the Gollum rigging scene is not in this checkout")
+def test_resolve_morph_entries_ambiguous_needs_object(tmp_path):
+    from core.serialization import ANIMATION_FORMAT_VERSION, scene_from_dict
+    with open(SCENE, encoding="utf-8") as fh:
+        data = json.load(fh)
+    tooth = next(o for o in data["objects"] if o["name"] == "tooth")
+    tooth["mesh"]["point_layers"] = [{"id": 1, "name": "Smile", "kind": "vector", "new_point": "interpolate",
+                                      "values": {}}]
+    data["version"] = max(int(data["version"]), ANIMATION_FORMAT_VERSION)
+    scene = scene_from_dict(data)
+    entries = [{"column": "L_squint", "target": "Smile", "object": None, "gain": 100.0, "offset": 0.0}]
+    with pytest.raises(SystemExit):
+        ttk.resolve_morph_entries(scene, entries)
+    # naming the object resolves it
+    resolved = ttk.resolve_morph_entries(scene, [dict(entries[0], object="Gollum")])
+    assert len(resolved) == 1 and resolved[0]["object_name"] == "Gollum"
+
+
+@pytest.mark.skipif(not os.path.exists(SCENE), reason="the Gollum rigging scene is not in this checkout")
+def test_morph_keys_written_with_gain_and_summary(tmp_path, capsys):
+    from core.serialization import scene_from_dict
+    oid, targets = _gollum_targets()
+    out = str(tmp_path / "morph_out.mirai.json")
+    mapping = _write_map(tmp_path, [{"column": "L_squint", "target": "Smile", "gain": 50}])
+    assert ttk.main([SCENE, _morph_track(tmp_path), "--out", out, "--every-frame", "--morph-map", mapping]) == 0
+    assert "Morph 'Smile'" in capsys.readouterr().out
+    anim = scene_from_dict(json.load(open(out, encoding="utf-8"))).animation
+    morph = [t for t in anim.tracks if t.channel.kind == "morph"]
+    assert len(morph) == 1
+    assert morph[0].channel.ref == (targets["Smile"],) and int(morph[0].channel.object) == oid
+    v = {k.frame: k.value for k in morph[0].keys}
+    assert v[1] == 0  # ramp starts at 0
+    assert max(v.values()) == pytest.approx(40.0, abs=2.0)  # 0.8 * gain 50 = 40 %
+    assert all(0 <= x <= 200 and x == int(x) for x in v.values())
+
+
+@pytest.mark.skipif(not os.path.exists(SCENE), reason="the Gollum rigging scene is not in this checkout")
+def test_morph_unmapped_target_untouched(tmp_path):
+    from core.serialization import ANIMATION_FORMAT_VERSION, scene_from_dict
+    oid, targets = _gollum_targets()
+    with open(SCENE, encoding="utf-8") as fh:
+        data = json.load(fh)
+    data["animation"] = {"fps": 24.0, "start": 1, "end": 48, "loop": False, "tracks": [
+        {"kind": "morph", "ref": [targets["Angry"]], "object": oid, "keys": [[1, 37.0, "linear"]]}]}
+    data["version"] = max(int(data["version"]), ANIMATION_FORMAT_VERSION)
+    scene_path = str(tmp_path / "scene_with_angry.mirai.json")
+    with open(scene_path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    out = str(tmp_path / "out.mirai.json")
+    mapping = _write_map(tmp_path, [{"column": "L_squint", "target": "Smile"}])
+    assert ttk.main([scene_path, _morph_track(tmp_path), "--out", out, "--morph-map", mapping]) == 0
+    anim = scene_from_dict(json.load(open(out, encoding="utf-8"))).animation
+    angry = next(t for t in anim.tracks if t.channel.kind == "morph" and t.channel.ref == (targets["Angry"],))
+    assert [k.value for k in angry.keys] == [37.0]  # unchanged
+    assert any(t.channel.kind == "morph" and t.channel.ref == (targets["Smile"],) for t in anim.tracks)
+
+
+@pytest.mark.skipif(not os.path.exists(SCENE), reason="the Gollum rigging scene is not in this checkout")
+def test_morph_variants_off_on_gain_1_5(tmp_path):
+    from core.serialization import scene_from_dict
+    _, targets = _gollum_targets()
+    out = str(tmp_path / "variant.mirai.json")
+    mapping = _write_map(tmp_path, [{"column": "L_squint", "target": "Smile", "gain": 50}])
+    assert ttk.main([SCENE, _morph_track(tmp_path), "--out", out, "--every-frame",
+                     "--morph-map", mapping, "--morph-variants"]) == 0
+    def morph_track(path):
+        anim = scene_from_dict(json.load(open(path, encoding="utf-8"))).animation
+        return next((t for t in anim.tracks if t.channel.kind == "morph"), None)
+
+    off = morph_track(str(tmp_path / "variant_off.mirai.json"))
+    on = morph_track(str(tmp_path / "variant_on.mirai.json"))
+    x1_5 = morph_track(str(tmp_path / "variant_x1.5.mirai.json"))
+    assert off is None  # no morph keys at all
+    assert on is not None and x1_5 is not None
+    on_max = max(k.value for k in on.keys)
+    x1_5_max = max(k.value for k in x1_5.keys)
+    assert x1_5_max == pytest.approx(1.5 * on_max, rel=0.05)
+
+
+def test_morph_variants_needs_morph_map():
+    with pytest.raises(SystemExit):
+        ttk.main([SCENE, os.path.join(HERE, "recordings", "session.csv"), "--morph-variants"])

@@ -517,6 +517,12 @@ frame. Needs its own AD (time base AD-047, storage outside the scene file, memor
 
 ### 11.3 Offene Entscheidungen für Manu (Deutsch)
 
+**Intent (Manu, 2026-12-21):** „Motion Capture soll mit den vorhandenen Mitteln brauchbare Daten liefern, von Hand
+nachbearbeitbar in der Form (Morph-Targets) und in der Animation (Keys)." Das grenzt für jetzt den Weg ein: Keys auf
+Morph-Gewichten (AD-046 `morph`-Kanal, hand-editierbar über die Targets selbst und über die Zeitleiste) statt eines
+fertigen Punkt-Caches ohne Regler (Pfad B, §10.2, weiter nur beschrieben). Praxistest dazu, zusammen mit der
+bestehenden Gesichtssteuerung: §13.
+
 - **O-1 Maßgebliche Szene:** Im Git ist `Gollum_Head_09_angry_test`, Objekt 9 (3001 Punkte) die neueste. Deine
   Arbeitsszene `Gollum_Head_14` liegt nur bei dir. Soll der Spike auf Head_14 laufen? (Er kann es: `--scene …
   --object N`, `--list-objects` zeigt die Nummern.)
@@ -538,6 +544,55 @@ frame. Needs its own AD (time base AD-047, storage outside the scene file, memor
    Eye squint) as morph targets from short takes.
 4. **Promotion decision (Manu):** a Mirai command to import a face shape as a morph target (path A); AD first.
 5. **Later:** path B, offline vertex cache + geometry playback (own AD).
+
+## 13. Praxistest: Gesichtssteuerung und Mocap-Morphs zusammen (2026-12-23)
+
+Kombinierter Praxistest (Manu, 2026-12-23: „teste beides zusammen"), eine Sitzung: die bestehende Gesichtssteuerung
+als Ganzes (Kiefer, Lider, Blick, Korrekturen, Zeitleiste, Arbeitsbereiche) und ein erster Blick auf
+Motion-Capture-Morph-Keys (§11.3 Intent). Keine neuen Entscheidungen hier – jeder Schritt verlinkt den Praxistest,
+der ihn schon beschreibt, statt ihn zu wiederholen.
+
+**Gebaut für den Morph-Teil** (`experiments/face_tracking_mediapipe/track_to_keys.py`, nichts in `src/`, kein
+Dateiformat-Wechsel): `--morph-map <Datei>` keyt zusätzlich vorhandene Morph-Ziele aus Track-Spalten (Vorlage
+[`morph_map.example.json`](../../experiments/face_tracking_mediapipe/morph_map.example.json) – kopieren, Zielnamen
+aus deinem Morph-Panel eintragen, Gewicht % = offset + gain · Spaltenwert); `--morph-variants` schreibt drei
+Szenen-Kopien nebeneinander (`_off` ohne Morph-Keys, `_on` mit dem Mapping, `_x1.5` mit dessen Gain × 1,5) – Kiefer,
+Lider und Blick in allen drei gleich. Tests: `experiments/face_tracking_mediapipe/tests/test_track_to_keys.py`
+(grün). Was die Mocap-Spalten hergeben, steht im Skript-Docstring: kein voller MediaPipe-Blendshape-Satz (das wäre
+ein Dateiformat-Wechsel der Track-CSV, hier nicht gemacht), aber die vorhandenen blendshape- und
+landmarkenbasierten Spalten (Kiefer, Blinzeln, Lidspalt, Kneifen/Weiten, Kopf-Winkel) – für den ersten Blick auf
+brauchbare Mocap-Morphs ohne neue Aufnahme-Pipeline.
+
+**Einrichten (Head_14, dein PC):** Kiefer, mindestens ein Lid und ein Morph-Ziel eingerichtet wie in den einzelnen
+Praxistests unten; eine Aufnahme (`tracker.py` / `analyze_video.py`) liegt als `.csv` vor. Dann (Mirais eigenes
+Python): `python experiments/face_tracking_mediapipe/track_to_keys.py scenes\Gollum_Head_14.mirai.json
+<deine_aufnahme>.csv --morph-map meine_mapping.json --morph-variants`.
+
+1. **Arbeitsbereich „Animation“** (AD-030 §16,
+   [Praxistest](../architecture/AD-030-GUI-FRAMEWORK.md#praxistest-deutsch-ca-25-minuten)): Kiefer, Lider (Blinzeln,
+   beide/einzeln), Blick-Pad, ein paar Keys setzen, abspielen – wie in den Praxistests zu
+   [AD-043](../architecture/AD-043-LID-CONTROLS.md#praxistest-für-manu-nach-dem-bau-deutsch-ca-20-minuten),
+   [AD-044](../architecture/AD-044-JAW-CONTROL.md#praxistest-für-manu-nach-dem-bau-deutsch-ca-20-minuten) und
+   [AD-046 §15](../architecture/AD-046-ANIMATION-CORE-DATA.md#praxistest-für-manu-lider-blick-und-morph-animieren-deutsch-ca-15-minuten)
+   beschrieben. **Frage:** Findest du im Arbeitsbereich „Animation“ alles davon an einem Platz?
+2. **Umschauen** mit mitlaufenden Lidern und Blick-Korrekturen an/aus (AD-048, Scheibe 2
+   [§22.7](../architecture/AD-048-GAZE-CORRECTIVES.md#227-praxistest-für-manu--scheibe-2-deutsch-ca-15-minuten) und
+   Scheibe 3 [§24.7](../architecture/AD-048-GAZE-CORRECTIVES.md#247-praxistest-für-manu--scheibe-3-deutsch-ca-10-minuten)).
+   **Frage:** Wirkt der Blick mit den Korrekturen glaubwürdiger als ohne, oder siehst du keinen Unterschied?
+3. **Anheften:** Kiefer, Lider, Blick und Morph-Gewichte anheften, zu **Skinning** → „Gewichte malen“ wechseln, Mund
+   öffnen und weitermalen (AD-030 §16, Schritt 3 des Praxistests oben). **Frage:** Reicht dir das Anheften zum
+   Weiterarbeiten, oder wechselst du trotzdem zu oft hin und her?
+4. **Eine Aufnahme abspielen**, Varianten `_off` / `_on` / `_x1.5` nacheinander (gleiche Szene, nur die Morph-Datei
+   wechseln; AD-047 §15 zu Video und Animation getrennt abspielen). Beurteile je Gesichtsregion (Augen, Brauen,
+   Mund): brauchbar? **Frage:** Welche Variante passt am besten – und fehlt dir schon bei `_on` eine Region ganz
+   (keine passende Spalte), oder ist nur der Gain daneben?
+5. **Von Hand nachbessern:** einen Key ändern, ein Ziel in der Pose umformen (Tab, AD-045
+   [§13.5](../architecture/AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md#135-try-it-deutsch-für-manu) /
+   [§16.6](../architecture/AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md#166-praxistest-für-manu-deutsch-ca-15-minuten)).
+   **Frage:** Hält die Korrektur beim Abspielen, oder springt sie beim nächsten Key wieder zurück?
+
+**Nicht in diesem Test:** Face Mapping als Quelle für Ziel-Formen, eine Korrekturebene über aufgezeichneten Keys,
+Capture-Import in der App, Cache-Abspielen (Pfad B, §10.2). Siehe §11.3 Intent für die Abgrenzung.
 
 ## References
 
