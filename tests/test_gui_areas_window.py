@@ -112,3 +112,51 @@ def test_the_old_arrangement_and_back(env):
     _frame(window, 2)
     _press(window, layer, "area_mode", 0)
     assert layer.areas.on and layer.areas.area == am.SKINNING and app.weight_room_open
+
+
+WIDGETS = ("button", "small_button", "checkbox", "radio_button", "selectable", "collapsing_header", "tree_node", "tree_node_ex",
+           "slider_float", "slider_int", "slider_float2", "slider_float3", "drag_float", "drag_float2", "drag_float3", "drag_int",
+           "input_text", "input_float", "input_int", "combo", "color_edit3", "color_edit4", "color_button", "invisible_button",
+           "image_button", "menu_item", "begin_combo", "arrow_button", "v_slider_float", "input_text_with_hint", "input_double")
+
+
+def _conflicts(window, layer, monkeypatch) -> dict[str, list[str]]:
+    """Labels that share one ImGui ID within a frame (ImGui itself reports a conflict only under the mouse)."""
+    imgui, seen = layer.area_panel.imgui, {}
+    with monkeypatch.context() as patch:
+        for name in WIDGETS:
+            original = getattr(imgui, name, None)
+            if original is None:
+                continue
+
+            def record(label, *args, _original=original, _name=name, **kwargs):
+                seen.setdefault(imgui.get_id(label), []).append(f"{_name}:{label}")
+                return _original(label, *args, **kwargs)
+
+            patch.setattr(imgui, name, record)
+        _frame(window, 1)
+    assert seen, "the recorder saw no widget"
+    return {i: labels for i, labels in seen.items() if len(labels) > 1}
+
+
+@pytest.mark.parametrize("pins", [(), am.PINNABLE])
+def test_no_two_items_share_an_id_in_any_area(env, monkeypatch, pins):
+    """Manu 2026-12-23: header and button „Gewichte malen“ were one ID; ImGui showed its error in the artist's window."""
+    window, app, layer = env
+    layer.areas.pinned = list(pins)
+    for area in am.AREAS:
+        layer.area_panel.go(area)
+        layer.areas.unfold |= {s.key for s in am.SECTIONS[area]}
+        _frame(window, 2)
+        assert _conflicts(window, layer, monkeypatch) == {}, area
+
+
+def test_the_eye_lab_shares_no_id_with_the_eye_look_above_it(env, monkeypatch):
+    """Both draw a „Pupille“ slider, in one section."""
+    window, app, layer = env
+    app.add_eye()
+    layer.area_panel.go(am.LOOKDEV)
+    assert app.open_eye_lab(), app.status_message
+    layer.areas.unfold |= {s.key for s in am.SECTIONS[am.LOOKDEV]}
+    _frame(window, 3)
+    assert layer.areas.area == am.LOOKDEV and _conflicts(window, layer, monkeypatch) == {}

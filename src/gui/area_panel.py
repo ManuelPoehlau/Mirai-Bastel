@@ -132,7 +132,9 @@ class AreaPanel:
             if imgui.is_item_hovered():
                 imgui.set_tooltip("Angeheftet bleibt dieser Abschnitt in jedem Bereich oben stehen")
         if opened:
+            imgui.push_id("body")  # a button inside may carry the header's words („Gewichte malen“): a header opens no ID scope
             getattr(self, f"_{section.key}")()
+            imgui.pop_id()
             imgui.spacing()
         imgui.pop_id()
 
@@ -269,7 +271,9 @@ class AreaPanel:
         self.layer.eye.draw_look_part()
         if self.app.eye_lab_open:
             self.imgui.separator_text("Eye Lab")
+            self.imgui.push_id("eye_lab")  # it has a „Pupille“ slider too
             self.layer._entry("eye_lab")
+            self.imgui.pop_id()
 
     def _paint(self) -> None:
         if self.app.paint_room_open:
