@@ -552,16 +552,23 @@ als Ganzes (Kiefer, Lider, Blick, Korrekturen, Zeitleiste, Arbeitsbereiche) und 
 Motion-Capture-Morph-Keys (§11.3 Intent). Keine neuen Entscheidungen hier – jeder Schritt verlinkt den Praxistest,
 der ihn schon beschreibt, statt ihn zu wiederholen.
 
-**Gebaut für den Morph-Teil** (`experiments/face_tracking_mediapipe/track_to_keys.py`, nichts in `src/`, kein
-Dateiformat-Wechsel): `--morph-map <Datei>` keyt zusätzlich vorhandene Morph-Ziele aus Track-Spalten (Vorlage
+**Gebaut für den Morph-Teil** (`experiments/face_tracking_mediapipe/`, nichts in `src/`, kein Mirai-Dateiformat-
+Wechsel): `export.py` schreibt jetzt zusätzlich den vollen MediaPipe-Blendshape-Satz (`ARKIT_BLENDSHAPES`, 52
+Rohwerte – Brauen, Mundwinkel, Wangen, Nase, nicht nur Kiefer/Lider wie bisher) als eigene Spalten der Track-CSV;
+die bestehenden Spalten und ihr Schema-Name (`mirai-face-track/0`) bleiben unverändert, eine ältere CSV lädt weiter
+(die neuen Spalten sind dann einfach leer). **Wichtig: subject-bezogen, nicht betrachter-bezogen** – `browInnerUp`
+& Co. folgen ARKits eigener Seiten-Konvention (auf die gefilmte Person selbst), anders als die vorhandenen
+`L_*`/`R_*`-Spalten dieser CSV (auf den Betrachter). `track_to_keys.py --morph-map <Datei>` keyt damit vorhandene
+Morph-Ziele aus einer beliebigen Spalte der Track-CSV (volles Blendshape-Set oder die bisherigen abgeleiteten/
+Landmarken-Spalten), über eine kleine, editierbare JSON-Mapping-Datei (Vorlage
 [`morph_map.example.json`](../../experiments/face_tracking_mediapipe/morph_map.example.json) – kopieren, Zielnamen
 aus deinem Morph-Panel eintragen, Gewicht % = offset + gain · Spaltenwert); `--morph-variants` schreibt drei
 Szenen-Kopien nebeneinander (`_off` ohne Morph-Keys, `_on` mit dem Mapping, `_x1.5` mit dessen Gain × 1,5) – Kiefer,
-Lider und Blick in allen drei gleich. Tests: `experiments/face_tracking_mediapipe/tests/test_track_to_keys.py`
-(grün). Was die Mocap-Spalten hergeben, steht im Skript-Docstring: kein voller MediaPipe-Blendshape-Satz (das wäre
-ein Dateiformat-Wechsel der Track-CSV, hier nicht gemacht), aber die vorhandenen blendshape- und
-landmarkenbasierten Spalten (Kiefer, Blinzeln, Lidspalt, Kneifen/Weiten, Kopf-Winkel) – für den ersten Blick auf
-brauchbare Mocap-Morphs ohne neue Aufnahme-Pipeline.
+Lider und Blick in allen drei gleich. Tests: `experiments/face_tracking_mediapipe/tests/` (grün, inkl. der neuen
+Spalten). **Für eine schon vorhandene Aufnahme brauchst du keine neue Aufnahme-Sitzung:** `analyze_video.py` /
+`tracker.py` rechnen bei jedem Lauf aus der Rohaufnahme (Video- bzw. Kameradatei) neu – dieselbe Datei mit der
+aktuellen Version neu auswerten reicht und liefert die neuen Spalten; nur wenn du nur die alte CSV behalten und die
+Rohaufnahme selbst gelöscht hast, bräuchtest du eine neue Aufnahme.
 
 **Einrichten (Head_14, dein PC):** Kiefer, mindestens ein Lid und ein Morph-Ziel eingerichtet wie in den einzelnen
 Praxistests unten; eine Aufnahme (`tracker.py` / `analyze_video.py`) liegt als `.csv` vor. Dann (Mirais eigenes
@@ -583,9 +590,10 @@ Python): `python experiments/face_tracking_mediapipe/track_to_keys.py scenes\Gol
    öffnen und weitermalen (AD-030 §16, Schritt 3 des Praxistests oben). **Frage:** Reicht dir das Anheften zum
    Weiterarbeiten, oder wechselst du trotzdem zu oft hin und her?
 4. **Eine Aufnahme abspielen**, Varianten `_off` / `_on` / `_x1.5` nacheinander (gleiche Szene, nur die Morph-Datei
-   wechseln; AD-047 §15 zu Video und Animation getrennt abspielen). Beurteile je Gesichtsregion (Augen, Brauen,
-   Mund): brauchbar? **Frage:** Welche Variante passt am besten – und fehlt dir schon bei `_on` eine Region ganz
-   (keine passende Spalte), oder ist nur der Gain daneben?
+   wechseln; AD-047 §15 zu Video und Animation getrennt abspielen). Dein Mapping kann jetzt auf Kiefer/Lider ebenso
+   wie auf Brauen, Mund, Wangen und Nase zielen (volles Blendshape-Set, siehe oben). Beurteile je Gesichtsregion
+   (Augen, Brauen, Mund): brauchbar? **Frage:** Welche Variante passt am besten – und ist bei `_on` nur der Gain
+   daneben, oder bräuchte eine Region ein eigenes Morph-Ziel, das es in deiner Szene noch nicht gibt?
 5. **Von Hand nachbessern:** einen Key ändern, ein Ziel in der Pose umformen (Tab, AD-045
    [§13.5](../architecture/AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md#135-try-it-deutsch-für-manu) /
    [§16.6](../architecture/AD-045-CORRECTIVES-SHAPED-IN-THE-POSE.md#166-praxistest-für-manu-deutsch-ca-15-minuten)).

@@ -37,19 +37,23 @@ Mapping (report §12.4, ``PROVISIONAL``):
   the values it used. Frames without a face hold the last value; ``--jaw-smooth`` averages (default off).
   ``chin`` / ``lips`` need a CSV from this version of ``analyze_video.py`` (columns ``jaw_lm``, ``lips_lm``).
 - **Morph** (``--morph-map``, Praxistest combined with jaw/lids/gaze, report §11.3): a small JSON mapping file
-  (``morph_map.example.json``) lists ``{"column": <a column of this CSV, e.g. "L_squint", "R_wide", "jaw_open">,
-  "target": <an existing morph target's name>, "object": <its object's name, only needed when two objects share that
-  target name>, "gain": <percent per unit, default 100>, "offset": <percent, default 0>}``. ``weight % = offset + gain
-  · column value``, clamped to the morph's own range (−100…200, AD-046 `morph` channel) and rounded like the other
-  channels. A target not named in the mapping is untouched (its track, if any, stays as it is); a mapping entry whose
-  target does not exist in the scene is skipped with a message. **No full MediaPipe blendshape set is recorded** (the
-  CSV schema does not change here): only columns this CSV already has drive a target - still useful for the
-  blendshape-derived ones (``jaw_open``, ``L_blink``/``R_blink``, ``L_squint``/``R_squint``, ``L_wide``/``R_wide``) and
-  the landmark ones (``L_closure``/``R_closure``, ``jaw_lm``, ``lips_lm``, ``head_yaw``/``head_pitch``/``head_roll``),
-  independently of the jaw/lid channels those same columns may also drive. Hold (no face / column empty, 0 frames
-  pad) and smoothing (``--morph-smooth``) as the jaw; key reduction at ``--tol-pct`` as the lids. ``--morph-variants``
-  writes three scene copies beside each other instead of one - ``_off`` (no morph keys), ``_on`` (the mapping's own
-  gain), ``_x1.5`` (every mapped gain × 1.5) - gaze/lid/jaw keys identical in all three, to judge the morph gain alone.
+  (``morph_map.example.json``) lists ``{"column": <a column of this CSV>, "target": <an existing morph target's
+  name>, "object": <its object's name, only needed when two objects share that target name>, "gain": <percent per
+  unit, default 100>, "offset": <percent, default 0>}``. ``weight % = offset + gain · column value``, clamped to the
+  morph's own range (−100…200, AD-046 `morph` channel) and rounded like the other channels. A target not named in the
+  mapping is untouched (its track, if any, stays as it is); a mapping entry whose target does not exist in the scene
+  is skipped with a message. ``column`` is any of this CSV's columns (``export.COLUMNS``): the full MediaPipe
+  blendshape set (``export.ARKIT_BLENDSHAPES``, 52 raw scores - ``browInnerUp``, ``mouthSmileLeft``,
+  ``cheekSquintLeft``, ... - **subject-relative**, ARKit's own convention, unlike this schema's viewer-relative
+  ``L_*`` / ``R_*`` columns), the derived blendshape columns (``jaw_open``, ``L_blink``/``R_blink``,
+  ``L_squint``/``R_squint``, ``L_wide``/``R_wide``) and the landmark ones (``L_closure``/``R_closure``, ``jaw_lm``,
+  ``lips_lm``, ``head_yaw``/``head_pitch``/``head_roll``) - independently of the jaw/lid channels those same columns
+  may also drive. A CSV from before the blendshape columns existed (or recorded with ``--no-blendshapes``) just has
+  them empty; re-analyse the original recording with the current ``analyze_video.py`` / ``tracker.py`` for them, no
+  new take needed (§11.3). Hold (no face / column empty, 0 frames pad) and smoothing (``--morph-smooth``) as the
+  jaw; key reduction at ``--tol-pct`` as the lids. ``--morph-variants`` writes three scene copies beside each other
+  instead of one - ``_off`` (no morph keys), ``_on`` (the mapping's own gain), ``_x1.5`` (every mapped gain × 1.5) -
+  gaze/lid/jaw keys identical in all three, to judge the morph gain alone.
 - **Time:** each scene frame ``f`` samples the track at ``(f − start) / fps`` seconds (+ ``--offset-ms``), between the
   two nearest tracked frames by their real times (VFR). The scene's fps and start are kept when it already has an
   animation; otherwise ``--fps`` (default 30) from frame ``--start`` (default 1: animation frames count from 1, the

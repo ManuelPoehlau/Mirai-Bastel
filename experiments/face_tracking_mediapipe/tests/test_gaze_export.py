@@ -146,6 +146,20 @@ def test_export_round_trip(tmp_path):
     assert rows[0]["jaw_open"] == pytest.approx(0.4)
     assert rows[0]["gaze_x"] == pytest.approx(v["norm"]["gaze_x"], abs=1e-4)
     assert rows[1]["face"] == 0 and rows[1]["gaze_x"] is None
+    # the full ARKit blendshape set, raw and subject-relative (unlike L_/R_blink above): only the two given scores
+    # are set, every other of the 52 is empty (None), and the no-face row leaves all of them empty too.
+    assert rows[0]["eyeBlinkLeft"] == pytest.approx(0.9) and rows[0]["jawOpen"] == pytest.approx(0.4)
+    assert rows[0]["browInnerUp"] is None and rows[1]["eyeBlinkLeft"] is None
+
+
+def test_blendshape_columns_are_additive_and_unique():
+    assert len(export.ARKIT_BLENDSHAPES) == 52 and len(set(export.ARKIT_BLENDSHAPES)) == 52
+    assert set(export.ARKIT_BLENDSHAPES) <= set(export.COLUMNS)
+    assert not (set(export.ARKIT_BLENDSHAPES) & (set(export.COLUMNS) - set(export.ARKIT_BLENDSHAPES)))
+    # a row built with no blendshapes at all (blendshapes=False at capture) still has every column, empty
+    v = gaze.frame_values(synthetic_face(0.0, 0.0, 0.02, 0.3), 640, 480, blendshapes=None)
+    row = export.row_from_values(0.0, 0, v, 1.0, "subject")
+    assert all(row[name] == "" for name in export.ARKIT_BLENDSHAPES)
 
 
 def test_mouth_values_ratios_and_scale():

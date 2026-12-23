@@ -13,6 +13,24 @@ from typing import Optional
 
 SCHEMA = "mirai-face-track/0"
 
+#: MediaPipe's full Face Landmarker blendshape set (52, `kBlendshapeNames` in its `face_blendshapes_graph.cc`,
+#: the "52 ARKit expression blendshapes" the model guide names, plus MediaPipe's own `_neutral`; no `tongueOut` -
+#: MediaPipe does not estimate the tongue). **Subject-relative** (ARKit's own convention: `...Left` is the
+#: subject's left, e.g. their right eye as the camera sees it) - unlike this schema's `L_*` / `R_*` columns below,
+#: which are viewer-relative. Written as its own columns (additive, §below) beside those derived ones, not instead
+#: of them: existing readers (and older CSVs without these columns) are unaffected.
+ARKIT_BLENDSHAPES = (
+    "_neutral", "browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft", "browOuterUpRight", "cheekPuff",
+    "cheekSquintLeft", "cheekSquintRight", "eyeBlinkLeft", "eyeBlinkRight", "eyeLookDownLeft", "eyeLookDownRight",
+    "eyeLookInLeft", "eyeLookInRight", "eyeLookOutLeft", "eyeLookOutRight", "eyeLookUpLeft", "eyeLookUpRight",
+    "eyeSquintLeft", "eyeSquintRight", "eyeWideLeft", "eyeWideRight", "jawForward", "jawLeft", "jawOpen", "jawRight",
+    "mouthClose", "mouthDimpleLeft", "mouthDimpleRight", "mouthFrownLeft", "mouthFrownRight", "mouthFunnel",
+    "mouthLeft", "mouthLowerDownLeft", "mouthLowerDownRight", "mouthPressLeft", "mouthPressRight", "mouthPucker",
+    "mouthRight", "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper", "mouthSmileLeft",
+    "mouthSmileRight", "mouthStretchLeft", "mouthStretchRight", "mouthUpperUpLeft", "mouthUpperUpRight",
+    "noseSneerLeft", "noseSneerRight",
+)
+
 # Column order of the CSV. Empty cell = no value (no face, or the value is undefined in that frame).
 COLUMNS = [
     "t_ms",          # timestamp in ms from the start of the recording (camera/video time, monotonic)
@@ -32,6 +50,8 @@ COLUMNS = [
     "L_raw_side", "L_raw_height", "L_raw_open", "R_raw_side", "R_raw_height", "R_raw_open",  # uncalibrated ratios
     "eye_width_px", "iris_px",               # mean over both eyes: how many pixels the eye values rest on
     "infer_ms",                              # MediaPipe call time for this frame
+    *ARKIT_BLENDSHAPES,                      # the full set, 0..1, subject-relative (added here, column order kept
+                                              # stable for everything above - an older CSV just lacks these)
 ]
 
 # Gaze is only marked valid when the measurement rests on enough pixels and the lids are open (spike heuristics).
@@ -73,6 +93,9 @@ def row_from_values(t_ms: float, frame: int, values: Optional[dict], infer_ms: f
     if head:
         for k in ("yaw", "pitch", "roll", "tx", "ty", "tz"):
             row[f"head_{k}"] = f"{head[k]:.3f}"
+    for name in ARKIT_BLENDSHAPES:  # the full set, raw (empty when run with --no-blendshapes: `bs` is then {})
+        if name in bs:
+            row[name] = f(bs[name])
     return row
 
 

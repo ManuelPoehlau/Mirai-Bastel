@@ -269,6 +269,23 @@ def test_morph_keys_written_with_gain_and_summary(tmp_path, capsys):
 
 
 @pytest.mark.skipif(not os.path.exists(SCENE), reason="the Gollum rigging scene is not in this checkout")
+def test_morph_keys_from_full_arkit_blendshape_column(tmp_path):
+    """The full 52-blendshape set (export.ARKIT_BLENDSHAPES, subject-relative) works as a mapping column too, not
+    just the viewer-relative L_/R_ columns."""
+    from core.serialization import scene_from_dict
+    assert "browInnerUp" in export.ARKIT_BLENDSHAPES
+    oid, targets = _gollum_targets()
+    out = str(tmp_path / "morph_arkit.mirai.json")
+    mapping = _write_map(tmp_path, [{"column": "browInnerUp", "target": "Brows_Up", "gain": 100}])
+    assert ttk.main([SCENE, _morph_track(tmp_path, column="browInnerUp"), "--out", out, "--every-frame",
+                     "--morph-map", mapping]) == 0
+    anim = scene_from_dict(json.load(open(out, encoding="utf-8"))).animation
+    morph = next(t for t in anim.tracks if t.channel.kind == "morph")
+    assert morph.channel.ref == (targets["Brows_Up"],) and int(morph.channel.object) == oid
+    assert max(k.value for k in morph.keys) == pytest.approx(80.0, abs=2.0)  # 0.8 * gain 100
+
+
+@pytest.mark.skipif(not os.path.exists(SCENE), reason="the Gollum rigging scene is not in this checkout")
 def test_morph_unmapped_target_untouched(tmp_path):
     from core.serialization import ANIMATION_FORMAT_VERSION, scene_from_dict
     oid, targets = _gollum_targets()
