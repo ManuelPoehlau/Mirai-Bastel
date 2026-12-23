@@ -344,3 +344,33 @@ Start: `python src/main.py scenes\Gollum_Head_09_angry_test.mirai.json`
 5. **LookDev** → „LookDev öffnen“, dann zu **Modelling**. Das Licht bleibt an, bis du oben „LookDev-Licht aus“ klickst. Oder soll es mit dem Bereich
    an- und ausgehen?
 6. Klicke **Alte Anordnung** und zurück auf **Bereiche**. Was willst du behalten?
+
+### Ergebnis Praxistest, Schritt 3 (Manu, 2026-12-23): teilweise bestanden
+
+**Bestanden, die Neuordnung (Manu):** Die Arbeitsbereiche sind insgesamt deutlich besser, der Wechsel zwischen Panels ist viel seltener nötig.
+
+**Offen, Animation und Skinning zusammen (Manu):** Nur ein Bereich ist aktiv, die Zeitleiste ist nur in Animation erreichbar. Der Kiefer lässt sich
+deshalb nicht über die Zeitleiste bewegen, während um Mund und Kiefer Gewichte gemalt werden. Anheften allein löst das nicht. Auftrag: erst
+Einschätzung und Lösungswege, **nichts bauen**; Manu entscheidet danach.
+
+**Befund (Agent, 2026-12-23, Code und echtes Fenster mit Head_09, Container; nicht von Manu geprüft):** Die Fähigkeit gibt es, sie ist schlecht
+auffindbar.
+
+- „Zeit [+]“ in der Bereichszeile öffnet dieselbe Zeitleiste in jedem Bereich (`AreaState.timeline`, je Bereich gemerkt, am Anfang nur in
+  Animation offen). Name, Startzustand und der Praxistest oben sagen das nicht.
+- Der Streifen gehört keinem Bereich, das Bild gehört `controllers/animation.py`. Der Weight Room belegt nur die linke Maustaste im Viewport und
+  erlaubt Scrubben und Abspielen (AD-041 §4 „Timeline“, Manu 2026-12-16).
+- Ausprobiert in Skinning bei offenem Raum: scrubben (Kiefer folgt), malen in der Pose, malen beim Abspielen. Jeder Strich ist ein Undo-Schritt.
+  Während eines Strichs steht die Zeit, danach läuft sie weiter.
+- **Echte Grenzen im Weight Room:** Keys, Loop, FPS, Start und Ende sind gesperrt (Undo-Schritte neben einer laufenden Sitzung). Loop muss also
+  vorher an sein. Ein von Hand gestellter animierter Kiefer springt beim nächsten Bildwechsel auf die Kurve zurück (AD-046 D2). Der Wechsel nach
+  Animation beendet den Raum, beim Zurückkommen muss er neu geöffnet werden.
+
+| Weg | Wirkung | Kosten |
+|---|---|---|
+| **A** Zeitleiste in Skinning von Anfang an offen, Knopf heißt „Zeitleiste“ (Empfehlung) | der Ablauf geht ohne Suchen, weiter je Bereich schaltbar | ca. 48 Pixel Höhe in Skinning; sehr klein |
+| **B** ein gemeinsamer Zustand für alle Bereiche | einmal offen, überall offen | kostet die Höhe auch in Modelling und LookDev, bis man schließt; klein |
+| **C** Zeitleiste anheftbar | wie die Gesichtsregler | zweiter Schalter für dasselbe |
+| **D** zwei Bereiche gleichzeitig | Animation und Skinning nebeneinander | hebt die Trennung auf, doppelte Panels; groß |
+
+Unabhängig davon, eigene spätere Frage: Loop und Keys im Weight Room erlauben (betrifft die Undo-Regel aus AD-041 §4).
