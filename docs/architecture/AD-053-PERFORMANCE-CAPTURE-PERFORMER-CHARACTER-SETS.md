@@ -1,7 +1,8 @@
 # AD-053 — Performance capture: performer set ↔ character set
 
-**Status:** PROPOSED (2026-12-25). Nothing is built. Decisions P-1 … P-10 (§16) are open for Manu; the independent
-second opinion SO-1 … SO-5 (§15) was requested on 2026-12-25 and has not been answered yet.
+**Status:** PROPOSED (2026-12-25). Nothing is built. Decisions P-1 … P-12 (§16) are open for Manu. Second opinion
+[DEVCHAT-001](../archive/performance_capture/reviews/AD-053_REVIEW_DEVCHAT_001.md) (planning project "Mirai Bastel",
+2026-12-25): ACCEPT WITH CHANGES; every required change is accepted and worked in (disposition §15).
 **Baseline:** `main` @ `f77a3148`. **Type:** C, Architecture Gate, docs only (M5: Discovery → Production after Manu).
 **Scope of the decision:** the long-term path from a recorded facial performance (MediaPipe take) to hand-editable
 Gollum animation: performer set, per-frame solve, character set, animation layers, combination correctives, gap view,
@@ -46,14 +47,18 @@ Ein reiner Punkt-Cache (der Rest-Weg allein) hätte keine Regler, an denen du dr
 **Die fünf Stücke (jedes endet mit einem Praxistest auf Head_14).**
 1. **Dein Gesicht aus deinen eigenen Ausdrücken nachbauen** – noch ohne Gollum. Prüffrage: „Erkennt Mirai mein
    Gesicht aus meinen eigenen Ausdrücken wieder?“ (nebeneinander, mit Lückenansicht). Keine Kern-Änderung.
-2. Gollum-Ziele aus deinen Ausdrücken vorschlagen lassen (über „Gesicht zuordnen“); was du umformst, ist geschützt.
+2. Gollum-Ziele aus deinen Ausdrücken vorschlagen lassen (über „Gesicht zuordnen“); was du umformst oder behältst,
+   ist geschützt. Wenn du willst (P-12), siehst du hier schon eine Aufnahme auf Gollum – ohne Keys, ohne Speichern,
+   bevor der Kern geändert wird.
 3. Aufnahme in Mirai importieren: Aufnahme-Ebene + Hand-Ebene, Video läuft synchron. Hier ändert sich der Kern und das
    Dateiformat (Version 24).
 4. Kombinations-Korrekturen (Dateiformat 25).
 5. Lückenansicht auf Gollum und die optionale Rest-Ebene.
 
-**Was ich von dir brauche:** die Entscheidungstabelle in §16 (zehn Punkte, je eine Frage, je eine Empfehlung). Vorher
-holt das Planungsprojekt „Mirai Bastel“ eine unabhängige Zweitmeinung zu den Kern- und Formatänderungen ein (§15).
+**Was ich von dir brauche:** die Entscheidungstabelle in §16 (zwölf Punkte, je eine Frage, je eine Empfehlung). Die
+Zweitmeinung aus „Mirai Bastel“ ist da: Grundidee bestätigt, die Technik an mehreren Stellen genauer gemacht; alles
+ist eingearbeitet (§15). Neu sind zwei Fragen an dich: ob die Gewichtskurven deiner Aufnahmen ins Git dürfen (P-11)
+und ob Gollum schon vor der Kern-Änderung eine Vorschau bekommt (P-12).
 **Deine Aufnahmen und dein Darsteller-Profil kommen nie ins Git** (deine Regel; eigener Ordner, git-ignoriert).
 
 ---
@@ -288,36 +293,53 @@ One `.performer.npz` per performer (`PROVISIONAL` folder: `performers/` at the r
 
 Size ≈ 33 × 468 × 3 × 4 B ≈ 0.19 MB [arithmetic]. Unknown keys in `meta` are kept on rewrite (the facemap sidecar's
 rule [V `face_mapping_files.py:141`]). The profile is reusable for any character whose character set uses the same vocabulary (E-i),
-and a second performer is a second file. A capture layer stores the profile's SHA-256 in its `source` text (§5.4),
-never the shapes, so a scene never carries face geometry.
+and a second performer is a second file. The profile's **content hash** is the SHA-256 of `neutral`, `shapes` and
+`masks`, not of the file: `meta` holds a change date, so a plain re-save would look like a new profile (DEVCHAT-001
+SO-4.5). A capture layer stores that hash in its `source` (§5.4), never the shapes, so a scene never carries face
+geometry.
 
 Iris points (10) are dropped (gaze has its own path); 468 remain.
 
-### 5.3 Character set: a block in the Face Mapping sidecar (`<scene>.facemap.json`, `mirai-face-mapping/1`)
+### 5.3 Character set: a block in the Face Mapping sidecar (`<scene>.facemap.json`, `mirai-face-mapping/1`, SO-4)
 
-Additive block `character_set` beside `intent` / `algorithm` / `derived` (SO-4):
+Additive block `character_set` beside `intent` / `algorithm` / `derived`. It is **part of the immutable `FaceMapping`
+value**, so the existing `FaceMappingCommand`, which swaps only `document.mapping` [V `controllers/face_map_room.py:138`],
+covers it; no second command (DEVCHAT-001 SO-4.1).
 
 ```json
 "character_set": {
   "vocabulary": "arkit-33/1",
   "entries": [
-    {"expression": "mouthSmileLeft", "layer_id": 41, "state": "proposed",
-     "proposal_sha256": "…", "performer_sha256": "…"}
+    {"expression": "mouthSmileLeft", "layer_id": 41, "layer_name": "Smile_L", "state": "proposed",
+     "proposal_sha256": "…", "proposal_vertices_sha256": "…", "performer_sha256": "…"}
   ]
 }
 ```
 
-- `layer_id`: the Gollum target (a morph point layer of the head the sidecar names by object index [V AD-051 §8]).
-- `state`: `proposed` (Mirai made it, untouched) or `artist`. **Protection by content:** `proposal_sha256` is the hash
-  of the target's offsets as proposed (VertexIds and offsets rounded to 1e-6 cm, sorted). When the target's current
-  hash differs, the entry counts as `artist` — any edit, including a topology edit that adds interpolated vertices,
-  protects it (conservative: artist wins) `[R]`. A re-run of the proposal ("Neu vorschlagen") writes only entries in
-  state `proposed` with an unchanged hash; for a protected one it offers the new proposal as a separate, explicit
-  action ("Vorschlag übernehmen", one Undo step) and never overwrites on its own (E-c).
-- A proposal run is one `CompositeCommand` (the targets' `MeshDeltaCommand`s + one `FaceMappingCommand` for the
-  block) [V both exist].
-- A deleted target makes its entry dead (kept, shown as missing, like AD-046 D7 dead tracks) `[R]`.
-- An expression without an entry has no effect on Gollum; the gap view shows it (§5.7).
+- `layer_id` names the Gollum target (a morph point layer of the head the sidecar names by object index [V AD-051
+  §8.1]); `layer_name` is the check value, as `object_name` is for the head. Scene and sidecar are two files and can be
+  restored separately: on a name mismatch the entry shows „prüfen“ and nothing is written to that target (SO-4.3).
+- **States** (SO-4.2, SO-4.4):
+  - `proposed`: made by Mirai, untouched since. „Neu vorschlagen“ rewrites it.
+  - `kept` („behalten“): the artist accepted a proposal unchanged; protected like `artist`.
+  - `artist`: shaped by the artist, or an existing target bound by hand („dieses Ziel für diesen Ausdruck“, no
+    proposal hash). Gollum's hand-made targets enter the set this way.
+- **Detection by content:** `proposal_sha256` hashes the proposed offsets (VertexIds and offsets rounded to 1e-6 cm,
+  sorted); `proposal_vertices_sha256` hashes the same over the proposal's own VertexIds only. Current hash equal →
+  untouched. Otherwise, if the proposal's own vertices still hash equal and the target only gained vertices, the entry
+  is **„nur Topologie geändert“** (a Loop Insert through the mouth interpolates new points into every target there [V
+  AD-025]); these are listed separately with one action for all of them, and the panel says that an edit on the new
+  points themselves cannot be told apart. Any other difference → protected as `artist`.
+- **Re-run:** writes only `proposed` entries with an unchanged hash (and the „nur Topologie“ group after its one
+  confirmation). A protected entry gets its new proposal as an explicit action („Vorschlag übernehmen“, one Undo step);
+  never overwritten on its own (E-c).
+- A proposal run is one `CompositeCommand` (the targets' `MeshDeltaCommand`s + one `FaceMappingCommand`) [V both exist].
+- A deleted target makes its entry dead (kept, shown as missing, like AD-046 D7 dead tracks).
+- `performer_sha256` is the profile's content hash (§5.2). AD-051 §8 says the profile never contains performer data
+  [V AD-051 §8]; a hash is not performer data, and that sentence is amended when slice 2 builds the block (SO-4.5;
+  cross-link line in AD-051 now).
+- An expression without an entry has no effect on Gollum; its weights are kept (§5.4, `expression` channels), and the
+  Gollum-side gap view and the residual show it (§5.6, §5.7).
 
 ### 5.4 Core: animation layers and sampled tracks (format 24, SO-1)
 
@@ -328,72 +350,136 @@ Additive to `core/animation.py` (`PROVISIONAL` names); `Animation.tracks` keeps 
 class SampledTrack:
     channel: Channel
     start: int                      # animation frame of values[0]
-    values: tuple[float, ...]       # one finite value per frame; linear in between, held outside
+    values: tuple[float, ...]       # one finite value per frame; linear in between
 
 @dataclass(frozen=True)
 class AnimationLayer:
-    name: str
+    id: int                         # stable, unique, never reused (Animation.next_layer_id); the app names layers by it
+    name: str                       # display only
     mode: str                       # "replace" | "add"
     weight: float = 1.0             # 0…1
     muted: bool = False
-    locked: bool = False            # the app treats a locked layer as read-only (capture)
-    tracks: tuple[Track, ...] = ()          # keyed (the hand layer)
-    samples: tuple[SampledTrack, ...] = ()  # sampled (the capture layer)
+    outside: str = "none"           # outside a sampled track's frames: "none" (no effect) | "hold" (first / last value)
+    tracks: tuple[Track, ...] = ()          # a keyed layer (hand) …
+    samples: tuple[SampledTrack, ...] = ()  # … or a sampled layer (capture), never both
     channel_weights: tuple[tuple[Channel, float], ...] = ()  # 0…1, default 1
-    source: str = ""                # opaque to the Core, ≤ 4 KiB; the app writes take name + SHA-256, offset, profile SHA-256
+    source: str = ""                # versioned JSON written by the app, opaque to the Core, ≤ 4 KiB
 
 Animation.layers: tuple[AnimationLayer, ...] = ()   # evaluated in order above the base
+Animation.next_layer_id: int = 1
 ```
 
-- **Validation (Core):** a channel at most once per layer (keyed or sampled, not both); finite values; weights in
-  0…1; `mode` from a closed tuple; `values` length ≤ a cap (`PROVISIONAL` 216 000 = 2.5 h at 24 fps); ObjectId
-  remap on load and dead-object rules exactly as for base tracks (AD-046 §3.4) [V the existing rules].
-- **The Core stores, validates, remaps, version-gates.** It does not evaluate, interpret `source`, or enforce
-  `locked` (as with `kind` today: "The Core does not interpret `kind` or `ref`" [V `core/animation.py:105`]).
+- **Validation (Core):** a layer holds keyed `tracks` or `samples`, not both — a sampled layer is read-only by
+  construction, so no `locked` flag (DEVCHAT-001 SO-1); ids unique and below `next_layer_id`; a channel at most once
+  per layer; finite values; weights in 0…1; `mode` and `outside` from closed tuples; `values` length ≤ a cap
+  (`PROVISIONAL` 216 000 = 2.5 h at 24 fps); ObjectId remap and dead-object rules exactly as for base tracks (AD-046
+  §3.4) for `tracks`, `samples` **and** `channel_weights`, including two deleted objects meeting on one dead channel
+  (named test, SO-1).
+- **The Core stores, validates, remaps, version-gates.** It does not evaluate or interpret `source` (as with `kind`
+  today: "The Core does not interpret `kind` or `ref`" [V `core/animation.py:105`]).
+- **`source` (app, JSON `mirai-capture-source/1`, `PROVISIONAL`):** role (capture / hand), take file name and SHA-256,
+  video offset, **the fps used at import** (`set_settings(fps=…)` [V `controllers/animation.py:355`] can change the
+  rate later; the samples then no longer match the video and the panel says so), profile content hash, vocabulary id;
+  for a hand layer, the take SHA-256 its keys were made on. Unreadable text means „Herkunft unbekannt“ and never stops
+  evaluation (SO-1).
 - **Values stay in the kind's unit**: whole percent for jaw / lid / morph, degrees for gaze. The importer writes
   rounded percent (D4) — 1 % of a 1 cm target is 0.1 mm `[arithmetic]`, below MediaPipe's noise `[H]`.
-- **Evaluation (app, §7):** per channel `v = base(t)` (the base track, or the kind's rest value when no base track
-  exists, never the control's current value, which would feed the previous frame back in) `[R]`; then per layer in
-  order, skipping muted ones: `replace: v += W·(s − v)`, `add: v += W·a`, with `W = weight · channel_weight`; the kind
-  clamps and rounds once at the end.
+- **Evaluation (app, §7):** per channel `v = base(t)` — the base track, or the kind's rest value when no base track
+  exists, never the control's current value, which would feed the previous frame back in; for gaze the rest is 0° / 0°
+  in mode „Ziel“, because evaluating a gaze channel sets „Ziel“ [V `GazeKind` docstring] (SO-1). Then per layer in
+  order, skipping muted ones and frames outside a track under `outside = "none"`: `replace: v += W·(s − v)`,
+  `add: v += W·a`, with `W = weight · channel_weight`; the kind clamps and rounds once at the end.
 - **Keying with a layer:** the diamond keys the **active layer** (the hand layer when a capture layer exists, else the
-  base, as today). In an additive layer it stores the offset `desired − value without this layer` at that frame, so
-  "set the mouth to 60 % here" works the same with or without capture `[R]`.
-- **Re-take:** replaces the capture layer's `samples` and `source`, nothing else (one Undo step).
+  base, as today). In an additive layer the key stores `a = (desired − below) / W`, `below` being the value of the base
+  and the lower layers at that frame; keying is refused while the layer is muted or `W = 0` (SO-1.1: the first
+  version stored `desired − below`, which gives 40 instead of 60 for below 20 and W 0.5).
+- **Two takes in one scene** (SO-1.2): with `outside = "none"` a capture layer acts only on its own frames, so take B
+  from frame 100 leaves take A at frame 2 alone.
+- **Re-solve and re-take (P-7, SO-1.3):** a re-solve of the same take replaces the capture layer's samples (and
+  `source`); the hand layer stays valid. A **different** take replaces samples and `source` too; the existing hand
+  layer stays, is shown as „aus früherer Aufnahme“ (its `source` names another take), and new keys go into a new hand
+  layer, so keys made on two takes never mix in one layer. One Undo step each.
+- **Unbound expressions** (SO-1.5): weights of names that have no Gollum target yet are kept as samples on kind
+  `expression`, ref `(name,)`, object = the head. The app does not know that kind, so it is not live and is kept (D7)
+  [V `channels.is_live`, `core/animation.py:105`]. Binding a target later converts that channel to `morph (layer_id,)`
+  in one Undo step; no re-solve from take and profile, which live outside Git.
+- **App code that reads only `animation.tracks` today** and must become layer-aware, named so slice 3 cannot miss one
+  (unchanged, a scene with only a capture layer plays nothing and never gets the C1 hold) [V
+  `controllers/animation.py`]: `evaluate` (returns early without base tracks, line 244), `live_posing`,
+  `live_morph_objects`, `key_state`, `track_rows`, `manual_edit`.
 
 ### 5.5 Core: combination drivers (format 25, SO-2)
 
-Additive to `MorphDriver` (AD-045 R4 route "additive fields") `[R]`:
+`MorphDriver` today: `kind`, `bone` (mandatory), `a`, `b`; `from_dict` accepts exactly these four keys [V
+`core/mesh.py:134`]. Additive extension as **one nested optional value** instead of six flat fields, so impossible
+combinations cannot be written (DEVCHAT-001 SO-2.4):
 
-| Field | Meaning |
-|---|---|
-| `kind`, `bone`, `a`, `b` | unchanged: the first source |
-| `kind2`, `bone2`, `a2`, `b2` | optional second source, same ramp semantics |
-| `layer` / `layer2` | the source target when the kind is the new `morph` |
-| `combine` | `"product"` (Maya Multiplication) or `"lowest"` (Maya Lowest weighting) `[L]`; switchable per target (P-8) |
+```python
+@dataclass(frozen=True)
+class DriverSource:               # the shape of today's first source, plus the morph kind
+    kind: str                     # DRIVER_KINDS, now with "morph"
+    bone: BoneId | None = None    # for jaw / lid / gaze kinds
+    layer: LayerId | None = None  # for "morph": the source target on the same mesh
+    a: float = 0.0
+    b: float = 1.0
 
-- New source kind `morph`: another target's **non-driven** weight (manual or animated). A driven target is refused as a
-  source (no chains, no cycles) — the Core validates it on the mesh it belongs to `[R]`.
+MorphDriver(kind, bone | layer, a, b, second: DriverSource | None = None, combine: str | None = None)
+```
+
+- `combine` ∈ {`"product"` (Maya Multiplication), `"lowest"` (Maya Lowest weighting)} `[L]`, valid only when
+  `second` exists; switchable per target (P-8). A driver that uses none of the new parts is written with exactly
+  today's four keys (byte-identical files).
+- **Source value of `morph`:** `f = weight / 100`, negative counts as 0, above 100 % as 1; then the existing `a` / `b`
+  ramp (SO-2.5).
+- **No chains, both directions** (SO-2.3): a driven target is refused as a `morph` source, and a target that is a
+  `morph` source is refused a driver. A deleted source target is a **dead source** (like a missing bone, AD-045 §4.3),
+  not a refused delete.
+- **Attach** (SO-2.1): `mesh_assembly.py` carries the driver with `replace(info, name=name)` [V line 284]. That is
+  right for BoneIds (one scene rig) and wrong for LayerIds, which are per mesh; the reviewer's probe gave a source id 1
+  the id 4 on attach, while id 1 there is another target. `layer` / `second.layer` are remapped after all layers of the
+  result are allocated; a source outside the attached set becomes dead. Named test.
+- **Refresh** (SO-2.2): `update_driven` runs after a pose change, a link change, History and load, **not** after a
+  morph weight change [V callers `application.py:1248`, `:2353`, `:3441`, `controllers/morph.py:320`, `:1061`;
+  `MorphController.set_weight` has none]. With kind order jaw → lid → morph, „smile × jaw“ would use the previous
+  frame's smile. One refresh at the end of `AnimationController.evaluate` and one after a manual weight change. The C1
+  hold keeps `driven_objects` only while a posing track is live [V `controllers/animation.py:416`]; it is extended to
+  targets driven through a `morph` source while a morph track or a capture layer is live.
 - `DRIVER_KINDS` gains `morph` → format 25 by the AD-045 R4 rule (a new kind = new format, fail-closed) [V doc].
-- Evaluation stays a derived overlay, read **after** animation and layers set the weights (§7) `[R]`.
-- The solve never sees correctives: the performer set stays linear (Lewis §3.3 `[L]`); what the linear sum misses on
-  the performer (e.g. smile × jaw open) is exactly what the gap view shows, and a combination corrective on Gollum is
-  the artist's answer to it.
+- Evaluation stays a derived overlay, read **after** animation and layers set the weights (§7).
+- The solve never sees correctives: the performer set stays linear (Lewis §3.3 `[L]`). The gap view is a **hint**
+  where a combination corrective may help, not a measurement of it: a least-squares solve can spread part of a missing
+  combination over other weights, so the artist's eye decides (SO-2, wording).
 
 ### 5.6 Residual (slice 5, SO-3)
 
-- A per-frame Gollum-space displacement of what the character set does not carry, computed with the existing hybrid
-  (`retargeter.frame`) from the performer residual, stored as a cache `<scene>.capture/<layer-name>.residual.npz`
-  (float32, VertexId-keyed, plus the inputs' SHA-256s); 3775 V × 3 × 4 B × 1800 frames ≈ 82 MB per minute on Head_14
-  `[arithmetic]` (Head_09: 65 MB, research §9.3).
-- Applied as the **last term of the morph stage** (`p = b + Σ(w/100)·d + r·R(t)`), before skin — a surface-chain
-  contract change, hence SO-3.
-- Strength `r` (0…100 %) is an app channel kind `residual` (object, `()`), keyable like a morph weight. The Core does
-  not interpret kinds [V `core/animation.py:105`], so this needs no format of its own; an older build keeps the track as
-  not live `[V is_live]`.
-- "Bake frame into a target": copies `R(t)` into a new target (one Undo step); the artist then shapes it, binds it as a
+- **Definition** (DEVCHAT-001 SO-3.1): `R(t) = transfer( x(t) − n − Σ_{k bound} w_k(t)·d_k )` — the performer's
+  motion that the **bound** names do not carry, taken to Gollum by the existing hybrid (`retargeter.frame`, jaw
+  removed). An expression without a Gollum target therefore lands in `R` and in the Gollum-side gap view instead of
+  vanishing (the first version used the performer residual over all names, which stays ≈ 0 for an unbound expression).
+  `R` is **not** compared with Gollum's sculpted targets: it would then undo the artist's deliberate changes. Cache
+  inputs: take, profile content hash, the mapping, Gollum's topology and the list of bound names — not the target
+  shapes.
+- **Follows the capture layer** (SO-3.2): the layer's mute, weight and region weights scale `R`, so a muted mouth
+  loses its residual motion too. Region weights need a per-vertex mask on Gollum: the Face Mapping regions of the head
+  (AD-052, mapping-owned, artist overrides kept) `PROVISIONAL`; channel → region from the vocabulary table.
+- **Storage** (SO-3.3, SO-1.4): `.npy` (float32 frames × V × 3, memory-mapped — NumPy ignores `mmap_mode` for `.npz`
+  and returns a normal array [V probe, NumPy 2.5]) plus a small JSON (inputs' hashes, VertexId order, capture layer id)
+  in `<scene>.capture/layer-<id>/`, named by the layer id, never its name (renames, duplicates, characters Windows
+  forbids). ≈ 82 MB per minute on Head_14 `[arithmetic]` (Head_09: 65 MB, research §9.3).
+- Applied as the **last term of the morph stage**, `p = b + Σ(w/100)·d + r·m·R(t)` (`m` = the capture layer's
+  strength incl. the region mask), before skin — position agreed by the reviewer.
+- **Strength `r`** (0…100 %): app channel kind `residual`, ref `(layer_id,)`, object = the head; keyable. The Core does
+  not interpret kinds [V `core/animation.py:105`], so no format of its own; an older build keeps the track as not live
+  [V `is_live`].
+- **Surface identity** (SO-3.4): `MixSurface.update` and `mix_of` compare only weights [V `morph_mix.py:243`,
+  `morph_targets.py:784`]; with `R` the take, frame and strength join the comparison, or picking accepts a stale
+  surface. The reference `morph_mix.evaluate` [V line 82] gains the term; `bake_mix` [V `controllers/morph.py:670`]
+  leaves `R` out (stated in its UI text).
+- **Cost** (SO-3.5): any topology edit makes the cache stale, so the residual is off until a rebuild (≈ 2.5–5 min per
+  minute of take on the reference PC, research §9.1 `[H]`); a stale cache is not applied and says so. Save As does not
+  copy the cache; it is reported as missing.
+- „Bild als Ziel backen“: copies `R(t)` into a new target (one Undo step); the artist then shapes it, binds it as a
   combination corrective or leaves it as a one-off.
-- A stale cache (inputs' hashes differ) is not applied and says so.
 
 ### 5.7 Gap view (derived, app only)
 
@@ -404,15 +490,26 @@ Additive to `MorphDriver` (AD-045 R4 route "additive fields") `[R]`:
 - **Gollum side (slice 5):** the same per-region magnitude of `R(t)` on Gollum's surface.
 - Never saved; recomputed from profile + take (cheap, §12).
 
-### 5.8 Video and timeline sync (slice 3, app, AD-047 addendum)
+### 5.8 Video and timeline sync (slice 3) — a contract change (SO-5.2)
 
-- The capture layer's `source` holds the take reference and an integer offset. When the take's video is loaded in the
-  lane, **the video is the master clock while playing** (decoding cannot hold an exact rate; the timeline follows the
-  frame shown); scrubbing the timeline seeks the video with the existing coalesced exact seeks [V AD-047 §7].
-- Mapping by time, not by index: `t = (frame − start) / fps + offset / fps`; the importer resamples the take's real
-  times [V AD-050 §3] onto the animation's frames. Animation frame N+1 ↔ video frame N holds only when the rates match
-  [V AD-047 §15].
-- Nothing about the video is saved beyond the reference string (AD-047 stays session-only).
+„The video is the master clock“ changes two decided behaviours: `AnimationController.tick` keeps its own time (AD-046
+D8) [V `controllers/animation.py:217`], and video and timeline are deliberately separate (AD-047 §15) [V doc]. It is
+therefore its own item, an AD-047 addendum and an AD-046 D8 amendment when slice 3 builds it (DEVCHAT-001 SO-5.2).
+`PROVISIONAL` answers:
+
+- **Who supplies the time:** `Application` forwards the video's shown frame to the `AnimationController` each tick
+  (controllers do not import each other, AD-027); any new `AppServices` member names its reason (AD-027).
+- **When:** only while a capture layer's take matches the loaded video (SHA-256) and „Synchron“ is on; otherwise both
+  run separately as today.
+- **Mapping by time, not by index:** `t = (frame − start) / fps + offset / fps` with the fps recorded at import
+  (§5.4); the importer resamples the take's real times [V AD-050 §3]. Animation frame N+1 ↔ video frame N holds only
+  when the rates match [V AD-047 §15]. With different rates the shown animation frame is `round(t · fps)`: frames may
+  repeat or skip, never drift.
+- **Loop:** animation loop on → the video seeks to the range start; off → playback stops at the end of the range and
+  the video pauses. Whichever ends first (range or video) stops both.
+- **Video removed:** the timeline falls back to its own clock at the current frame, no jump.
+- Scrubbing the timeline seeks the video with the existing coalesced exact seeks [V AD-047 §7]. Nothing about the
+  video is saved beyond the take reference in `source` (AD-047 stays session-only).
 
 ---
 
@@ -458,15 +555,16 @@ Minimize over `w ∈ [lo, hi]^K`:
 
 ## 7. Evaluation order (surface chain unchanged in order)
 
-1. Per channel: base → capture (replace) → hand (add) → clamp / round (§5.4). Kind order as today: jaw → lid → morph →
-   gaze [V `channels.py:36`].
-2. Drivers: single and combination, from the control values and the non-driven morph weights (§5.5). A driven
-   target's own tracks stay skipped [V `MorphKind.apply_all`].
+1. Per channel: base → layers in order (capture replace, hand add) → clamp / round (§5.4). Kind order as today: jaw →
+   lid → morph → gaze [V `channels.py:36`].
+2. Drivers: single and combination, from the control values and the non-driven morph weights (§5.5), refreshed once
+   at the end of `evaluate` and after a manual weight change (SO-2.2). A driven target's own tracks stay skipped [V
+   `MorphKind.apply_all`].
 3. Morph mix `b + Σ(w/100)·d` [V], then the residual term (§5.6, only with a valid cache and `r > 0`).
 4. Skin, SubD [V `surface_chain.py`].
 
-The C1 surface hold (AD-046) and `MixSurface.update` (only changed slots) [V] stay the performance guards; a capture
-changes most weights every frame, which is the measured case in §12.2.
+The C1 surface hold (AD-046, extended in §5.5) and `MixSurface.update` (only changed slots) [V] stay the performance
+guards; a capture changes most weights every frame, which is the measured case in §12.2.
 
 ---
 
@@ -474,18 +572,19 @@ changes most weights every frame, which is the measured case in §12.2.
 
 | Where | What |
 |---|---|
-| `src/core/animation.py` | `AnimationLayer`, `SampledTrack`, `Animation.layers`, validation, remap, (de)serialization (format 24) |
-| `src/core/mesh.py` | `MorphDriver` second source, `combine`, `morph` source kind (format 25) |
+| `src/core/animation.py` | `AnimationLayer`, `SampledTrack`, `Animation.layers`, `next_layer_id`, validation, remap, (de)serialization (format 24) |
+| `src/core/mesh.py` | `DriverSource`, `MorphDriver.second` / `combine`, `morph` source kind, no-chain check (format 25) |
 | `src/core/serialization.py` | the two version constants and cascade rows |
-| `src/mirai/performer/` (new) | profile read / write, ROM shape builder, One-Euro, solver, gap maths (pure, headless-tested) |
-| `src/mirai/capture/` (new) | importer (worker, reusing the `face_retarget/worker.py` pattern), layer evaluation helpers, re-take, video sync glue |
-| `src/mirai/animation/` | layer-aware `evaluate`, active-layer keying; kinds unchanged except the new `residual` kind (slice 5) |
-| `src/mirai/face_mapping*.py`, `controllers/face_map_room.py` | `character_set` block, batch proposal, protection |
-| `src/mirai/morph_drivers.py`, `morph_mix.py` | combination evaluation; residual term (slice 5) |
+| `src/mirai/mesh_assembly.py` | Attach remaps `morph` sources (§5.5) |
+| `src/mirai/performer/` (new) | profile read / write, content hash, ROM shape builder, One-Euro, solver, gap maths (pure, headless-tested) |
+| `src/mirai/capture/` (new) | importer (worker, reusing the `face_retarget/worker.py` pattern), `source` JSON, layer evaluation helpers, re-take, video sync glue |
+| `src/mirai/animation/` | layer-aware `evaluate` and the five other readers of `animation.tracks` (§5.4), active-layer keying; kinds unchanged except the new `residual` kind (slice 5) |
+| `src/mirai/face_mapping*.py`, `controllers/face_map_room.py` | `character_set` inside the `FaceMapping` value, batch proposal, states, name check |
+| `src/mirai/morph_drivers.py`, `morph_mix.py`, `morph_targets.py` | combination evaluation and refresh; residual term and surface identity (slice 5) |
 | `src/viewport/` | nothing new: two `GLReferenceLines` (tracked / rebuilt), `GLPointOverlay` colours [V] |
 | `src/gui/` | performer panel, layer rows in the timeline, gap strip; Animation work area (AD-030 §16) |
-| Sidecars | `<scene>.facemap.json` `character_set` (SO-4); `<scene>.capture/*.residual.npz` (slice 5) |
-| Personal, git-ignored | `performers/*.performer.npz`, takes and videos (Manu's rule) |
+| Sidecars | `<scene>.facemap.json` `character_set` (SO-4); `<scene>.capture/layer-<id>/` residual `.npy` + JSON (slice 5) |
+| Personal, git-ignored | `performers/*.performer.npz`, takes and videos (Manu's rule); `*.capture/` (rule added in slice 1 whatever P-11 says); scenes with a capture layer per P-11 |
 | `experiments/` | `track_to_keys.py` stays until P-10; archived after slice 3 with a date |
 
 No key bindings in any slice (CLAUDE.md; Manu approves keys in practice).
@@ -498,10 +597,13 @@ No key bindings in any slice (CLAUDE.md; Manu approves keys in practice).
   free number [V AD-046 §5.3]; if another AD claims 24 first, these shift. Each is written only when its content
   exists (the writer cascade picks the lowest version that holds the content [V `serialization.py`]): a scene without
   layers and without combination drivers stays byte-identical to today's writer `[R, test]`.
+- Fixed before 24 is built (DEVCHAT-001 SO-1): layer `id` and `next_layer_id`, `outside`, tracks-or-samples, no
+  `locked`, `source` as versioned app JSON. Fixed before 25 (SO-2): the nested `second`, `layer` for `morph` sources.
 - An older build refuses a 24/25 file (fail-closed) [V the cascade's load rule]; CORE_V1_FREEZE §7 steps apply to
   both (contract tests, precedent list, one AD each = this one).
-- Sidecars: `mirai-face-mapping/1` gains an optional block; today's reader keeps unknown top-level keys [V `face_mapping_files.py:141`], so
-  no version bump `[H — SO-4 to confirm]`.
+- Sidecars: `mirai-face-mapping/1` gains an optional block; today's reader writes unknown top-level keys back [V
+  `face_mapping_files.py:141`], so no version bump — agreed by the reviewer (SO-4), with one accepted exception: a new
+  proposal on a `refused` profile (`raw = None`) drops them, and such a profile belongs to another head.
 - New file kinds: `mirai-performer/1` (personal) and the residual cache; neither is read by the scene loader.
 
 ---
@@ -510,14 +612,15 @@ No key bindings in any slice (CLAUDE.md; Manu approves keys in practice).
 
 | Action | Undo | Notes |
 |---|---|---|
-| Performer room: neutral range, expression pick, L/R split | `PerformerCommand` (immutable profile value swap, `FaceMappingCommand` pattern) while the room is open | The file is written on "Speichern"; leaving unsaved asks |
+| Performer room: neutral range, expression pick, L/R split | a **room-local history** that ends with the room (the Knife's isolated history, AD-017) | The profile is not scene data (E-i); on the scene History, Ctrl+Z would later change a profile nobody sees (SO-5.1). Saved on „Speichern“; leaving unsaved asks |
 | Solve variants, gap view on/off | none (view state) | |
-| Character-set proposal run | one `CompositeCommand` (target deltas + facemap block) | Protected targets untouched |
-| "Vorschlag übernehmen" on a protected target | one `CompositeCommand` | Explicit, per target |
-| Import / re-take / re-solve | one `AnimationCommand` | Replaces the capture layer's samples and source only |
+| Character-set proposal run | one `CompositeCommand` (target deltas + `FaceMappingCommand`; the block is in the value, §5.3) | Protected targets untouched |
+| „Vorschlag übernehmen“, „behalten“, bind an existing target, „nur Topologie“ group | one `CompositeCommand` / `FaceMappingCommand` each | Explicit |
+| Import / re-solve / re-take | one `AnimationCommand` | Replaces the capture layer's samples and `source`; a new take may add a hand layer (§5.4) |
+| Binding a target converts its `expression` channel to `morph` | one `AnimationCommand` (bundled with the binding) | |
 | Layer weight, mute, channel or region weight | one `AnimationCommand` per release | Region = all its channels in one step |
 | Key edits in the hand layer | one `AnimationCommand` each (as today) | |
-| Combination driver edit | the existing driver command (`set_morph_driver` [V]) | |
+| Combination driver edit | the existing driver command (`set_morph_driver` [V `application.py:6988`]) | |
 | Residual strength key / bake a frame | `AnimationCommand` / `MeshDeltaCommand` | Cache build has no Undo (derived) |
 | Playback, scrubbing, video sync | none (AD-046, AD-047) | |
 
@@ -526,22 +629,28 @@ No key bindings in any slice (CLAUDE.md; Manu approves keys in practice).
 ## 11. Survival: topology edits, save / load, scenario test
 
 - **Topology edits on the head** (Loop Insert, Knife …): targets are point layers and follow AD-025's rules [V AD-025];
-  channels, layer bindings and drivers refer to `LayerId`s, which survive [V]; the content hash marks touched proposals
-  as protected (§5.3).
-- **Target deleted:** its tracks and samples become not live (AD-046 D7 pattern), its character-set entry dead; Undo
-  restores both.
-- **Head object deleted:** dead-object rules as for base tracks [V AD-046 §3.4].
-- **Save / load:** layers and samples round-trip bit-exact; ObjectId remap identical to base tracks.
+  channels, layer bindings and drivers refer to `LayerId`s, which survive [V]; proposals touched only by new vertices
+  show as „nur Topologie geändert“, others as protected (§5.3); the residual cache goes stale (§5.6).
+- **Target deleted:** its tracks and samples become not live (AD-046 D7 pattern), its character-set entry dead, a
+  `morph` source on it dead (§5.5); Undo restores all.
+- **Head object deleted:** dead-object rules as for base tracks [V AD-046 §3.4]. **Attach** of a head with
+  combination drivers remaps `morph` sources (§5.5).
+- **Save / load:** layers, samples and channel weights round-trip bit-exact; ObjectId remap identical to base tracks.
+  **Scene and sidecar restored separately:** the `layer_name` check stops writes (§5.3). **Save As:** the residual
+  cache is not copied and is reported as missing.
+- **Two takes in one scene:** each capture layer acts on its own frames (`outside = "none"`).
+- **Scene fps changed after import:** the recorded import fps exposes it (§5.4).
 - **Performer profile changed or missing:** the capture layer keeps its weights; a re-solve is explicit; a missing
   profile only disables re-solve and the performer-side gap view.
 - **Character target re-sculpted after import:** look changes, the capture's samples are untouched (the core test of
   E-a).
 - **Scenario test (jaw-scenario pattern, `tests/test_jaw_control_scenario.py` [V]),** synthetic data only (a performer
-  built from the canonical face, no personal data): load Head_09 → build performer set → import a synthetic take →
-  hand key → Loop Insert on the head → Undo to the start / Redo to the end exact → save → load bit-exact → re-take
-  (capture replaced, hand layer kept) → sculpt a bound target (samples unchanged) → delete a target and Undo;
-  `face_regions` unchanged throughout; hand-run mutation checks (break the layer order, the replace formula, the remap)
-  must fail the test.
+  built from the canonical face, no personal data): load Head_09 → build performer set → import a synthetic take with
+  one unbound name → hand key on a half-weight layer (formula of §5.4) → Loop Insert on the head → Undo to the start /
+  Redo to the end exact → save → load bit-exact → re-solve (hand layer valid) → second take (old hand layer marked, new
+  keys in a new layer) → bind the unbound name (channel converted) → sculpt a bound target (samples unchanged) → delete
+  a target and Undo; `face_regions` unchanged throughout; hand-run mutation checks (break the layer order, the replace
+  formula, the keying formula, the remap) must fail the test.
 
 ---
 
@@ -577,7 +686,7 @@ conditioned is unknown `[H]`; slice 1 shows it.**
 | Capture layer, 30 channels × 1 min, whole-percent samples | 0.52 MB memory, 0.17 MB JSON, parse 3.5 ms [M] | ≈ same memory; parse ×2–4 [H] |
 | (rejected) same as `Key` objects | 8.4 MB, 1.36 MB JSON, `from_dict` 86 ms [M] | |
 | Face Mapping proposals, 33 shapes | ≈ 1.3 s [H: 33 × 40 ms, research §9.1] | 3–5 s [H] (after the one-time ≈ 61 s setup that Face Mapping already caches) |
-| Residual cache (slice 5) | 82 MB / min on Head_14 [arithmetic] | memory-mapped; the build ≈ 2.5–5 min / min of take [research §9.1, H] |
+| Residual cache (slice 5) | 82 MB / min on Head_14 [arithmetic] | memory-mapped `.npy` (§5.6); the build ≈ 2.5–5 min / min of take [research §9.1, H] |
 
 Undo of a re-take holds the old capture layer only; the other layers are shared by reference (frozen tuples) `[H, a
 slice-3 test measures it]`.
@@ -587,15 +696,15 @@ slice-3 test measures it]`.
 ## 13. Slices
 
 Every slice ends with a Praxistest on Head_14 (Manu's working scene, not in Git) and its own implementation note in
-this AD. Model suggestions follow the project rules.
+this AD. Model suggestions follow the project rules. Each slice carries the DEVCHAT-001 changes of its contract (§15).
 
 | Slice | Content | Core / format | DoD | Model |
 |---|---|---|---|---|
-| **1** | Performer room in the Animation area: load ROM take (video + `.facemesh.npz`), neutral range, one pick per expression (score-peak suggestion), L/R split, profile save to `performers/` (git-ignored); per-frame solve of any take; **side by side tracked vs rebuilt face** (two reference meshes), performer-side gap view + gap strip; switches 16 / 33, bounded / unbounded, filter off / on, prior off / on | none | headless tests of profile, solver (synthetic oracle), filter, gap maths; GL smoke for the two meshes; no personal data in tests; Praxistest §14.1 | Opus 5.5 high |
-| **2** | Character set: batch proposal of Gollum targets from the performer shapes through Face Mapping (`retargeter.frame` per shape, jaw removed), `character_set` block, protection by hash, "Vorschlag übernehmen" | none (sidecar block, after SO-4) | proposal run = one Undo step; an edited target survives a re-run; Praxistest §14.2 | Sonnet 5 high |
-| **3** | Core layers + sampled tracks (format 24); layer-aware evaluation and keying; importer in Mirai (worker) writing jaw / lid / gaze / morph through the capture layer; re-take; region mute; video sync; promotion of the `track_to_keys` mappings (P-10), archive of the script path | **yes, 24** (after SO-1) | scenario test §11; byte-identical files without layers; Praxistest §14.3 | Opus 5.5 xhigh |
-| **4** | Combination correctives (second source, `morph` source kind, product / lowest) | **yes, 25** (after SO-2) | driver round-trip, no-chain refusal, mutation checks; Praxistest §14.4 | Opus 5.5 high |
-| **5** | Gollum-side gap view; residual cache, strength channel, bake a frame into a target | surface-chain contract (after SO-3), no format | stale-cache refusal; memory on the reference PC; Praxistest §14.5 | Opus 5.5 high |
+| **1** | Performer room in the Animation area: load ROM take (video + `.facemesh.npz`), neutral range, one pick per expression (score-peak suggestion), L/R split, room-local history, profile save to `performers/` (git-ignored, with `*.capture/`); per-frame solve of any take; **side by side tracked vs rebuilt face** (two reference meshes), performer-side gap view + gap strip; switches 16 / 33, bounded / unbounded, filter off / on, prior off / on | none | headless tests of profile (content hash), solver (synthetic oracle), filter, gap maths, room history; GL smoke for the two meshes; no personal data in tests; Praxistest §14.1 | Opus 5.5 high |
+| **2** | Character set: batch proposal of Gollum targets from the performer shapes through Face Mapping (`retargeter.frame` per shape, jaw removed), `character_set` in the `FaceMapping` value, states proposed / kept / artist, „nur Topologie“ group, name check, binding existing targets, „Vorschlag übernehmen“; **if P-12: a session-only preview** — a take's solved weights play on the bound targets while its video runs (no keys, nothing saved; it stays later as the look before an import) | none (sidecar block) | proposal run = one Undo step; an edited and a kept target survive a re-run; a Loop Insert gives „nur Topologie“; Praxistest §14.2 | Sonnet 5 high |
+| **3** | Core layers + sampled tracks (format 24, §5.4); layer-aware evaluation in all six readers, keying formula; importer in Mirai (worker) writing jaw / lid / gaze / morph / `expression` through the capture layer; re-solve / re-take with hand-layer rule; region mute; video sync as its own contract item (§5.8); promotion of the `track_to_keys` mappings (P-10), archive of the script path | **yes, 24** | scenario test §11; remap test incl. samples and channel weights; byte-identical files without layers; Praxistest §14.3 | Opus 5.5 xhigh |
+| **4** | Combination correctives (`second`, `morph` source kind, product / lowest, no chains both ways, Attach remap, refresh, C1 hold) | **yes, 25** | driver round-trip, Attach test, refresh test, mutation checks; Praxistest §14.4 | Opus 5.5 high |
+| **5** | Gollum-side gap view; residual of the bound names (§5.6), following the capture layer, `.npy` cache, surface identity, strength channel, bake a frame into a target | surface-chain term, no format | stale-cache refusal; Save As reports the cache missing; memory on the reference PC; Praxistest §14.5 | Opus 5.5 high |
 
 **Later, not in this AD:** merge / bake layers with key reduction (Seol 2011 `[L]`); running the MediaPipe analysis
 from inside Mirai (AD-050 option 2); head / neck rotation (a bone-rotation kind); `jawForward/Left/Right`; tongue; Li 2010
@@ -603,7 +712,8 @@ fitting for a shorter ROM take.
 
 **Why slice 1 is in the app and not a Lab (P-3):** a Lab would have to rebuild the video lane, the face-mesh reader and
 overlay, the timeline and the work area — "Labs do not rebuild app capabilities" (project rule). Slice 1 touches no Core
-and no format, and every part of it stays in the final pipeline.
+and no format, and every part of it stays in the final pipeline. The reviewer agrees that slice 1 needs none of
+SO-1 … SO-4 and can start once SO-5.1 (room-local history, accepted above) and Manu's decisions are in place.
 
 ---
 
@@ -647,15 +757,19 @@ im Ordner `recordings/`, nichts davon geht ins Git.
 
 ### 14.2 Slice 2 (Umriss): Gollum-Ziele vorschlagen und schützen
 
-Vorschläge für alle Ausdrücke machen lassen; ein Ziel (z. B. Lächeln links) von Hand nachformen; „Neu vorschlagen“ →
-dein Ziel bleibt, die anderen werden neu; „Vorschlag übernehmen“ nur auf Wunsch.
+Vorschläge für alle Ausdrücke machen lassen; ein Ziel (z. B. Lächeln links) von Hand nachformen, ein anderes
+„behalten“, ein schon vorhandenes Gollum-Ziel einem Ausdruck zuweisen; einen Loop durch den Mund einfügen →
+„nur Topologie geändert“ erscheint getrennt; „Neu vorschlagen“ → deine geformten und behaltenen Ziele bleiben;
+„Vorschlag übernehmen“ nur auf Wunsch. Falls du P-12 mit Ja beantwortest: eine Aufnahme als Vorschau auf Gollum
+abspielen (keine Keys, nichts gespeichert).
 
 ### 14.3 Slice 3 (Umriss): Aufnahme importieren, Hand-Ebene, neue Aufnahme
 
 Test-Aufnahme in Mirai importieren, Video läuft synchron mit der Zeitleiste. **Ein umgeformtes Gollum-Ziel ändert das
 Aussehen, aber nicht das Timing** (die Kurve in der Zeitleiste bleibt gleich). An zwei Stellen von Hand korrigieren
-(Hand-Ebene). Region „Mund“ stumm schalten und wieder an. Dieselbe Aufnahme neu rechnen → **deine Handkorrektur
-bleibt**. Eine neue Aufnahme laden → Handkorrektur bleibt und wird als „aus früherer Aufnahme“ markiert.
+(Hand-Ebene), einmal bei halber Ebenen-Stärke (der Wert muss trotzdem genau stimmen). Region „Mund“ stumm schalten und
+wieder an. Dieselbe Aufnahme neu rechnen → **deine Handkorrektur bleibt**. Eine andere Aufnahme laden → die alte
+Hand-Ebene bleibt, ist als „aus früherer Aufnahme“ markiert, neue Korrekturen landen in einer neuen Hand-Ebene.
 
 ### 14.4 Slice 4 (Umriss): Kombinations-Korrektur
 
@@ -668,27 +782,43 @@ Lückenansicht auf Gollum; Rest-Ebene 0 → 100 % auf einer Stelle mit Lücke; e
 
 ---
 
-## 15. Independent second opinion (record)
+## 15. Independent second opinion (record and disposition)
 
-Requested on 2026-12-25 from the planning project "Mirai Bastel" (handoff stop point: every `src/core` change,
-format change and shared-contract change). That project is not reachable from this one, so Manu carries the request
-over by hand and brings the answer back. The request text is the project file
-`ad053_2026-12-25/SECOND_OPINION_REQUEST_AD-053.md`. **Status: answer pending.** The first-pass answer is archived
-unedited before any discussion (AGENTS.md §6), then summarized here with what changed.
+**Request:** 2026-12-25, to the planning project "Mirai Bastel" (handoff stop point: every `src/core` change, format
+change and shared-contract change). That project is not reachable from this one, so Manu carried the request over by
+hand; the separate request file did not reach the reviewer, who worked from this section's questions.
+**Answer:** [DEVCHAT-001](../archive/performance_capture/reviews/AD-053_REVIEW_DEVCHAT_001.md) (2026-12-25, on
+`9d5a5a24`), archived verbatim before any discussion (AGENTS.md §6). **Verdict: ACCEPT WITH CHANGES** — the
+foundation holds (two sets with shared names, weights solved on geometry, capture below hand work); the changes concern
+what is expensive to correct once a format or shared contract exists.
 
-| # | Question | Contract touched | Status |
-|---|---|---|---|
-| SO-1 | Core `Animation.layers` + `SampledTrack` (§5.4): is a layer record in the Core the right home, is `source` as opaque text acceptable, should `locked` be Core or app, is "rest value, not current value" as the base of an untracked channel right? | AD-046 animation data, format 24 | pending |
-| SO-2 | `MorphDriver` second source, `combine`, `morph` source kind, no chains; drivers read after layers (§5.5, §7) | AD-045 / Core / format 25 | pending |
-| SO-3 | Residual as the last morph-stage term before skin; strength as an app kind (§5.6) | Surface chain (AD-028 §5.1) | pending |
-| SO-4 | `character_set` block in the facemap sidecar with hash protection (§5.3); no sidecar version bump | AD-051 sidecar contract | pending |
-| SO-5 | AD-027 controller pattern reused unchanged (rooms, `AppServices`, commands) — named for completeness | AD-027 | pending |
+**Disposition (2026-12-25, agent):** every finding was checked against the code at the baseline and holds [V: the
+line references in §5.4–§5.8]; every required change is **accepted** and worked into this AD. None is rejected.
+
+| Review item | Disposition | Where |
+|---|---|---|
+| SO-1 four sub-questions: Core home, opaque `source` as versioned JSON (+ import fps), drop `locked` (tracks or samples), rest value as base (gaze 0°/0° in „Ziel“) | accepted | §5.4 |
+| SO-1.1 keying formula ignores `W` | accepted: `(desired − below) / W`, refused when muted or `W = 0` | §5.4, scenario §11 |
+| SO-1.2 „held outside“ breaks two takes | accepted: `outside` none / hold, default none | §5.4, §11 |
+| SO-1.3 P-7 has no storage | accepted: hand layer `source` names its take; new take → new hand layer | §5.4, P-7 |
+| SO-1.4 layers need a stable id | accepted: `id` + `next_layer_id`; cache folder by id | §5.4, §5.6 |
+| SO-1.5 unbound weights lost | accepted: `expression` channels, converted on binding | §5.4, §10 |
+| SO-1 tests (remap of samples / channel weights; six readers of `animation.tracks`) | accepted, named | §5.4, §13 |
+| SO-2 agreements; 2.1 Attach remap; 2.2 refresh + C1 hold; 2.3 no chains both ways, dead source; 2.4 nested `second`; 2.5 source value; „exactly“ → hint | accepted | §5.5, §7 |
+| SO-3 position agreed; 3.1 residual over bound names only, not against sculpted targets; 3.2 follows the capture layer, region mask; 3.3 `.npy` not `.npz`; 3.4 surface identity, `bake_mix`; 3.5 staleness and Save As | accepted | §5.6, §11, §12.2 |
+| SO-4 home and no version bump agreed; 4.1 block inside the `FaceMapping` value; 4.2 „behalten“ + „nur Topologie“; 4.3 `layer_name` check; 4.4 binding existing targets; 4.5 AD-051 §8 sentence, content hash of shapes | accepted (AD-051 §8 amended in slice 2; cross-link line now) | §5.2, §5.3, §9 |
+| SO-5 agreed for rooms / wiring / commands; 5.1 room-local performer history; 5.2 video master clock as its own contract item; `AppServices` reasons | accepted | §5.8, §10, §13 |
+| Privacy: performance weight curves in tracked scenes; `*.capture/` ignore rule | ignore rule accepted for slice 1; the curves are Manu's call | §8, **P-11** |
+| Order: session-only preview on Gollum in slice 2, before format 24 | proposed to Manu | §13, **P-12** |
+| Slice 1 needs none of SO-1 … SO-4 | agreed | §13 |
+
+A later change to these contracts beyond what this section records needs a new review.
 
 ---
 
 ## 16. Entscheidungen für Manu (Deutsch)
 
-Eine Frage pro Punkt. „Wie empfohlen“ für alle oder einzeln genügt.
+Eine Frage pro Punkt. „Wie empfohlen“ für alle oder einzeln genügt. P-11 und P-12 kamen aus der Zweitmeinung dazu.
 
 | Nr | Frage | Empfehlung | Was das für dich heißt |
 |---|---|---|---|
@@ -696,16 +826,19 @@ Eine Frage pro Punkt. „Wie empfohlen“ für alle oder einzeln genügt.
 | P-2 | Sollen die Ausdrücke ARKits Namen tragen (33 Stück), mit einem Schalter 16 / 33 im ersten Test? | Ja | Du spielst einmal ca. 23 Bewegungen vor; dein Test entscheidet, ob 16 reichen |
 | P-3 | Soll Slice 1 direkt in Mirai gebaut werden statt in einem Lab? | Ja, in Mirai | Kein Nachbau von Videoleiste und Zeitleiste; kein Kern- und Formatwechsel in Slice 1 |
 | P-4 | Soll dein Darsteller-Profil eine eigene Datei in einem git-ignorierten Ordner sein? | Ja | Dein Gesicht ist nie in der Szene und nie im Git; das Profil passt auch zu anderen Figuren |
-| P-5 | Sollen Gollum-Ziele über „Gesicht zuordnen“ vorgeschlagen werden, und ist ein von dir geformtes Ziel dann geschützt? | Ja, geschützt | Ein neuer Vorschlag überschreibt nie deine Arbeit; übernehmen nur auf Klick |
-| P-6 | Darf der Kern Animations-Ebenen bekommen (Dateiformat 24), nach der Zweitmeinung? | Ja | Ältere Mirai-Versionen öffnen solche Szenen nicht mehr; Szenen ohne Ebenen bleiben gleich |
-| P-7 | Soll eine neue Aufnahme deine Hand-Ebene behalten und sie als „aus früherer Aufnahme“ markieren? | Ja | Nichts geht verloren; du siehst, wo das Timing nicht mehr passt |
+| P-5 | Sollen Gollum-Ziele über „Gesicht zuordnen“ vorgeschlagen werden, und sind von dir geformte oder „behaltene“ Ziele dann geschützt? | Ja, geschützt | Ein neuer Vorschlag überschreibt nie deine Arbeit; übernehmen nur auf Klick |
+| P-6 | Darf der Kern Animations-Ebenen bekommen (Dateiformat 24)? | Ja | Ältere Mirai-Versionen öffnen solche Szenen nicht mehr; Szenen ohne Ebenen bleiben gleich |
+| P-7 | Soll eine andere Aufnahme deine Hand-Ebene behalten, sie als „aus früherer Aufnahme“ markieren und neue Korrekturen in eine neue Hand-Ebene legen? | Ja | Nichts geht verloren, alte und neue Korrekturen mischen sich nicht; dieselbe Aufnahme neu rechnen lässt alles gültig |
 | P-8 | Sollen Kombinations-Korrekturen kommen (Dateiformat 25), mit „Produkt“ und „Kleinster Wert“ umschaltbar? | Ja | Z. B. „Lächeln bei offenem Kiefer“ wirkt nur, wenn beides da ist |
 | P-9 | Soll die Rest-Ebene (was der Gollum-Satz nicht erklärt) erst ganz zuletzt kommen und optional bleiben? | Ja, zuletzt | Zuerst gute Regler; der Rest füllt nur Lücken |
 | P-10 | Dürfen die Kiefer-, Lid- und Blick-Zuordnungen aus `track_to_keys.py` in Slice 3 nach Mirai übernommen werden? | Ja | Danach brauchst du kein Skript und keine Szenen-Kopien mehr |
+| P-11 | Zählen die Gewichtskurven deiner Aufnahmen (wann du wie stark welchen Ausdruck machst, keine Gesichtsform) als persönliche Daten, die nicht ins Git dürfen? | Ja, wie persönlich behandeln | Szenen mit einer Aufnahme bleiben bei dir wie Head_14; im Git nur künstliche Test-Aufnahmen. Das Repository ist laut `.gitignore` öffentlich |
+| P-12 | Soll Slice 2 schon eine Vorschau zeigen: eine Aufnahme spielt auf Gollum, ohne Keys und ohne Speichern? | Ja | Du siehst, ob Gollum mit deiner Aufnahme überzeugt, bevor der Kern geändert wird; die Vorschau bleibt später als Blick vor dem Import |
 
 Schon entschieden oder kein neuer Punkt: **O-5** (Kiefer: gleicher Winkel oder gleiche Mundöffnung) bleibt in der
 Zuordnung von „Gesicht zuordnen“. **Kopfdrehung** und **seitlicher Kiefer** gehen bei dieser Lösung noch nicht auf
-Gollum über; das kommt später und ist hier nur notiert.
+Gollum über; das kommt später und ist hier nur notiert. Die Zweitmeinung hat keine deiner Fragen umgeworfen; sie hat
+die Technik darunter an mehreren Stellen genauer gemacht (§15).
 
 ---
 
@@ -719,7 +852,8 @@ speech / phoneme systems; real-time live puppeteering; head / neck rotation, lat
 
 **Stop points:**
 - Before building any slice: Manu's decisions §16.
-- Before slices 2–5: the second opinion for their contract (§15) recorded here.
+- The second opinion is recorded (§15); its accepted changes are part of each slice's contract. A further change to
+  these contracts needs a new review.
 - During a slice: the Development System §5 Haltepunkte; in particular a change to a decided behaviour of AD-045 /
   AD-046 / AD-047 / AD-051 beyond what this AD names.
 
@@ -730,7 +864,9 @@ speech / phoneme systems; real-time live puppeteering; head / neck rotation, lat
   (§12.1), region masks help more; the gap view and the "16 / 33" switch expose it.
 - `mouthClose` and the jaw split interact; observed in slice 1.
 - A new recording has different timing: hand keys stay valid only for a re-solve of the same take; across takes they
-  are kept and flagged, not retimed (P-7).
+  are kept and flagged, not retimed, and new keys go into a new hand layer (P-7).
+- Privacy: the weight curves of Manu's performance are saved in the scene, and scenes are tracked in a public
+  repository (`.gitignore`); P-11 decides how they are treated. The residual cache is ignored by `*.capture/`.
 - Proposals from the hybrid are a starting point; Gollum's anatomy (protruding mouth) needs the artist's sculpt
   (research §11.2). The design assumes that work happens; it does not avoid it.
 
@@ -738,6 +874,8 @@ speech / phoneme systems; real-time live puppeteering; head / neck rotation, lat
 
 ## References
 
+- Second opinion: [DEVCHAT-001](../archive/performance_capture/reviews/AD-053_REVIEW_DEVCHAT_001.md)
+  (planning project "Mirai Bastel", 2026-12-25), archived verbatim.
 - Repository: `AGENTS.md` §6, §7a, §8a, §4b; `CLAUDE.md`; `MIRAI_BASTEL_DEVELOPMENT_SYSTEM.md` §5, §7;
   `docs/architecture/CORE_V1_FREEZE.md` §7.
 - ADs: AD-025 (point layers), AD-027 (controllers), AD-028 §5.1 (surface chain), AD-030 §16 (work areas), AD-043 /

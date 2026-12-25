@@ -249,6 +249,7 @@ Schema and validation: design §7.1–§7.3 (binding for this AD). The profile n
 performer data or images. Recommended placement: a **sidecar** next to the scene file. There is no sidecar subsystem to
 reuse (AD-050 §7 is a proposal), so Phase 1 builds the minimal one below, following what `save_scene_file` already does
 for paint layers and likeness photos (files beside the scene, written in the same save).
+[AD-053 §5.3](AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md#53-character-set-a-block-in-the-face-mapping-sidecar-scenefacemapjson-mirai-face-mapping1-so-4) (2026-12-25, PROPOSED) adds a `character_set` block that stores a performer profile's content hash (no performer data); the sentence above is amended when it is built.
 
 ### 8.1 Identity of the target object
 
