@@ -228,6 +228,7 @@ Slice 1 is useful on its own (K1 „nur A“).
 Topology in the pose (MODELING_ON_DEFORMED_SURFACES stage 3, its own decision R-2); position edits of the **base** in
 the pose (S5 stays); combination correctives (two sources at once), in-between targets, gaze-angle sources, animation
 keys; DQ skinning.
+Combination correctives are proposed in [AD-053 §5.5](AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md#55-core-combination-drivers-format-25-so-2) (2026-12-25, PROPOSED).
 
 ## 10. Cost
 

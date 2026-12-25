@@ -316,6 +316,7 @@ zusammen mit dem Jaw-Open-Durchstich).
 
 Evaluation, playback, the timeline UI, the turntable, kinds other than the four named, Bézier or other curves, key
 selection or copy / paste, NLA, layers, drivers (AD-045 Part B), float value types (D4), keymap entries (D9).
+Layers for performance capture are proposed in [AD-053 §5.4](AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md#54-core-animation-layers-and-sampled-tracks-format-24-so-1) (2026-12-25, PROPOSED).
 
 ---
 

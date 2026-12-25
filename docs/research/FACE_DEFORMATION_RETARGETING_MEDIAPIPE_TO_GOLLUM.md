@@ -535,6 +535,8 @@ bestehenden Gesichtssteuerung: §13.
 - **O-5 Kiefer:** gleicher Winkel wie beim Menschen (jetzt) oder gleiche sichtbare Mundöffnung?
 - **O-6 Später:** ganze Aufnahmen als Punkt-Cache (§10.2) – ja/nein, und wann.
 
+**Langzeitweg (2026-12-25):** [AD-053](../architecture/AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md) (Vorschlag) beschreibt den ganzen Weg von der Aufnahme zur hand-editierbaren Gollum-Animation; seine Entscheidungen P-1 … P-10 stehen in AD-053 §16.
+
 ## 12. Staged roadmap
 
 1. **Now (this spike):** method established and measured on synthetic data; ready for the real take.
@@ -544,6 +546,8 @@ bestehenden Gesichtssteuerung: §13.
    Eye squint) as morph targets from short takes.
 4. **Promotion decision (Manu):** a Mirai command to import a face shape as a morph target (path A); AD first.
 5. **Later:** path B, offline vertex cache + geometry playback (own AD).
+
+Long-term architecture (2026-12-25, PROPOSED): [AD-053](../architecture/AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md) — performer set + per-frame solve, character set via Face Mapping, animation layers, combination correctives; path B becomes its optional last layer (AD-053 §5.6).
 
 ## 13. Praxistest: Gesichtssteuerung und Mocap-Morphs zusammen (2026-12-23)
 
