@@ -150,6 +150,8 @@ Refused without a reference, outside the take, and on a frame without a face.
 
 ## 7. Future Phase 3 — editable mesh animation (proposal only, nothing built)
 
+[AD-053 §1.3](AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md#13-ad-050-7-phase-3-source-side-correction-layer) (2026-12-25, PROPOSED) recommends parking this phase: corrections go to the character targets and the hand layer.
+
 Principle: the `.facemesh.npz` stays the immutable source; artist work is a **separate correction layer**.
 
 - **File:** `<name>.facemesh-edit.npz` (schema `mirai-face-mesh-edit/1`) bound to the source by its
