@@ -56,7 +56,7 @@ def test_each_area_draws_its_sections_and_changes_no_document_or_view_state(env)
         assert layer.areas.area == area
         layer.areas.unfold |= {s.key for s in am.SECTIONS[area]}  # every section draws unfolded too
         assert _shown(window, layer) == {s.key for s in am.SECTIONS[area]}
-        assert (("tl_play", 0) in layer.item_rects) == (area == am.ANIMATION)
+        assert ("tl_play", 0) in layer.item_rects  # the timeline is not the area's
     assert app.camera.camera_revision == camera and app.selection.mode is mode
     assert app.history.can_undo() == undo
 
@@ -160,3 +160,21 @@ def test_the_eye_lab_shares_no_id_with_the_eye_look_above_it(env, monkeypatch):
     layer.areas.unfold |= {s.key for s in am.SECTIONS[am.LOOKDEV]}
     _frame(window, 3)
     assert layer.areas.area == am.LOOKDEV and _conflicts(window, layer, monkeypatch) == {}
+
+
+def test_the_timeline_switch_holds_in_every_area_and_beside_weight_painting(env):
+    """Manu 2026-12-23 / 12-25: the timeline while weights are painted; one switch for all areas."""
+    window, app, layer = env
+    assert app.open_weight_room(), app.status_message
+    _frame(window, 3)
+    assert layer.areas.area == am.SKINNING
+    _press(window, layer, "tl_next", 0)
+    assert app.animation_frame == 2 and app.weight_room_open
+    _press(window, layer, "toggle", "timeline")
+    for area in (am.SKINNING, am.ANIMATION, am.MODELLING):
+        layer.area_panel.go(area)
+        layer.item_rects.clear()
+        _frame(window, 2)
+        assert ("tl_play", 0) not in layer.item_rects
+    _press(window, layer, "toggle", "timeline")
+    assert ("tl_play", 0) in layer.item_rects

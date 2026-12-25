@@ -1,7 +1,7 @@
 """Work areas of the panels (AD-030 §16, Manu 2026-12-22 „Nur sortieren“, `PROVISIONAL`): pure logic, no imgui, no pyglet.
 
-An area only decides which panel sections the right zone shows and whether the timeline strip is open. It locks no tool,
-binds no key and touches no document state; nothing is saved (session view state). `gui.area_panel` draws from it.
+An area only decides which panel sections the right zone shows; the timeline strip has one switch for all areas (Manu
+2026-12-25). It locks no tool, binds no key and touches no document state; nothing is saved (session view state). `gui.area_panel` draws from it.
 """
 
 from __future__ import annotations
@@ -55,13 +55,13 @@ def rooms_to_close(target: str, open_rooms) -> list[str]:
 
 
 class AreaState:
-    """The session's area, the pinned face controls, the areas with the timeline open."""
+    """The session's area, the pinned face controls, the timeline strip."""
 
     def __init__(self, on: bool = False) -> None:
         self.on = on  # False = the arrangement of AD-030 §15 (chips and tabs)
         self.area = MODELLING
         self.pinned: list[str] = []
-        self.timeline = {ANIMATION}
+        self.timeline_open = True  # one switch for all areas (Manu 2026-12-25); open at the start
         self.unfold: set[str] = set()  # sections to unfold in the next frame (their room just opened)
         self._rooms: frozenset[str] = frozenset()
 
@@ -74,11 +74,7 @@ class AreaState:
             self.pinned = [k for k in PINNABLE if k in self.pinned or k == key]  # fixed order
 
     def toggle_timeline(self) -> None:
-        self.timeline ^= {self.area}
-
-    @property
-    def timeline_open(self) -> bool:
-        return self.area in self.timeline
+        self.timeline_open = not self.timeline_open
 
     def follow_rooms(self, open_rooms) -> bool:
         """Once per frame: a room that just opened (SPACE menu, key, another panel) brings its area to the front.

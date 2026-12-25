@@ -1,4 +1,4 @@
-"""Work areas (AD-030 §16), the pure part: every panel has a place, pins, rooms, the timeline per area."""
+"""Work areas (AD-030 §16), the pure part: every panel has a place, pins, rooms, the timeline's one switch."""
 
 import pytest
 
@@ -49,13 +49,11 @@ def test_leaving_ends_what_holds_the_mouse_but_not_the_lookdev_light():
     assert am.rooms_to_close(am.LOOKDEV, ["paint", "eye_lab", "lookdev"]) == []
 
 
-def test_the_timeline_is_open_in_animation_and_switched_per_area():
+def test_the_timeline_has_one_switch_for_all_areas():
+    """Manu 2026-12-25: „Ein Schalter für alle Bereiche“."""
     st = am.AreaState(True)
-    assert not st.timeline_open
-    st.toggle_timeline()
-    assert st.timeline_open
-    st.area = am.ANIMATION
-    assert st.timeline_open
-    st.toggle_timeline()
-    st.area = am.MODELLING
-    assert st.timeline_open
+    for want in (True, False):
+        for area in am.AREAS:
+            st.area = area
+            assert st.timeline_open is want
+        st.toggle_timeline()

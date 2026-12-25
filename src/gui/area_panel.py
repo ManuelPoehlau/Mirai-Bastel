@@ -68,7 +68,7 @@ class AreaPanel:
             imgui.same_line()
         imgui.dummy(imgui.ImVec2(12, 1))
         self._chip("Outliner", layer.open_panel, "outliner", lambda: setattr(layer, "open_panel", not layer.open_panel))
-        self._chip("Zeit", st.timeline_open, "timeline", st.toggle_timeline)
+        self._chip("Zeitleiste", st.timeline_open, "timeline", st.toggle_timeline)
         self._chip("Properties", layer.zone.open, "properties", lambda: setattr(layer.zone, "open", not layer.zone.open))
         if self.app.lookdev_open and st.area != am.LOOKDEV:
             imgui.same_line()

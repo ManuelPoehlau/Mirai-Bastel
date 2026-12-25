@@ -327,7 +327,7 @@ Tasten; Aufräumen ganz ohne Bereiche. Zuordnung, Texte und alles Weitere unten 
 | Rückweg | Knopf „Alte Anordnung“ in der Bereichszeile, „Bereiche“ in der alten Knopfreihe; Sitzungszustand, nichts gespeichert |
 | Inhalt | `area_model.SECTIONS`. Bone / Skin, Auge, Kamera und Morph sind nach Arbeit geteilt; „Kameras“ steht in jedem Bereich |
 | Anheften | Kiefer, Lider, Blick, Morph-Gewichte: oben in jedem Bereich, höchstens die halbe Zone, nie doppelt |
-| Zeitleiste | je Bereich auf / zu („Zeit“), am Anfang nur in Animation offen |
+| Zeitleiste | ein Schalter für alle Bereiche („Zeitleiste“), am Anfang offen (Manu 2026-12-25, siehe Ergebnis Praxistest) |
 | Räume | Ein frisch geöffneter Raum (auch über SPACE oder `Alt+B`) holt seinen Bereich nach vorn. Beim Wechsel enden Räume und Werkzeuge, die die linke Maustaste oder die Kamera belegen und deren Panel verschwände (Paint, Weight, Brush, Gesicht zuordnen, Eye Lab, Knochen-Kette, Merkpunkte). LookDev-Licht bleibt an, die Zeile zeigt dann „LookDev-Licht aus“ |
 
 **Nicht in diesem Schritt:** SPACE-Menü nach Bereichen, Modellierwerkzeuge als Liste, schmalere Panels, gespeicherter Bereich, Tasten.
@@ -353,7 +353,7 @@ Start: `python src/main.py scenes\Gollum_Head_09_angry_test.mirai.json`
 deshalb nicht über die Zeitleiste bewegen, während um Mund und Kiefer Gewichte gemalt werden. Anheften allein löst das nicht. Auftrag: erst
 Einschätzung und Lösungswege, **nichts bauen**; Manu entscheidet danach.
 
-**Befund (Agent, 2026-12-23, Code und echtes Fenster mit Head_09, Container; nicht von Manu geprüft):** Die Fähigkeit gibt es, sie ist schlecht
+**Stand vor der Entscheidung unten, Befund (Agent, 2026-12-23, Code und echtes Fenster mit Head_09, Container; nicht von Manu geprüft):** Die Fähigkeit gibt es, sie ist schlecht
 auffindbar.
 
 - „Zeit [+]“ in der Bereichszeile öffnet dieselbe Zeitleiste in jedem Bereich (`AreaState.timeline`, je Bereich gemerkt, am Anfang nur in
@@ -374,3 +374,10 @@ auffindbar.
 | **D** zwei Bereiche gleichzeitig | Animation und Skinning nebeneinander | hebt die Trennung auf, doppelte Panels; groß |
 
 Unabhängig davon, eigene spätere Frage: Loop und Keys im Weight Room erlauben (betrifft die Undo-Regel aus AD-041 §4).
+
+**Entscheidung Manu (2026-12-25, Karte „Wo soll die Zeitleiste von Anfang an offen sein?“): B, „Ein Schalter für alle Bereiche“.** Gebaut am selben
+Tag: `AreaState.timeline_open` ist ein Zustand für alle Bereiche, der Knopf heißt „Zeitleiste“. Dass sie beim Start offen ist, ist eine
+Engineering-Annahme (`PROVISIONAL`). „Alte Anordnung“ behält ihren eigenen Schalter „Zeit“. Die Grenzen im Weight Room bestehen weiter.
+
+**Nachtest (ca. 5 Minuten):** Skinning → „Gewichte malen“, Kiefer über die Zeitleiste öffnen, malen, abspielen. Dann „Zeitleiste [-]“ klicken und durch die
+Bereiche gehen: sie bleibt zu. Stört dich, dass sie beim Start auch in Modelling offen ist? Fehlen dir Loop oder Keys beim Malen?
