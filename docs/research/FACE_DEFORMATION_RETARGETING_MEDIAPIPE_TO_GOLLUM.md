@@ -589,6 +589,8 @@ Python): `python experiments/face_tracking_mediapipe/track_to_keys.py scenes\Gol
 3. **Anheften:** Kiefer, Lider, Blick und Morph-Gewichte anheften, zu **Skinning** → „Gewichte malen“ wechseln, Mund
    öffnen und weitermalen (AD-030 §16, Schritt 3 des Praxistests oben). **Frage:** Reicht dir das Anheften zum
    Weiterarbeiten, oder wechselst du trotzdem zu oft hin und her?
+   **Ergebnis (Manu, 2026-12-23): teilweise bestanden.** Neuordnung deutlich besser, Zeitleiste beim Gewichtemalen
+   offen: [AD-030 §16](../architecture/AD-030-GUI-FRAMEWORK.md#ergebnis-praxistest-schritt-3-manu-2026-12-23-teilweise-bestanden).
 4. **Eine Aufnahme abspielen**, Varianten `_off` / `_on` / `_x1.5` nacheinander (gleiche Szene, nur die Morph-Datei
    wechseln; AD-047 §15 zu Video und Animation getrennt abspielen). Dein Mapping kann jetzt auf Kiefer/Lider ebenso
    wie auf Brauen, Mund, Wangen und Nase zielen (volles Blendshape-Set, siehe oben). Beurteile je Gesichtsregion
