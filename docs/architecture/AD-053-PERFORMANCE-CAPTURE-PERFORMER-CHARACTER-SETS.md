@@ -670,8 +670,9 @@ Lückenansicht auf Gollum; Rest-Ebene 0 → 100 % auf einer Stelle mit Lücke; e
 
 ## 15. Independent second opinion (record)
 
-Requested on 2026-12-25 from the planning project "Mirai Bastel", through this project's chat (handoff stop point:
-every `src/core` change, format change and shared-contract change). The request text is the project file
+Requested on 2026-12-25 from the planning project "Mirai Bastel" (handoff stop point: every `src/core` change,
+format change and shared-contract change). That project is not reachable from this one, so Manu carries the request
+over by hand and brings the answer back. The request text is the project file
 `ad053_2026-12-25/SECOND_OPINION_REQUEST_AD-053.md`. **Status: answer pending.** The first-pass answer is archived
 unedited before any discussion (AGENTS.md §6), then summarized here with what changed.
 
