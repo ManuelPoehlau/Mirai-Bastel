@@ -89,10 +89,45 @@ class VideoLanePanel:
             target = vm.frame_at_x(mouse_x, x0, w, st.lo, st.hi)
             app.end_likeness_video_scrub(target)
             frame = target
+        cells = self._gap_cells(st)
         if imgui.is_item_hovered() or imgui.is_item_active():
             hover = vm.frame_at_x(mouse_x, x0, w, st.lo, st.hi)
-            imgui.set_tooltip(f"Bild {hover}" if imgui.is_item_active() else f"Bild {hover}\n{vm.TRACK_HINT}")
+            tip = f"Bild {hover}" if imgui.is_item_active() else f"Bild {hover}\n{vm.TRACK_HINT}"
+            if cells is not None:
+                from .performer_model import strip_tooltip
+
+                tip += "\n" + strip_tooltip(cells[hover - st.lo])
+            imgui.set_tooltip(tip)
         self._paint(st, frame, a, b)
+        if cells is not None:
+            self._paint_gaps(st, cells, a, b)
+
+    def _gap_cells(self, st: vm.VideoLaneState):
+        """AD-053 §5.7: the strip „Lücke“ (worst region per frame) while the performer room shows gaps."""
+        room = getattr(self.app, "performer", None)
+        if room is None or not room.open or not room.gaps_on:
+            return None
+        video = self.app.likeness.video
+        return room.strip_cells(st.lo, st.hi, video.fps or 0.0)
+
+    def _paint_gaps(self, st: vm.VideoLaneState, cells, a, b) -> None:
+        from .performer_model import BIN_RGBA, STRIP_NONE_RGBA
+
+        imgui = self.imgui
+        dl = imgui.get_window_draw_list()
+        x0, w = a.x, b.x - a.x
+        cell = vm.cell_width(w, st.lo, st.hi)
+        top, bottom = a.y + 1.0, a.y + 1.0 + vm.GAP_STRIP_PX
+        cols = {k: imgui.get_color_u32(imgui.ImVec4(*rgba)) for k, rgba in BIN_RGBA.items()}
+        none = imgui.get_color_u32(imgui.ImVec4(*STRIP_NONE_RGBA))
+        run_start, run_col = 0, None
+        for i, c in enumerate(list(cells) + [False]):  # runs of one colour as one rectangle each
+            col = None if c is False else (none if c is None else cols[c[0]])
+            if col != run_col or c is False:
+                if run_col is not None and i > run_start:
+                    dl.add_rect_filled(imgui.ImVec2(x0 + run_start * cell, top), imgui.ImVec2(x0 + i * cell, bottom),
+                                       run_col)
+                run_start, run_col = i, col
 
     def _paint(self, st: vm.VideoLaneState, frame: int, a, b) -> None:
         imgui = self.imgui

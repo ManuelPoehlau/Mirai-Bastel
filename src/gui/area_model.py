@@ -31,7 +31,8 @@ SECTIONS: dict[str, tuple[Section, ...]] = {
               Section("follow", "Korrekturen: Ziel folgt", False), _CAMERAS),
     SKINNING: (Section("weight", "Gewichte malen"), Section("skin", "Gewichte aus der Auswahl"), _CAMERAS),
     ANIMATION: (Section("jaw", "Kiefer"), Section("lids", "Lider"), Section("gaze", "Blick"),
-                Section("morph_weights", "Morph-Gewichte"), Section("face_map", "Gesicht zuordnen", False), _CAMERAS,
+                Section("morph_weights", "Morph-Gewichte"), Section("face_map", "Gesicht zuordnen", False),
+                Section("performer", "Darsteller", False), _CAMERAS,
                 Section("video", "Video und Face Mesh", False)),
     LOOKDEV: (Section("lookdev", "Studio, Licht, Material"), Section("eye_look", "Augen-Look", False),
               Section("paint", "Bemalen", False), _CAMERAS, Section("lens", "Objektiv", False)),
@@ -44,6 +45,7 @@ _BY_KEY = {s.key: s for sections in SECTIONS.values() for s in sections}
 #: A room / mode -> the (area, section) that shows it.
 ROOM_HOMES = {
     "brush": (MODELLING, "brush"), "weight": (SKINNING, "weight"), "face_map": (ANIMATION, "face_map"),
+    "performer": (ANIMATION, "performer"),
     "paint": (LOOKDEV, "paint"), "eye_lab": (LOOKDEV, "eye_look"), "lookdev": (LOOKDEV, "lookdev"),
 }
 

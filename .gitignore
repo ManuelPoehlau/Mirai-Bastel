@@ -77,3 +77,7 @@ vendor/
 
 # Local launcher paths (start/README.md)
 start/lokal.cmd
+
+# AD-053: performer profiles (Manu's face, never in Git) and the residual cache beside a scene
+/performers/
+*.capture/

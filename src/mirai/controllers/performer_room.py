@@ -1,0 +1,634 @@
+"""The performer room (AD-053 slice 1, §6.1, §10, §13): build the performer set from a range-of-motion (ROM) take, solve
+any take against it and compare it side by side - tracked face left, rebuilt face right - with the performer-side
+gap view. No Core, no format, no scene data: the profile is its own file in ``performers/`` (git-ignored).
+
+**Takes.** The room has no file loading of its own: the take it works on is the session's face-mesh reference
+(AD-050, „Video und Face Mesh“), shown at the video's time. „Als Bewegungs-Aufnahme übernehmen“ makes the loaded take
+the ROM take (kept while another take is loaded); frames can be picked only while the ROM take is the loaded one.
+MediaPipe's scores come from the CSV beside the ``.facemesh.npz`` (`performer.scores`).
+
+**History.** The draft (neutral range, one frame per expression, left/right split) has a **room-local history** that
+ends with the room (DEVCHAT-001 SO-5.1, the Knife's isolated history, AD-017): while the room is open Ctrl+Z / Ctrl+Y
+step it, never the scene. Saved on „Profil speichern“; closing with unsaved changes is refused once (the panel then
+offers „Verwerfen und schließen“).
+
+**View.** Solve settings and the gap view are view state (no Undo). The frame shown is prepared, solved and measured on
+the main thread (one frame is cheap); the strip „Lücke“ over the whole take comes from one worker
+(`performer.analysis`). The rebuilt face gets the frame's jaw motion back (the displacement the jaw split removed), so
+it opens its mouth like the tracked one; the gap is measured on the jaw-removed frame, so both are the same number.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Optional
+
+import numpy as np
+
+from ..performer import analysis as an
+from ..performer import gap, prep
+from ..performer import profile as pf
+from ..performer import scores as sc
+from ..performer.solver import Settings, Solver
+from ..performer.vocabulary import BY_KEY, INDEX, MOVEMENTS, NAMES, SETS
+
+OFFSET_CM = 12.0  # PROVISIONAL: each face this far from x = 0 (tracked at -x, the viewer's left)
+OFFSET_RANGE = (4.0, 40.0)
+HEIGHT_CM = 0.0
+#: the rebuilt face's wire (violet; the tracked one keeps the face-mesh reference's orange) - `PROVISIONAL`
+REBUILT_RGBA = (0.72, 0.55, 1.0, 1.0)
+REBUILT_HIDDEN_RGBA = (0.72, 0.55, 1.0, 0.28)
+
+
+def face_edges() -> np.ndarray:
+    """(E, 2) every edge of the 468-point face tessellation once (both wires)."""
+    from ..face_retarget import canonical
+
+    _C, T = canonical.load()
+    pairs = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+    return np.unique(pairs, axis=0).astype(np.int32)
+
+
+@dataclass
+class PerformerHost:
+    """What the room needs from the app (AD-027: controllers do not import each other)."""
+
+    face_mesh: Callable[[], object]  # the session's `FaceMeshReference` or None
+    seek_seconds: Callable[[float], bool]  # seek the video to a time (s); False = no video
+    video_range_seconds: Callable[[], Optional[tuple[float, float]]]  # the lane's Von/Bis as times, None = whole
+
+
+@dataclass(frozen=True)
+class FrameView:
+    """The frame shown (session only)."""
+
+    row: int
+    tracked: np.ndarray  # (468, 3) world
+    rebuilt: np.ndarray  # (468, 3) world
+    weights: dict  # name -> weight of the active names
+    gaps: np.ndarray  # (21,)
+    point_bins: np.ndarray  # (468,)
+    jaw_deg: float
+
+
+class PerformerRoom:
+    def __init__(self, services, host: PerformerHost) -> None:
+        self.services = services
+        self.host = host
+        self.open = False
+        # the ROM take
+        self.rom = None  # FaceMeshAsset
+        self.rom_sha256 = ""
+        self.rom_scores: Optional[np.ndarray] = None
+        # the draft and its room-local history
+        self.draft = pf.Draft()
+        self._history: list[pf.Draft] = [self.draft]
+        self._at = 0
+        self._saved: Optional[pf.Draft] = self.draft
+        self._close_asked = False
+        self.selected: Optional[str] = None  # movement key
+        # the profile (built from the draft, or loaded)
+        self.profile: Optional[pf.PerformerProfile] = None
+        self.profile_error: Optional[str] = None
+        self.loaded_profile: Optional[pf.PerformerProfile] = None  # what „Profil laden“ read (meta kept on save)
+        self.display_name = ""
+        self.saved_path: Optional[Path] = None
+        # view / solve settings (session)
+        self.set_size = 16
+        self.bounded = True
+        self.smooth = False
+        self.prior = False
+        self.gaps_on = False
+        self.side_by_side = True
+        self.offset_cm = OFFSET_CM
+        # caches
+        self._solver: Optional[Solver] = None
+        self._solver_key = None
+        self._filtered: dict = {}  # asset path -> filtered landmarks
+        self._scores: dict = {}  # asset path -> scores or None
+        self._view_key = None
+        self.view: Optional[FrameView] = None
+        self.revision = 0
+        # the strip
+        self.worker = an.AnalysisWorker()
+        self.strip: Optional[an.Result] = None
+        self.strip_error: Optional[str] = None
+        self._strip_cells: dict = {}
+
+    # -- lifecycle ------------------------------------------------------------------------------------------------------
+
+    def open_room(self) -> bool:
+        if self.open:
+            return False
+        self.open = True
+        self._close_asked = False
+        self.services.status("Darsteller geöffnet: Strg+Z wirkt jetzt nur hier")
+        return True
+
+    @property
+    def dirty(self) -> bool:
+        return self.draft != self._saved
+
+    def close(self, force: bool = False) -> bool:
+        """True = closed. Unsaved changes refuse once (status line); `force` discards them."""
+        if not self.open:
+            return False
+        if self.dirty and not force:
+            self._close_asked = True
+            self.services.status("Darsteller: ungespeicherte Änderungen - erst „Profil speichern“ oder "
+                                 "„Verwerfen und schließen“")
+            return False
+        self.worker.cancel()
+        self.open = False
+        self.view = None
+        self._view_key = None
+        self.services.status("Darsteller geschlossen")
+        return True
+
+    @property
+    def close_asked(self) -> bool:
+        return self._close_asked
+
+    def shutdown(self) -> None:
+        self.worker.shutdown()
+
+    # -- takes ----------------------------------------------------------------------------------------------------------
+
+    def current_asset(self):
+        ref = self.host.face_mesh()
+        return None if ref is None else ref.asset
+
+    def rom_loaded(self) -> bool:
+        a, rom = self.current_asset(), self.rom
+        if a is None or rom is None:
+            return False
+        return a is rom or (a.path == rom.path and a.frames == rom.frames)
+
+    def adopt_rom(self) -> bool:
+        """„Als Bewegungs-Aufnahme übernehmen“: the loaded take becomes the ROM take. A new take starts a new draft
+        (with MediaPipe's suggestions) and a new history; the same file again keeps everything."""
+        asset = self.current_asset()
+        if asset is None:
+            self.services.status("Darsteller: erst unter „Video und Face Mesh“ ein Face Mesh laden")
+            return False
+        try:
+            prep.check_take(asset)
+        except prep.PrepError as exc:
+            self.services.status(str(exc))
+            return False
+        sha = pf.file_sha256(asset.path)
+        if self.rom is not None and sha == self.rom_sha256:
+            self.rom = asset
+            self.services.status(f"Darsteller: ›{asset.path.name}‹ ist schon die Bewegungs-Aufnahme")
+            return True
+        self.rom, self.rom_sha256 = asset, sha
+        self.rom_scores = self._scores_of(asset)
+        draft = pf.Draft()
+        lp = self.loaded_profile
+        own = lp is not None and lp.meta.get("rom_take", {}).get("sha256") == sha
+        if own:
+            draft = lp.draft()  # the profile's own ROM take: its picks again
+        else:
+            self.loaded_profile, self.saved_path = None, None  # a new ROM take starts a new profile
+            if self.rom_scores is not None:
+                draft = self._suggest(draft)
+        self._history, self._at = [draft], 0
+        self._saved = draft if own or not draft.picks else None
+        self._set_draft(draft, push=False)
+        n = len({m.key for m in MOVEMENTS for name in m.names if draft.pick(name) is not None})
+        hint = f"{n} Vorschläge aus MediaPipe" if self.rom_scores is not None and n else "keine MediaPipe-Werte (CSV fehlt)"
+        self.services.status(f"Bewegungs-Aufnahme: ›{asset.path.name}‹ · {hint}")
+        return True
+
+    def _scores_of(self, asset):
+        key = (str(asset.path), asset.frames)
+        if key not in self._scores:
+            self._scores[key] = sc.read_scores(asset.path, asset.frame)
+        return self._scores[key]
+
+    def _suggest(self, draft: pf.Draft) -> pf.Draft:
+        """Every movement without a pick gets the frame where MediaPipe's score of its names peaks (outside the
+        neutral range), origin „vorgeschlagen“."""
+        s = self.rom_scores
+        if s is None or self.rom is None:
+            return draft
+        face = np.asarray(self.rom.face, dtype=bool)
+        frames = np.asarray(self.rom.frame)
+        usable = face.copy()
+        if draft.neutral is not None:
+            usable &= ~((frames >= draft.neutral[0]) & (frames <= draft.neutral[1]))
+        for m in MOVEMENTS:
+            if any(draft.pick(n) is not None for n in m.names):
+                continue
+            col = np.nansum(s[:, [INDEX[n] for n in m.names]], axis=1)
+            col = np.where(usable & np.isfinite(col), col, -np.inf)
+            if not np.isfinite(col).any() or col.max() <= 0.0:
+                continue
+            draft = draft.with_pick(m.key, int(frames[int(col.argmax())]), pf.SUGGESTED)
+        return draft
+
+    def suggestion(self, key: str) -> Optional[int]:
+        """The suggested frame of a movement (the score peak), None without scores."""
+        if self.rom_scores is None:
+            return None
+        d = self._suggest(pf.Draft(self.draft.neutral))
+        p = d.pick(BY_KEY[key].names[0])
+        return None if p is None else p[0]
+
+    # -- the draft (room-local history) -----------------------------------------------------------------------------------
+
+    def _set_draft(self, draft: pf.Draft, push: bool = True) -> bool:
+        if push:
+            if draft == self.draft:
+                return False
+            del self._history[self._at + 1:]
+            self._history.append(draft)
+            self._at = len(self._history) - 1
+        self.draft = draft
+        self._close_asked = False
+        self._rebuild_profile()
+        return True
+
+    def can_undo(self) -> bool:
+        return self._at > 0
+
+    def can_redo(self) -> bool:
+        return self._at < len(self._history) - 1
+
+    def undo(self) -> bool:
+        if not self.can_undo():
+            self.services.status("Darsteller: nichts rückgängig zu machen")
+            return False
+        self._at -= 1
+        self._set_draft(self._history[self._at], push=False)
+        self.services.status("Darsteller: Rückgängig")
+        return True
+
+    def redo(self) -> bool:
+        if not self.can_redo():
+            self.services.status("Darsteller: nichts zu wiederholen")
+            return False
+        self._at += 1
+        self._set_draft(self._history[self._at], push=False)
+        self.services.status("Darsteller: Wiederholen")
+        return True
+
+    def _need_rom(self) -> bool:
+        if self.rom is None:
+            self.services.status("Darsteller: erst eine Bewegungs-Aufnahme übernehmen")
+            return False
+        if not self.rom_loaded():
+            self.services.status("Darsteller: Bilder wählen geht nur, solange die Bewegungs-Aufnahme geladen ist")
+            return False
+        return True
+
+    def current_frame(self) -> Optional[int]:
+        """The source frame number shown now (the face-mesh reference's), None outside the take / without a face."""
+        ref = self.host.face_mesh()
+        if ref is None or ref.index is None or not ref.asset.face[ref.index]:
+            return None
+        return int(ref.asset.frame[ref.index])
+
+    def set_neutral_end(self, end: str) -> bool:
+        """„Neutral von“ (`"start"`) / „Neutral bis“ (`"end"`) = the frame shown."""
+        if not self._need_rom():
+            return False
+        f = self.current_frame()
+        if f is None:
+            self.services.status("Darsteller: in diesem Bild ist kein Gesicht")
+            return False
+        lo, hi = self.draft.neutral or (f, f)
+        lo, hi = (f, max(f, hi)) if end == "start" else (min(lo, f), f)
+        return self._set_draft(self.draft.with_neutral(lo, hi))
+
+    def set_neutral_from_lane(self) -> bool:
+        """„Bereich der Videoleiste“: the lane's Von / Bis as the neutral range."""
+        if not self._need_rom():
+            return False
+        rng = self.host.video_range_seconds()
+        if rng is None:
+            self.services.status("Darsteller: auf der Videoleiste ist kein Bereich gesetzt (Kamera > Video: Von / Bis)")
+            return False
+        rows = [self.rom.index_at(1000.0 * t) for t in rng]
+        if any(r is None for r in rows):
+            self.services.status("Darsteller: der Bereich liegt außerhalb der Aufnahme")
+            return False
+        lo, hi = (int(self.rom.frame[r]) for r in rows)
+        return self._set_draft(self.draft.with_neutral(lo, hi))
+
+    def set_neutral(self, lo: int, hi: int) -> bool:
+        return self._set_draft(self.draft.with_neutral(lo, hi))
+
+    def _face_rows(self) -> np.ndarray:
+        return np.nonzero(np.asarray(self.rom.face, dtype=bool))[0]
+
+    def pick_current(self, key: str, side: Optional[str] = None) -> bool:
+        """„Dieses Bild“: the frame shown becomes the movement's pick (origin artist)."""
+        if not self._need_rom():
+            return False
+        f = self.current_frame()
+        if f is None:
+            self.services.status("Darsteller: in diesem Bild ist kein Gesicht")
+            return False
+        return self._set_draft(self.draft.with_pick(key, f, pf.ARTIST, side))
+
+    def set_pick(self, key: str, frame: Optional[int], side: Optional[str] = None, origin: str = pf.ARTIST) -> bool:
+        return self._set_draft(self.draft.with_pick(key, frame, origin, side))
+
+    def step_pick(self, key: str, direction: int, side: Optional[str] = None) -> bool:
+        """`<` / `>`: the pick moves to the previous / next frame with a face (origin artist) and the video follows."""
+        if not self._need_rom():
+            return False
+        name = self._name(key, side)
+        p = self.draft.pick(name)
+        rows = self._face_rows()
+        frames = np.asarray(self.rom.frame)[rows]
+        if p is None:
+            f = self.current_frame()
+            if f is None:
+                return False
+            target = f
+        else:
+            i = int(np.searchsorted(frames, p[0]))
+            i = min(max(i + (1 if direction > 0 else -1), 0), len(frames) - 1)
+            target = int(frames[i])
+        changed = self._set_draft(self.draft.with_pick(key, target, pf.ARTIST, side))
+        self.show_pick(key, side)
+        return changed
+
+    def confirm(self, key: str) -> bool:
+        """„Passt“: a suggested pick becomes the artist's (same frame)."""
+        d = self.draft
+        for name in BY_KEY[key].names:
+            p = d.pick(name)
+            if p is not None and p[1] != pf.ARTIST:
+                d = pf.Draft(d.neutral, tuple(sorted((n, f, pf.ARTIST if n == name else o) for n, f, o in d.picks)),
+                             d.unsplit)
+        return self._set_draft(d)
+
+    def confirm_all(self) -> bool:
+        d = self.draft
+        d = pf.Draft(d.neutral, tuple((n, f, pf.ARTIST) for n, f, _o in d.picks), d.unsplit)
+        return self._set_draft(d)
+
+    def set_split(self, key: str, on: bool) -> bool:
+        return self._set_draft(self.draft.with_split(key, on))
+
+    def _name(self, key: str, side: Optional[str]) -> str:
+        m = BY_KEY[key]
+        if m.paired and side == "R":
+            return m.names[1]
+        return m.names[0]
+
+    def select(self, key: str, side: Optional[str] = None) -> bool:
+        """A click on a movement: it becomes the current row and the video shows its pick."""
+        self.selected = key
+        return self.show_pick(key, side)
+
+    def show_pick(self, key: str, side: Optional[str] = None) -> bool:
+        p = self.draft.pick(self._name(key, side))
+        if p is None or not self.rom_loaded():
+            return False
+        r = pf.row_of(self.rom, p[0])
+        if r is None:
+            return False
+        return bool(self.host.seek_seconds(float(self.rom.t_ms[r]) / 1000.0))
+
+    # -- the profile ----------------------------------------------------------------------------------------------------
+
+    def _rebuild_profile(self) -> None:
+        if self.rom is None:
+            return
+        if self.draft.neutral is None:
+            self.profile, self.profile_error = None, "erst den neutralen Bereich setzen"
+            return
+        try:
+            self.profile = pf.build(self.draft, self.rom, rom_sha256=self.rom_sha256,
+                                    base_meta=None if self.loaded_profile is None else self.loaded_profile.meta,
+                                    display_name=self.display_name, settings=self.settings().as_dict())
+            self.profile_error = None
+        except (pf.ProfileError, prep.PrepError) as exc:
+            self.profile, self.profile_error = None, str(exc).replace("Darsteller: ", "")
+
+    def settings(self) -> Settings:
+        return Settings(bounded=self.bounded, prior=self.prior)
+
+    def active_names(self) -> tuple[str, ...]:
+        if self.profile is None:
+            return ()
+        picked = set(self.profile.picked())
+        return tuple(n for n in SETS[self.set_size] if n in picked)
+
+    def missing_names(self) -> tuple[str, ...]:
+        """Names of the chosen set without a pick (not in the solve)."""
+        picked = set(self.profile.picked()) if self.profile is not None else set()
+        return tuple(n for n in SETS[self.set_size] if n not in picked)
+
+    def solver(self) -> Optional[Solver]:
+        prof = self.profile
+        if prof is None:
+            return None
+        names = self.active_names()
+        key = (prof.content_sha256, names, self.settings())
+        if key != self._solver_key:
+            self._solver = Solver(prof.neutral, prof.shapes, names, self.settings())
+            self._solver_key = key
+        return self._solver
+
+    def save(self, display_name: Optional[str] = None, folder: Optional[Path] = None) -> Optional[Path]:
+        """„Profil speichern“ into ``performers/`` (`folder` for tests). The path = saved, None = refused."""
+        folder = pf.PERFORMER_DIR if folder is None else Path(folder)
+        if display_name is not None:
+            self.display_name = display_name.strip()
+        if not self.display_name:
+            self.services.status("Darsteller: erst einen Namen eingeben")
+            return None
+        self._rebuild_profile()
+        if self.profile is None:
+            self.services.status(f"Darsteller: nicht gespeichert - {self.profile_error}")
+            return None
+        if not self.profile.picked():
+            self.services.status("Darsteller: nicht gespeichert - noch kein Ausdruck gewählt")
+            return None
+        path = folder / pf.safe_file_name(self.display_name)
+        try:
+            pf.save(self.profile, path)
+        except OSError as exc:
+            self.services.status(f"Darsteller: nicht gespeichert ({exc.strerror or exc})")
+            return None
+        self._saved = self.draft
+        self.saved_path = path
+        self.loaded_profile = pf.load(path)
+        self._close_asked = False
+        self.services.status(f"Profil gespeichert: performers/{path.name} ({len(self.profile.picked())} Ausdrücke)")
+        return path
+
+    def load_profile(self, path) -> bool:
+        """„Profil laden“: the profile is used for the solve at once; its picks come back when its ROM take is adopted
+        (the same file, by SHA-256)."""
+        if self.dirty and self.rom is not None:
+            self.services.status("Darsteller: ungespeicherte Änderungen - erst speichern oder verwerfen")
+            return False
+        try:
+            prof = pf.load(path)
+        except pf.ProfileError as exc:
+            self.services.status(str(exc))
+            return False
+        self.loaded_profile = prof
+        self.profile, self.profile_error = prof, None
+        self.display_name = prof.display_name
+        self.saved_path = Path(path)
+        draft = prof.draft()
+        self._history, self._at = [draft], 0
+        self.draft = self._saved = draft
+        if self.rom is not None and prof.meta.get("rom_take", {}).get("sha256") != self.rom_sha256:
+            self.rom, self.rom_sha256, self.rom_scores = None, "", None  # another ROM take: picks need its own file
+        self.services.status(f"Profil geladen: {prof.display_name or Path(path).name} ({len(prof.picked())} Ausdrücke)")
+        return True
+
+    def discard(self) -> bool:
+        """„Verwerfen und schließen“."""
+        if self._saved is not None:
+            self.draft = self._saved
+        self._history, self._at = [self.draft], 0
+        self._saved = self.draft
+        self._rebuild_profile()
+        return self.close(force=True)
+
+    # -- view settings (no Undo) ------------------------------------------------------------------------------------------
+
+    def set_option(self, name: str, value) -> bool:
+        if name == "set_size":
+            value = 33 if int(value) == 33 else 16
+        elif name == "offset_cm":
+            value = float(min(max(float(value), OFFSET_RANGE[0]), OFFSET_RANGE[1]))
+        else:
+            value = bool(value)
+        if getattr(self, name) == value:
+            return False
+        setattr(self, name, value)
+        self._view_key = None
+        return True
+
+    # -- the tick -------------------------------------------------------------------------------------------------------
+
+    def frame(self) -> bool:
+        """Once per tick while open: a finished strip applied, the frame shown recomputed when it changed. True = the
+        view changed (the overlays upload)."""
+        if not self.open:
+            return False
+        result = self.worker.poll()
+        if result is not None:
+            if result.error:
+                self.strip_error = result.error
+            elif result.key == self._strip_key():
+                self.strip, self.strip_error, self._strip_cells = result, None, {}
+            if result.filtered is not None and result.key:
+                self._filtered[result.key[0]] = result.filtered
+                self._view_key = None
+        self._want_strip()
+        return self._update_view()
+
+    def _asset_key(self, asset) -> tuple:
+        return (str(asset.path), asset.frames, float(asset.t_ms[-1]))
+
+    def _strip_key(self):
+        asset = self.current_asset()
+        solver = self.solver()
+        if asset is None or solver is None or not solver.K:
+            return None
+        return (self._asset_key(asset), self.profile.content_sha256, solver.names, self.settings(), self.smooth)
+
+    def _want_strip(self) -> None:
+        if not self.gaps_on:
+            return
+        key = self._strip_key()
+        if key is None or (self.strip is not None and self.strip.key == key):
+            return
+        job = self.worker.job
+        if job is not None and job.key == key:
+            return
+        asset = self.current_asset()
+        prof = self.profile
+        solver = self.solver()
+        prior = None
+        if self.prior:
+            s = self._scores_of(asset)
+            prior = None if s is None else s[:, [INDEX[n] for n in solver.names]]
+        self.worker.request(an.Job(key, asset.points, asset.t_ms, asset.face, asset.matrix, asset.resolution,
+                                   asset.median_dt_ms, self.smooth, self._filtered.get(key[0]), prof.depth_k,
+                                   prof.neutral, prof.shapes, prof.noise, solver.names, self.settings(), prior))
+        self.strip = None
+        self._strip_cells = {}
+
+    @property
+    def strip_busy(self) -> bool:
+        return self.worker.busy
+
+    def filtered_ready(self) -> bool:
+        asset = self.current_asset()
+        return asset is not None and self._asset_key(asset) in self._filtered
+
+    def _update_view(self) -> bool:
+        ref = self.host.face_mesh()
+        solver = self.solver()
+        if ref is None or solver is None or ref.index is None or not ref.asset.face[ref.index]:
+            changed = self.view is not None
+            self.view, self._view_key = None, None
+            return changed
+        asset = ref.asset
+        row = int(ref.index)
+        akey = self._asset_key(asset)
+        smooth = self.smooth and akey in self._filtered
+        key = (akey, row, self._solver_key, smooth, self.offset_cm)
+        if key == self._view_key:
+            return False
+        try:
+            prep.check_take(asset)
+        except prep.PrepError:
+            self.view, self._view_key = None, key
+            return True
+        pts = self._filtered[akey] if smooth else asset.points
+        prof = self.profile
+        fr = prep.frame(pts[row], asset.matrix[row], asset.resolution, prof.depth_k, prof.neutral)
+        prior = None
+        if self.prior:
+            s = self._scores_of(asset)
+            if s is not None:
+                prior = s[row, [INDEX[n] for n in solver.names]][None]
+        w = solver.solve(fr.residual[None], prior)[0]
+        rebuilt = solver.rebuild(w)
+        gaps = gap.region_gaps(fr.residual, rebuilt, prof.noise)
+        shown = rebuilt + (fr.aligned - fr.residual)  # the jaw's displacement back (module docstring)
+        shift = np.array([self.offset_cm, HEIGHT_CM, 0.0])
+        self.view = FrameView(row, (fr.aligned - shift).astype(np.float32), (shown + shift).astype(np.float32),
+                              {n: float(v) for n, v in zip(solver.names, w)}, gaps, gap.point_bins(gaps),
+                              fr.jaw_deg)
+        self._view_key = key
+        self.revision += 1
+        return True
+
+    # -- the strip „Lücke“ ------------------------------------------------------------------------------------------------
+
+    def strip_cells(self, lo: int, hi: int, fps: float) -> Optional[list]:
+        """Per video frame lo..hi: (bin, region code, gap) of the worst region, None where the take has no frame / no
+        face; None without a finished strip. Cached until the strip or the range changes."""
+        res = self.strip
+        asset = self.current_asset()
+        if res is None or asset is None or res.key != self._strip_key() or not fps:
+            return None
+        key = (lo, hi, round(float(fps), 6))
+        cells = self._strip_cells.get(key)
+        if cells is not None:
+            return cells
+        codes, values = gap.worst(res.gaps)
+        b = gap.bins(values)
+        pos = {int(r): i for i, r in enumerate(res.rows)}
+        cells = []
+        for f in range(lo, hi + 1):
+            r = asset.index_at(1000.0 * f / fps)
+            i = pos.get(int(r)) if r is not None else None
+            cells.append(None if i is None else (int(b[i]), int(codes[i]), float(values[i])))
+        self._strip_cells = {key: cells}
+        return cells

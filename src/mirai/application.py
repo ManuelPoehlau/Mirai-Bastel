@@ -167,6 +167,7 @@ from .controllers.knife import KnifeController
 from .controllers.likeness import LikenessSession, mm_text as _mm_text, sensor_short as _sensor_short
 from .controllers import likeness as likeness_ctl
 from .controllers.likeness_room import LikenessRoom
+from .controllers.performer_room import PerformerHost, PerformerRoom
 from .controllers import likeness_marks_tool
 from . import likeness_points
 from .controllers.lookdev_room import LookdevRoom
@@ -790,6 +791,11 @@ class Application:
         self._face_mesh = None
         self._face_mesh_overlay = None
         self._face_mesh_overlay_type = None
+        # AD-053 slice 1: the performer room (session only; its profile is a file of its own) and its three overlays
+        self._performer = PerformerRoom(self._services, PerformerHost(
+            face_mesh=lambda: self._face_mesh, seek_seconds=self._performer_seek,
+            video_range_seconds=self._performer_lane_range))
+        self._performer_overlays = None  # (tracked wire, rebuilt wire, gap points) while the room is open
         # WP-KNIFE-01 UX2b: any Shift key held, as the window reports it
         # (`set_shift_held`). Only the Knife's hover reads it (the midpoint before
         # the click); a click keeps deciding by its press modifiers (A2, AD-019).
@@ -935,6 +941,7 @@ class Application:
             self.leave_camera_view(status=None)
         self._likeness_room.release_video(status=False)  # AD-047 §6: the video is the session's, not the file's
         self.remove_face_mesh(status=False)  # AD-050 §5: the face-mesh reference is the session's too
+        self._performer_detach()  # AD-053: the room stays open (not scene data); its overlays move to the new viewport
         self._likeness_room.session.reset()  # Q-LC-3: the cameras belong to the scene; a file brings its own (`view.likeness`)
         self._lookdev.clear()  # its session materials belong to the objects that go
         self.paint.clear()  # AD-037: every object is new
@@ -1000,6 +1007,8 @@ class Application:
         self._active_regions.clear()
         self._pick_cache.set_hidden(())
         self._face_mesh_overlay_type = face_mesh_overlay_type  # AD-050: created when a face mesh is loaded
+        if self._performer.open:
+            self._performer_attach()
         self._mask_overlay = None
         if mask_overlay_type is not None:
             self._mask_overlay = mask_overlay_type()
@@ -1801,6 +1810,145 @@ class Application:
             self._set_status(f"Eingefroren: ›{obj.name}‹ aus {source} bei {when} s - normales Objekt (Modus 4), "
                              "1/2/3 bearbeiten")
         return obj
+
+    # -- AD-053 slice 1: the performer room (session only, room-local history) ----------------------------------------
+
+    @property
+    def performer(self) -> PerformerRoom:
+        """The performer room (read by the panel and the video lane's strip)."""
+        return self._performer
+
+    @property
+    def performer_open(self) -> bool:
+        return self._performer.open
+
+    def open_performer(self) -> bool:
+        """„Darsteller öffnen“ (AD-053 §13 slice 1): the room and its overlays; nothing in the scene changes."""
+        if not self._performer.open_room():
+            return False
+        self._performer_attach()
+        self._performer_tick()
+        return True
+
+    def close_performer(self, force: bool = False) -> bool:
+        """„Schließen“: refused once with unsaved changes (status line); `force` = „Verwerfen und schließen“."""
+        room = self._performer
+        closed = room.discard() if force else room.close()
+        if closed:
+            self._performer_detach()
+        return closed
+
+    def performer_action(self, name: str, *args) -> bool:
+        """The performer panel's buttons, one call each (AD-053 §10: picks, neutral range and split are steps of the
+        room's own history; the rest is view state): ``adopt`` („Als Bewegungs-Aufnahme übernehmen“), ``neutral``
+        (`"start"` / `"end"`), ``neutral_lane``, ``select`` (key[, side]), ``step`` (key, ±1[, side]), ``pick_current``
+        (key[, side]), ``clear_pick`` (key[, side]), ``confirm`` (key), ``confirm_all``, ``split`` (key, bool),
+        ``undo``, ``redo``, ``save`` (name), ``load`` (path), ``option`` (name, value: ``set_size`` 16 / 33,
+        ``bounded``, ``smooth``, ``prior``, ``gaps_on``, ``side_by_side``, ``offset_cm``)."""
+        room = self._performer
+        if not room.open:
+            return False
+        if name == "adopt":
+            done = room.adopt_rom()
+        elif name == "neutral":
+            done = room.set_neutral_end(args[0])
+        elif name == "neutral_lane":
+            done = room.set_neutral_from_lane()
+        elif name == "select":
+            done = room.select(*args)
+        elif name == "step":
+            done = room.step_pick(*args)
+        elif name == "pick_current":
+            done = room.pick_current(*args)
+        elif name == "clear_pick":
+            done = room.set_pick(args[0], None, *args[1:])
+        elif name == "confirm":
+            done = room.confirm(args[0])
+        elif name == "confirm_all":
+            done = room.confirm_all()
+        elif name == "split":
+            done = room.set_split(args[0], args[1])
+        elif name == "undo":
+            done = room.undo()
+        elif name == "redo":
+            done = room.redo()
+        elif name == "save":
+            done = room.save(*args) is not None
+        elif name == "load":
+            done = room.load_profile(args[0])
+        elif name == "option":
+            done = room.set_option(args[0], args[1])
+        else:
+            raise ValueError(f"unknown performer action {name!r}")
+        self._performer_tick()
+        return done
+
+    def _performer_seek(self, seconds: float) -> bool:
+        video = self._likeness_room.session.video
+        if video is None or not video.loaded:
+            return False
+        frame = video.frame_at(float(seconds))
+        if frame is None:
+            return False
+        self.seek_likeness_video_frame(frame)
+        self._face_mesh_tick()
+        return True
+
+    def _performer_lane_range(self):
+        session = self._likeness_room.session
+        video = session.video
+        if video is None or session.video_range is None or not video.fps:
+            return None
+        lo, hi = self.likeness_video_range()
+        return lo / video.fps, hi / video.fps
+
+    def _performer_attach(self) -> None:
+        if self.viewport is None or self._face_mesh_overlay_type is None or self._performer_overlays is not None:
+            return
+        from viewport.gl_gap_points import GLGapPoints
+
+        from .controllers.performer_room import REBUILT_HIDDEN_RGBA, REBUILT_RGBA, face_edges
+
+        edges = face_edges()
+        tracked = self._face_mesh_overlay_type(self.viewport.world_camera_uniforms)
+        rebuilt = self._face_mesh_overlay_type(self.viewport.world_camera_uniforms)
+        for wire in (tracked, rebuilt):
+            wire.set_topology(edges, 468)
+            wire.visible = False
+        rebuilt.visible_rgba, rebuilt.hidden_rgba = REBUILT_RGBA, REBUILT_HIDDEN_RGBA
+        points = GLGapPoints(self.viewport.world_camera_uniforms)
+        for overlay in (tracked, rebuilt, points):
+            self.viewport.add_overlay(overlay)
+        self._performer_overlays = (tracked, rebuilt, points)
+
+    def _performer_detach(self) -> None:
+        overlays, self._performer_overlays = self._performer_overlays, None
+        for overlay in overlays or ():
+            if self.viewport is not None:
+                self.viewport.remove_overlay(overlay)
+            overlay.release()
+
+    def _performer_tick(self) -> None:
+        room = self._performer
+        if not room.open:
+            return
+        changed = room.frame()
+        overlays = self._performer_overlays
+        if overlays is None:
+            return
+        tracked, rebuilt, points = overlays
+        view = room.view
+        shown = view is not None and room.side_by_side
+        tracked.visible = rebuilt.visible = shown
+        points.visible = shown and room.gaps_on
+        if view is None:
+            points.clear()
+            return
+        if changed:
+            tracked.set_positions(view.tracked)
+            rebuilt.set_positions(view.rebuilt)
+        if room.gaps_on:
+            points.set_bins(view.rebuilt, view.point_bins)
 
     def turn_likeness_photo(self, index: int) -> bool:
         """„90° drehen“: the photo turned clockwise (lossless, new serial); the frame aspect inverts and re-applies.
@@ -3760,6 +3908,10 @@ class Application:
     def _run_undo_redo(self, command: str, ctx: RunContext, context: Optional[dict]) -> bool:
         """E23: from a key a gesture that is only armed is disarmed first (a begun one refused it in `can_run`), and
         the step posts its status and rebuilds the view; from the API only the step."""
+        if self._performer.open:  # AD-053 §10 (SO-5.1): the room's own history, never the scene's
+            done = self._performer.undo() if command == commands.UNDO else self._performer.redo()
+            self._performer_tick()
+            return done
         chain = self._skeleton.chain
         if chain is not None and command == commands.UNDO and chain.drop_head():
             return True  # a pending head with no bone is no history entry: Undo takes the head back first
@@ -8158,6 +8310,8 @@ class Application:
             self._push_backdrop()  # AD-047 §8: a new video frame in the camera view - a new backdrop serial
         if self._face_mesh is not None:
             self._face_mesh_tick()  # AD-050 §5: the mesh follows the video's time (after its new frame)
+        if self._performer.open:
+            self._performer_tick()  # AD-053: the two faces follow the face mesh's frame; a finished strip applied
         if self._likeness_room.session.outline:
             self._likeness_room.outline_status()  # AD-042 §19.4: a failed depth copy, once
         if self._likeness_room.session.model_points:
@@ -8207,6 +8361,8 @@ class Application:
             self.leave_camera_view(status=None)
         self._likeness_room.release_video(status=False)
         self.remove_face_mesh(status=False)
+        self._performer_detach()
+        self._performer.shutdown()
         chain = self._skeleton.chain
         if chain is not None:
             chain.end(quiet=True)

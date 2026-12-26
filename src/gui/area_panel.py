@@ -33,7 +33,8 @@ class AreaPanel:
     def open_rooms(self) -> list[str]:
         app = self.app
         flags = {"brush": app.brush_mode_open, "weight": app.weight_room_open, "face_map": app.face_map_open,
-                 "paint": app.paint_room_open, "eye_lab": app.eye_lab_open, "lookdev": app.lookdev_open}
+                 "performer": app.performer_open, "paint": app.paint_room_open, "eye_lab": app.eye_lab_open,
+                 "lookdev": app.lookdev_open}
         return [k for k, on in flags.items() if on]
 
     def go(self, area: str) -> None:
@@ -252,6 +253,14 @@ class AreaPanel:
             self.layer._entry("face_map")
         else:
             self._toggle_button(face_map_model.menu_label(self.app), face_map_model.toggle, "face_map")
+
+    def _performer(self) -> None:
+        if self.layer.performer is None:
+            self.imgui.text_disabled("Darsteller ist hier nicht verfügbar")
+        elif self.app.performer_open:
+            self.layer._entry("performer")
+        else:
+            self.layer.performer.draw()  # closed: its open button
 
     def _video(self) -> None:
         panel = self.layer.likeness

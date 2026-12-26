@@ -1,0 +1,293 @@
+"""AD-053 slice 1, headless and pure: the vocabulary, the soft masks and the left/right split, the performer profile
+(build, content hash, file round trip, refusals), the source filter, the per-frame solve against a synthetic oracle
+(bounded, ridge, prior), the gap maths and the score reader. Synthetic data only (MediaPipe's canonical face with
+analytic fields, `tests.performer_support`); no person, no MediaPipe."""
+
+from __future__ import annotations
+
+import json
+import math
+
+import numpy as np
+import pytest
+
+import tests._bootstrap  # noqa: F401
+
+from mirai.face_retarget import canonical
+from mirai.media.face_mesh import load_face_mesh
+from mirai.performer import gap, one_euro, prep
+from mirai.performer import profile as pf
+from mirai.performer import scores as sc
+from mirai.performer import vocabulary as vc
+from mirai.performer.solver import Settings, Solver
+from tests import performer_support as ps
+
+
+@pytest.fixture(scope="module")
+def rom(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("rom")
+    path, plan = ps.rom_take(tmp)
+    asset = load_face_mesh(path)
+    prof = pf.build(ps.picked_draft(plan), asset, rom_sha256=pf.file_sha256(path), display_name="Test")
+    return tmp, path, plan, asset, prof
+
+
+def _take_from(prof, weights, tmp, name="take", jaw=None, poses=None):
+    faces = []
+    for i, w in enumerate(weights):
+        P = prof.neutral.astype(np.float64) + np.tensordot(w, prof.shapes.astype(np.float64), 1)
+        if jaw is not None:
+            P = ps.jaw_open(P, jaw[i])
+        faces.append(P)
+    return load_face_mesh(ps.write_take(tmp / f"{name}.facemesh.npz", faces, poses))
+
+
+def _residuals(asset, prof, points=None):
+    pts = asset.points if points is None else points
+    return np.stack([prep.frame(pts[r], asset.matrix[r], asset.resolution, prof.depth_k, prof.neutral).residual
+                     for r in range(asset.frames)])
+
+
+# -- vocabulary -------------------------------------------------------------------------------------------------------
+
+
+def test_the_vocabulary_is_33_arkit_names_without_the_control_names():
+    assert len(vc.NAMES) == 33 and len(vc.CORE_16) == 16 and len(vc.MOVEMENTS) == 22
+    for prefix in ("eyeBlink", "eyeLook", "jaw", "eyeSquint", "eyeWide"):
+        assert not any(n.startswith(prefix) for n in vc.NAMES)
+    assert {m.key for m in vc.CORE_MOVEMENTS} == {"browDown", "browInnerUp", "browOuterUp", "cheekPuff", "mouthSmile",
+                                                  "mouthFrown", "mouthPucker", "mouthFunnel", "mouthStretch",
+                                                  "noseSneer"}
+    for m in vc.MOVEMENTS:
+        assert all(ord(ch) < 256 for ch in m.label)  # the panel font is Latin-1
+        if m.paired:
+            assert m.names == (m.key + "Left", m.key + "Right")
+    assert "mouthLeft" in vc.NAMES and not vc.MOVEMENT_OF["mouthLeft"].paired  # a whole-mouth move, not a side
+
+
+def test_masks_keep_a_smile_out_of_the_brows_and_split_the_sides():
+    C, _T = canonical.load()
+    smile = pf.mask("mouthSmileLeft") + pf.mask("mouthSmileRight")
+    brow = pf.mask("browDownLeft") + pf.mask("browDownRight")
+    codes = gap.point_regions()
+    brows = np.isin(codes, [gap.REGIONS.index("brow_R"), gap.REGIONS.index("brow_L"),
+                            gap.REGIONS.index("forehead")])
+    assert smile[brows].max() == 0.0
+    assert brow[brows].min() > 0.99
+    lips = np.isin(codes, [gap.REGIONS.index("lip_upper"), gap.REGIONS.index("lip_lower")])
+    assert brow[lips].max() == 0.0
+    # the two sides sum to the unsided mask, and each side is (almost) zero on the other side
+    full = pf.mask("mouthSmileLeft") / np.maximum(pf.side_weight(C[:, 0], "L"), 1e-12)
+    assert np.allclose(smile[C[:, 0] > 1], full[C[:, 0] > 1])
+    assert pf.mask("mouthSmileLeft")[C[:, 0] < -0.5].max() == 0.0
+    assert pf.mask("mouthSmileRight")[C[:, 0] > 0.5].max() == 0.0
+    assert np.allclose(pf.side_weight(C[:, 0], "L") + pf.side_weight(C[:, 0], "R"), 1.0)
+
+
+# -- the profile ------------------------------------------------------------------------------------------------------
+
+
+def test_the_profile_measures_the_rom_shapes_relative_to_the_neutral(rom):
+    _tmp, _path, plan, asset, prof = rom
+    F = ps.fields()
+    assert prof.picked() == vc.NAMES
+    assert abs(prof.depth_k - 1.0) < 1e-3
+    from mirai.face_retarget import source as mf
+
+    C, _T = canonical.load()
+    assert np.abs(mf.align_to(prof.neutral.astype(np.float64), C) - C).max() < 1e-3  # the canonical face back
+    for m in vc.MOVEMENTS:
+        performed = sum(F[vc.INDEX[n]] for n in m.names)  # both sides at once in the ROM take
+        for n in m.names:
+            expected = performed * pf.mask(n)[:, None]
+            assert np.linalg.norm(prof.shapes[vc.INDEX[n]] - expected) < 0.02 * np.linalg.norm(expected), n
+    assert prof.noise.max() < 1e-3  # a noise-free synthetic neutral
+
+
+def test_unsplit_pairs_use_their_own_frames_and_unpicked_names_stay_zero(rom):
+    _tmp, _path, plan, asset, _prof = rom
+    d = pf.Draft().with_neutral(0, 9).with_split("mouthSmile", False)
+    d = d.with_pick("mouthSmile", plan["mouthSmile"], side="L").with_pick("mouthSmile", plan["mouthFrown"], side="R")
+    prof = pf.build(d, asset)
+    assert prof.picked() == ("mouthSmileLeft", "mouthSmileRight")
+    F = ps.fields()
+    frown = F[vc.INDEX["mouthFrownLeft"]] + F[vc.INDEX["mouthFrownRight"]]
+    assert np.abs(prof.shapes[vc.INDEX["mouthSmileRight"]] - frown * pf.mask("mouthSmileRight")[:, None]).max() < 2e-3
+    assert not prof.shapes[vc.INDEX["browInnerUp"]].any()
+    assert prof.meta["expressions"]["mouthSmileLeft"]["split"] is False
+    back = prof.draft()
+    assert back == d
+
+
+def test_the_draft_split_and_picks_behave(rom):
+    d = pf.Draft().with_pick("mouthSmile", 40, pf.SUGGESTED)
+    assert d.pick("mouthSmileLeft") == d.pick("mouthSmileRight") == (40, pf.SUGGESTED)
+    d2 = d.with_split("mouthSmile", False).with_pick("mouthSmile", 41, side="R")
+    assert d2.pick("mouthSmileLeft") == (40, pf.SUGGESTED) and d2.pick("mouthSmileRight") == (41, pf.ARTIST)
+    d3 = d2.with_split("mouthSmile", True)
+    assert d3.pick("mouthSmileRight") == (40, pf.SUGGESTED)  # one frame for both again: the left one
+    assert d3.with_pick("mouthSmile", None).pick("mouthSmileLeft") is None
+    assert pf.Draft().with_neutral(9, 3).neutral == (3, 9)
+
+
+def test_the_content_hash_ignores_meta_and_the_file_round_trips(rom, tmp_path):
+    _tmp, _path, _plan, _asset, prof = rom
+    path = pf.save(prof, tmp_path / pf.safe_file_name("Manu: Test / 1"))
+    assert path.name == "Manu_Test_1.performer.npz"
+    back = pf.load(path)
+    assert back.content_sha256 == prof.content_sha256
+    assert np.array_equal(back.shapes, prof.shapes) and np.array_equal(back.neutral, prof.neutral)
+    assert back.meta["schema"] == pf.SCHEMA and back.meta["vocabulary"] == vc.VOCABULARY_ID
+    # a re-save with another date and an unknown key keeps the hash and the key
+    meta = dict(back.meta, changed="2030-01-01", future_key={"x": 1})
+    again = pf.PerformerProfile(meta, back.neutral, back.shapes, back.masks, back.noise)
+    assert again.content_sha256 == prof.content_sha256
+    path2 = pf.save(again, tmp_path / "b.performer.npz")
+    assert pf.load(path2).meta["future_key"] == {"x": 1}
+    changed = pf.PerformerProfile(meta, back.neutral, back.shapes * 1.01, back.masks, back.noise)
+    assert changed.content_sha256 != prof.content_sha256
+
+
+def test_profile_files_mirai_does_not_trust_are_refused(rom, tmp_path):
+    _tmp, _path, _plan, _asset, prof = rom
+    good = pf.save(prof, tmp_path / "good.performer.npz")
+    with np.load(good) as z:
+        arrays = {k: z[k] for k in z.files}
+
+    def write(name, **change):
+        a = dict(arrays, **change)
+        p = tmp_path / name
+        np.savez(p, **a)
+        return p
+
+    meta = json.loads(bytes(arrays["meta_json"]).decode())
+    cases = {
+        "nicht gefunden": tmp_path / "missing.performer.npz",
+        "Version 2": write("v2.npz", meta_json=np.frombuffer(json.dumps(dict(meta, schema="mirai-performer/2"))
+                                                             .encode(), np.uint8)),
+        "Vokabular": write("voc.npz", meta_json=np.frombuffer(json.dumps(dict(meta, vocabulary="x/1")).encode(),
+                                                               np.uint8)),
+        "Form": write("shape.npz", shapes=arrays["shapes"][:10]),
+        "ungültige": write("nan.npz", noise=np.full(468, np.nan, np.float32)),
+    }
+    for words, path in cases.items():
+        with pytest.raises(pf.ProfileError, match=words):
+            pf.load(path)
+
+
+def test_a_draft_without_neutral_or_a_take_without_matrices_is_refused(rom, tmp_path):
+    _tmp, _path, plan, asset, _prof = rom
+    with pytest.raises(pf.ProfileError, match="neutralen Bereich"):
+        pf.build(pf.Draft().with_pick("mouthSmile", plan["mouthSmile"]), asset)
+    C, _T = canonical.load()
+    bare = load_face_mesh(ps.write_take(tmp_path / "bare.facemesh.npz", [C] * 4, with_matrix=False))
+    with pytest.raises(prep.PrepError, match="Kopfmatrizen"):
+        pf.build(pf.Draft().with_neutral(0, 3), bare)
+
+
+# -- the solve ----------------------------------------------------------------------------------------------------------
+
+
+def test_the_bounded_solve_recovers_known_weights_through_projection_and_head_motion(rom, tmp_path):
+    _tmp, _path, _plan, _asset, prof = rom
+    rng = np.random.default_rng(3)
+    W = rng.uniform(0, 1, (40, 33)) * (rng.uniform(size=(40, 33)) < 0.3)
+    poses = [(12 * math.sin(i / 7), 6 * math.cos(i / 9), 3.0) for i in range(40)]
+    take = _take_from(prof, W, tmp_path, poses=poses)
+    X = _residuals(take, prof)
+    s = Solver(prof.neutral, prof.shapes, vc.NAMES, Settings())
+    got = s.solve(X)
+    assert got.shape == (40, 33)
+    assert np.abs(got - W).mean() < 0.03
+    assert got.min() >= 0.0 and got.max() <= 1.2
+    g = gap.region_gaps(X, s.rebuild(got), prof.noise)
+    assert gap.bins(g).max() == gap.GREEN  # everything explained (within 2x the floor)
+    ridge = Solver(prof.neutral, prof.shapes, vc.NAMES, Settings(bounded=False)).solve(X)
+    assert np.abs(ridge - W).mean() < 0.05
+    # one frame alone gives the same answer as the batch
+    assert np.allclose(s.solve(X[5]), got[5], atol=1e-9)
+
+
+def test_the_core_set_explains_core_motion_and_flags_what_it_lacks(rom, tmp_path):
+    _tmp, _path, _plan, _asset, prof = rom
+    W = np.zeros((2, 33))
+    W[0, vc.INDEX["mouthSmileLeft"]] = W[0, vc.INDEX["mouthSmileRight"]] = 0.7
+    W[1, vc.INDEX["mouthRollLower"]] = 1.0  # not in the 16
+    X = _residuals(_take_from(prof, W, tmp_path, "core"), prof)
+    s16 = Solver(prof.neutral, prof.shapes, vc.CORE_16, Settings())
+    w = s16.solve(X)
+    assert abs(w[0, list(vc.CORE_16).index("mouthSmileLeft")] - 0.7) < 0.03
+    g = gap.region_gaps(X, s16.rebuild(w), prof.noise)
+    assert gap.bins(g[0]).max() == gap.GREEN
+    lip = gap.REGIONS.index("lip_lower")
+    assert g[1, lip] > gap.RED_AT  # the rolled lower lip is not explained by the 16: red there
+    code, value = gap.worst(g[1])
+    assert value == g[1].max() and gap.bins(value) == gap.RED
+
+
+def test_the_prior_pulls_towards_the_scores_only_where_a_frame_has_them(rom, tmp_path):
+    _tmp, _path, _plan, _asset, prof = rom
+    W = np.zeros((2, 33))
+    W[:, vc.INDEX["cheekPuff"]] = 0.5
+    X = _residuals(_take_from(prof, W, tmp_path, "prior"), prof)
+    P = np.full((2, 33), np.nan)
+    P[0] = 0.0
+    P[0, vc.INDEX["cheekPuff"]] = 1.0
+    plain = Solver(prof.neutral, prof.shapes, vc.NAMES, Settings()).solve(X)
+    helped = Solver(prof.neutral, prof.shapes, vc.NAMES, Settings(prior=True, prior_rel=1.0)).solve(X, P)
+    i = vc.INDEX["cheekPuff"]
+    assert helped[0, i] > plain[0, i] + 0.1
+    assert np.allclose(helped[1], plain[1])  # no score in frame 1: no pull
+
+
+def test_a_pure_jaw_opening_is_removed_before_the_solve(rom, tmp_path):
+    _tmp, _path, _plan, _asset, prof = rom
+    take = _take_from(prof, np.zeros((3, 33)), tmp_path, "jaw", jaw=[0.0, 8.0, 15.0])
+    fr = [prep.frame(take.points[r], take.matrix[r], take.resolution, prof.depth_k, prof.neutral) for r in range(3)]
+    assert fr[0].jaw_deg == pytest.approx(0.0, abs=0.2) and fr[2].jaw_deg > 8.0
+    raw = np.abs(fr[2].aligned - prof.neutral).max()
+    left = np.abs(fr[2].residual - prof.neutral).max()
+    assert left < 0.5 * raw  # most of the rigid jaw motion goes to the jaw control, not into the expressions
+
+
+# -- the filter ---------------------------------------------------------------------------------------------------------
+
+
+def test_the_offline_filter_reduces_jitter_without_lag_and_never_crosses_a_lost_face():
+    rng = np.random.default_rng(0)
+    n = 120
+    t = np.arange(n) * (1000.0 / 30.0)
+    truth = np.zeros((n, 2, 3))
+    truth[:, 0, 0] = 0.5 + 0.1 * np.sin(np.arange(n) / 10.0 + 0.5)
+    truth[:, 1, 1] = 0.5
+    noisy = truth + rng.normal(scale=0.002, size=truth.shape)
+    face = np.ones(n, bool)
+    face[60] = False
+    noisy[60] = np.nan
+    out = one_euro.filter_take(noisy.astype(np.float32), t, face, (640, 480), 33.333)
+    ok = face.copy()
+    err_in = np.abs(noisy[ok] - truth[ok]).mean()
+    err_out = np.abs(out[ok] - truth[ok]).mean()
+    assert err_out < 0.7 * err_in
+    assert np.isnan(out[60]).all()  # a frame without a face stays as it was
+    # no lag: the filtered sine crosses its mean where the truth does (within one frame)
+    x = out[:55, 0, 0] - 0.5
+    crossing = np.nonzero(np.diff(np.sign(x)))[0]
+    truth_x = truth[:55, 0, 0] - 0.5
+    truth_crossing = np.nonzero(np.diff(np.sign(truth_x)))[0]
+    assert len(crossing) and abs(int(crossing[0]) - int(truth_crossing[0])) <= 1
+
+
+# -- scores ----------------------------------------------------------------------------------------------------------------
+
+
+def test_scores_come_from_the_csv_beside_the_take_and_are_optional(rom, tmp_path):
+    _tmp, path, plan, asset, _prof = rom
+    s = sc.read_scores(path, asset.frame)
+    assert s.shape == (asset.frames, 33)
+    smile = s[:, vc.INDEX["mouthSmileLeft"]]
+    assert int(np.nanargmax(smile)) == plan["mouthSmile"]
+    C, _T = canonical.load()
+    alone = ps.write_take(tmp_path / "alone.facemesh.npz", [C] * 3)
+    assert sc.read_scores(alone, np.arange(3)) is None
+    assert sc.csv_path_for(tmp_path / "x.facemesh.npz").name == "x.csv"

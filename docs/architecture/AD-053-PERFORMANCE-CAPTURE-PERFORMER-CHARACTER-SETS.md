@@ -1,7 +1,7 @@
 # AD-053 — Performance capture: performer set ↔ character set
 
-**Status:** ACCEPTED (2026-12-26, Manu: „P1-P12 wie empfohlen“; every row of §16 decided as its recommendation). Nothing is
-built; slice 1 is next (§13). Proposed 2026-12-25. Second opinion
+**Status:** ACCEPTED (2026-12-26, Manu: „P1-P12 wie empfohlen“; every row of §16 decided as its recommendation). **Slice 1
+built 2026-12-26** (implementation note §18); its Praxistest §14.1 is open; slices 2-5 not built. Proposed 2026-12-25. Second opinion
 [DEVCHAT-001](../archive/performance_capture/reviews/AD-053_REVIEW_DEVCHAT_001.md) (planning project "Mirai Bastel",
 2026-12-25): ACCEPT WITH CHANGES; every required change is accepted and worked in (disposition §15).
 **Baseline:** `main` @ `f77a3148`. **Type:** C, Architecture Gate, docs only (M5: Discovery → Production after Manu).
@@ -56,7 +56,8 @@ Ein reiner Punkt-Cache (der Rest-Weg allein) hätte keine Regler, an denen du dr
 4. Kombinations-Korrekturen (Dateiformat 25).
 5. Lückenansicht auf Gollum und die optionale Rest-Ebene.
 
-**Entschieden (2026-12-26):** „P1-P12 wie empfohlen“ – alle zwölf Punkte in §16 wie empfohlen. Nächster Schritt: Stück 1.
+**Entschieden (2026-12-26):** „P1-P12 wie empfohlen“ – alle zwölf Punkte in §16 wie empfohlen.
+**Stück 1 ist gebaut (2026-12-26, §18).** Nächster Schritt: dein Praxistest §14.1.
 
 **Was ich von dir brauchte:** die Entscheidungstabelle in §16 (zwölf Punkte, je eine Frage, je eine Empfehlung). Die
 Zweitmeinung aus „Mirai Bastel“ ist da: Grundidee bestätigt, die Technik an mehreren Stellen genauer gemacht; alles
@@ -737,19 +738,29 @@ im Ordner `recordings/`, nichts davon geht ins Git.
 2. **Test-Aufnahme (30–60 Sekunden):** frei – ein paar Sätze, Grimassen, Gollum spielen.
 
 **Im Programm.**
-3. Mirai starten, Head_14 laden, Arbeitsbereich „Animation“, dort „Darsteller …“ öffnen.
-4. Bewegungs-Aufnahme laden (Video und `.facemesh.npz`). Auf der Videoleiste den neutralen Anfang als „Neutral von /
-   bis“ setzen.
-5. Satz „16“ wählen. Für jeden Ausdruck schlägt Mirai ein Bild vor (wo MediaPipe ihn am stärksten sieht). Durchklicken,
-   bei Bedarf mit `<` / `>` das richtige Bild wählen. Ein Strg+Z nimmt eine Wahl zurück.
-6. „Profil speichern“ (landet in `performers/`, nicht im Git).
-7. Zum Gegencheck die Bewegungs-Aufnahme selbst abspielen: links dein getracktes Gesicht, rechts das aus deinen
-   Ausdrücken nachgebaute. Bei den gewählten Bildern sollten beide fast gleich aussehen.
-8. Test-Aufnahme laden, abspielen. Nebeneinander vergleichen.
-9. „Lücken“ einschalten: grün = erklärt, gelb = teilweise, rot = fehlt. Darunter der Streifen „Lücke“ zeigt, wo in der
-   Zeit es fehlt.
-10. Umschalten und vergleichen: „16 / 33“ (für 33 Schritt 5 für die übrigen Ausdrücke wiederholen), „Begrenzt“ an /
-    aus, „Glätten“ an / aus, „MediaPipe-Hilfe“ an / aus.
+3. Mirai starten, Head_14 laden, Arbeitsbereich „Animation“.
+4. Unter „Kameras“ eine Kamera anlegen (falls noch keine da ist). Unter „Video und Face Mesh“ das Video der
+   Bewegungs-Aufnahme laden („Video laden …“) und ihre `.facemesh.npz` („Face Mesh laden …“). Die `.csv` mit demselben
+   Namen muss daneben liegen (sie bringt MediaPipes Vorschläge).
+5. Abschnitt „Darsteller“ aufklappen → „Darsteller öffnen“ → „Als Bewegungs-Aufnahme übernehmen“. Ab jetzt wirkt
+   Strg+Z nur auf deine Wahl im Darsteller-Abschnitt, nicht auf die Szene – bis du ihn schließt.
+6. Neutral setzen: auf der Videoleiste zum Anfang der neutralen 3 Sekunden → „Von hier“, zum Ende → „Bis hier“
+   (oder den Bereich der Videoleiste mit Von/Bis setzen und „Videoleiste“ drücken).
+7. „Satz 16“ ist gewählt. Bei jedem Ausdruck steht ein Bild, das MediaPipe vorschlägt (blau = Vorschlag). Auf den
+   Namen klicken → das Video springt hin. Passt es: „Passt“ (wird orange = gewählt). Sonst mit `<` / `>` ein Bild
+   weiter, oder im Video hinfahren und „Hier“. „L/R geteilt“ an lassen (du machst beide Seiten zugleich vor). Strg+Z
+   nimmt eine Wahl zurück.
+8. Unten bei „Profil“ einen Namen eingeben → „Profil speichern“ (landet in `performers/`, nicht im Git).
+9. Zum Gegencheck die Bewegungs-Aufnahme abspielen (Kameraansicht verlassen, damit du beide Gesichter siehst): links
+   dein getracktes Gesicht (orange), rechts das aus deinen Ausdrücken nachgebaute (violett). „Abstand“ schiebt die
+   beiden auseinander. Bei den gewählten Bildern sollten beide fast gleich aussehen.
+10. Test-Aufnahme laden (Video und Face Mesh wie in Schritt 4), abspielen, nebeneinander vergleichen. Dein Profil
+    bleibt; zum Bilder-Wählen müsstest du die Bewegungs-Aufnahme wieder laden.
+11. „Lücken“ einschalten: grün = erklärt, gelb = teilweise, rot = fehlt. Oben in der Videoleiste erscheint nach ein paar
+    Sekunden der Streifen „Lücke“ (die schlechteste Region je Bild; mit der Maus darauf steht, welche Region).
+12. Umschalten und vergleichen: „Satz 16 / Satz 33“ (für 33 Schritt 7 für die übrigen Ausdrücke – dafür die
+    Bewegungs-Aufnahme wieder laden), „Begrenzt“ an / aus, „Glätten“ an / aus, „MediaPipe-Hilfe“ an / aus.
+13. „Schließen“. Mit ungespeicherter Wahl fragt Mirai einmal nach („Verwerfen und schließen“).
 
 **Was ich von dir wissen möchte (kurz genügt).**
 - Erkennt Mirai dein Gesicht aus deinen eigenen Ausdrücken wieder? (ja / teilweise / nein)
@@ -873,6 +884,84 @@ speech / phoneme systems; real-time live puppeteering; head / neck rotation, lat
   repository (`.gitignore`); P-11 (decided): treated as personal, scenes with a capture stay local. The residual cache is ignored by `*.capture/`.
 - Proposals from the hybrid are a starting point; Gollum's anatomy (protruding mouth) needs the artist's sculpt
   (research §11.2). The design assumes that work happens; it does not avoid it.
+
+---
+
+## 18. Slice 1 implementation note (2026-12-26)
+
+Built on `claude/project-thread-xwwfjp` (on top of the accepted AD, `e4ddea3`). No `src/core` change, no format change,
+no scene data, no key binding. Praxistest §14.1 open; nothing below is Artist-validated.
+
+**Where it lives** (as §8 planned): `src/mirai/performer/` (pure, headless) — `vocabulary` (`arkit-33/1`: the 33 names,
+the core 16, the 22 ROM movements with German labels and region families), `one_euro` (offline forward + backward
+One-Euro over the real frame times, in image pixels, restarted at a lost face or a gap > 1.5 median intervals;
+`min_cutoff` 1 Hz, `beta` 0.05 /px, `d_cutoff` 1 Hz), `prep` (per frame: perspective un-projection with the ROM
+neutral's depth calibration `k`, Procrustes onto the stored neutral, the existing jaw split against it), `profile`
+(`Draft`, the soft masks, `build`, the content hash, `mirai-performer/1` read / write), `scores` (MediaPipe's ARKit
+columns from the CSV beside the `.facemesh.npz`), `solver` (§6.2), `gap` (§5.7), `analysis` (the whole-take worker).
+`src/mirai/controllers/performer_room.py` (the room), `Application` (`open_performer`, `close_performer`,
+`performer_action`, the three overlays, the Ctrl+Z routing), `src/gui/performer_model.py` / `performer_panel.py` (the
+section „Darsteller“ in the Animation area; also a closable room tab in the old arrangement), `src/viewport/gl_gap_points.py`,
+the strip in `gui/video_lane_panel.py`. `.gitignore`: `/performers/`, `*.capture/`.
+
+**Decisions taken while building (engineering, `PROVISIONAL` unless the Praxistest settles them):**
+- **Takes come from the session's face-mesh reference** (AD-050, „Video und Face Mesh“), shown at the video's time; the
+  room loads no files of its own. „Als Bewegungs-Aufnahme übernehmen“ makes the loaded take the ROM take; it is kept
+  while a test take is loaded, but frames can be picked only while it is loaded again (checked by path and frame
+  count). The facial transformation matrices are required (refused with a status line otherwise).
+- **Suggestions:** on adoption, every movement gets the frame where the sum of its names' MediaPipe scores peaks
+  (origin `suggested`); „Passt“ / „Alle Vorschläge passen“ make them `artist` without moving them; `<` / `>` / „Hier“
+  pick as `artist`. Without the CSV there are no suggestions and no prior.
+- **Picks are per movement** (22 rows); a pair is split by default (one frame, `side_weight` across x = 0, 1 cm);
+  „L/R geteilt“ off gives each side its own frame and still only its side's weight. `mouthLeft` / `mouthRight` are
+  whole-mouth moves, not a side pair.
+- **Masks:** 1 on the vertices of the movement's region families, ramped out over three edge rings; because the
+  canonical region table's cheek reaches the temples and its nose the upper lip, a lower-face expression fades out
+  above the lower lids and a brow expression below them (1 cm ramp); the sneer spans both and is not cut. Tested: a
+  smile has 0 on the brows and the forehead, a brow-down 0 on the lips.
+- **The profile is built from the unfiltered ROM frames** (one frame per pick, no window); „Glätten“ acts on the solved
+  take only, so toggling it never changes the profile's content hash.
+- **Solve:** `ρ` = 0 on the 32 lid-margin points; „Begrenzt“ = [0, 1.2] by FISTA (150 iterations, warm start from the
+  clipped exact solution), off = the exact ridge; λ = 1e-3 · trace(G)/K; „MediaPipe-Hilfe“ μ = 0.1 · trace(G)/K only on
+  frames that have scores. The active names are the chosen set (16 / 33) ∩ the picked names; the rest are listed as
+  „fehlen“.
+- **Side by side:** the tracked face at x = −Abstand (viewer's left, the face-mesh reference's orange), the rebuilt one
+  at +Abstand (violet), default 12 cm, slider 4-40 cm. The rebuilt face gets the frame's jaw displacement back (what
+  the jaw split removed), so its mouth opens like the tracked one; the gap is measured on the jaw-removed frame, so
+  both views show the same number.
+- **Gap view:** region rms / region neutral rms, floored at 0.02 cm (a one-frame neutral range would otherwise divide
+  by zero); points coloured by their region's bin on the rebuilt face; the strip „Lücke“ is a 5 px band at the top of
+  the video lane's track (tooltip: region and ratio), filled by the worker over the whole take.
+- **History:** the draft (neutral range, picks, split) has the room's own history; while the room is open Ctrl+Z / Ctrl+Y
+  (and „Rückgängig“ / „Wiederholen“) step it and never the scene (an empty room history says so and does not fall
+  through). Close with unsaved changes is refused once; „Verwerfen und schließen“ discards. Leaving the Animation
+  area closes the room by the same rule (`ROOM_HOMES`).
+- **Profile file:** `performers/<name>.performer.npz` (name sanitised for Windows); the profile's ROM take is recorded
+  by file name and SHA-256; loading a profile and adopting its own ROM take again restores its picks unchanged.
+
+**Tests** (synthetic only: MediaPipe's canonical face with analytic fields, posed and projected with the 63° pinhole,
+`tests/performer_support.py`): `tests/test_performer.py` (14: vocabulary, masks and split, profile measured = the
+synthetic field within 2 % when the field leaves the alignment points and the chin alone, draft rules, content hash and
+file round trip incl. unknown keys, refusals, bounded / ridge solve recovers known weights through projection and head
+motion, the 16 flag an unexplained rolled lip red, the prior only where scores exist, the jaw removed before the solve,
+the filter: less jitter, no lag, no smear across a lost face, the CSV reader), `tests/test_performer_room.py` (15: the
+room in `Application` — lifecycle, refusals, suggestions, neutral and picks from the video, Ctrl+Z / Ctrl+Y on the room
+and not the scene, split, picks need the ROM loaded, the two faces equal at a picked frame, gap points and the worker's
+strip, smoothing, save / load / refused close / discard, no scene object / History entry / animation, `.gitignore`,
+Latin-1 panel texts, a scene load keeps the room and moves its overlays), `tests/test_gui_performer_window.py` (1: the real window, clicks in the section, the violet
+wire drawn, no GL error). Updated: `test_interaction_structure.py` (two fields named), `test_gui_zone_layout.py`
+(the new room tab).
+
+**Measured** (container, 4-core Xeon 2.3 GHz, NumPy 2.5; synthetic 1-minute take, 1800 frames) `[M]`: one frame
+shown (prep + solve + rebuild) p50 2.2 ms (K 16) / 2.3 ms (K 33), p95 2.8 ms; the whole-take strip 2.3 s (2.5 s with
+the filter, filter alone 0.13 s), on its worker thread; building a 33-pick profile 17 ms. Reference PC `[H]` ×2-4:
+5-9 ms per shown frame, 5-10 s for a one-minute strip.
+
+**Not done in slice 1 (as planned):** no Gollum, no keys, no character set, no Core layers; the per-expression „short
+window“ of §6.1 (one frame only); the residual and the Gollum-side gap view.
+
+**Next:** Praxistest §14.1 by Manu; his answers settle 16 vs 33, the switches and the ROM length. Slice 2 (character
+set, session preview on Gollum) belongs in a fresh session (Sonnet 5 high per §13) once the Praxistest is in.
 
 ---
 
