@@ -226,6 +226,7 @@ class ImguiLayer:
         self.paint = None  # AD-037 Phase 2: das Paint-Room-Panel, offen solange `app.paint_room_open`
         self.weight = None  # AD-041 §7: das Weight-Room-Panel, offen solange `app.weight_room_open`
         self.face_map = None  # AD-051: das Panel „Gesicht zuordnen“, offen solange `app.face_map_open`
+        self.performer = None  # AD-053: der Abschnitt „Darsteller“ im Bereich Animation
         self.brush = None  # Brush Mode M1: das Brush-Mode-Panel, offen solange `app.brush_mode_open` (Knopf „Brush“ schaltet)
         self.lookdev = None  # AD-038: das LookDev-Fenster, offen solange `app.lookdev_open`
         self.zone = zl.RightZone()  # AD-030 §15: Variante, gewählter Reiter, eingeklappt (Sitzungszustand)
@@ -290,6 +291,9 @@ class ImguiLayer:
         from .face_map_panel import FaceMapPanel
 
         self.face_map = FaceMapPanel(imgui, self.app, self)
+        from .performer_panel import PerformerPanel
+
+        self.performer = PerformerPanel(imgui, self.app, self)
         from .brush_panel import BrushPanel
 
         self.brush = BrushPanel(imgui, self.app, self)
@@ -667,6 +671,7 @@ class ImguiLayer:
             "paint": self.paint is not None and app.paint_room_open,
             "weight": self.weight is not None and app.weight_room_open,
             "face_map": self.face_map is not None and app.face_map_open,
+            "performer": self.performer is not None and app.performer_open,
             "lookdev": self.lookdev is not None and app.lookdev_open,
             "brush": self.brush is not None and app.brush_mode_open,
             "morph": self.morph is not None and self.morph_open,
@@ -679,7 +684,7 @@ class ImguiLayer:
 
     def _panel(self, key: str):
         return {"eye_lab": self.eye_lab, "paint": self.paint, "weight": self.weight, "face_map": self.face_map,
-                "lookdev": self.lookdev,
+                "performer": self.performer, "lookdev": self.lookdev,
                 "brush": self.brush, "morph": self.morph, "bone": self.bone, "eye": self.eye, "likeness": self.likeness,
                 "goz": self.goz}[key]
 
@@ -687,7 +692,7 @@ class ImguiLayer:
         """Der Schließen-Knopf eines Raums / des Brush Mode: derselbe Weg wie vor den Zonen."""
         app = self.app
         {"eye_lab": app.close_eye_lab, "paint": app.close_paint_room, "weight": app.close_weight_room,
-         "face_map": app.close_face_map,
+         "face_map": app.close_face_map, "performer": app.close_performer,
          "lookdev": app.close_lookdev, "brush": app.close_brush_mode}[key]()
 
     def _zone_window(self, name: str, rect: tuple, body: Callable[[], None]) -> tuple:

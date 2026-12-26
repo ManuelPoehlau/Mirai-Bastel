@@ -44,6 +44,8 @@ NON_MODAL_FIELDS = {
     "_face_mesh",  # AD-050: the session's face-mesh reference (view data, no interaction session, never saved)
     "_face_mesh_overlay",  # AD-050: its viewport overlay (created with it)
     "_face_mesh_overlay_type",  # AD-050: the GL sink from `GL_TYPES` (like the other `*_overlay_type` wiring)
+    "_performer",  # AD-053 slice 1: the performer room controller (no interaction session: it takes no viewport input)
+    "_performer_overlays",  # AD-053 slice 1: its three host overlays while open (view only, like `_face_mesh_overlay`)
     "_likeness_room",  # AD-042: the Likeness Room controller (view state, no interaction session; Application split
     # step 4, 2026-12-09 - its `.session`, the `LikenessSession`, is read directly by the camera-view code that stays)
     "_handlers", "_mode_policies", "tool_manager", "bindings", "keymap_load",

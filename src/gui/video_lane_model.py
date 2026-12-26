@@ -25,6 +25,9 @@ RANGE_ALL = "ganzes Video"
 RANGE_HINT = "Bereich der Spur (nur zum Navigieren; Abspielen läuft weiter). Einstellen im Panel 'Kamera' > Video"
 NO_RATE = "ohne Bildrate: keine Spur"
 
+#: AD-053 §5.7: die Höhe des Streifens „Lücke“ oben in der Spur (Pixel, `PROVISIONAL`)
+GAP_STRIP_PX = 5.0
+
 #: Strich-Abstände (Bilder); der kleinste, der mindestens `MIN_TICK_PX` Pixel Abstand lässt
 TICK_STEPS = (1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000)
 MIN_TICK_PX = 6.0

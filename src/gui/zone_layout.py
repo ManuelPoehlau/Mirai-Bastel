@@ -27,10 +27,11 @@ PIN_MAX_FRACTION = 0.4  # der angeheftete Morph bekommt höchstens so viel der Z
 
 #: Reihenfolge in der rechten Zone: der geöffnete Raum zuerst (Räume schließen einander, AD-041; nur das Eye Lab darf im
 #: LookDev offen sein, LD-D14 revidiert 2026-12-13), dann das Brush-Mode-Panel, dann die Werkzeug-Panels.
-ROOM_KEYS = ("eye_lab", "paint", "weight", "face_map", "lookdev")
+ROOM_KEYS = ("eye_lab", "paint", "weight", "face_map", "performer", "lookdev")
 ORDER = ROOM_KEYS + ("brush", "morph", "bone", "eye", "likeness", "goz")
 TITLES = {
-    "eye_lab": "Eye Lab", "paint": "Paint Room", "weight": "Weight Room", "face_map": "Gesicht zuordnen", "lookdev": "LookDev", "brush": "Brush Mode",
+    "eye_lab": "Eye Lab", "paint": "Paint Room", "weight": "Weight Room", "face_map": "Gesicht zuordnen",
+    "performer": "Darsteller", "lookdev": "LookDev", "brush": "Brush Mode",
     "morph": "Morph", "bone": "Bone / Skin", "eye": "Auge", "likeness": "Kamera", "goz": "GoZ",
 }
 #: Mit eigenem Schließen-Knopf wie bisher (`begin(..., True)`): Räume und Brush Mode; die anderen schaltet der Knopf der Leiste.
