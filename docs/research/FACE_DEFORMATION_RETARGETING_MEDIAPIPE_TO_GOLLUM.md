@@ -535,7 +535,7 @@ bestehenden Gesichtssteuerung: §13.
 - **O-5 Kiefer:** gleicher Winkel wie beim Menschen (jetzt) oder gleiche sichtbare Mundöffnung?
 - **O-6 Später:** ganze Aufnahmen als Punkt-Cache (§10.2) – ja/nein, und wann.
 
-**Langzeitweg (2026-12-25):** [AD-053](../architecture/AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md) (Vorschlag) beschreibt den ganzen Weg von der Aufnahme zur hand-editierbaren Gollum-Animation; seine Entscheidungen P-1 … P-10 stehen in AD-053 §16.
+**Langzeitweg (2026-12-25):** [AD-053](../architecture/AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md) beschreibt den ganzen Weg von der Aufnahme zur hand-editierbaren Gollum-Animation; seine Entscheidungen P-1 … P-12 (AD-053 §16) hast du am 2026-12-26 getroffen: „P1-P12 wie empfohlen“.
 
 ## 12. Staged roadmap
 

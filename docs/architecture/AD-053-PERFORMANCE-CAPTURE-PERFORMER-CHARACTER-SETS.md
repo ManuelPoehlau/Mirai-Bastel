@@ -1,6 +1,7 @@
 # AD-053 — Performance capture: performer set ↔ character set
 
-**Status:** PROPOSED (2026-12-25). Nothing is built. Decisions P-1 … P-12 (§16) are open for Manu. Second opinion
+**Status:** ACCEPTED (2026-12-26, Manu: „P1-P12 wie empfohlen“; every row of §16 decided as its recommendation). Nothing is
+built; slice 1 is next (§13). Proposed 2026-12-25. Second opinion
 [DEVCHAT-001](../archive/performance_capture/reviews/AD-053_REVIEW_DEVCHAT_001.md) (planning project "Mirai Bastel",
 2026-12-25): ACCEPT WITH CHANGES; every required change is accepted and worked in (disposition §15).
 **Baseline:** `main` @ `f77a3148`. **Type:** C, Architecture Gate, docs only (M5: Discovery → Production after Manu).
@@ -48,14 +49,16 @@ Ein reiner Punkt-Cache (der Rest-Weg allein) hätte keine Regler, an denen du dr
 1. **Dein Gesicht aus deinen eigenen Ausdrücken nachbauen** – noch ohne Gollum. Prüffrage: „Erkennt Mirai mein
    Gesicht aus meinen eigenen Ausdrücken wieder?“ (nebeneinander, mit Lückenansicht). Keine Kern-Änderung.
 2. Gollum-Ziele aus deinen Ausdrücken vorschlagen lassen (über „Gesicht zuordnen“); was du umformst oder behältst,
-   ist geschützt. Wenn du willst (P-12), siehst du hier schon eine Aufnahme auf Gollum – ohne Keys, ohne Speichern,
+   ist geschützt. Hier siehst du schon eine Aufnahme auf Gollum (P-12, entschieden) – ohne Keys, ohne Speichern,
    bevor der Kern geändert wird.
 3. Aufnahme in Mirai importieren: Aufnahme-Ebene + Hand-Ebene, Video läuft synchron. Hier ändert sich der Kern und das
    Dateiformat (Version 24).
 4. Kombinations-Korrekturen (Dateiformat 25).
 5. Lückenansicht auf Gollum und die optionale Rest-Ebene.
 
-**Was ich von dir brauche:** die Entscheidungstabelle in §16 (zwölf Punkte, je eine Frage, je eine Empfehlung). Die
+**Entschieden (2026-12-26):** „P1-P12 wie empfohlen“ – alle zwölf Punkte in §16 wie empfohlen. Nächster Schritt: Stück 1.
+
+**Was ich von dir brauchte:** die Entscheidungstabelle in §16 (zwölf Punkte, je eine Frage, je eine Empfehlung). Die
 Zweitmeinung aus „Mirai Bastel“ ist da: Grundidee bestätigt, die Technik an mehreren Stellen genauer gemacht; alles
 ist eingearbeitet (§15). Neu sind zwei Fragen an dich: ob die Gewichtskurven deiner Aufnahmen ins Git dürfen (P-11)
 und ob Gollum schon vor der Kern-Änderung eine Vorschau bekommt (P-12).
@@ -584,7 +587,7 @@ guards; a capture changes most weights every frame, which is the measured case i
 | `src/viewport/` | nothing new: two `GLReferenceLines` (tracked / rebuilt), `GLPointOverlay` colours [V] |
 | `src/gui/` | performer panel, layer rows in the timeline, gap strip; Animation work area (AD-030 §16) |
 | Sidecars | `<scene>.facemap.json` `character_set` (SO-4); `<scene>.capture/layer-<id>/` residual `.npy` + JSON (slice 5) |
-| Personal, git-ignored | `performers/*.performer.npz`, takes and videos (Manu's rule); `*.capture/` (rule added in slice 1 whatever P-11 says); scenes with a capture layer per P-11 |
+| Personal, git-ignored | `performers/*.performer.npz`, takes and videos (Manu's rule); `*.capture/` (rule added in slice 1 whatever P-11 says); scenes with a capture layer stay local like Head_14, tests use synthetic takes only (P-11, decided 2026-12-26) |
 | `experiments/` | `track_to_keys.py` stays until P-10; archived after slice 3 with a date |
 
 No key bindings in any slice (CLAUDE.md; Manu approves keys in practice).
@@ -701,7 +704,7 @@ this AD. Model suggestions follow the project rules. Each slice carries the DEVC
 | Slice | Content | Core / format | DoD | Model |
 |---|---|---|---|---|
 | **1** | Performer room in the Animation area: load ROM take (video + `.facemesh.npz`), neutral range, one pick per expression (score-peak suggestion), L/R split, room-local history, profile save to `performers/` (git-ignored, with `*.capture/`); per-frame solve of any take; **side by side tracked vs rebuilt face** (two reference meshes), performer-side gap view + gap strip; switches 16 / 33, bounded / unbounded, filter off / on, prior off / on | none | headless tests of profile (content hash), solver (synthetic oracle), filter, gap maths, room history; GL smoke for the two meshes; no personal data in tests; Praxistest §14.1 | Opus 5.5 high |
-| **2** | Character set: batch proposal of Gollum targets from the performer shapes through Face Mapping (`retargeter.frame` per shape, jaw removed), `character_set` in the `FaceMapping` value, states proposed / kept / artist, „nur Topologie“ group, name check, binding existing targets, „Vorschlag übernehmen“; **if P-12: a session-only preview** — a take's solved weights play on the bound targets while its video runs (no keys, nothing saved; it stays later as the look before an import) | none (sidecar block) | proposal run = one Undo step; an edited and a kept target survive a re-run; a Loop Insert gives „nur Topologie“; Praxistest §14.2 | Sonnet 5 high |
+| **2** | Character set: batch proposal of Gollum targets from the performer shapes through Face Mapping (`retargeter.frame` per shape, jaw removed), `character_set` in the `FaceMapping` value, states proposed / kept / artist, „nur Topologie“ group, name check, binding existing targets, „Vorschlag übernehmen“; **a session-only preview (P-12, decided)** — a take's solved weights play on the bound targets while its video runs (no keys, nothing saved; it stays later as the look before an import) | none (sidecar block) | proposal run = one Undo step; an edited and a kept target survive a re-run; a Loop Insert gives „nur Topologie“; Praxistest §14.2 | Sonnet 5 high |
 | **3** | Core layers + sampled tracks (format 24, §5.4); layer-aware evaluation in all six readers, keying formula; importer in Mirai (worker) writing jaw / lid / gaze / morph / `expression` through the capture layer; re-solve / re-take with hand-layer rule; region mute; video sync as its own contract item (§5.8); promotion of the `track_to_keys` mappings (P-10), archive of the script path | **yes, 24** | scenario test §11; remap test incl. samples and channel weights; byte-identical files without layers; Praxistest §14.3 | Opus 5.5 xhigh |
 | **4** | Combination correctives (`second`, `morph` source kind, product / lowest, no chains both ways, Attach remap, refresh, C1 hold) | **yes, 25** | driver round-trip, Attach test, refresh test, mutation checks; Praxistest §14.4 | Opus 5.5 high |
 | **5** | Gollum-side gap view; residual of the bound names (§5.6), following the capture layer, `.npy` cache, surface identity, strength channel, bake a frame into a target | surface-chain term, no format | stale-cache refusal; Save As reports the cache missing; memory on the reference PC; Praxistest §14.5 | Opus 5.5 high |
@@ -760,8 +763,8 @@ im Ordner `recordings/`, nichts davon geht ins Git.
 Vorschläge für alle Ausdrücke machen lassen; ein Ziel (z. B. Lächeln links) von Hand nachformen, ein anderes
 „behalten“, ein schon vorhandenes Gollum-Ziel einem Ausdruck zuweisen; einen Loop durch den Mund einfügen →
 „nur Topologie geändert“ erscheint getrennt; „Neu vorschlagen“ → deine geformten und behaltenen Ziele bleiben;
-„Vorschlag übernehmen“ nur auf Wunsch. Falls du P-12 mit Ja beantwortest: eine Aufnahme als Vorschau auf Gollum
-abspielen (keine Keys, nichts gespeichert).
+„Vorschlag übernehmen“ nur auf Wunsch. Eine Aufnahme als Vorschau auf Gollum abspielen (P-12; keine Keys,
+nichts gespeichert).
 
 ### 14.3 Slice 3 (Umriss): Aufnahme importieren, Hand-Ebene, neue Aufnahme
 
@@ -818,7 +821,8 @@ A later change to these contracts beyond what this section records needs a new r
 
 ## 16. Entscheidungen für Manu (Deutsch)
 
-Eine Frage pro Punkt. „Wie empfohlen“ für alle oder einzeln genügt. P-11 und P-12 kamen aus der Zweitmeinung dazu.
+**Entschieden: Manu 2026-12-26: „P1-P12 wie empfohlen“** – jede Zeile unten gilt mit ihrer Empfehlung. P-11 und P-12 kamen aus
+der Zweitmeinung dazu. Agent choices that no row covers stay `PROVISIONAL`.
 
 | Nr | Frage | Empfehlung | Was das für dich heißt |
 |---|---|---|---|
@@ -851,7 +855,7 @@ performance, slices, Praxistests, second-opinion record, decision table) and cro
 speech / phoneme systems; real-time live puppeteering; head / neck rotation, lateral jaw, tongue (named gaps).
 
 **Stop points:**
-- Before building any slice: Manu's decisions §16.
+- Before building any slice: Manu's decisions §16 (given 2026-12-26: all as recommended).
 - The second opinion is recorded (§15); its accepted changes are part of each slice's contract. A further change to
   these contracts needs a new review.
 - During a slice: the Development System §5 Haltepunkte; in particular a change to a decided behaviour of AD-045 /
@@ -866,7 +870,7 @@ speech / phoneme systems; real-time live puppeteering; head / neck rotation, lat
 - A new recording has different timing: hand keys stay valid only for a re-solve of the same take; across takes they
   are kept and flagged, not retimed, and new keys go into a new hand layer (P-7).
 - Privacy: the weight curves of Manu's performance are saved in the scene, and scenes are tracked in a public
-  repository (`.gitignore`); P-11 decides how they are treated. The residual cache is ignored by `*.capture/`.
+  repository (`.gitignore`); P-11 (decided): treated as personal, scenes with a capture stay local. The residual cache is ignored by `*.capture/`.
 - Proposals from the hybrid are a starting point; Gollum's anatomy (protruding mouth) needs the artist's sculpt
   (research §11.2). The design assumes that work happens; it does not avoid it.
 
