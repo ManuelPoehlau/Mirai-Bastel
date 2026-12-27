@@ -1113,6 +1113,22 @@ paired expression brings its side's half. The solve and the rebuilt face use sha
   On a clean ROM the Mitbewegung stays below 0.2 mm rms. Whether Manu's forehead red is mostly of the whole-face kind
   is open (his take is not in Git): next report with „Mitbewegung“ on/off.
 
+### 18.8 Raised brows tipped the head (2026-12-27)
+
+Manu: „Der Kopf scheint immer noch leicht nach vorn zu kippen auch zB bei Brauen hoch“. Cause `[M, synthetic]`: the
+head alignment used Face Mapping's anchors (`source.STABLE`), six of them on the forehead (10, 151, 9, 8, 162, 389,
+together 22 % of the weight). Brows lift those points; the alignment followed them and tipped the whole face - 3 mm of
+lift at the brows (none at the hairline) moved the chin 0.7 mm. The synthetic test fields never moved an anchor
+(`performer_support.fields`, `quiet_anchors`), so the tests could not see it.
+
+Fix (`prep._align`, performer only; Face Mapping keeps `source.STABLE`, `align_to` got an optional `anchors`
+argument): align first without the forehead anchors, then again with them, each weighted by
+e^-(d / 1 mm)² of its distance after the first pass (`FOREHEAD_SIGMA_CM`, PROVISIONAL). Still moves the chin 0.01 mm
+in that case. Leaving the forehead out entirely was measured too: chin 0.00 mm, but the alignment loses its lever
+above the eyes (8 red cells in the projection round-trip test instead of 0). In the ±6 % depth-drift test 3 of 40
+frames stay red instead of 1 (the jaw split reads the drift as 1-2° of jaw); its bound moved from 5 % to 10 %.
+Profile **build 5** (rebuilt from the ROM take, then „Profil speichern“).
+
 ---
 
 ## References
