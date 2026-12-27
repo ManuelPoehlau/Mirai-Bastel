@@ -1,7 +1,7 @@
 """AD-047 in the app, headless (TraceStore) with a fake video backend: the two-step load, the backdrop carries the
 video's texture and aspect instead of the photo, the photo returns on „Entfernen“, marks hidden and their tool refused,
-leaving the camera view pauses, deleting the camera / a new scene / another video release it, nothing reaches the scene
-file, a missing libmpv or a file mpv cannot open is one status line."""
+leaving the camera view pauses, deleting the camera / a new scene / another video release it, the scene file names it
+only in `view.references` (`test_scene_references.py`), a missing libmpv or a file mpv cannot open is one status line."""
 
 from __future__ import annotations
 
@@ -146,13 +146,14 @@ def test_delete_scene_reset_and_another_load_release_it(app, tmp_path):
     assert three.released and app.likeness.video is None
 
 
-def test_nothing_reaches_the_scene_file(app, tmp_path):
+def test_the_cameras_section_of_the_scene_file_has_no_video(app, tmp_path):
     index = _camera_with_photo(app, tmp_path)
     _load_video(app, index)
     scene = tmp_path / "s.mirai.json"
     assert app.save_scene_file(scene), app.status_message
     text = scene.read_text(encoding="utf-8")
-    assert "clip.mp4" not in text and "video" not in json.loads(text)["view"]["likeness"]
+    view = json.loads(text)["view"]
+    assert "video" not in view["likeness"] and view["references"]["video"]["file"].endswith("clip.mp4")
 
 
 def test_missing_libmpv_and_unopenable_files_are_one_status_line(app, tmp_path):
@@ -265,13 +266,14 @@ def test_the_range_resets_on_remove_another_load_camera_delete_and_scene_reset(a
     assert not app.set_likeness_video_range(1, 2) and "kein Video" in app.status_message
 
 
-def test_the_range_never_reaches_the_scene_file(app, tmp_path):
+def test_the_range_is_saved_with_the_video_not_with_the_cameras(app, tmp_path):
     _range_video(app, tmp_path)
     assert app.set_likeness_video_range(78, 244)
     scene = tmp_path / "s.mirai.json"
     assert app.save_scene_file(scene), app.status_message
     text = scene.read_text(encoding="utf-8")
-    assert "video" not in text and "244" not in json.dumps(json.loads(text)["view"]["likeness"])
+    view = json.loads(text)["view"]
+    assert view["references"]["video"]["range"] == [78, 244] and "244" not in json.dumps(view["likeness"])
 
 
 def test_playback_runs_past_the_range_and_steps_are_not_clamped_to_it(app, tmp_path):

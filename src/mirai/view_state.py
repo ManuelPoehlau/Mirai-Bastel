@@ -7,7 +7,8 @@ AD-038 §18 LD-2, Abschnitt `"lookdev"`; die P3-Effekte als `"effects"`, optiona
 Likeness-Kameras (Abschnitt `"likeness"`, `mirai.likeness_files`, Q-LC-3 2026-11-27) und die Lid-Regler (Abschnitt
 `"lids"`, AD-043 §5.3: die Szene öffnet mit den Lidern wie gespeichert) und die Kiefer-Regler (Abschnitt `"jaw"`, AD-044
 §5: ebenso) und das aktuelle Bild der Animation (Abschnitt `"animation"`, AD-046 §12.2: zuletzt angewandt, dann werden die
-Kurven dort ausgewertet; die Keys selbst sind Dokument-Daten, `Scene.animation`, v20) sollen beim Öffnen einer gespeicherten Szene nicht neu
+Kurven dort ausgewertet; die Keys selbst sind Dokument-Daten, `Scene.animation`, v20) und die geladenen Arbeitsdateien
+(Abschnitt `"references"`, `mirai.reference_files`, Manu 2026-12-27: Video, Face Mesh, Darsteller) sollen beim Öffnen einer gespeicherten Szene nicht neu
 eingestellt werden müssen. Der Zustand reist in der Szenendatei unter dem optionalen Schlüssel `"view"`
 (neben `objects`, `rig`, ...): `core.serialization` ignoriert unbekannte Schlüssel, das Core-Format
 (Version, Vertrag) bleibt unverändert, und ältere Builds lesen die Datei weiter (sie verlieren nur die Ansicht).
@@ -187,7 +188,8 @@ def apply(app, view: Any) -> list[str]:
         ("likeness", _apply_likeness),
         ("lids", _apply_lids),
         ("jaw", _apply_jaw),
-        ("animation", _apply_animation),  # last: the curves at the saved frame (AD-046 §12.2)
+        ("animation", _apply_animation),  # the curves at the saved frame (AD-046 §12.2)
+        ("references", _apply_references),  # last: looking through the video's camera keeps the free view set above
     ):
         if name not in view:
             continue
@@ -202,6 +204,11 @@ def apply(app, view: Any) -> list[str]:
 def _apply_likeness(app, raw: dict) -> None:
     """Q-LC-3 (Manu 2026-11-27): the scene's likeness cameras (`mirai.likeness_files`); a broken section leaves none."""
     app._load_likeness_section(raw)
+
+
+def _apply_references(app, raw: dict) -> None:
+    """The video, the face mesh and the performer room (`mirai.reference_files`, AD-047 §16)."""
+    app._load_references(raw)
 
 
 def _apply_display(app, raw: dict) -> None:

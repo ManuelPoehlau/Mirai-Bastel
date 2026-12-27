@@ -188,7 +188,8 @@ class SceneFiles:
             self.app.set_status(f"Scene file {path.name!r} failed: {exc}")
             return False
         self.current = path
-        self.app.set_status(f"Scene: {path.name}")
+        problems = self.app.reference_problems
+        self.app.set_status(f"Scene: {path.name}" + (f" - {'; '.join(problems)}" if problems else ""))
         return True
 
     def forget(self) -> None:

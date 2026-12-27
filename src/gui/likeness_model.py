@@ -90,10 +90,10 @@ MARKS_DELETE_MODEL = "Modellpunkt des gewählten Namens löschen"
 MARKS_CLEAR_MODEL = "Alle Modellpunkte löschen"
 MARKS_CONFIRM = "Nachgeführte bestätigen"
 MARKS_RESIDUAL_VIEW = "Abweichung: nur in der Kameraansicht"
-# AD-047 (session only, no key): the section „Video“
+# AD-047 (no key; the scene file names the video, §16): the section „Video“
 VIDEO_TITLE = "Video"
 VIDEO_LOAD = "Video laden …"
-VIDEO_LOAD_HINT = ("Ein Video statt des Fotos hinter das Modell (nur diese Sitzung, nichts wird gespeichert). Am besten "
+VIDEO_LOAD_HINT = ("Ein Video statt des Fotos hinter das Modell (die Szene merkt sich, wo die Datei liegt). Am besten "
                    "eine Arbeitskopie: H.264 All-Intra, feste Bildrate (prepare_reference.py)")
 VIDEO_REMOVE = "Entfernen##video"
 VIDEO_REMOVE_HINT = "Video freigeben; die Kamera zeigt wieder ihr Foto"
@@ -111,11 +111,11 @@ VIDEO_CURRENT_HINT = "Nimmt das Bild, das die Videoleiste gerade zeigt (Bild {fr
 VIDEO_ALL = "Ganzes Video"
 VIDEO_ALL_HINT = "Die Spur zeigt wieder das ganze Video"
 VIDEO_LANE_HINT = "Abspielen, ±1 und die Spur: in der Videoleiste über der Zeitleiste"
-# AD-050 (session only, no key): the section "Face Mesh" - Latin-1 texts only
+# AD-050 (no key; the scene file names it, AD-047 §16): the section "Face Mesh" - Latin-1 texts only
 FACE_TITLE = "Face Mesh"
 FACE_LOAD = "Face Mesh laden ..."
 FACE_LOAD_HINT = ("Das animierte 3D-Gesichtsnetz aus analyze_video.py / tracker.py (.facemesh.npz) als Referenz: folgt der "
-                  "Zeit des Videos, wird nie Teil der Szene (nur diese Sitzung)")
+                  "Zeit des Videos, wird nie ein Objekt der Szene (sie merkt sich nur, wo die Datei liegt)")
 FACE_REMOVE = "Entfernen##face_mesh"
 FACE_REMOVE_HINT = "Referenz freigeben; eingefrorene Objekte bleiben"
 FACE_SHOW = "Zeigen##face_mesh"

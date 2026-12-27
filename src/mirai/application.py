@@ -91,6 +91,7 @@ from .mesh_assembly import (
 )
 from .mesh_geometry import mesh_center_and_radius
 from . import object_space
+from . import reference_files
 from . import texture_files
 from . import view_state
 from .orbit_focus import FocusTracker, OrbitFocus, focus_point
@@ -791,7 +792,9 @@ class Application:
         self._face_mesh = None
         self._face_mesh_overlay = None
         self._face_mesh_overlay_type = None
-        # AD-053 slice 1: the performer room (session only; its profile is a file of its own) and its three overlays
+        self._face_mesh_wanted: dict | None = None  # AD-047 §16: a scene file's face mesh that is missing (kept on save)
+        self.reference_problems: list[str] = []  # AD-047 §16: what the last scene load could not bring back
+        # AD-053 slice 1: the performer room (its profile is a file of its own) and its three overlays
         self._performer = PerformerRoom(self._services, PerformerHost(
             face_mesh=lambda: self._face_mesh, seek_seconds=self._performer_seek,
             video_range_seconds=self._performer_lane_range))
@@ -939,8 +942,8 @@ class Application:
             self.close_lookdev()
         if self._likeness_room.session.view is not None:  # AD-042 §5.5: the new scene frames itself
             self.leave_camera_view(status=None)
-        self._likeness_room.release_video(status=False)  # AD-047 §6: the video is the session's, not the file's
-        self.remove_face_mesh(status=False)  # AD-050 §5: the face-mesh reference is the session's too
+        self._likeness_room.release_video(status=False)  # AD-047 §6; §16: a file names its own
+        self.remove_face_mesh(status=False)  # AD-050 §5: likewise
         self._performer_detach()  # AD-053: the room stays open (not scene data); its overlays move to the new viewport
         self._likeness_room.session.reset()  # Q-LC-3: the cameras belong to the scene; a file brings its own (`view.likeness`)
         self._lookdev.clear()  # its session materials belong to the objects that go
@@ -1702,6 +1705,7 @@ class Application:
 
     def remove_face_mesh(self, status: bool = True) -> bool:
         """„Entfernen“: the reference and its overlay go; scene objects (frozen frames too) stay. True = there was one."""
+        self._face_mesh_wanted = None
         ref = self._face_mesh
         if ref is None:
             return False
@@ -1952,6 +1956,103 @@ class Application:
             rebuilt.set_positions(view.rebuilt)
         if room.gaps_on:
             points.set_bins(view.rebuilt, view.point_bins)
+
+    # -- AD-047 §16: the video, the face mesh and the performer room in the scene file -------------------------------
+
+    def _references_section(self, scene_dir: Path) -> dict | None:
+        """`view.references` for a save into `scene_dir` (`mirai.reference_files`); None = nothing is loaded."""
+        out = {}
+        name = lambda p: None if p is None else reference_files.path_out(p, scene_dir)  # noqa: E731
+        video = self._likeness_room.video_state()
+        if video is not None:
+            view = self._likeness_room.session.view
+            out["video"] = {"file": name(video.path), "camera": video.camera, "frame": video.frame,
+                            "range": None if video.range is None else list(video.range),
+                            "looking": view is not None and view.index == video.camera}
+        ref = self._face_mesh
+        if ref is not None:
+            out["face_mesh"] = {"file": name(ref.asset.path), "shown": ref.shown, "presentation": ref.presentation}
+        elif self._face_mesh_wanted is not None:
+            out["face_mesh"] = {**self._face_mesh_wanted, "file": name(self._face_mesh_wanted["file"])}
+        state = self._performer.scene_state()
+        if state is not None:
+            draft = state.draft
+            out["performer"] = {
+                "rom": name(state.rom), "rom_sha256": state.rom_sha256, "profile": name(state.profile),
+                "name": state.display_name, "open": state.open, "options": dict(state.options),
+                "neutral": None if draft.neutral is None else list(draft.neutral),
+                "picks": [list(pick) for pick in draft.picks], "unsplit": list(draft.unsplit)}
+        return {"format": reference_files.FORMAT, **out} if out else None
+
+    def _load_references(self, raw) -> None:
+        """Bring a loaded file's references back (called by `view_state`, after the cameras). What is missing or broken
+        goes to `reference_problems` (the scene's load status line) and never stops the others."""
+        if not isinstance(raw, dict):
+            raise ValueError("references must be an object")
+        scene_dir = self.scene_path.parent if self.scene_path is not None else Path.cwd()
+        for key, what, load in (("video", "Video", self._load_video_reference),
+                                ("face_mesh", "Face Mesh", self._load_face_mesh_reference),
+                                ("performer", "Darsteller", self._load_performer_reference)):
+            if raw.get(key) is None:
+                continue
+            try:
+                load(raw[key], scene_dir)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                self.reference_problems.append(f"{what}: Eintrag in der Szene nicht lesbar")
+
+    def _load_video_reference(self, raw: dict, scene_dir: Path) -> None:
+        from .controllers.likeness import WantedVideo
+
+        number = reference_files.whole_number
+        span = raw.get("range")
+        if span is not None:
+            lo, hi = span
+            span = (number(lo), number(hi))
+        wanted = WantedVideo(number(raw["camera"]), reference_files.path_in(raw["file"], scene_dir),
+                             number(raw.get("frame", 0)), span)
+        if wanted.camera >= len(self._likeness_room.session.cameras):
+            raise ValueError("the video's camera is not in the file")
+        problem = self._likeness_room.restore_video(wanted)
+        if problem is not None:
+            self.reference_problems.append(problem)
+        elif raw.get("looking") is True:  # a video is only seen through its camera
+            self.look_through(wanted.camera)
+
+    def _load_face_mesh_reference(self, raw: dict, scene_dir: Path) -> None:
+        path = reference_files.path_in(raw["file"], scene_dir)
+        shown, presentation = raw.get("shown") is not False, raw.get("presentation")
+        if not self.load_face_mesh(path):
+            self._face_mesh_wanted = {"file": str(path), "shown": shown, "presentation": presentation}
+            self.reference_problems.append(self.status_message)
+            return
+        if presentation is not None:
+            self.set_face_mesh_presentation(presentation)  # refused: the presentation of a fresh load stays
+        self.set_face_mesh_shown(shown)
+
+    def _load_performer_reference(self, raw: dict, scene_dir: Path) -> None:
+        from .controllers.performer_room import OPTIONS, SceneState
+        from .media.face_mesh import FaceMeshError, load_face_mesh
+        from .performer import profile as performer_profile
+
+        path = lambda key: None if raw.get(key) is None else reference_files.path_in(raw[key], scene_dir)  # noqa: E731
+        options = raw.get("options") or {}
+        state = SceneState(path("rom"), str(raw.get("rom_sha256") or ""), path("profile"), str(raw.get("name") or ""),
+                           performer_profile.draft_from_lists(raw.get("neutral"), raw.get("picks"), raw.get("unsplit")),
+                           {key: options[key] for key in OPTIONS if key in options}, raw.get("open") is True)
+        rom = None
+        if state.rom is not None:
+            shown = None if self._face_mesh is None else self._face_mesh.asset
+            if shown is not None and Path(shown.path) == state.rom:
+                rom = shown
+            else:
+                try:
+                    rom = load_face_mesh(state.rom)
+                except FaceMeshError as exc:
+                    if str(exc) not in self.reference_problems:  # the take shown is usually the ROM take: one line
+                        self.reference_problems.append(str(exc))
+        self.reference_problems.extend(self._performer.restore(state, rom))
+        if state.open:
+            self.open_performer()
 
     def turn_likeness_photo(self, index: int) -> bool:
         """„90° drehen“: the photo turned clockwise (lossless, new serial); the frame aspect inverts and re-applies.
@@ -3583,6 +3684,7 @@ class Application:
         self._soft_preview_refresh()
         self.set_viewport_size(self.viewport_width, self.viewport_height)
         self.frame_scene()
+        self.reference_problems = []
         view = self._loaded_view if geometry_type == "file" else None
         self._loaded_view = None
         if view is not None:
@@ -3638,6 +3740,9 @@ class Application:
         data[view_state.VIEW_KEY] = view_state.capture(self)
         if self._likeness_room.session.cameras:
             data[view_state.VIEW_KEY][likeness_files.SECTION] = likeness
+        references = self._references_section(path.parent)
+        if references is not None:  # AD-047 §16: the video, the face mesh and the performer room, by file name
+            data[view_state.VIEW_KEY][reference_files.SECTION] = references
         lookdev = self._lookdev.saved_view
         if lookdev is not None:  # AD-038 §2.1: the view the room restores (the eye tier is not part of the view)
             data[view_state.VIEW_KEY]["display"].update(mode=lookdev["mode"].name, wireframe_overlay=lookdev["wire"],

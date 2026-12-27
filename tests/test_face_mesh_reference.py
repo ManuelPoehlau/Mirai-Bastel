@@ -424,7 +424,9 @@ def test_the_reference_is_never_a_scene_object(app, tmp_path):
     assert not app.selection.objects and app.selection.hovered is None
     scene = tmp_path / "s.mirai.json"
     assert app.save_scene_file(scene), app.status_message
-    text = scene.read_text(encoding="utf-8")
+    data = json.loads(scene.read_text(encoding="utf-8"))
+    assert data["view"].pop("references")["face_mesh"]["file"].endswith(SAMPLE.name)  # AD-047 §16: its name only
+    text = json.dumps(data)
     assert "facemesh" not in text and "Face Mesh" not in text
 
 

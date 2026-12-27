@@ -45,7 +45,7 @@ from ..viewport import photo_fit as fit_math
 from ..viewport.picking import face_hit
 from .likeness import (
     COMPARE_MODES, NAME_LIMIT, OUTLINE_COLOURS, OUTLINE_STYLES, OUTLINE_THRESHOLD_RANGE, OUTLINE_WIDTHS, LikenessSession,
-    finite, mm_text, sensor_short,
+    WantedVideo, finite, mm_text, sensor_short,
 )
 from .services import AppServices
 
@@ -267,7 +267,7 @@ class LikenessRoom:
             extra += f" · {len(cam.marks)} Merkpunkte vom vorigen Foto sind noch da"
         self.services.status(f"Foto ›{path.name}‹: {w} × {h}{origin}, {took} s{extra}")
 
-    # -- the video reference (AD-047, session only, no Undo) -----------------------------------------------------------
+    # -- the video reference (AD-047, no Undo; §16: the scene file names it) ---------------------------------------------
 
     def video_refusal(self) -> str | None:
         """Why „Video laden …“ cannot run now (None = it can): libmpv missing (AD-047 §4), the marks tool running."""
@@ -290,6 +290,7 @@ class LikenessRoom:
         session = self.session
         session.pending_video = (index, Path(path))
         session.pending_video_frames = VIDEO_FRAMES
+        session.video_wanted = None  # AD-047 §16: another video than the scene file's
         self.services.status("Video wird geladen …")
         return True
 
@@ -342,8 +343,11 @@ class LikenessRoom:
             video.pause()
         if not self._video_known and video.loaded and all(video.size):
             self._video_known = True
-            self.services.status(self.video_line(prefix=True))
+            if session.video_wanted is None:  # AD-047 §16: else quiet, the load status line may name missing files
+                self.services.status(self.video_line(prefix=True))
             self.services.likeness_changed(index)  # the gate takes the video's aspect
+        if self._video_known and session.video_wanted is not None and video.last_frame is not None:
+            self._wanted_video_open()  # mpv may report the rate and the duration after the size
         changed = video.tick()
         if changed:
             session.video_serial = session.next_serial()
@@ -469,6 +473,7 @@ class LikenessRoom:
     def remove_video(self) -> bool:
         """„Entfernen“: the video is released, its camera shows its photo again."""
         session = self.session
+        session.video_wanted = None
         if session.video is None and session.pending_video is None:
             return False
         self.release_video()
@@ -490,6 +495,40 @@ class LikenessRoom:
         if index is not None and 0 <= index < len(session.cameras):
             self.services.likeness_changed(index)
             self.services.push_likeness_backdrop()
+
+    # -- AD-047 §16: the video in the scene file -----------------------------------------------------------------------
+
+    def video_state(self) -> WantedVideo | None:
+        """What a save names: the video still on its way (or missing), else the loaded one. None = no video."""
+        session = self.session
+        if session.video_wanted is not None:
+            return session.video_wanted
+        if session.video is not None:
+            return WantedVideo(session.video_camera, session.video.path, session.video.frame or 0, session.video_range)
+        if session.pending_video is not None:
+            return WantedVideo(*session.pending_video)
+        return None
+
+    def restore_video(self, wanted: WantedVideo) -> str | None:
+        """Load a scene file's video (the two steps of `load_video`; its frame and range once it is open). Returns why
+        it cannot (None = on its way); it stays wanted then, so the next save keeps it."""
+        if not wanted.path.is_file():
+            problem = f"Video ›{wanted.path.name}‹ nicht gefunden"
+        elif self.load_video(wanted.camera, wanted.path):
+            problem = None
+        else:
+            problem = self.video_refusal() or "Video: keine Kamera"
+        self.session.video_wanted = wanted
+        return problem
+
+    def _wanted_video_open(self) -> None:
+        session = self.session
+        wanted, session.video_wanted = session.video_wanted, None
+        last = session.video.last_frame
+        if wanted.range is not None and wanted.range[0] < wanted.range[1] <= last:  # else: a shorter video now
+            session.video_range = wanted.range
+        if wanted.frame:
+            session.video.seek_frame(wanted.frame)
 
     def turn_photo(self, index: int) -> bool:
         """„90° drehen“: the photo turned clockwise (lossless, new serial); the frame aspect inverts and re-applies."""

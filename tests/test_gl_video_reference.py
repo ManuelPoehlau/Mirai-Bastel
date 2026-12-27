@@ -147,3 +147,43 @@ def test_the_app_draws_the_video_in_the_gate(gl_window, clip):
     assert app.remove_likeness_video()
     assert app.likeness.video is None and not app.viewport.backdrop.texture
     assert gl.glGetError() == gl.GL_NO_ERROR
+
+
+def test_a_scene_file_brings_the_video_back_at_its_frame(gl_window, clip, tmp_path):
+    """AD-047 §16: saved at frame 12 with a range, opened in a fresh app: the same frame's pixels, the same range."""
+    from mirai.application import Application
+    from viewport.gl_render_store import GLRenderStore
+
+    gl_window.switch_to()
+
+    def run(app, done):
+        end = time.perf_counter() + 10.0
+        while not done() and time.perf_counter() < end:
+            app.update_viewport(0.0)
+            time.sleep(0.002)
+        assert done(), app.status_message
+
+    def shows(app, frame):
+        video = app.likeness.video
+        return video is not None and video.ready and not video.pending and _shows(video, frame)
+
+    app = Application()
+    app.init_scene("cube", store_type=GLRenderStore)
+    app.set_viewport_size(320, 240)
+    assert app.new_likeness_camera() and app.look_through(0) and app.load_likeness_video(0, clip)
+    run(app, lambda: shows(app, 0) and app.likeness_video_range() is not None)
+    assert app.set_likeness_video_range(3, 20) and app.seek_likeness_video_frame(12)
+    run(app, lambda: shows(app, 12))
+    scene = tmp_path / "s.mirai.json"
+    assert app.save_scene_file(scene), app.status_message
+    app.release_likeness_video()
+
+    new = Application()
+    new.init_scene("cube", store_type=GLRenderStore)
+    new.set_viewport_size(320, 240)
+    new.load_scene("file", scene_path=scene, store_type=GLRenderStore)
+    assert new.reference_problems == []
+    run(new, lambda: shows(new, 12))
+    assert new.likeness.video.frame == 12 and new.likeness_video_range() == (3, 20)
+    assert new.viewport.backdrop.texture == new.likeness.video.texture
+    new.release_likeness_video()
