@@ -342,3 +342,33 @@ def test_a_scene_load_keeps_the_room_and_moves_its_overlays_to_the_new_viewport(
     assert all(o in app.viewport.extra_overlays for o in new)
     _ticks(app, 1)
     assert app.performer.view is None  # the face mesh was the session's: nothing to show until one is loaded
+
+
+def test_a_profile_of_the_older_cut_is_rebuilt_from_its_own_rom_take_and_asks_to_be_saved(app, tmp_path):
+    path, plan, backend = _rom_ready(app, tmp_path)
+    room = app.performer
+    _with_neutral(app, backend)
+    assert app.performer_action("save", "Alt")
+    saved = pf.PERFORMER_DIR / "Alt.performer.npz"
+    new = pf.load(saved)
+    assert not new.outdated and new.meta["build"] == pf.BUILD
+    old = pf.PerformerProfile({k: v for k, v in new.meta.items() if k != "build"}, new.neutral, new.shapes * 1.5,
+                              new.masks, new.noise)  # as slice 1 wrote it: no build number, other shapes
+    pf.save(old, saved)
+    # loaded while its ROM take is adopted: rebuilt at once, unsaved
+    assert app.performer_action("load", str(saved))
+    assert not room.profile.outdated and room.profile.content_sha256 == new.content_sha256
+    assert room.dirty and "neu berechnet" in app.status_message
+    assert app.performer_action("save", "Alt") and not room.dirty
+    # loaded while another take is the ROM take: kept as it is until its own ROM take is adopted again
+    pf.save(old, saved)
+    (tmp_path / "other").mkdir()
+    other, _plan = ps.rom_take(tmp_path / "other", seed=11)
+    assert app.load_face_mesh(other) and app.performer_action("adopt")
+    assert app.close_performer(force=True) and app.open_performer()  # its suggestions discarded
+    room = app.performer
+    assert app.performer_action("load", str(saved)) and room.profile.outdated
+    assert "ältere Rechnung" in app.status_message
+    assert app.load_face_mesh(path) and app.performer_action("adopt")
+    assert not room.profile.outdated and room.profile.content_sha256 == new.content_sha256
+    assert room.dirty and "speichern" in app.status_message

@@ -534,16 +534,18 @@ therefore its own item, an AD-047 addendum and an AD-046 D8 amendment when slice
 
 Minimize over `w ∈ [lo, hi]^K`:
 
-`Σ_i ρ_i ‖x_i(t) − n_i − Σ_k w_k d_ki‖² + λ‖w‖² + μ‖w − p(t)‖²`
+`Σ_i ρ_i ‖x_i(t) − n_i − Σ_k w_k d_ki‖² + β Σ_j ‖g_j(x(t) − n − Σ_k w_k d_k)‖² + λ‖w‖² + μ‖w − p(t)‖²`
+
+(`g_j` = the upper-minus-lower vector of the j-th inner-lip pair, β = 25 `PROVISIONAL`: added 2026-12-27, §18.1.)
 
 - `x(t)`: the source after the offline One-Euro filter (on landmarks, E-b), alignment and jaw removal.
 - `ρ_i`: 0 on lid-margin and iris points (lids have their own path), 1 elsewhere (`PROVISIONAL`).
 - `lo = 0`, `hi = 1` or slightly relaxed (`1.2`, Lewis §7.5 `[L]`) — a slice-1 switch.
 - `λ` small (`PROVISIONAL` 1e-3 relative to `trace(G)/K`); `μ = 0` by default, `p(t)` = MediaPipe's score for the
   same name (the prior variant).
-- Solved with projected gradient (FISTA, NumPy only, no SciPy [V `requirements.txt`]) on the K × K Gram matrix
-  `G = DᵀρD` built once per profile; per frame only `b(t) = Dᵀρ(x(t) − n)` (K × 1404 multiply-adds) and K × K
-  iterations.
+- Solved exactly by a primal active set (NumPy only, no SciPy [V `requirements.txt`]) on the K × K Gram matrix
+  `G` built once per profile; per frame only `b(t)` (K × 1404 multiply-adds) and a few K × K solves, warm-started from
+  the frame before. (Slice 1 first used projected gradient, FISTA with 150 iterations; replaced 2026-12-27, §18.1.)
 
 ### 6.3 Controls
 
@@ -921,7 +923,7 @@ the strip in `gui/video_lane_panel.py`. `.gitignore`: `/performers/`, `*.capture
   smile has 0 on the brows and the forehead, a brow-down 0 on the lips.
 - **The profile is built from the unfiltered ROM frames** (one frame per pick, no window); „Glätten“ acts on the solved
   take only, so toggling it never changes the profile's content hash.
-- **Solve:** `ρ` = 0 on the 32 lid-margin points; „Begrenzt“ = [0, 1.2] by FISTA (150 iterations, warm start from the
+- **Solve:** `ρ` = 0 on the 32 lid-margin points; „Begrenzt“ = [0, 1.2] by FISTA (replaced by an exact solve 2026-12-27, §18.1) (150 iterations, warm start from the
   clipped exact solution), off = the exact ridge; λ = 1e-3 · trace(G)/K; „MediaPipe-Hilfe“ μ = 0.1 · trace(G)/K only on
   frames that have scores. The active names are the chosen set (16 / 33) ∩ the picked names; the rest are listed as
   „fehlen“.
@@ -962,6 +964,37 @@ window“ of §6.1 (one frame only); the residual and the Gollum-side gap view.
 
 **Next:** Praxistest §14.1 by Manu; his answers settle 16 vs 33, the switches and the ROM length. Slice 2 (character
 set, session preview on Gollum) belongs in a fresh session (Sonnet 5 high per §13) once the Praxistest is in.
+
+### 18.1 Fixes after Manu's first Praxistest run (2026-12-27)
+
+Manu (Praxistest with his own recording, 2026-12-27): „beim lila Gesicht springt der Mund oft ruckartig auf oder zu,
+bzw. es gibt generell ruckartige Verformungen. Beim Nase rümpfen zB sprint dort auch der Mund auf, obwohl er beim
+orangenen komplett geschlossen ist“. Causes found in the code and fixed (agent; not yet re-tested by Manu):
+
+- **The sneer's mask cut the lips apart** `[V]`: its families include `lip_upper` but not `lip_lower`, so the mask was
+  1.00 on the upper inner lip and 0.04 on the lower. A ROM sneer with closed lips (both lips lifted together) became a
+  shape that lifts the upper lip only: a mouth 2.5 mm open in a synthetic reproduction. Now any mask touching a lip
+  covers both lips (`profile.mask`); every mask is equal on the nine inner-lip pairs (tested).
+- **Nothing kept the mouth's closure** `[V]`: the nine inner-lip pairs are 18 of 436 weighted points, so the solve could
+  trade the mouth's opening for a better nose. New term β‖g‖² (§6.2) on the lip gaps; in the reproduction with the
+  old mask it alone cut the error from 2.5 to 0.85 mm, with the new mask it is 0.
+- **The bounded solve was not converged** `[M]`: 150 FISTA iterations at a condition number up to ~10⁴ left weights up
+  to 0.1 off the optimum, differently per frame (synthetic correlated shapes; the geometry error was under 0.1 mm, so
+  this is not what Manu saw, but slice 2 transfers the weights). Replaced by an exact active-set solve (`box_qp`, KKT
+  satisfied to 1e-15 on 300 random ill-conditioned problems); strict convexity makes the weights continuous in the
+  input. 1800 frames: 0.18 s (K 16) / 0.93 s (K 33), one frame 0.3 / 1.1 ms.
+- **A pick's lid margins rode along** `[H]`: the solve gives the lid margins no weight, so a blink in a pick frame
+  stayed in the shape and blinked in every frame using it. The margins of each pick are now the smooth fill from the
+  skin around them (`profile.fill_lid_margins`).
+- **Profiles of the first cut:** the file carries `build` (2 now); a profile without it still loads, says „ältere
+  Rechnung“, and is rebuilt from its own picks as soon as its ROM take is adopted (or at once, if it is), then counts
+  as unsaved. No schema change.
+
+Tests: `test_performer.py` +5 (masks equal on the lip pairs; a closed-lip sneer stays closed — fails on the old mask;
+the gap term keeps a closed mouth closed — fails with β = 0; the bounded solve meets KKT exactly; a smooth take gives
+smooth weights), `test_performer_room.py` +1 (an old-cut profile is rebuilt and asks to be saved). The weights
+recovery test now allows a few yellow cells (the perspective round trip is ≈0.05 cm non-linear on the synthetic
+fields; none red).
 
 ---
 
