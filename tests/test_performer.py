@@ -202,7 +202,7 @@ def test_the_bounded_solve_recovers_known_weights_through_projection_and_head_mo
     assert got.shape == (40, 33)
     assert np.abs(got - W).mean() < 0.03
     assert got.min() >= 0.0 and got.max() <= 1.2
-    g = gap.region_gaps(X, s.rebuild(got), prof.noise)
+    g = gap.region_gaps(X, s.rebuild(got), prof.noise, prof.neutral)
     b = gap.bins(g)
     # explained: the perspective round trip is not exactly linear (≈0.05 cm on 0.4 cm fields), so a few cells may
     # reach yellow, none red
@@ -222,7 +222,7 @@ def test_the_core_set_explains_core_motion_and_flags_what_it_lacks(rom, tmp_path
     s16 = Solver(prof.neutral, prof.shapes, vc.CORE_16, Settings())
     w = s16.solve(X)
     assert abs(w[0, list(vc.CORE_16).index("mouthSmileLeft")] - 0.7) < 0.03
-    g = gap.region_gaps(X, s16.rebuild(w), prof.noise)
+    g = gap.region_gaps(X, s16.rebuild(w), prof.noise, prof.neutral)
     assert gap.bins(g[0]).max() == gap.GREEN
     lip = gap.REGIONS.index("lip_lower")
     assert g[1, lip] > gap.RED_AT  # the rolled lower lip is not explained by the 16: red there
@@ -375,3 +375,70 @@ def test_a_smooth_take_gives_smooth_weights(rom, tmp_path):
     got = Solver(prof.neutral, prof.shapes, vc.NAMES, Settings()).solve(X)
     step = np.abs(np.diff(W, axis=0)).max()
     assert np.abs(np.diff(got, axis=0)).max() < 3 * step  # no frame jumps more than the input moves
+
+
+# -- Manu's Praxistest 2026-12-27: 95 % of the frames red although the motion looked well caught ------------------------
+
+
+@pytest.fixture(scope="module")
+def noisy_rom(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("noisy")
+    path, plan = ps.rom_take(tmp, noise_cm=0.03, hold=9)  # 0.3 mm per coordinate, about MediaPipe's at rest
+    prof = pf.build(ps.picked_draft(plan), load_face_mesh(path))
+    return tmp, prof
+
+
+def _noisy_take(prof, W, tmp, name, extra=None, seed=2):
+    rng = np.random.default_rng(seed)
+    F = ps.fields()
+    faces = [prof.neutral + np.tensordot(w, F, 1) + rng.normal(0, 0.03, (468, 3)) for w in W]
+    if extra is not None:
+        faces = [f + e for f, e in zip(faces, extra)]
+    return _residuals(load_face_mesh(ps.write_take(tmp / f"{name}.facemesh.npz", faces)), prof)
+
+
+def _core_weights(T=60, seed=2):
+    rng = np.random.default_rng(seed)
+    core = np.isin(vc.NAMES, vc.CORE_16)
+    t = np.arange(T)[:, None]
+    return np.clip(0.6 + 0.6 * np.sin(t / rng.uniform(4, 15, 33) + rng.uniform(0, 6, 33)), 0, 1) * core * \
+        (rng.uniform(size=33) < 0.6)
+
+
+def test_a_pick_averages_the_frames_its_pose_holds(noisy_rom):
+    _tmp, prof = noisy_rom
+    assert prof.meta["build"] == pf.BUILD
+    assert all(e["frames_averaged"] == 2 * pf.HOLD_FRAMES + 1 for e in prof.meta["expressions"].values()), \
+        "a 9-frame hold gives the pick 3 neighbours each side"
+    F = ps.fields()
+    i = vc.INDEX["mouthSmileLeft"]
+    expected = pf.fill_lid_margins(F[i] + F[vc.INDEX["mouthSmileRight"]]) * pf.mask("mouthSmileLeft")[:, None]
+    err = np.sqrt((((prof.shapes[i] - expected) * (pf.mask("mouthSmileLeft") > 0.99)[:, None]) ** 2).sum(1).mean())
+    assert err < 0.03  # one noisy frame alone: ≈ 0.05 cm rms
+
+
+def test_explained_motion_under_tracking_noise_reads_green(noisy_rom):
+    tmp, prof = noisy_rom
+    X = _noisy_take(prof, _core_weights(), tmp, "explained")
+    s = Solver(prof.neutral, prof.shapes, vc.CORE_16, Settings())
+    b = gap.bins(gap.region_gaps(X, s.rebuild(s.solve(X)), prof.noise, prof.neutral)).max(1)
+    assert (b == gap.GREEN).mean() > 0.7 and (b == gap.RED).mean() < 0.05
+
+
+def test_motion_the_set_lacks_reads_red_where_it_happens(noisy_rom):
+    tmp, prof = noisy_rom
+    W = _core_weights()
+    W[:, vc.INDEX["mouthRollLower"]] = 1.0  # not in the 16
+    X = _noisy_take(prof, W, tmp, "lacking")
+    s = Solver(prof.neutral, prof.shapes, vc.CORE_16, Settings())
+    g = gap.region_gaps(X, s.rebuild(s.solve(X)), prof.noise, prof.neutral)
+    assert (gap.bins(g).max(1) == gap.RED).all()
+    assert np.median(g[:, gap.REGIONS.index("lip_lower")]) > gap.RED_AT * 0.8
+
+
+def test_the_lid_margins_do_not_count(noisy_rom):
+    _tmp, prof = noisy_rom
+    N = prof.neutral.astype(np.float64)
+    blink = N.copy()
+    blink[prep.lid_margin_points(), 1] -= 0.8  # the lids closed: their own path, not the performer set's
+    assert gap.region_gaps(blink, N, prof.noise, N).max() == 0.0

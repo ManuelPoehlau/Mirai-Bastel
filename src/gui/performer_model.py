@@ -108,8 +108,14 @@ def _frame_line(room) -> str:
     code = int(v.gaps.argmax())
     worst = gap.REGION_LABELS.get(gap.REGIONS[code], gap.REGIONS[code])
     jaw = f"{v.jaw_deg:.1f}".replace(".", ",")
-    ratio = f"{float(v.gaps[code]):.1f}".replace(".", ",")
-    return f"{ref.frame_label()} - Kiefer {jaw} Grad - größte Lücke: {worst} {ratio}x"
+    mm = f"{10.0 * float(v.errors_cm[code]):.1f}".replace(".", ",")
+    return (f"{ref.frame_label()} - Kiefer {jaw} Grad - größte Lücke: {worst} {share_text(float(v.gaps[code]))} "
+            f"({mm} mm)")
+
+
+def share_text(value: float) -> str:
+    """The unexplained share as Manu reads it: „30 % fehlt“."""
+    return f"{round(100 * min(value, 9.99))} % fehlt"
 
 
 def _strip_line(room) -> str:
@@ -166,4 +172,4 @@ def strip_tooltip(cell) -> str:
         return "Lücke: kein Bild der Aufnahme"
     b, code, value = cell
     region = gap.REGION_LABELS.get(gap.REGIONS[code], gap.REGIONS[code])
-    return f"Lücke: {region} {value:.1f}x ({gap.BIN_LABELS[b]})".replace(".", ",")
+    return f"Lücke: {region} {share_text(value)} ({gap.BIN_LABELS[b]})"

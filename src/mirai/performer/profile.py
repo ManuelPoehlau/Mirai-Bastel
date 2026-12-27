@@ -38,9 +38,10 @@ from .vocabulary import INDEX, MOVEMENTS, NAMES, VOCABULARY_ID, BY_KEY, side_of
 
 SCHEMA = "mirai-performer/1"
 #: how the shapes are cut from the picks; 2 (2026-12-27): both lips in one mask, the pick's lid margins filled from
-#: the skin around them. A file of an older build still loads (same schema) but its shapes are the old cut: the room
+#: the skin around them; 3 (2026-12-27): the pick averaged over the frames its pose holds. A file of an older build still loads (same schema) but its shapes are the old cut: the room
 #: rebuilds them when the profile's ROM take is adopted.
-BUILD = 2
+BUILD = 3
+HOLD_FRAMES = 3  # PROVISIONAL: a pick averages up to 3 neighbours each side while the pose holds (AD-053 §6.1)
 SCHEMA_FAMILY = "mirai-performer/"
 EXTENSION = ".performer.npz"
 #: AD-053 §5.2 (`PROVISIONAL`): the profiles' folder at the repository root, git-ignored (Manu's rule)
@@ -281,10 +282,53 @@ def row_of(asset, frame_no: int) -> int | None:
     return int(rows[0])
 
 
+def _held(asset, pts, r: int, k: float, N: np.ndarray, noise: np.ndarray) -> tuple[np.ndarray, int]:
+    """((468, 3), n): the pick's displacement from the neutral, the mean of the pick frame and its neighbours (up to
+    `HOLD_FRAMES` each side, stopping at the first one whose pose differs beyond the noise in any region), and how
+    many frames went in. One frame alone bakes that frame's tracking noise into the shape, and a rebuilt face sums a
+    dozen shapes: on a synthetic take with 0.3 mm noise per coordinate the sum gave 1.2 mm rms everywhere (2026-12-27)."""
+    from . import gap
+
+    def disp(i: int) -> np.ndarray:
+        return prep.frame(pts[i], asset.matrix[i], asset.resolution, k, N).residual - N
+
+    centre = disp(r)
+    # two independent noisy frames differ by √2 × the noise; a held pose stays within 2.5 × that in every region
+    limit = 2.5 * np.sqrt(2.0) * gap.region_noise(noise)
+    acc, n = centre.copy(), 1
+    for step in (-1, 1):
+        for off in range(1, HOLD_FRAMES + 1):
+            i = r + step * off
+            if i < 0 or i >= asset.frames or not asset.face[i]:
+                break
+            d = disp(i)
+            if np.any(gap.region_errors(d, centre) > limit):
+                break
+            acc += d
+            n += 1
+    return acc / n, n
+
+
+class BuildCache:
+    """What `build` measured on one ROM take, kept between builds: the room rebuilds the profile on every pick, and a
+    3-second neutral range plus seven frames per pick are a few hundred prepared frames (≈ 0.3-0.6 s in the container,
+    2026-12-27). Valid for one take (`key`) and one neutral range."""
+
+    def __init__(self) -> None:
+        self.key = None
+        self.calibration = None  # (k, neutral, noise)
+        self.held: dict[int, tuple[np.ndarray, int]] = {}
+
+    def use(self, key) -> None:
+        if key != self.key:
+            self.key, self.calibration, self.held = key, None, {}
+
+
 def build(draft: Draft, asset, points: np.ndarray | None = None, rom_sha256: str = "", base_meta: dict | None = None,
-          display_name: str = "", settings: dict | None = None) -> PerformerProfile:
+          display_name: str = "", settings: dict | None = None, cache: BuildCache | None = None) -> PerformerProfile:
     """The profile of `draft` on the ROM take `asset` (`media.face_mesh.FaceMeshAsset`; `points` = its landmarks, e.g.
-    filtered, default the asset's). Raises `ProfileError` / `prep.PrepError` with the reason."""
+    filtered, default the asset's; `cache` only with the asset's own landmarks). Raises `ProfileError` /
+    `prep.PrepError` with the reason."""
     prep.check_take(asset)
     if draft.neutral is None:
         raise ProfileError("Darsteller: erst den neutralen Bereich setzen („Neutral von / bis“)")
@@ -292,12 +336,16 @@ def build(draft: Draft, asset, points: np.ndarray | None = None, rom_sha256: str
     rows = _rows_for(asset, *draft.neutral)
     if not len(rows):
         raise ProfileError("Darsteller: im neutralen Bereich ist kein Bild mit Gesicht")
-    k, N = prep.calibrate(pts, asset.matrix, asset.resolution, rows)
-    noise = prep.noise(pts, asset.matrix, asset.resolution, k, N, rows)
+    if cache is None or points is not None:
+        cache = BuildCache()
+    cache.use((str(asset.path), int(asset.frames), rom_sha256, tuple(draft.neutral)))
+    if cache.calibration is None:
+        k, N = prep.calibrate(pts, asset.matrix, asset.resolution, rows)
+        cache.calibration = (k, N, prep.noise(pts, asset.matrix, asset.resolution, k, N, rows))
+    k, N, noise = cache.calibration
     shapes = np.zeros((len(NAMES), FACE, 3))
     masks = np.zeros((len(NAMES), FACE))
     exprs: dict = {}
-    cache: dict[int, np.ndarray] = {}
     for m in MOVEMENTS:
         for name in m.names:
             i = INDEX[name]
@@ -311,10 +359,12 @@ def build(draft: Draft, asset, points: np.ndarray | None = None, rom_sha256: str
                 r = row_of(asset, frame_no)
                 if r is None:
                     raise ProfileError(f"Darsteller: Bild {frame_no} ({m.label}) hat kein Gesicht")
-                if r not in cache:
-                    cache[r] = fill_lid_margins(prep.frame(pts[r], asset.matrix[r], asset.resolution, k, N).residual - N)
-                shapes[i] = cache[r] * masks[i][:, None]
-                entry.update(frame=int(frame_no), origin=origin)
+                if r not in cache.held:
+                    held, count = _held(asset, pts, r, k, N, noise)
+                    cache.held[r] = (fill_lid_margins(held), count)
+                held, count = cache.held[r]
+                shapes[i] = held * masks[i][:, None]
+                entry.update(frame=int(frame_no), origin=origin, frames_averaged=int(count))
             exprs[name] = entry
     meta = dict(base_meta or {})
     created = meta.get("created") or _today()

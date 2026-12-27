@@ -70,6 +70,7 @@ class FrameView:
     gaps: np.ndarray  # (21,)
     point_bins: np.ndarray  # (468,)
     jaw_deg: float
+    errors_cm: np.ndarray  # (21,) rms distance tracked ↔ rebuilt per region
 
 
 class PerformerRoom:
@@ -103,6 +104,7 @@ class PerformerRoom:
         self.side_by_side = True
         self.offset_cm = OFFSET_CM
         # caches
+        self._build_cache = pf.BuildCache()  # prepared ROM frames between profile builds
         self._solver: Optional[Solver] = None
         self._solver_key = None
         self._filtered: dict = {}  # asset path -> filtered landmarks
@@ -408,7 +410,7 @@ class PerformerRoom:
             self.profile, self.profile_error = None, "erst den neutralen Bereich setzen"
             return
         try:
-            self.profile = pf.build(self.draft, self.rom, rom_sha256=self.rom_sha256,
+            self.profile = pf.build(self.draft, self.rom, rom_sha256=self.rom_sha256, cache=self._build_cache,
                                     base_meta=None if self.loaded_profile is None else self.loaded_profile.meta,
                                     display_name=self.display_name, settings=self.settings().as_dict())
             self.profile_error = None
@@ -611,12 +613,12 @@ class PerformerRoom:
                 prior = s[row, [INDEX[n] for n in solver.names]][None]
         w = solver.solve(fr.residual[None], prior)[0]
         rebuilt = solver.rebuild(w)
-        gaps = gap.region_gaps(fr.residual, rebuilt, prof.noise)
+        gaps = gap.region_gaps(fr.residual, rebuilt, prof.noise, prof.neutral)
         shown = rebuilt + (fr.aligned - fr.residual)  # the jaw's displacement back (module docstring)
         shift = np.array([self.offset_cm, HEIGHT_CM, 0.0])
         self.view = FrameView(row, (fr.aligned - shift).astype(np.float32), (shown + shift).astype(np.float32),
                               {n: float(v) for n, v in zip(solver.names, w)}, gaps, gap.point_bins(gaps),
-                              fr.jaw_deg)
+                              fr.jaw_deg, gap.region_errors(fr.residual, rebuilt))
         self._view_key = key
         self.revision += 1
         return True

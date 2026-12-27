@@ -81,7 +81,7 @@ def run(job: Job, cancel: threading.Event, progress=lambda f: None) -> Result:
         P = None if job.prior is None else job.prior[chunk]
         w = solver.solve(X, P)
         W[s:s + len(chunk)] = w
-        G[s:s + len(chunk)] = gap.region_gaps(X, solver.rebuild(w), job.noise)
+        G[s:s + len(chunk)] = gap.region_gaps(X, solver.rebuild(w), job.noise, job.neutral)
         progress((s + len(chunk)) / max(len(rows), 1))
     return Result(job.key, rows, W, G, filtered, seconds=time.perf_counter() - t0)
 

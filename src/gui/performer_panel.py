@@ -181,8 +181,8 @@ class PerformerPanel:
         self._check("Nebeneinander", st.side_by_side, "side_by_side", "Links dein getracktes Gesicht (orange), "
                     "rechts das aus deinen Ausdrücken nachgebaute (violett)")
         imgui.same_line()
-        self._check("Lücken", st.gaps_on, "gaps_on", "Grün = erklärt, gelb = teilweise, rot = fehlt (gemessen am "
-                    "Rauschen des neutralen Bereichs). Darunter der Streifen in der Videoleiste")
+        self._check("Lücken", st.gaps_on, "gaps_on", "Wie viel der Bewegung einer Region der Nachbau nicht "
+                    "erklärt: grün unter 25 %, gelb bis 50 %, rot darüber. Darunter der Streifen in der Videoleiste")
         imgui.set_next_item_width(160.0)
         changed, value = imgui.slider_float("Abstand##performer_offset", st.offset_cm, 4.0, 40.0, "%.0f cm")
         layer._remember("performer_offset", 0)
