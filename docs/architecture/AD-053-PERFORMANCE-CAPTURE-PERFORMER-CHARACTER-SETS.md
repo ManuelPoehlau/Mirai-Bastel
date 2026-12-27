@@ -751,7 +751,7 @@ im Ordner `recordings/`, nichts davon geht ins Git.
    Strg+Z nur auf deine Wahl im Darsteller-Abschnitt, nicht auf die Szene – bis du ihn schließt.
 6. Neutral setzen: auf der Videoleiste zum Anfang der neutralen 3 Sekunden → „Von hier“, zum Ende → „Bis hier“
    (oder den Bereich der Videoleiste mit Von/Bis setzen und „Videoleiste“ drücken).
-7. „Satz 16“ ist gewählt. Bei jedem Ausdruck steht ein Bild, das MediaPipe vorschlägt (blau = Vorschlag). Auf den
+7. „Satz 33“ ist gewählt (seit 2026-12-27, §18.3). Bei jedem Ausdruck steht ein Bild, das MediaPipe vorschlägt (blau = Vorschlag). Auf den
    Namen klicken → das Video springt hin. Passt es: „Passt“ (wird orange = gewählt). Sonst mit `<` / `>` ein Bild
    weiter, oder im Video hinfahren und „Hier“. „L/R geteilt“ an lassen (du machst beide Seiten zugleich vor). Strg+Z
    nimmt eine Wahl zurück.
@@ -1026,6 +1026,14 @@ lächeln“. Changes (agent; not yet re-tested by Manu):
 Tests: `test_performer.py` +4 (a pick averages its hold; explained motion under 0.3 mm noise reads green in > 70 % of
 the frames, red in < 5 %; motion the 16 lack reads red where it happens; the lid margins do not count). The synthetic
 ROM take now holds the same geometry over the hold (its CSV scores still peak in the middle).
+
+### 18.3 16 or 33 (Manu, 2026-12-27)
+
+Manu (Praxistest): „Lippen pressen/einrollen scheint problematisch zu sein. Beim orangenen mesh sieht man es gut, beim
+lila mesh werden die Lippen zwar schmaler aber das einrollen sieht man dort nicht“ - then, after switching: „bei Satz
+33 sieht man das einrollen- 16 reichen also nicht“. `mouthPress*` and `mouthRoll*` are not in the core 16 (§5.1).
+Consequence (agent): the room starts on „Satz 33“; the switch stays for comparison. This answers the §14.1 question
+„Reichen 16?“ for the lips; the other §14.1 questions are still open.
 
 ---
 

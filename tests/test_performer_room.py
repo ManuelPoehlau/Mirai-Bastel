@@ -204,7 +204,7 @@ def test_the_rebuilt_face_matches_the_tracked_one_at_a_picked_frame(app, tmp_pat
     d = (v.tracked + off) - (v.rebuilt - off)
     assert np.abs(d).max() < 0.1 and np.sqrt((d * d).sum(1).mean()) < 0.02  # the 16 overlap a little at the mouth
     assert v.weights["mouthSmileLeft"] == pytest.approx(1.0, abs=0.05)
-    assert set(v.weights) == set(CORE_16)
+    assert set(v.weights) == set(NAMES)  # „Satz 33“ is the default (Manu 2026-12-27)
     tracked, rebuilt, points = app._performer_overlays
     assert tracked.visible and rebuilt.visible and not points.visible
     assert np.allclose(tracked.positions, v.tracked) and np.allclose(rebuilt.positions, v.rebuilt)
@@ -221,6 +221,9 @@ def test_the_gap_view_colours_points_and_the_worker_fills_the_strip(app, tmp_pat
     _path, plan, backend = _rom_ready(app, tmp_path)
     room = app.performer
     _with_neutral(app, backend)
+    assert app.performer_action("option", "set_size", 16)
+    _ticks(app, 1)
+    assert set(room.view.weights) == set(CORE_16)
     assert app.performer_action("option", "gaps_on", True)
     _seek(app, backend, plan["mouthRollLower"])  # not in the 16: its region shows red
     _ticks(app, 1)

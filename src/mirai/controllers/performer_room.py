@@ -96,7 +96,7 @@ class PerformerRoom:
         self.display_name = ""
         self.saved_path: Optional[Path] = None
         # view / solve settings (session)
-        self.set_size = 16
+        self.set_size = 33  # Manu 2026-12-27 (Praxistest): „bei Satz 33 sieht man das einrollen- 16 reichen also nicht“
         self.bounded = True
         self.smooth = False
         self.prior = False
