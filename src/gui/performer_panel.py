@@ -190,6 +190,12 @@ class PerformerPanel:
             self._act("option", "offset_cm", value)
         if st.strip_line:
             imgui.text_disabled(st.strip_line)
+        if st.gaps_on:
+            if imgui.button("Lücken-Bericht"):
+                self._act("report")
+            layer._remember("performer_report", 0)
+            self._tip("Schreibt nach performers/reports/, welche Regionen wann und bei welchem Ausdruck grün, gelb "
+                      "oder rot sind (Textdatei)")
 
     def _frame(self, st: pm.PanelState) -> None:
         imgui = self.imgui

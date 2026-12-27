@@ -1844,7 +1844,8 @@ class Application:
         (`"start"` / `"end"`), ``neutral_lane``, ``select`` (key[, side]), ``step`` (key, ±1[, side]), ``pick_current``
         (key[, side]), ``clear_pick`` (key[, side]), ``confirm`` (key), ``confirm_all``, ``split`` (key, bool),
         ``undo``, ``redo``, ``save`` (name), ``load`` (path), ``option`` (name, value: ``set_size`` 16 / 33,
-        ``bounded``, ``smooth``, ``prior``, ``gaps_on``, ``side_by_side``, ``offset_cm``)."""
+        ``bounded``, ``smooth``, ``prior``, ``gaps_on``, ``side_by_side``, ``offset_cm``), ``report`` („Lücken-Bericht“,
+        a text file in ``performers/reports/``)."""
         room = self._performer
         if not room.open:
             return False
@@ -1878,6 +1879,8 @@ class Application:
             done = room.load_profile(args[0])
         elif name == "option":
             done = room.set_option(args[0], args[1])
+        elif name == "report":
+            done = room.write_report(*args) is not None
         else:
             raise ValueError(f"unknown performer action {name!r}")
         self._performer_tick()

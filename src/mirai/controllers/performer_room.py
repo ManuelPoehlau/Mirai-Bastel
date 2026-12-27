@@ -20,6 +20,7 @@ it opens its mouth like the tracked one; the gap is measured on the jaw-removed 
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -29,6 +30,7 @@ import numpy as np
 from ..performer import analysis as an
 from ..performer import gap, prep
 from ..performer import profile as pf
+from ..performer import report
 from ..performer import scores as sc
 from ..performer.solver import Settings, Solver
 from ..performer.vocabulary import BY_KEY, INDEX, MOVEMENTS, NAMES, SETS
@@ -96,7 +98,7 @@ class PerformerRoom:
         self.display_name = ""
         self.saved_path: Optional[Path] = None
         # view / solve settings (session)
-        self.set_size = 16
+        self.set_size = 33  # Manu 2026-12-27 (Praxistest): „bei Satz 33 sieht man das einrollen- 16 reichen also nicht“
         self.bounded = True
         self.smooth = False
         self.prior = False
@@ -624,6 +626,33 @@ class PerformerRoom:
         return True
 
     # -- the strip „Lücke“ ------------------------------------------------------------------------------------------------
+
+    def write_report(self, folder: Optional[Path] = None) -> Optional[Path]:
+        """„Lücken-Bericht“: the finished strip of the loaded take as a text file in ``performers/reports/`` (`folder`
+        for tests). None = refused (status line)."""
+        asset = self.current_asset()
+        res = self.strip
+        if asset is None or res is None or res.key != self._strip_key():
+            self.services.status("Lücken-Bericht: erst „Lücken“ einschalten und warten, bis der Streifen fertig ist")
+            return None
+        prof = self.profile
+        onoff = lambda v: "an" if v else "aus"  # noqa: E731
+        header = [
+            f"Lücken-Bericht - {time.strftime('%d.%m.%Y %H:%M')}",
+            f"Aufnahme: {asset.path.name}",
+            f"Darsteller: {prof.display_name or self.display_name or '(ohne Namen)'}, Satz {self.set_size} "
+            f"({len(res.weights[0]) if len(res.weights) else 0} Ausdrücke gewählt)",
+            f"Begrenzt {onoff(self.bounded)}, Glätten {onoff(self.smooth)}, MediaPipe-Hilfe {onoff(self.prior)}",
+        ]
+        names = self._strip_key()[2]
+        content = report.text(res.rows, res.weights, res.gaps, names, asset.t_ms, asset.frame, header)
+        try:
+            path = report.write(pf.PERFORMER_DIR if folder is None else Path(folder), asset.path.name, content)
+        except OSError as exc:
+            self.services.status(f"Lücken-Bericht nicht geschrieben ({exc.strerror or exc})")
+            return None
+        self.services.status(f"Lücken-Bericht: performers/{report.REPORT_DIR}/{path.name}")
+        return path
 
     def strip_cells(self, lo: int, hi: int, fps: float) -> Optional[list]:
         """Per video frame lo..hi: (bin, region code, gap) of the worst region, None where the take has no frame / no
