@@ -487,10 +487,12 @@ MorphDriver(kind, bone | layer, a, b, second: DriverSource | None = None, combin
 
 ### 5.7 Gap view (derived, app only)
 
-- **Performer side (slice 1):** per frame `e_i = ‖x_i − (n_i + Σ w_k d_ki)‖` per point; per region (the 21 canonical
-  regions [V]) the rms, divided by the region's rms over the neutral range (`noise`, §5.2). Bins `PROVISIONAL`: < 2×
-  green, 2–4× yellow, > 4× red — self-calibrating per take, no millimetre threshold to guess. Shown on the rebuilt face
-  as `GLPointOverlay` colours [V], and as a strip "Lücke" (worst region per frame) under the video lane.
+- **Performer side (slice 1, revised 2026-12-27, §18.2):** per region (the 21 canonical regions [V], lid margins left
+  out) the rms error `e` tracked ↔ rebuilt, the rms motion `m` from the neutral and the rms neutral noise `σ`
+  (`noise`, §5.2); the gap is the unexplained share `sqrt(max(e² − (2σ)², 0)) / max(m, 1 mm)`. Bins `PROVISIONAL`:
+  < 25 % green „erklärt“, 25–50 % yellow „teilweise“, ≥ 50 % red „fehlt“. (First built as `e / σ` with bins 2× / 4×:
+  95 % red on Manu's take.) Shown on the rebuilt face as `GLPointOverlay` colours [V], and as a strip "Lücke" (worst
+  region per frame) under the video lane.
 - **Gollum side (slice 5):** the same per-region magnitude of `R(t)` on Gollum's surface.
 - Never saved; recomputed from profile + take (cheap, §12).
 
@@ -522,7 +524,8 @@ therefore its own item, an AD-047 addendum and an AD-046 D8 amendment when slice
 ### 6.1 Building the performer set (slice 1)
 
 1. Neutral = mean of the aligned, jaw-removed frames in the marked neutral range; `noise` = their per-point rms.
-2. For each expression: the picked frame (or a short window), aligned (`take.shapes`), jaw removed (`jaw.remove`),
+2. For each expression: the picked frame averaged with up to 3 neighbours each side while the pose holds (within
+   2.5 × √2 × the noise in every region; added 2026-12-27, §18.2), aligned (`take.shapes`), jaw removed (`jaw.remove`),
    minus neutral, multiplied by the expression's soft region mask (vocabulary → regions table, `PROVISIONAL`), so a
    smile cannot leak into the brows (Lewis §7.1 crosstalk `[L]`).
 3. L/R split for a symmetric performance: one take of "smile", split by a smooth weight across the canonical face's
@@ -995,6 +998,34 @@ the gap term keeps a closed mouth closed — fails with β = 0; the bounded solv
 smooth weights), `test_performer_room.py` +1 (an old-cut profile is rebuilt and asks to be saved). The weights
 recovery test now allows a few yellow cells (the perspective round trip is ≈0.05 cm non-linear on the synthetic
 fields; none red).
+
+### 18.2 The gap view's scale (2026-12-27)
+
+Manu (same Praxistest, 2026-12-27): „ca 95% aller frames sind rot, obwohl die Bewegung ansich eigentlich gut
+eingefangen wurde, Der Rest ist Gelb, wenn Media Pipe Hilfe an ist. Ist sie aus, scheinen ein paar Frames mehr auf
+teilweise zu stehen und 2-3% , geschätzt, auch grün (erklärt). […] sehr oft ist fast das ganze Mesh rot, vor allem beim
+lächeln“. Changes (agent; not yet re-tested by Manu):
+
+- **The unit was wrong** `[M]`: the error was divided by the noise of sitting still (a few tenths of a millimetre), so
+  every real-take error read as „4×“. On synthetic takes with 0.1-0.5 mm noise per coordinate the old scale gave
+  ≥ 98 % non-green frames even when the take was made of the picked shapes only. The gap is now the unexplained share
+  of the region's motion (§5.7): errors up to twice the neutral noise count as noise, a region that hardly moves is
+  measured against 1 mm. Same synthetic takes, new scale: made of the 16 shapes → 63-90 % of the frames green, ≤ 2 %
+  red; with 30 % unseen deformation added → mostly yellow/red; with an expression the 16 lack (rolled lower lip) →
+  100 % red, worst in the lower lip. The panel line now says „größte Lücke: Wange links 30 % fehlt (1,2 mm)“.
+- **Lid margins left out of the gap** (they have no weight in the solve and are filled in the shapes, §18.1): a blink
+  no longer counts as a gap.
+- **Picks average the held pose** `[M]`: one frame alone baked its tracking noise into the shape, and the rebuilt face
+  sums a dozen shapes (synthetic, 0.3 mm noise: 1.2 mm rms everywhere). The profile records `frames_averaged` per
+  expression (profile `build` 3, so a profile saved with build 2 is rebuilt like one of the first cut); a profile
+  build with an unchanged neutral range reuses the prepared frames (`BuildCache`: a changed pick
+  17 ms, a new neutral range of 90 frames ≈ 0.5 s in the container).
+- „MediaPipe-Hilfe“ pulls the weights toward MediaPipe's scores, away from the best geometric fit, so it is expected to
+  read worse on this scale (not changed).
+
+Tests: `test_performer.py` +4 (a pick averages its hold; explained motion under 0.3 mm noise reads green in > 70 % of
+the frames, red in < 5 %; motion the 16 lack reads red where it happens; the lid margins do not count). The synthetic
+ROM take now holds the same geometry over the hold (its CSV scores still peak in the middle).
 
 ---
 
