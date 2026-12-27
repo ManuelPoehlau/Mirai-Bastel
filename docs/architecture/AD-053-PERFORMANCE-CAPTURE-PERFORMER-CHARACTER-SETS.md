@@ -733,7 +733,8 @@ SO-1 … SO-4 and can start once SO-5.1 (room-local history, accepted above) and
 **Vorbereitung (einmal, ca. 10 Minuten).** Zwei kurze Aufnahmen mit deinem bisherigen Weg (Video aufnehmen,
 `analyze_video.py` wie im README des Experiment-Ordners; es entstehen Video + `.facemesh.npz`). Beide bleiben bei dir
 im Ordner `recordings/`, nichts davon geht ins Git.
-1. **Bewegungs-Aufnahme (ca. 2 Minuten):** zuerst 3 Sekunden neutral (entspannt, Mund zu, Blick geradeaus). Dann jede
+1. **Bewegungs-Aufnahme (ca. 2 Minuten), ohne Brille (§18.6):** zuerst 3 Sekunden neutral (entspannt, Mund zu, Blick
+   geradeaus); diese ganzen 3 Sekunden (ca. 90 Bilder) später als Neutral wählen. Dann jede
    Bewegung der Liste etwa 1 Sekunde halten, dazwischen kurz neutral: Brauen runterziehen · innere Brauen hoch ·
    äußere Brauen hoch · Backen aufblasen · Wangen hoch (Lächeln mit den Augen) · Lippen schließen bei offenem Kiefer ·
    Grübchen · Mundwinkel runter · „Uuu“ (Trichter) · Mund nach links · Mund nach rechts · Unterlippe runterziehen ·
@@ -1070,6 +1071,21 @@ forehead worst, the neutral half red).
 
 Tests: `test_performer.py` +2 (a drifting depth on a neutral face: red > 50 % without, < 5 % with the head terms, no
 expression read into it; no head error: same weights), `test_performer_room.py` (report parts 4 and 5).
+
+### 18.6 Glasses, and the lids out of the worst region (2026-12-27)
+
+Manu asked „könnte es vielleicht auch mit der Brille zusammenhängen?“ and recorded a new ROM take without glasses
+(1:08 min, neutral ≈ 3 s): **red frames 97 % → 56 %, green 2 % → 21 %** `[M, Manu's take]`. The glasses sit on the
+head-alignment points (nasal bones, inner canthi, `source.STABLE`) and cover brows and lids. Consequence: the §14.1
+ROM instructions now say „ohne Brille“ and to choose the whole 3-second neutral (his first neutral range had 19
+frames). Wearing glasses while tracking is a known limit, not handled (no glasses model).
+
+In that report the right upper lid was the most often red region (35 %). Opening and closing the lids is the lid
+controls' job (§6.3), so the four lid regions are still coloured on the rebuilt face and listed in the report („Lid,
+zählt nicht“), but no longer decide a frame's worst region (`gap.COUNTED`, `gap.worst`; the strip, the panel line and
+the report's red share). Still red after that (agent, `[H]`, from the report): forehead and right brow during mouth
+movements (MediaPipe's forehead points have no image features and move with the whole-face fit; the masks keep that
+out of the mouth shapes by design), and frown / inner-brow-up together (performed as one sad face).
 
 ---
 

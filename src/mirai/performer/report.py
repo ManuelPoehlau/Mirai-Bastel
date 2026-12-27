@@ -81,7 +81,7 @@ def text(rows: np.ndarray, weights: np.ndarray, gaps: np.ndarray, names, t_ms: n
     t = t - (t[0] if len(t) else 0.0)
     fr = np.asarray(frames)[rows]
     B = gap.bins(G)  # (F, 21)
-    worst = B.max(1) if len(B) else np.zeros(0, dtype=np.int8)
+    worst = B[:, gap.COUNTED].max(1) if len(B) else np.zeros(0, dtype=np.int8)
     F = len(rows)
     L = list(header)
     L.append("")
@@ -90,6 +90,7 @@ def text(rows: np.ndarray, weights: np.ndarray, gaps: np.ndarray, names, t_ms: n
         return "\n".join(L) + "\n"
     L.append(f"Bilder mit Gesicht: {F} ({_clock(t[-1])} min)")
     L.append("Ein Bild zählt als rot, wenn mindestens eine Region rot ist (schlechteste Region, wie der Streifen).")
+    L.append("Die Lider zählen dabei nicht mit: Öffnen und Schließen machen die Lid-Regler, nicht die Ausdrücke.")
     L.append("Grün = unter 25 % der Bewegung fehlt, gelb = 25-50 %, rot = mehr als 50 %.")
     L.append(f"Ganze Aufnahme: grün {_pct((worst == gap.GREEN).mean())}, gelb {_pct((worst == gap.YELLOW).mean())}, "
              f"rot {_pct((worst == gap.RED).mean())}")
@@ -98,9 +99,10 @@ def text(rows: np.ndarray, weights: np.ndarray, gaps: np.ndarray, names, t_ms: n
     red_share = (B == gap.RED).mean(0)
     for c in np.argsort(-red_share, kind="stable"):
         col = B[:, c]
+        lid = "   (Lid, zählt nicht)" if int(c) in gap.LID_REGIONS else ""
         L.append(f"  {region_label(int(c)):<20} grün {_pct((col == gap.GREEN).mean()):>5}   "
                  f"gelb {_pct((col == gap.YELLOW).mean()):>5}   rot {_pct((col == gap.RED).mean()):>5}   "
-                 f"im Mittel fehlt {_pct(float(np.median(G[:, c])))}")
+                 f"im Mittel fehlt {_pct(float(np.median(G[:, c])))}{lid}")
 
     L += ["", f"== 2. Ausdrücke: Bilder, in denen er stark drin ist (Gewicht über {_pct(STRONG)}) ==",
           "  (Rot bei einem Ausdruck kann auch heißen: der Nachbau nimmt ihn als Ersatz für einen fehlenden.)"]
@@ -112,7 +114,7 @@ def text(rows: np.ndarray, weights: np.ndarray, gaps: np.ndarray, names, t_ms: n
         if not n:
             continue
         any_strong = True
-        reds = B[on] == gap.RED
+        reds = (B[on] == gap.RED) & gap.COUNTED
         per_region = reds.sum(0)
         top = [region_label(int(c)) for c in np.argsort(-per_region, kind="stable")[:3] if per_region[c]]
         where = f" - rot meist: {', '.join(top)}" if top else ""
@@ -128,7 +130,7 @@ def text(rows: np.ndarray, weights: np.ndarray, gaps: np.ndarray, names, t_ms: n
         L.append("  keine")
     for a, b in stretches[:MAX_STRETCHES]:
         seg = slice(a, b + 1)
-        per_region = (B[seg] == gap.RED).sum(0)
+        per_region = ((B[seg] == gap.RED) & gap.COUNTED).sum(0)
         top = [region_label(int(c)) for c in np.argsort(-per_region, kind="stable")[:3] if per_region[c]]
         mean_w = W[seg].mean(0) if W.shape[1] else np.zeros(0)
         active = [f"{expression_label(names[k])} {_pct(mean_w[k])}" for k in np.argsort(-mean_w, kind="stable")[:3]
@@ -147,7 +149,7 @@ def text(rows: np.ndarray, weights: np.ndarray, gaps: np.ndarray, names, t_ms: n
     for q, part in enumerate(np.array_split(np.arange(F), 4)):
         if not len(part):
             continue
-        per_region = (B[part] == gap.RED).sum(0)
+        per_region = ((B[part] == gap.RED) & gap.COUNTED).sum(0)
         top = [region_label(int(c)) for c in np.argsort(-per_region, kind="stable")[:3] if per_region[c]]
         L.append(f"  {q + 1}. Viertel {_clock(t[part[0]])}-{_clock(t[part[-1]])}: rot {_pct((worst[part] == gap.RED).mean()):>5}"
                  + (f" - meist {', '.join(top)}" if top else ""))

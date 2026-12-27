@@ -477,3 +477,12 @@ def test_the_head_terms_change_nothing_on_a_take_without_head_error(rom, tmp_pat
     on = Solver(prof.neutral, prof.shapes, vc.NAMES, Settings(pose=True)).solve(X)
     off = Solver(prof.neutral, prof.shapes, vc.NAMES, Settings(pose=False)).solve(X)
     assert np.abs(on - W).mean() < 0.03 and np.abs(on - off).mean() < 0.02
+
+
+def test_the_lids_are_coloured_but_never_the_worst_region():
+    g = np.zeros(len(gap.REGIONS))
+    g[gap.REGIONS.index("lid_upper_R")] = 3.0  # a blink: the lid controls' job
+    g[gap.REGIONS.index("cheek_L")] = 0.3
+    code, value = gap.worst(g)
+    assert gap.REGIONS[int(code)] == "cheek_L" and value == pytest.approx(0.3)
+    assert gap.point_bins(g)[gap.point_regions() == gap.REGIONS.index("lid_upper_R")].max() == gap.RED

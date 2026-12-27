@@ -106,7 +106,7 @@ def _frame_line(room) -> str:
         if room.profile is None:
             return "noch kein Darsteller-Satz"
         return ref.frame_label()
-    code = int(v.gaps.argmax())
+    code = int(gap.worst(v.gaps)[0])
     worst = gap.REGION_LABELS.get(gap.REGIONS[code], gap.REGIONS[code])
     jaw = f"{v.jaw_deg:.1f}".replace(".", ",")
     mm = f"{10.0 * float(v.errors_cm[code]):.1f}".replace(".", ",")
