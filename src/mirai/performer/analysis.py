@@ -79,9 +79,9 @@ def run(job: Job, cancel: threading.Event, progress=lambda f: None) -> Result:
         X = np.stack([prep.frame(pts[r], job.matrices[r], job.resolution, job.depth_k, job.neutral).residual
                       for r in chunk])
         P = None if job.prior is None else job.prior[chunk]
-        w = solver.solve(X, P)
+        w, rebuilt = solver.fit(X, P)
         W[s:s + len(chunk)] = w
-        G[s:s + len(chunk)] = gap.region_gaps(X, solver.rebuild(w), job.noise, job.neutral)
+        G[s:s + len(chunk)] = gap.region_gaps(X, rebuilt, job.noise, job.neutral)
         progress((s + len(chunk)) / max(len(rows), 1))
     return Result(job.key, rows, W, G, filtered, seconds=time.perf_counter() - t0)
 

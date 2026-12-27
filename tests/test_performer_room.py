@@ -393,7 +393,8 @@ def test_the_gap_report_says_which_regions_go_red_when_and_with_which_expression
     assert len(files) == 1 and "reports" in app.status_message
     text = files[0].read_text(encoding="utf-8")
     assert "Aufnahme: rom_synthetic.facemesh.npz" in text and "Satz 16" in text
-    for part in ("== 1. Regionen", "== 2. Ausdrücke", "== 3. Rote Strecken"):
+    for part in ("== 1. Regionen", "== 2. Ausdrücke", "== 3. Rote Strecken", "== 4. Wann im Verlauf",
+                 "== 5. Kopfhaltung", "Kopf nachführen an"):
         assert part in text
     region_lines = text.split("== 1. Regionen")[1].split("== 2.")[0].strip().splitlines()[1:]
     assert len(region_lines) == 21

@@ -1048,6 +1048,29 @@ Code `src/mirai/performer/report.py`, `PerformerRoom.write_report`, `performer_a
 `test_performer_room.py` (the report's three parts; the 16's missing rolled lip shows as a red stretch in the lower
 lip).
 
+### 18.5 „Kopf nachführen“ and the head-pose report (2026-12-27)
+
+Manu's first „Lücken-Bericht“ (on the ROM take itself, neutral range frames 571-589): 98 % of the frames red; green
+only around the neutral range; from 0:22 to the end red while „kaum Ausdruck“; worst regions lower lid R, forehead
+(87 % red), brow L, lids, cheeks, nose; mouth, lips and chin mostly green. Reading (agent, `[H]`): the resting face
+drifts away from the neutral range over the take in a way the head alignment (nasal bones and inner canthi) does not
+remove - the forehead, the cheeks and the eye sockets are the deep, curved parts where an error of MediaPipe's
+relative depth shows most. A synthetic depth drift of ±10-20 % reproduces the picture (85-92 % of the frames red,
+forehead worst, the neutral half red).
+
+- **„Kopf nachführen“** (Rechnung, default on): eight whole-face terms - three shifts, three turns about the neutral's
+  centre, a uniform scale, a depth-only scale (`solver.pose_basis`, each 1 cm rms) - solved with the expressions in
+  every frame, unbounded and eliminated by a Schur complement, so the box QP keeps its K × K size; the rebuilt face
+  (side by side, gap) includes them, the weights do not. Synthetic: depth drift ±10 % → red 87 % → 43 %, the neutral
+  half 85 % → 0 %; ±20 % → 94 % → 46 % / 92 % → 0 %; no drift: no change (weights within 0.02). 1800 frames K 33:
+  1.3 s.
+- **Report parts 4 and 5:** the red share per quarter of the take (drift over time) and by how far the head was turned
+  or tilted against the take's median (< 3°, 3-8°, > 8°, from MediaPipe's matrices); each red stretch also says how far
+  the head was turned and tilted. The next report says whether the remaining red follows the head or the time.
+
+Tests: `test_performer.py` +2 (a drifting depth on a neutral face: red > 50 % without, < 5 % with the head terms, no
+expression read into it; no head error: same weights), `test_performer_room.py` (report parts 4 and 5).
+
 ---
 
 ## References
