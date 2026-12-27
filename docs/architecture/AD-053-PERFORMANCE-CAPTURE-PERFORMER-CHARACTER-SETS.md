@@ -733,7 +733,8 @@ SO-1 … SO-4 and can start once SO-5.1 (room-local history, accepted above) and
 **Vorbereitung (einmal, ca. 10 Minuten).** Zwei kurze Aufnahmen mit deinem bisherigen Weg (Video aufnehmen,
 `analyze_video.py` wie im README des Experiment-Ordners; es entstehen Video + `.facemesh.npz`). Beide bleiben bei dir
 im Ordner `recordings/`, nichts davon geht ins Git.
-1. **Bewegungs-Aufnahme (ca. 2 Minuten):** zuerst 3 Sekunden neutral (entspannt, Mund zu, Blick geradeaus). Dann jede
+1. **Bewegungs-Aufnahme (ca. 2 Minuten), ohne Brille (§18.6):** zuerst 3 Sekunden neutral (entspannt, Mund zu, Blick
+   geradeaus); diese ganzen 3 Sekunden (ca. 90 Bilder) später als Neutral wählen. Dann jede
    Bewegung der Liste etwa 1 Sekunde halten, dazwischen kurz neutral: Brauen runterziehen · innere Brauen hoch ·
    äußere Brauen hoch · Backen aufblasen · Wangen hoch (Lächeln mit den Augen) · Lippen schließen bei offenem Kiefer ·
    Grübchen · Mundwinkel runter · „Uuu“ (Trichter) · Mund nach links · Mund nach rechts · Unterlippe runterziehen ·
@@ -1070,6 +1071,47 @@ forehead worst, the neutral half red).
 
 Tests: `test_performer.py` +2 (a drifting depth on a neutral face: red > 50 % without, < 5 % with the head terms, no
 expression read into it; no head error: same weights), `test_performer_room.py` (report parts 4 and 5).
+
+### 18.6 Glasses, and the lids out of the worst region (2026-12-27)
+
+Manu asked „könnte es vielleicht auch mit der Brille zusammenhängen?“ and recorded a new ROM take without glasses
+(1:08 min, neutral ≈ 3 s): **red frames 97 % → 56 %, green 2 % → 21 %** `[M, Manu's take]`. The glasses sit on the
+head-alignment points (nasal bones, inner canthi, `source.STABLE`) and cover brows and lids. Consequence: the §14.1
+ROM instructions now say „ohne Brille“ and to choose the whole 3-second neutral (his first neutral range had 19
+frames). Wearing glasses while tracking is a known limit, not handled (no glasses model).
+
+In that report the right upper lid was the most often red region (35 %). Opening and closing the lids is the lid
+controls' job (§6.3), so the four lid regions are still coloured on the rebuilt face and listed in the report („Lid,
+zählt nicht“), but no longer decide a frame's worst region (`gap.COUNTED`, `gap.worst`; the strip, the panel line and
+the report's red share). Still red after that (agent, `[H]`, from the report): forehead and right brow during mouth
+movements (MediaPipe's forehead points have no image features and move with the whole-face fit; the masks keep that
+out of the mouth shapes by design), and frown / inner-brow-up together (performed as one sad face).
+
+### 18.7 „Mitbewegung“ (2026-12-27)
+
+Manu, Praxistest: „Perspektive scheint noch ein Problem zu sein. zB wenn die untere Lippe runter gezogen wird, erkennt
+Mediapipe das teilweise auch als leichtes Heruntersenken des Kopf, dadurch ergeben sich dann perspektivische
+Ungenauigkeiten, zB im Stirn Brauenbereich“. His 16:15 report agrees: lower lip down, cheek puff, stretch, press and
+pucker are red at the forehead and brows `[M, Manu's take]`.
+
+That motion is the tracker's, not the face's, and it repeats with the expression. The masks (§6.1) cut it out of the
+picks, so in the take it was unexplained (red) or read as a brow expression. Now each pick also keeps its
+**„Mitbewegung“** (`profile.carry_of`): outside its movement's mask (both sides of a pair together; lid margins left
+out), the whole-face motion of `solver.carry_basis` that best fits the pick there - the 8 head terms (§18.5) plus two
+tilts of depth alone (z += α·y, z += β·x: what an imagined nod or turn does to MediaPipe's relative depth). Only
+whole-face motions are kept, so a real brow move during a mouth pick does not become part of the mouth expression; a
+paired expression brings its side's half. The solve and the rebuilt face use shape + Mitbewegung
+(`PerformerProfile.solve_shapes`); the masked shapes stay as they are for the character set (slice 2).
+
+- Profile: optional array `carry` (same file schema `mirai-performer/1`, **build 4**; older files are rebuilt from
+  their ROM take, §18.1). `content_sha256` is unchanged (carry is derived from the same picks).
+- Room: checkbox **„Mitbewegung“** in „Rechnung“, default on (switchable variant for comparison, PROVISIONAL); the
+  report header names it.
+- Measured `[M, synthetic]` (tests `test_mitbewegung_*`): depth tilted with the lower lip (α = 0.1 per cm, in the ROM
+  pick and in the take) - red frames 32 % → 3 %, forehead p90 unexplained share 62 % → 0 %, lower-lip weight error
+  0.058 → 0.036; an upper-face-only swing of 4° (not a whole-face motion) 33 % → 6 % red, forehead p90 still 48 %.
+  On a clean ROM the Mitbewegung stays below 0.2 mm rms. Whether Manu's forehead red is mostly of the whole-face kind
+  is open (his take is not in Git): next report with „Mitbewegung“ on/off.
 
 ---
 

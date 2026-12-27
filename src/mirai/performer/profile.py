@@ -34,13 +34,15 @@ import numpy as np
 from ..face_retarget import canonical
 from ..face_retarget import regions as rgn
 from . import prep
+from .solver import carry_basis
 from .vocabulary import INDEX, MOVEMENTS, NAMES, VOCABULARY_ID, BY_KEY, side_of
 
 SCHEMA = "mirai-performer/1"
 #: how the shapes are cut from the picks; 2 (2026-12-27): both lips in one mask, the pick's lid margins filled from
-#: the skin around them; 3 (2026-12-27): the pick averaged over the frames its pose holds. A file of an older build still loads (same schema) but its shapes are the old cut: the room
-#: rebuilds them when the profile's ROM take is adopted.
-BUILD = 3
+#: the skin around them; 3 (2026-12-27): the pick averaged over the frames its pose holds; 4 (2026-12-27): each pick's
+#: „Mitbewegung“ outside its mask (`carry_of`). A file of an older build still loads (same schema) but its shapes are
+#: the old cut: the room rebuilds them when the profile's ROM take is adopted.
+BUILD = 4
 HOLD_FRAMES = 3  # PROVISIONAL: a pick averages up to 3 neighbours each side while the pose holds (AD-053 §6.1)
 SCHEMA_FAMILY = "mirai-performer/"
 EXTENSION = ".performer.npz"
@@ -175,6 +177,28 @@ def mask(name: str) -> np.ndarray:
     return m
 
 
+def movement_mask(key: str) -> np.ndarray:
+    """(468,) the mask of a whole movement, both sides of a pair together (their side weights sum to 1)."""
+    return sum(mask(n) for n in BY_KEY[key].names)
+
+
+def carry_of(held: np.ndarray, whole: np.ndarray, neutral: np.ndarray) -> np.ndarray:
+    """(468, 3) the „Mitbewegung“ of a pick outside its movement's mask `whole`: the whole-face motion (`carry_basis`:
+    shift, turn, scale, depth tilt) that best fits the pick there, kept outside the mask only. MediaPipe moves the parts
+    of the face an expression does not touch as if the head moved - Manu 2026-12-27: „wenn die untere Lippe runter
+    gezogen wird, erkennt Mediapipe das teilweise auch als leichtes Heruntersenken des Kopf, dadurch ergeben sich dann
+    perspektivische Ungenauigkeiten, zB im Stirn Brauenbereich“. That part repeats in every frame of the expression,
+    so the expression brings it along; a mask alone cut it away and left forehead and brows red, or read them as a
+    brow expression. Only whole-face motions are kept, so a real brow move during a mouth pick is not."""
+    out = 1.0 - np.clip(whole, 0.0, 1.0)
+    w = out.copy()
+    w[prep.lid_margin_points()] = 0.0
+    B = carry_basis(neutral).reshape(-1, FACE * 3)
+    sw = np.repeat(w, 3)
+    theta = np.linalg.solve((B * sw) @ B.T + 1e-9 * np.eye(len(B)), (B * sw) @ np.asarray(held).reshape(-1))
+    return (theta @ B).reshape(FACE, 3) * out[:, None]
+
+
 @lru_cache(maxsize=1)
 def _margin_stencil() -> tuple[np.ndarray, list]:
     _labels, adj, _fam = _vertex_families()
@@ -211,6 +235,14 @@ class PerformerProfile:
     masks: np.ndarray  # (33, 468) float32
     noise: np.ndarray  # (468,) float32
     path: Path | None = field(default=None, compare=False)
+    #: (33, 468, 3) float32 or None (older build): each pick's „Mitbewegung“ outside its mask (`carry_of`)
+    carry: np.ndarray | None = field(default=None, compare=False)
+
+    def solve_shapes(self, carry: bool = True) -> np.ndarray:
+        """The shapes the solve fits with: the masked shapes, with their „Mitbewegung“ when `carry`."""
+        if not carry or self.carry is None:
+            return self.shapes
+        return (self.shapes + self.carry).astype(np.float32)
 
     @property
     def depth_k(self) -> float:
@@ -344,6 +376,7 @@ def build(draft: Draft, asset, points: np.ndarray | None = None, rom_sha256: str
         cache.calibration = (k, N, prep.noise(pts, asset.matrix, asset.resolution, k, N, rows))
     k, N, noise = cache.calibration
     shapes = np.zeros((len(NAMES), FACE, 3))
+    carry = np.zeros((len(NAMES), FACE, 3))
     masks = np.zeros((len(NAMES), FACE))
     exprs: dict = {}
     for m in MOVEMENTS:
@@ -364,6 +397,10 @@ def build(draft: Draft, asset, points: np.ndarray | None = None, rom_sha256: str
                     cache.held[r] = (fill_lid_margins(held), count)
                 held, count = cache.held[r]
                 shapes[i] = held * masks[i][:, None]
+                carry[i] = carry_of(held, movement_mask(m.key), N)
+                side = side_of(name)
+                if side is not None:  # the pair was picked together: each side brings its half
+                    carry[i] *= side_weight(canonical.load()[0][:FACE, 0], side)[:, None]
                 entry.update(frame=int(frame_no), origin=origin, frames_averaged=int(count))
             exprs[name] = entry
     meta = dict(base_meta or {})
@@ -379,7 +416,7 @@ def build(draft: Draft, asset, points: np.ndarray | None = None, rom_sha256: str
     if settings is not None:
         meta["solve"] = dict(settings)
     return PerformerProfile(meta, N.astype(np.float32), shapes.astype(np.float32), masks.astype(np.float32),
-                            noise.astype(np.float32))
+                            noise.astype(np.float32), carry=carry.astype(np.float32))
 
 
 # -- the file ---------------------------------------------------------------------------------------------------------------
@@ -399,7 +436,8 @@ def save(profile: PerformerProfile, path) -> Path:
     tmp = path.with_name(path.name + ".tmp.npz")
     np.savez(tmp, meta_json=np.frombuffer(json.dumps(meta, indent=1, ensure_ascii=False).encode("utf-8"), np.uint8),
              neutral=np.asarray(profile.neutral, np.float32), shapes=np.asarray(profile.shapes, np.float32),
-             masks=np.asarray(profile.masks, np.float32), noise=np.asarray(profile.noise, np.float32))
+             masks=np.asarray(profile.masks, np.float32), noise=np.asarray(profile.noise, np.float32),
+             **({} if profile.carry is None else {"carry": np.asarray(profile.carry, np.float32)}))
     os.replace(tmp, path)
     return path
 
@@ -435,9 +473,12 @@ def load(path) -> PerformerProfile:
         raise ProfileError(f"Darsteller: ›{name}‹: Daten beschädigt (Form)")
     if not all(np.all(np.isfinite(a)) for a in (neutral, shapes, masks, noise)):
         raise ProfileError(f"Darsteller: ›{name}‹: Daten beschädigt (ungültige Werte)")
+    carry = arrays.get("carry")
+    if carry is not None and (carry.shape != shapes.shape or not np.all(np.isfinite(carry))):
+        raise ProfileError(f"Darsteller: ›{name}‹: Daten beschädigt (Mitbewegung)")
     meta.pop("content_sha256", None)  # derived; written again on save
     return PerformerProfile(meta, neutral.astype(np.float32), shapes.astype(np.float32), masks.astype(np.float32),
-                            noise.astype(np.float32), path)
+                            noise.astype(np.float32), path, None if carry is None else carry.astype(np.float32))
 
 
 def list_profiles(folder: Path | None = None) -> list[Path]:

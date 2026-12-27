@@ -176,6 +176,9 @@ class PerformerPanel:
                     "(braucht die CSV neben der Aufnahme)")
         self._check("Kopf nachführen", st.pose, "pose", "Rechnet in jedem Bild kleine Verschiebungen, Drehungen und "
                     "Tiefenfehler des ganzen Kopfes heraus, damit sie nicht als Ausdruck oder Lücke zählen")
+        imgui.same_line()
+        self._check("Mitbewegung", st.carry, "carry", "Jeder Ausdruck bringt mit, wie MediaPipe beim Aufnehmen den "
+                    "Rest des Gesichts mitbewegt hat (z. B. Stirn kippt, wenn die Unterlippe runtergeht)")
 
     def _view(self, st: pm.PanelState) -> None:
         imgui, layer = self.imgui, self.layer

@@ -83,6 +83,7 @@ class PanelState:
     strip_line: str
     profiles: tuple[tuple[str, str], ...]  # (label, path) in performers/
     pose: bool = True  # „Kopf nachführen“
+    carry: bool = True  # „Mitbewegung“
 
 
 def _cells(room, m) -> tuple[PickCell, ...]:
@@ -106,7 +107,7 @@ def _frame_line(room) -> str:
         if room.profile is None:
             return "noch kein Darsteller-Satz"
         return ref.frame_label()
-    code = int(v.gaps.argmax())
+    code = int(gap.worst(v.gaps)[0])
     worst = gap.REGION_LABELS.get(gap.REGIONS[code], gap.REGIONS[code])
     jaw = f"{v.jaw_deg:.1f}".replace(".", ",")
     mm = f"{10.0 * float(v.errors_cm[code]):.1f}".replace(".", ",")
@@ -157,7 +158,7 @@ def state(app) -> PanelState:
         None if take is None else take.path.name, room.rom_scores is not None, room.draft.neutral, profile_line,
         room.profile_error, room.display_name, room.dirty, room.close_asked, room.can_undo(), room.can_redo(),
         room.set_size, room.bounded, room.smooth, room.filtered_ready(), room.prior, room.gaps_on, room.side_by_side,
-        room.offset_cm, rows, _frame_line(room), weights, _strip_line(room), profiles, room.pose)
+        room.offset_cm, rows, _frame_line(room), weights, _strip_line(room), profiles, room.pose, room.carry)
 
 
 def neutral_text(neutral) -> str:

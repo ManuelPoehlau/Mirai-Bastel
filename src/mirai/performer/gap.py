@@ -107,8 +107,15 @@ def point_bins(gaps_one_frame: np.ndarray) -> np.ndarray:
     return bins(np.asarray(gaps_one_frame))[point_regions()]
 
 
+#: the four lid regions: opening and closing the lids is the lid controls' job (AD-053 §6.3), not the performer set's,
+#: so they are coloured but do not decide a frame's worst region (Manu's ROM without glasses, 2026-12-27: the right
+#: upper lid was the most often red region, 35 % of the frames)
+LID_REGIONS = tuple(REGIONS.index(n) for n in ("lid_upper_R", "lid_upper_L", "lid_lower_R", "lid_lower_L"))
+COUNTED = np.array([i not in LID_REGIONS for i in range(len(REGIONS))])
+
+
 def worst(gaps: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(…,) the worst region's code and its gap (the strip „Lücke“)."""
-    g = np.asarray(gaps)
+    """(…,) the worst counted region's code and its gap (the strip „Lücke“; the lids left out)."""
+    g = np.where(COUNTED, np.asarray(gaps, dtype=np.float64), -np.inf)
     code = g.argmax(-1)
-    return code, np.take_along_axis(g, code[..., None], -1)[..., 0]
+    return code, np.take_along_axis(np.asarray(gaps), code[..., None], -1)[..., 0]
