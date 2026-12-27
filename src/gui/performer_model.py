@@ -82,6 +82,7 @@ class PanelState:
     weights: tuple[tuple[str, float], ...]  # the frame's largest weights
     strip_line: str
     profiles: tuple[tuple[str, str], ...]  # (label, path) in performers/
+    pose: bool = True  # „Kopf nachführen“
 
 
 def _cells(room, m) -> tuple[PickCell, ...]:
@@ -156,7 +157,7 @@ def state(app) -> PanelState:
         None if take is None else take.path.name, room.rom_scores is not None, room.draft.neutral, profile_line,
         room.profile_error, room.display_name, room.dirty, room.close_asked, room.can_undo(), room.can_redo(),
         room.set_size, room.bounded, room.smooth, room.filtered_ready(), room.prior, room.gaps_on, room.side_by_side,
-        room.offset_cm, rows, _frame_line(room), weights, _strip_line(room), profiles)
+        room.offset_cm, rows, _frame_line(room), weights, _strip_line(room), profiles, room.pose)
 
 
 def neutral_text(neutral) -> str:

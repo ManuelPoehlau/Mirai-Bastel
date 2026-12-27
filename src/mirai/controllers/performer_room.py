@@ -102,6 +102,7 @@ class PerformerRoom:
         self.bounded = True
         self.smooth = False
         self.prior = False
+        self.pose = True  # „Kopf nachführen“ (2026-12-27)
         self.gaps_on = False
         self.side_by_side = True
         self.offset_cm = OFFSET_CM
@@ -420,7 +421,7 @@ class PerformerRoom:
             self.profile, self.profile_error = None, str(exc).replace("Darsteller: ", "")
 
     def settings(self) -> Settings:
-        return Settings(bounded=self.bounded, prior=self.prior)
+        return Settings(bounded=self.bounded, prior=self.prior, pose=self.pose)
 
     def active_names(self) -> tuple[str, ...]:
         if self.profile is None:
@@ -613,8 +614,8 @@ class PerformerRoom:
             s = self._scores_of(asset)
             if s is not None:
                 prior = s[row, [INDEX[n] for n in solver.names]][None]
-        w = solver.solve(fr.residual[None], prior)[0]
-        rebuilt = solver.rebuild(w)
+        w, rebuilt = solver.fit(fr.residual[None], prior)
+        w, rebuilt = w[0], rebuilt[0]
         gaps = gap.region_gaps(fr.residual, rebuilt, prof.noise, prof.neutral)
         shown = rebuilt + (fr.aligned - fr.residual)  # the jaw's displacement back (module docstring)
         shift = np.array([self.offset_cm, HEIGHT_CM, 0.0])
@@ -642,10 +643,12 @@ class PerformerRoom:
             f"Aufnahme: {asset.path.name}",
             f"Darsteller: {prof.display_name or self.display_name or '(ohne Namen)'}, Satz {self.set_size} "
             f"({len(res.weights[0]) if len(res.weights) else 0} Ausdrücke gewählt)",
-            f"Begrenzt {onoff(self.bounded)}, Glätten {onoff(self.smooth)}, MediaPipe-Hilfe {onoff(self.prior)}",
+            f"Begrenzt {onoff(self.bounded)}, Glätten {onoff(self.smooth)}, MediaPipe-Hilfe {onoff(self.prior)}, "
+            f"Kopf nachführen {onoff(self.pose)}",
         ]
         names = self._strip_key()[2]
-        content = report.text(res.rows, res.weights, res.gaps, names, asset.t_ms, asset.frame, header)
+        content = report.text(res.rows, res.weights, res.gaps, names, asset.t_ms, asset.frame, header,
+                              report.head_angles(asset.matrix))
         try:
             path = report.write(pf.PERFORMER_DIR if folder is None else Path(folder), asset.path.name, content)
         except OSError as exc:

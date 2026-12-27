@@ -41,10 +41,12 @@ class Settings:
     lambda_rel: float = LAMBDA_REL
     prior_rel: float = PRIOR_REL
     lip_gap: float = LIP_GAP_WEIGHT
+    pose: bool = True
 
     def as_dict(self) -> dict:
         return {"bounded": self.bounded, "prior": self.prior, "lo": self.lo, "hi": self.hi,
-                "lambda_rel": self.lambda_rel, "prior_rel": self.prior_rel, "lip_gap": self.lip_gap}
+                "lambda_rel": self.lambda_rel, "prior_rel": self.prior_rel, "lip_gap": self.lip_gap,
+                "pose": self.pose}
 
 
 def point_weights() -> np.ndarray:
@@ -57,6 +59,25 @@ def _lip_gaps(X: np.ndarray) -> np.ndarray:
     """(…, 27): the upper-minus-lower vectors of the inner-lip pairs of (…, 468, 3)."""
     up, lo = (np.array(v) for v in zip(*LIP_PAIRS))
     return (X[..., up, :] - X[..., lo, :]).reshape(X.shape[:-2] + (3 * len(LIP_PAIRS),))
+
+
+POSE_NAMES = ("tx", "ty", "tz", "rx", "ry", "rz", "scale", "depth")
+
+
+def pose_basis(neutral: np.ndarray) -> np.ndarray:
+    """(8, 468, 3) small whole-face motions about the neutral: three shifts, three turns about its centre, a uniform
+    scale and a scale of depth alone, each normalised to 1 cm rms per point. „Kopf nachführen“ solves them with the
+    expressions in every frame (unbounded, nearly free), so what the head alignment and MediaPipe's depth leave of the
+    head's own motion is not read as an expression or a gap: on Manu's ROM take everything but the frames around the
+    neutral range was red at the forehead, brows and lids while no expression was active (Praxistest 2026-12-27)."""
+    N = np.asarray(neutral, dtype=np.float64)
+    c = N.mean(0)
+    Q = N - c
+    out = [np.broadcast_to(np.eye(3)[a], N.shape) for a in range(3)]
+    out += [np.cross(np.eye(3)[a], Q) for a in range(3)]
+    out += [Q, Q * np.array([0.0, 0.0, 1.0])]
+    B = np.stack(out).astype(np.float64)
+    return B / np.sqrt((B * B).sum(-1).mean(-1))[:, None, None]
 
 
 def box_qp(H: np.ndarray, c: np.ndarray, lo: float, hi: float, w0: np.ndarray | None = None) -> np.ndarray:
@@ -115,6 +136,20 @@ class Solver:
         scale = float(np.trace(self.G)) / K if K else 0.0
         self.lam = settings.lambda_rel * scale
         self.mu = settings.prior_rel * scale if settings.prior else 0.0
+        # „Kopf nachführen“: the pose terms are unbounded, so they are eliminated (Schur complement) and the box QP
+        # keeps its K × K size; θ = Gpp⁻¹ (b_p − Gpd w) comes back after
+        self.P = None
+        if settings.pose:
+            P = pose_basis(self.neutral)
+            self.P = P.reshape(len(P), -1)
+            self.Pg = _lip_gaps(P)
+            Gpp = (self.P * self.rho3) @ self.P.T + self.beta * self.Pg @ self.Pg.T
+            self.Gpp = Gpp + 1e-9 * float(np.trace(Gpp)) * np.eye(len(Gpp))
+            self.Gdp = ((D * self.rho3) @ self.P.T + self.beta * self.Dg @ self.Pg.T) if K else np.zeros((0, len(P)))
+            self.A = np.linalg.solve(self.Gpp, self.Gdp.T).T  # (K, 8) = Gdp Gpp⁻¹
+            if K:
+                self.G = self.G - self.A @ self.Gdp.T
+                self.G = 0.5 * (self.G + self.G.T)
 
     @property
     def K(self) -> int:
@@ -133,35 +168,49 @@ class Solver:
     def solve(self, residuals: np.ndarray, prior: np.ndarray | None = None) -> np.ndarray:
         """(F, K) weights for `residuals` ((F, 468, 3) jaw-removed frames, or (468, 3)); `prior` (F, K) scores, NaN =
         none for that frame."""
+        return self.fit(residuals, prior)[0]
+
+    def fit(self, residuals: np.ndarray, prior: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """(weights (F, K), rebuilt (F, 468, 3)) - the rebuilt face includes the head terms of „Kopf nachführen“; both
+        without the leading F for a single (468, 3) frame."""
         X = np.asarray(residuals, dtype=np.float64)
         single = X.ndim == 2
         if single:
             X = X[None]
         F = len(X)
-        if self.K == 0:
-            out = np.zeros((F, 0))
-            return out[0] if single else out
         R = X - self.neutral
-        B = (R.reshape(F, -1) * self.rho3) @ self.D.T + self.beta * _lip_gaps(R) @ self.Dg.T  # (F, K)
-        I = np.eye(self.K)
-        H0 = self.G + self.lam * I
-        groups = [(np.arange(F), H0, B)]
-        if self.mu > 0.0 and prior is not None:
-            P = np.asarray(prior, dtype=np.float64).reshape(F, self.K)
-            has = np.all(np.isfinite(P), axis=1)
-            if has.any():
-                Hp = H0 + self.mu * I
-                groups = [(np.nonzero(~has)[0], H0, B[~has]),
-                          (np.nonzero(has)[0], Hp, B[has] + self.mu * P[has])]
+        Rf = R.reshape(F, -1) * self.rho3
+        gR = _lip_gaps(R)
         W = np.zeros((F, self.K))
-        for rows, H, C in groups:
-            if not len(rows):
-                continue
-            W[rows] = self._box(H, C) if self.settings.bounded else np.linalg.solve(H, C.T).T
-        return W[0] if single else W
+        Bp = None
+        if self.P is not None:
+            Bp = Rf @ self.P.T + self.beta * gR @ self.Pg.T  # (F, 8)
+        if self.K:
+            B = Rf @ self.D.T + self.beta * gR @ self.Dg.T  # (F, K)
+            if Bp is not None:
+                B = B - Bp @ self.A.T
+            I = np.eye(self.K)
+            H0 = self.G + self.lam * I
+            groups = [(np.arange(F), H0, B)]
+            if self.mu > 0.0 and prior is not None:
+                P = np.asarray(prior, dtype=np.float64).reshape(F, self.K)
+                has = np.all(np.isfinite(P), axis=1)
+                if has.any():
+                    Hp = H0 + self.mu * I
+                    groups = [(np.nonzero(~has)[0], H0, B[~has]),
+                              (np.nonzero(has)[0], Hp, B[has] + self.mu * P[has])]
+            for rows, H, C in groups:
+                if not len(rows):
+                    continue
+                W[rows] = self._box(H, C) if self.settings.bounded else np.linalg.solve(H, C.T).T
+        rebuilt = self.rebuild(W)
+        if Bp is not None:
+            theta = np.linalg.solve(self.Gpp, (Bp - W @ self.Gdp).T).T  # (F, 8)
+            rebuilt = rebuilt + (theta @ self.P).reshape(F, prep.FACE, 3)
+        return (W[0], rebuilt[0]) if single else (W, rebuilt)
 
     def rebuild(self, weights: np.ndarray) -> np.ndarray:
         """(…, 468, 3): neutral + Σ w_k d_k."""
         W = np.asarray(weights, dtype=np.float64)
         flat = W.reshape(-1, self.K) @ self.D if self.K else np.zeros((int(np.prod(W.shape[:-1]) or 1), self.D.shape[1]))
-        return self.neutral + flat.reshape(W.shape[:-1] + (prep.FACE, 3))
+        return self.neutral + flat.reshape(W.shape[:-1] + (prep.FACE, 3))  # without the head terms (`fit`)

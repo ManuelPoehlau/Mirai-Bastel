@@ -2,9 +2,10 @@
 than watched (Manu, Praxistest 2026-12-27: „einen skript o.Ä bauen, der rausschreibt, welche Bereiche wo und wann
 grüne, gelbe oder rote Regionen erscheinen“).
 
-Three views of the same `analysis.Result`: per region (how often green / yellow / red), per expression (when that
-expression is strongly in the frame, how often the frame is red and where), and the red stretches in time order (when,
-which regions, which expressions were active). Numbers only - no geometry of the face leaves Mirai this way; the file
+Five views of the same `analysis.Result`: per region (how often green / yellow / red), per expression (when that
+expression is strongly in the frame, how often the frame is red and where), the red stretches in time order (when,
+which regions, which expressions were active, how far the head was turned), the red share per quarter of the take,
+and the red share by how far the head was turned or tilted. Numbers only - no geometry of the face leaves Mirai this way; the file
 goes to the git-ignored ``performers/reports/`` (AD-053 P-4, P-11).
 """
 
@@ -55,10 +56,24 @@ def _stretches(red: np.ndarray, t: np.ndarray) -> list[tuple[int, int]]:
     return [(a, b) for a, b in out if t[b] - t[a] >= MIN_STRETCH_MS]
 
 
+def head_angles(matrices: np.ndarray) -> np.ndarray:
+    """(N, 2) turn (left/right) and tilt (up/down) of the head in degrees from MediaPipe's facial transformation
+    matrices, about the take's median (signs as MediaPipe's axes; only the size is read)."""
+    M = np.asarray(matrices, dtype=np.float64)[:, :3, :3]
+    turn = np.degrees(np.arctan2(M[:, 0, 2], M[:, 2, 2]))
+    tilt = np.degrees(np.arctan2(-M[:, 1, 2], np.hypot(M[:, 0, 2], M[:, 2, 2])))
+    A = np.stack([turn, tilt], 1)
+    return A - np.median(A, axis=0)
+
+
+ANGLE_BINS = (3.0, 8.0)  # degrees: still / a little / clearly turned or tilted
+
+
 def text(rows: np.ndarray, weights: np.ndarray, gaps: np.ndarray, names, t_ms: np.ndarray, frames: np.ndarray,
-         header: list[str]) -> str:
+         header: list[str], angles: np.ndarray | None = None) -> str:
     """The report. `rows` (F,) take rows, `weights` (F, K) of `names`, `gaps` (F, 21), `t_ms` / `frames` per take row
-    (time from the take's start, the take's own frame numbers), `header` lines at the top."""
+    (time from the take's start, the take's own frame numbers), `header` lines at the top, `angles` (N, 2) per take
+    row (`head_angles`) for the head-pose part."""
     rows = np.asarray(rows, dtype=np.int64)
     W = np.asarray(weights, dtype=np.float64)
     G = np.asarray(gaps, dtype=np.float64)
@@ -119,10 +134,35 @@ def text(rows: np.ndarray, weights: np.ndarray, gaps: np.ndarray, names, t_ms: n
         active = [f"{expression_label(names[k])} {_pct(mean_w[k])}" for k in np.argsort(-mean_w, kind="stable")[:3]
                   if mean_w[k] >= 0.2]
         doing = ", ".join(active) if active else "kaum Ausdruck (nahe neutral)"
-        L.append(f"  {_clock(t[a])}-{_clock(t[b])} (Bild {fr[a]}-{fr[b]}): rot {', '.join(top)}")
+        head = ""
+        if angles is not None:
+            ang = np.asarray(angles, dtype=np.float64)[rows][seg]
+            head = f"; Kopf gedreht bis {np.abs(ang[:, 0]).max():.0f} Grad, geneigt bis {np.abs(ang[:, 1]).max():.0f} Grad"
+        L.append(f"  {_clock(t[a])}-{_clock(t[b])} (Bild {fr[a]}-{fr[b]}): rot {', '.join(top)}{head}")
         L.append(f"      dabei: {doing}")
     if len(stretches) > MAX_STRETCHES:
         L.append(f"  ... und {len(stretches) - MAX_STRETCHES} weitere")
+
+    L += ["", "== 4. Wann im Verlauf (Anteil roter Bilder je Viertel der Aufnahme) =="]
+    for q, part in enumerate(np.array_split(np.arange(F), 4)):
+        if not len(part):
+            continue
+        per_region = (B[part] == gap.RED).sum(0)
+        top = [region_label(int(c)) for c in np.argsort(-per_region, kind="stable")[:3] if per_region[c]]
+        L.append(f"  {q + 1}. Viertel {_clock(t[part[0]])}-{_clock(t[part[-1]])}: rot {_pct((worst[part] == gap.RED).mean()):>5}"
+                 + (f" - meist {', '.join(top)}" if top else ""))
+
+    if angles is not None:
+        A = np.abs(np.asarray(angles, dtype=np.float64)[rows])
+        L += ["", "== 5. Kopfhaltung (gegenüber der mittleren Haltung der Aufnahme) =="]
+        lo, hi = ANGLE_BINS
+        for j, what in ((0, "gedreht (links/rechts)"), (1, "geneigt (hoch/runter)")):
+            L.append(f"  Kopf {what}:")
+            for label, sel in ((f"unter {lo:g} Grad", A[:, j] < lo), (f"{lo:g}-{hi:g} Grad", (A[:, j] >= lo) & (A[:, j] < hi)),
+                               (f"über {hi:g} Grad", A[:, j] >= hi)):
+                n = int(sel.sum())
+                share = f"rot {_pct((worst[sel] == gap.RED).mean()):>5}" if n else "-"
+                L.append(f"    {label:<14} {n:>6} Bilder   {share}")
     return "\n".join(L) + "\n"
 
 

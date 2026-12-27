@@ -442,3 +442,38 @@ def test_the_lid_margins_do_not_count(noisy_rom):
     blink = N.copy()
     blink[prep.lid_margin_points(), 1] -= 0.8  # the lids closed: their own path, not the performer set's
     assert gap.region_gaps(blink, N, prof.noise, N).max() == 0.0
+
+
+def test_kopf_nachfuehren_takes_a_drifting_depth_out_of_a_neutral_face(noisy_rom, tmp_path):
+    """Manu's ROM take was red at the forehead, brows and lids wherever the face was neutral but away from the
+    neutral range. A depth that drifts by ±6 % (MediaPipe's z is relative) gives that picture; the head terms take
+    it out and read no expression into it (at ±15 % a third of the frames stays red: the linear terms reach so far)."""
+    _tmp, prof = noisy_rom
+    N = prof.neutral.astype(np.float64)
+    c = N.mean(0)
+    rng = np.random.default_rng(4)
+    faces = []
+    for i in range(40):
+        P = N.copy()
+        P[:, 2] = c[2] + (P[:, 2] - c[2]) * (1.0 + 0.06 * math.sin(i / 6.0))
+        faces.append(P + rng.normal(0, 0.03, P.shape))
+    poses = [(10 * math.sin(i / 15), 5 * math.cos(i / 11), 0.0) for i in range(40)]
+    X = _residuals(load_face_mesh(ps.write_take(tmp_path / "drift.facemesh.npz", faces, poses)), prof)
+    red = {}
+    for pose in (False, True):
+        s = Solver(prof.neutral, prof.shapes, vc.NAMES, Settings(pose=pose))
+        w, rebuilt = s.fit(X)
+        red[pose] = (gap.bins(gap.region_gaps(X, rebuilt, prof.noise, prof.neutral)).max(1) == gap.RED).mean()
+        if pose:
+            assert w.mean() < 0.03  # no expression read into it (single noise-fitted weights aside)
+    assert red[False] > 0.5 and red[True] < 0.05
+
+
+def test_the_head_terms_change_nothing_on_a_take_without_head_error(rom, tmp_path):
+    _tmp, _path, _plan, _asset, prof = rom
+    rng = np.random.default_rng(3)
+    W = rng.uniform(0, 1, (20, 33)) * (rng.uniform(size=(20, 33)) < 0.3)
+    X = _residuals(_take_from(prof, W, tmp_path, "nohead"), prof)
+    on = Solver(prof.neutral, prof.shapes, vc.NAMES, Settings(pose=True)).solve(X)
+    off = Solver(prof.neutral, prof.shapes, vc.NAMES, Settings(pose=False)).solve(X)
+    assert np.abs(on - W).mean() < 0.03 and np.abs(on - off).mean() < 0.02

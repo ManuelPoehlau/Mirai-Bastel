@@ -2,7 +2,7 @@
 and calls `Application.performer_action` / `open_performer` / `close_performer`. No document state, no key.
 
 Darsteller öffnen | Bewegungs-Aufnahme, Neutral von / bis | Satz 16 / 33, die Ausdrücke (Bild, < >, Hier,
-Passt, L/R geteilt) | Rechnung (Begrenzt, Glätten, MediaPipe-Hilfe) | Ansicht (Nebeneinander, Abstand, Lücken) |
+Passt, L/R geteilt) | Rechnung (Begrenzt, Glätten, MediaPipe-Hilfe, Kopf nachführen) | Ansicht (Nebeneinander, Abstand, Lücken) |
 das gezeigte Bild (Gewichte, größte Lücke) | Profil (Name, speichern, laden) | Rückgängig, Schließen
 """
 
@@ -174,6 +174,8 @@ class PerformerPanel:
         imgui.same_line()
         self._check("MediaPipe-Hilfe", st.prior, "prior", "Zieht die Gewichte leicht zu MediaPipes eigenen Werten "
                     "(braucht die CSV neben der Aufnahme)")
+        self._check("Kopf nachführen", st.pose, "pose", "Rechnet in jedem Bild kleine Verschiebungen, Drehungen und "
+                    "Tiefenfehler des ganzen Kopfes heraus, damit sie nicht als Ausdruck oder Lücke zählen")
 
     def _view(self, st: pm.PanelState) -> None:
         imgui, layer = self.imgui, self.layer
