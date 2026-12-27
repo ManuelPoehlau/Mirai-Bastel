@@ -1035,6 +1035,19 @@ lila mesh werden die Lippen zwar schmaler aber das einrollen sieht man dort nich
 Consequence (agent): the room starts on „Satz 33“; the switch stays for comparison. This answers the §14.1 question
 „Reichen 16?“ for the lips; the other §14.1 questions are still open.
 
+### 18.4 „Lücken-Bericht“ (2026-12-27)
+
+Manu (Praxistest): „vielleicht einen , skript o.Ä bauen, der rausschreibt, welche Bereiche wo und wann grüne, gelbe
+oder rote Regionen erscheinen?! Schwierig für mich, da ein Muster zu erkennen“. Built (agent): a button „Lücken-Bericht“
+under „Ansicht“ (shown while „Lücken“ is on) writes the finished strip of the loaded take as a UTF-8 text file to
+`performers/reports/<take>_Luecken_<date>.txt` (git-ignored with `performers/`; numbers only, no geometry):
+1. per region the share of green / yellow / red frames, sorted by red; 2. per expression, among the frames where its
+weight is above 50 %, the share of red frames and the regions most often red; 3. the red stretches (≥ 0.2 s, joined
+across ≤ 2-frame breaks, at most 60) with time, frame numbers, red regions and the expressions active then.
+Code `src/mirai/performer/report.py`, `PerformerRoom.write_report`, `performer_action("report")`. Test:
+`test_performer_room.py` (the report's three parts; the 16's missing rolled lip shows as a red stretch in the lower
+lip).
+
 ---
 
 ## References

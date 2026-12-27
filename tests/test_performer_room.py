@@ -375,3 +375,29 @@ def test_a_profile_of_the_older_cut_is_rebuilt_from_its_own_rom_take_and_asks_to
     assert app.load_face_mesh(path) and app.performer_action("adopt")
     assert not room.profile.outdated and room.profile.content_sha256 == new.content_sha256
     assert room.dirty and "speichern" in app.status_message
+
+
+def test_the_gap_report_says_which_regions_go_red_when_and_with_which_expression(app, tmp_path):
+    _path, plan, backend = _rom_ready(app, tmp_path)
+    room = app.performer
+    _with_neutral(app, backend)
+    assert not app.performer_action("report")  # no strip yet
+    assert "Lücken" in app.status_message
+    assert app.performer_action("option", "set_size", 16)
+    assert app.performer_action("option", "gaps_on", True)
+    _ticks(app, 1)
+    room.worker.wait(60)
+    _ticks(app, 1)
+    assert app.performer_action("report")
+    files = sorted((pf.PERFORMER_DIR / "reports").glob("*_Luecken_*.txt"))
+    assert len(files) == 1 and "reports" in app.status_message
+    text = files[0].read_text(encoding="utf-8")
+    assert "Aufnahme: rom_synthetic.facemesh.npz" in text and "Satz 16" in text
+    for part in ("== 1. Regionen", "== 2. Ausdrücke", "== 3. Rote Strecken"):
+        assert part in text
+    region_lines = text.split("== 1. Regionen")[1].split("== 2.")[0].strip().splitlines()[1:]
+    assert len(region_lines) == 21
+    # the rolled lower lip is not in the 16: its hold is a red stretch, red in the lower lip
+    stretches = text.split("== 3. Rote Strecken")[1]
+    f = plan["mouthRollLower"]
+    assert any(f"Bild {a}-" in stretches for a in (f - 1, f, f - 2)) and "Unterlippe" in stretches
