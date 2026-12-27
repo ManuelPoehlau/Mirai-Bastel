@@ -103,6 +103,7 @@ class PerformerRoom:
         self.smooth = False
         self.prior = False
         self.pose = True  # „Kopf nachführen“ (2026-12-27)
+        self.carry = True  # „Mitbewegung“ (2026-12-27, AD-053 §18.7)
         self.gaps_on = False
         self.side_by_side = True
         self.offset_cm = OFFSET_CM
@@ -421,7 +422,7 @@ class PerformerRoom:
             self.profile, self.profile_error = None, str(exc).replace("Darsteller: ", "")
 
     def settings(self) -> Settings:
-        return Settings(bounded=self.bounded, prior=self.prior, pose=self.pose)
+        return Settings(bounded=self.bounded, prior=self.prior, pose=self.pose, carry=self.carry)
 
     def active_names(self) -> tuple[str, ...]:
         if self.profile is None:
@@ -441,7 +442,8 @@ class PerformerRoom:
         names = self.active_names()
         key = (prof.content_sha256, names, self.settings())
         if key != self._solver_key:
-            self._solver = Solver(prof.neutral, prof.shapes, names, self.settings())
+            settings = self.settings()
+            self._solver = Solver(prof.neutral, prof.solve_shapes(settings.carry), names, settings)
             self._solver_key = key
         return self._solver
 
@@ -575,7 +577,8 @@ class PerformerRoom:
             prior = None if s is None else s[:, [INDEX[n] for n in solver.names]]
         self.worker.request(an.Job(key, asset.points, asset.t_ms, asset.face, asset.matrix, asset.resolution,
                                    asset.median_dt_ms, self.smooth, self._filtered.get(key[0]), prof.depth_k,
-                                   prof.neutral, prof.shapes, prof.noise, solver.names, self.settings(), prior))
+                                   prof.neutral, prof.solve_shapes(self.settings().carry), prof.noise, solver.names,
+                                   self.settings(), prior))
         self.strip = None
         self._strip_cells = {}
 
@@ -644,7 +647,7 @@ class PerformerRoom:
             f"Darsteller: {prof.display_name or self.display_name or '(ohne Namen)'}, Satz {self.set_size} "
             f"({len(res.weights[0]) if len(res.weights) else 0} Ausdrücke gewählt)",
             f"Begrenzt {onoff(self.bounded)}, Glätten {onoff(self.smooth)}, MediaPipe-Hilfe {onoff(self.prior)}, "
-            f"Kopf nachführen {onoff(self.pose)}",
+            f"Kopf nachführen {onoff(self.pose)}, Mitbewegung {onoff(self.carry)}",
         ]
         names = self._strip_key()[2]
         content = report.text(res.rows, res.weights, res.gaps, names, asset.t_ms, asset.frame, header,

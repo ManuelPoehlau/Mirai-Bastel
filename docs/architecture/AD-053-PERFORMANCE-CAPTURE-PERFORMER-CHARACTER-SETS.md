@@ -1087,6 +1087,32 @@ the report's red share). Still red after that (agent, `[H]`, from the report): f
 movements (MediaPipe's forehead points have no image features and move with the whole-face fit; the masks keep that
 out of the mouth shapes by design), and frown / inner-brow-up together (performed as one sad face).
 
+### 18.7 „Mitbewegung“ (2026-12-27)
+
+Manu, Praxistest: „Perspektive scheint noch ein Problem zu sein. zB wenn die untere Lippe runter gezogen wird, erkennt
+Mediapipe das teilweise auch als leichtes Heruntersenken des Kopf, dadurch ergeben sich dann perspektivische
+Ungenauigkeiten, zB im Stirn Brauenbereich“. His 16:15 report agrees: lower lip down, cheek puff, stretch, press and
+pucker are red at the forehead and brows `[M, Manu's take]`.
+
+That motion is the tracker's, not the face's, and it repeats with the expression. The masks (§6.1) cut it out of the
+picks, so in the take it was unexplained (red) or read as a brow expression. Now each pick also keeps its
+**„Mitbewegung“** (`profile.carry_of`): outside its movement's mask (both sides of a pair together; lid margins left
+out), the whole-face motion of `solver.carry_basis` that best fits the pick there - the 8 head terms (§18.5) plus two
+tilts of depth alone (z += α·y, z += β·x: what an imagined nod or turn does to MediaPipe's relative depth). Only
+whole-face motions are kept, so a real brow move during a mouth pick does not become part of the mouth expression; a
+paired expression brings its side's half. The solve and the rebuilt face use shape + Mitbewegung
+(`PerformerProfile.solve_shapes`); the masked shapes stay as they are for the character set (slice 2).
+
+- Profile: optional array `carry` (same file schema `mirai-performer/1`, **build 4**; older files are rebuilt from
+  their ROM take, §18.1). `content_sha256` is unchanged (carry is derived from the same picks).
+- Room: checkbox **„Mitbewegung“** in „Rechnung“, default on (switchable variant for comparison, PROVISIONAL); the
+  report header names it.
+- Measured `[M, synthetic]` (tests `test_mitbewegung_*`): depth tilted with the lower lip (α = 0.1 per cm, in the ROM
+  pick and in the take) - red frames 32 % → 3 %, forehead p90 unexplained share 62 % → 0 %, lower-lip weight error
+  0.058 → 0.036; an upper-face-only swing of 4° (not a whole-face motion) 33 % → 6 % red, forehead p90 still 48 %.
+  On a clean ROM the Mitbewegung stays below 0.2 mm rms. Whether Manu's forehead red is mostly of the whole-face kind
+  is open (his take is not in Git): next report with „Mitbewegung“ on/off.
+
 ---
 
 ## References

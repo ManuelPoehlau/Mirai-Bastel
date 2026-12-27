@@ -42,11 +42,12 @@ class Settings:
     prior_rel: float = PRIOR_REL
     lip_gap: float = LIP_GAP_WEIGHT
     pose: bool = True
+    carry: bool = True  # „Mitbewegung“: each expression brings the tracker's own motion outside its mask (AD-053 §18.7)
 
     def as_dict(self) -> dict:
         return {"bounded": self.bounded, "prior": self.prior, "lo": self.lo, "hi": self.hi,
                 "lambda_rel": self.lambda_rel, "prior_rel": self.prior_rel, "lip_gap": self.lip_gap,
-                "pose": self.pose}
+                "pose": self.pose, "carry": self.carry}
 
 
 def point_weights() -> np.ndarray:
@@ -78,6 +79,18 @@ def pose_basis(neutral: np.ndarray) -> np.ndarray:
     out += [Q, Q * np.array([0.0, 0.0, 1.0])]
     B = np.stack(out).astype(np.float64)
     return B / np.sqrt((B * B).sum(-1).mean(-1))[:, None, None]
+
+
+def carry_basis(neutral: np.ndarray) -> np.ndarray:
+    """(10, 468, 3) `pose_basis` plus two tilts of depth alone (z += α·y, z += β·x), same normalisation: the motions an
+    expression's „Mitbewegung“ may have outside its mask. The depth tilts are what a head turn MediaPipe imagines does
+    to its relative depth, which stays in the shape after any rigid alignment."""
+    B = pose_basis(neutral)
+    Q = np.asarray(neutral, dtype=np.float64) - np.asarray(neutral, dtype=np.float64).mean(0)
+    tilts = np.zeros((2,) + Q.shape)
+    tilts[0, :, 2], tilts[1, :, 2] = Q[:, 1], Q[:, 0]
+    tilts /= np.sqrt((tilts * tilts).sum(-1).mean(-1))[:, None, None]
+    return np.concatenate([B, tilts])
 
 
 def box_qp(H: np.ndarray, c: np.ndarray, lo: float, hi: float, w0: np.ndarray | None = None) -> np.ndarray:

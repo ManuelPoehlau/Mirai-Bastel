@@ -153,10 +153,11 @@ def write_take(path: Path, faces: list, poses: list | None = None, scores: list 
 
 
 def rom_take(tmp: Path, seed: int = 7, noise_cm: float = 0.0, neutral_frames: int = 10, hold: int = 3,
-             F: np.ndarray | None = None):
+             F: np.ndarray | None = None, warp=None):
     """(path, plan): a ROM take - `neutral_frames` neutral, then each movement held `hold` frames at full strength
     (pairs both sides at once), neutral between. `plan` maps movement key -> the middle frame of its hold; the CSV's
-    score of a movement's names peaks there (0.8 on the other frames of the hold; the geometry is the same on all)."""
+    score of a movement's names peaks there (0.8 on the other frames of the hold; the geometry is the same on all).
+    `warp(key, P) -> P` changes a movement's held face (the tracker's own motion around it)."""
     C, _T = canon()
     F = fields(seed) if F is None else F
     rng = np.random.default_rng(seed + 1)
@@ -178,7 +179,7 @@ def rom_take(tmp: Path, seed: int = 7, noise_cm: float = 0.0, neutral_frames: in
             amount = 1.0 if h == hold // 2 else 0.8
             if h == hold // 2:
                 plan[m.key] = len(faces)
-            add(C + D, {n: amount for n in m.names}, (5.0, -3.0, 1.0))
+            add(C + D if warp is None else warp(m.key, C + D), {n: amount for n in m.names}, (5.0, -3.0, 1.0))
         add(C.copy(), {}, (0.0, 0.0, 0.0))
     path = write_take(Path(tmp) / "rom_synthetic.facemesh.npz", faces, poses, scores)
     return path, plan

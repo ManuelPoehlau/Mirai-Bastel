@@ -486,3 +486,57 @@ def test_the_lids_are_coloured_but_never_the_worst_region():
     code, value = gap.worst(g)
     assert gap.REGIONS[int(code)] == "cheek_L" and value == pytest.approx(0.3)
     assert gap.point_bins(g)[gap.point_regions() == gap.REGIONS.index("lid_upper_R")].max() == gap.RED
+
+
+def _tilted_lower_lip(tmp, alpha=0.1):
+    """A ROM take and a take where the tracker tilts the face's depth with the lower lip, as if the head nodded
+    (Manu's Praxistest 2026-12-27: lower lip down reads as a slight head-down, the forehead and brows go red)."""
+    C, _T = ps.canon()
+    c = C.mean(0)
+
+    def tilt(P, a):
+        P = P.copy()
+        P[:, 2] += alpha * a * (P[:, 1] - c[1])
+        return P
+
+    path, plan = ps.rom_take(tmp, noise_cm=0.03, hold=9,
+                             warp=lambda key, P: tilt(P, 1.0) if key == "mouthLowerDown" else P)
+    prof = pf.build(ps.picked_draft(plan), load_face_mesh(path))
+    F = ps.fields()
+    D = F[vc.INDEX["mouthLowerDownLeft"]] + F[vc.INDEX["mouthLowerDownRight"]]
+    a = np.clip(np.sin(np.arange(60) / 8.0), 0, 1)
+    rng = np.random.default_rng(2)
+    faces = [tilt(C + w * D, w) + rng.normal(0, 0.03, C.shape) for w in a]
+    return prof, _residuals(load_face_mesh(ps.write_take(tmp / "tilted.facemesh.npz", faces)), prof), a
+
+
+def test_mitbewegung_brings_the_trackers_own_tilt_along_with_the_expression(tmp_path):
+    prof, X, a = _tilted_lower_lip(tmp_path)
+    lower = [vc.INDEX["mouthLowerDownLeft"], vc.INDEX["mouthLowerDownRight"]]
+    forehead = gap.REGIONS.index("forehead")
+    res = {}
+    for carry in (False, True):
+        s = Solver(prof.neutral, prof.solve_shapes(carry), vc.NAMES, Settings(carry=carry))
+        w, rebuilt = s.fit(X)
+        g = gap.region_gaps(X, rebuilt, prof.noise, prof.neutral)
+        res[carry] = ((gap.bins(g).max(1) == gap.RED).mean(), np.percentile(g[:, forehead], 90),
+                      np.abs(w[:, lower].mean(1) - a).mean())
+    assert res[False][0] > 0.25 and res[False][1] > gap.RED_AT  # the forehead red, as Manu saw it
+    assert res[True][0] < 0.08 and res[True][1] < gap.YELLOW_AT
+    assert res[True][2] < 0.05  # and the lower lip is read at its own strength
+
+
+def test_mitbewegung_stays_outside_the_mask_and_is_small_on_a_clean_rom(noisy_rom, tmp_path):
+    _tmp, prof = noisy_rom
+    assert prof.carry is not None
+    i = vc.INDEX["mouthLowerDownLeft"]
+    inside = pf.movement_mask("mouthLowerDown") > 0.99
+    assert np.abs(prof.carry[i][inside]).max() < 1e-6
+    rms = np.sqrt((prof.carry ** 2).sum(-1).mean(-1))
+    assert rms.max() < 0.02  # tracking noise alone leaves a fraction of a millimetre
+    tilted, _X, _a = _tilted_lower_lip(tmp_path)
+    j = vc.INDEX["mouthLowerDownLeft"]
+    assert np.sqrt((tilted.carry[j] ** 2).sum(-1).mean()) > 5 * rms.max()
+    path = pf.save(tilted, tmp_path / "t.performer.npz")
+    back = pf.load(path)
+    assert np.allclose(back.carry, tilted.carry) and np.allclose(back.solve_shapes(False), tilted.shapes)
