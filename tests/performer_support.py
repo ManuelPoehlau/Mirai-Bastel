@@ -82,6 +82,29 @@ def anchor_points() -> np.ndarray:
     return np.array(sorted(set(mf.STABLE) | set(jaw_split.mandible_landmarks(C, T).tolist())))
 
 
+def closed_sneer() -> np.ndarray:
+    """(468, 3) a sneer that lifts the nose and both lips together: the lips stay closed (the inner-lip gaps do not
+    change), as in Manu's ROM sneer (Praxistest 2026-12-27)."""
+    C, _T = canon()
+    centre = C[[2, 0]].mean(0)  # between the nose tip's base and the upper lip
+    g = np.zeros((468, 3))
+    g[:, 1] = 0.35 * np.exp(-((C[:, :2] - centre[:2]) ** 2).sum(1) / (2 * 1.6 ** 2))
+    from mirai.performer.solver import LIP_PAIRS
+
+    for u, lo in LIP_PAIRS:  # exactly closed: the lower lip goes up as far as the upper one above it
+        g[lo] = g[u]
+    g[anchor_points()] = 0.0
+    return g
+
+
+def lip_gaps(X: np.ndarray) -> np.ndarray:
+    """(…, 9) the vertical inner-lip gaps (upper minus lower y) of (…, 468, 3)."""
+    from mirai.performer.solver import LIP_PAIRS
+
+    up, lo = (list(v) for v in zip(*LIP_PAIRS))
+    return X[..., up, 1] - X[..., lo, 1]
+
+
 def jaw_open(P: np.ndarray, deg: float) -> np.ndarray:
     """The lower face turned about an axis near the ears (the AD-050 sample's jaw)."""
     p = P.copy()
@@ -129,12 +152,13 @@ def write_take(path: Path, faces: list, poses: list | None = None, scores: list 
     return path
 
 
-def rom_take(tmp: Path, seed: int = 7, noise_cm: float = 0.0, neutral_frames: int = 10, hold: int = 3):
+def rom_take(tmp: Path, seed: int = 7, noise_cm: float = 0.0, neutral_frames: int = 10, hold: int = 3,
+             F: np.ndarray | None = None):
     """(path, plan): a ROM take - `neutral_frames` neutral, then each movement held `hold` frames at full strength
     (pairs both sides at once), neutral between. `plan` maps movement key -> the middle frame of its hold; the CSV's
     score of a movement's names peaks there."""
     C, _T = canon()
-    F = fields(seed)
+    F = fields(seed) if F is None else F
     rng = np.random.default_rng(seed + 1)
     faces, scores, poses = [], [], []
     plan = {}

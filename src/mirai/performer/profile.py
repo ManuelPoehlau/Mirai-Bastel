@@ -37,6 +37,10 @@ from . import prep
 from .vocabulary import INDEX, MOVEMENTS, NAMES, VOCABULARY_ID, BY_KEY, side_of
 
 SCHEMA = "mirai-performer/1"
+#: how the shapes are cut from the picks; 2 (2026-12-27): both lips in one mask, the pick's lid margins filled from
+#: the skin around them. A file of an older build still loads (same schema) but its shapes are the old cut: the room
+#: rebuilds them when the profile's ROM take is adopted.
+BUILD = 2
 SCHEMA_FAMILY = "mirai-performer/"
 EXTENSION = ".performer.npz"
 #: AD-053 §5.2 (`PROVISIONAL`): the profiles' folder at the repository root, git-ignored (Manu's rule)
@@ -47,6 +51,7 @@ CUT_RAMP_CM = 1.0  # PROVISIONAL: the fade at the lower lids' height (see `mask`
 _UPPER = {"brow", "forehead", "lid_upper", "eye_surround"}
 _BROWS = {"brow", "forehead"}
 _LOWER = {"lip_upper", "lip_lower", "mouth_corner", "chin"}
+_LIPS = {"lip_upper", "lip_lower"}
 _LOWER_LIDS = (145, 374)
 SUGGESTED, ARTIST = "suggested", "artist"
 FACE = prep.FACE
@@ -143,6 +148,10 @@ def mask(name: str) -> np.ndarray:
     labels, adj, fam = _vertex_families()
     C, T = canonical.load()
     families = set(BY_KEY[_movement_key(name)].families)
+    if families & _LIPS:
+        # the two lips are one unit: a mask over one lip only cuts the other lip's motion out of the pick and opens a
+        # mouth that was closed (the sneer covered the upper lip 1.00, the lower 0.04: Manu's Praxistest 2026-12-27)
+        families |= _LIPS
     tri_in = np.array([fam[int(c)] in families for c in labels])
     m = np.zeros(FACE)
     m[np.unique(T[tri_in].ravel())] = 1.0
@@ -163,6 +172,25 @@ def mask(name: str) -> np.ndarray:
         m = m * side_weight(C[:, 0], side)
     m.flags.writeable = False
     return m
+
+
+@lru_cache(maxsize=1)
+def _margin_stencil() -> tuple[np.ndarray, list]:
+    _labels, adj, _fam = _vertex_families()
+    margin = prep.lid_margin_points()
+    return margin, [adj[int(i)] for i in margin]
+
+
+def fill_lid_margins(d: np.ndarray, steps: int = 30) -> np.ndarray:
+    """(468, 3) the displacement `d` with the lid margins replaced by the smooth fill from the skin around them. The
+    solve gives the margins no weight (lids have their own path), so whatever a pick frame's lids did - a blink - would
+    otherwise ride along in the shape and blink in every rebuilt frame that uses it."""
+    out = np.array(d, dtype=np.float64)
+    margin, nbrs = _margin_stencil()
+    out[margin] = 0.0
+    for _ in range(steps):
+        out[margin] = np.array([out[n].mean(0) for n in nbrs])
+    return out
 
 
 def _movement_key(name: str) -> str:
@@ -186,6 +214,11 @@ class PerformerProfile:
     @property
     def depth_k(self) -> float:
         return float(self.meta.get("calibration", {}).get("depth_k", 1.0))
+
+    @property
+    def outdated(self) -> bool:
+        """Built by an older cut (`BUILD`): the picks are still right, the shapes need rebuilding from the ROM take."""
+        return int(self.meta.get("build", 1)) < BUILD
 
     @property
     def display_name(self) -> str:
@@ -279,14 +312,14 @@ def build(draft: Draft, asset, points: np.ndarray | None = None, rom_sha256: str
                 if r is None:
                     raise ProfileError(f"Darsteller: Bild {frame_no} ({m.label}) hat kein Gesicht")
                 if r not in cache:
-                    cache[r] = prep.frame(pts[r], asset.matrix[r], asset.resolution, k, N).residual - N
+                    cache[r] = fill_lid_margins(prep.frame(pts[r], asset.matrix[r], asset.resolution, k, N).residual - N)
                 shapes[i] = cache[r] * masks[i][:, None]
                 entry.update(frame=int(frame_no), origin=origin)
             exprs[name] = entry
     meta = dict(base_meta or {})
     created = meta.get("created") or _today()
     meta.update(
-        schema=SCHEMA, vocabulary=VOCABULARY_ID, display_name=display_name or meta.get("display_name") or "",
+        schema=SCHEMA, vocabulary=VOCABULARY_ID, build=BUILD, display_name=display_name or meta.get("display_name") or "",
         created=created, changed=_today(),
         rom_take={"file": asset.path.name, "sha256": rom_sha256 or meta.get("rom_take", {}).get("sha256", "")},
         neutral_range=[int(draft.neutral[0]), int(draft.neutral[1])],

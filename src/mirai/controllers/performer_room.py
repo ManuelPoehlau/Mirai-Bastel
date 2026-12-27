@@ -194,10 +194,14 @@ class PerformerRoom:
             if self.rom_scores is not None:
                 draft = self._suggest(draft)
         self._history, self._at = [draft], 0
-        self._saved = draft if own or not draft.picks else None
+        outdated = own and lp.outdated
+        # an outdated profile is rebuilt here from its own picks and counts as unsaved, so it gets saved in the new cut
+        self._saved = draft if (own and not outdated) or not draft.picks else None
         self._set_draft(draft, push=False)
         n = len({m.key for m in MOVEMENTS for name in m.names if draft.pick(name) is not None})
         hint = f"{n} Vorschläge aus MediaPipe" if self.rom_scores is not None and n else "keine MediaPipe-Werte (CSV fehlt)"
+        if outdated:
+            hint = "Profil neu berechnet (neue Rechnung) - bitte „Profil speichern“"
         self.services.status(f"Bewegungs-Aufnahme: ›{asset.path.name}‹ · {hint}")
         return True
 
@@ -484,7 +488,15 @@ class PerformerRoom:
         self.draft = self._saved = draft
         if self.rom is not None and prof.meta.get("rom_take", {}).get("sha256") != self.rom_sha256:
             self.rom, self.rom_sha256, self.rom_scores = None, "", None  # another ROM take: picks need its own file
-        self.services.status(f"Profil geladen: {prof.display_name or Path(path).name} ({len(prof.picked())} Ausdrücke)")
+        elif self.rom is not None and prof.outdated:
+            self._rebuild_profile()  # its own ROM take is here: the new cut at once, unsaved until „Profil speichern“
+            self._saved = None
+        note = ""
+        if prof.outdated:
+            note = (" · neu berechnet (neue Rechnung) - bitte „Profil speichern“" if self._saved is None else
+                    " · ältere Rechnung: Bewegungs-Aufnahme laden, übernehmen, neu speichern")
+        self.services.status(f"Profil geladen: {prof.display_name or Path(path).name} ({len(prof.picked())} Ausdrücke)"
+                             f"{note}")
         return True
 
     def discard(self) -> bool:
