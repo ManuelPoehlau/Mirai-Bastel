@@ -14,6 +14,7 @@ import pytest
 import tests._bootstrap  # noqa: F401
 
 from mirai.face_retarget import canonical
+from mirai.face_retarget import source as mf
 from mirai.media.face_mesh import load_face_mesh
 from mirai.performer import gap, one_euro, prep
 from mirai.performer import profile as pf
@@ -466,7 +467,9 @@ def test_kopf_nachfuehren_takes_a_drifting_depth_out_of_a_neutral_face(noisy_rom
         red[pose] = (gap.bins(gap.region_gaps(X, rebuilt, prof.noise, prof.neutral)).max(1) == gap.RED).mean()
         if pose:
             assert w.mean() < 0.03  # no expression read into it (single noise-fitted weights aside)
-    assert red[False] > 0.5 and red[True] < 0.05
+    # the frames still red are the jaw split reading the drift as 1-2° of jaw (chin, jaw): 1 of 40 with Face Mapping's
+    # anchors, 3 of 40 since the forehead anchors count only where they fit (`prep._align`, 2026-12-27)
+    assert red[False] > 0.5 and red[True] < 0.1
 
 
 def test_the_head_terms_change_nothing_on_a_take_without_head_error(rom, tmp_path):
@@ -540,3 +543,22 @@ def test_mitbewegung_stays_outside_the_mask_and_is_small_on_a_clean_rom(noisy_ro
     path = pf.save(tilted, tmp_path / "t.performer.npz")
     back = pf.load(path)
     assert np.allclose(back.carry, tilted.carry) and np.allclose(back.solve_shapes(False), tilted.shapes)
+
+
+def test_raised_brows_do_not_tip_the_head(rom, tmp_path):
+    """Manu 2026-12-27: „Der Kopf scheint immer noch leicht nach vorn zu kippen auch zB bei Brauen hoch“. Raised brows
+    lift the forehead skin, and with it the forehead points among Face Mapping's anchors (`source.STABLE`); the
+    performer's alignment counts them only where they stay put (`prep._align`), so nothing below the brows moves."""
+    _tmp, _path, _plan, _asset, prof = rom
+    pr = gap.point_regions()
+    up = np.isin(pr, [gap.REGIONS.index(n) for n in ("forehead", "brow_L", "brow_R")])
+    assert set(prep.FOREHEAD_ANCHORS) <= set(np.flatnonzero(up)) and not set(prep.ANCHORS) & set(np.flatnonzero(up))
+    C, _T = ps.canon()
+    P = C.copy()
+    top, brows = C[10, 1], C[[105, 334], 1].mean()
+    P[:, 1] += 0.3 * np.clip((top - C[:, 1]) / (top - brows), 0.0, 1.0) * up  # most at the brows, none at the hairline
+    asset = load_face_mesh(ps.write_take(tmp_path / "brows.facemesh.npz", [P], [(8.0, -4.0, 2.0)]))
+    X = _residuals(asset, prof)[0] - prof.neutral
+    below = np.isin(pr, [gap.REGIONS.index(n) for n in ("chin", "lip_upper", "lip_lower", "nose")])
+    assert np.abs(X[below]).max() < 0.01  # 0.1 mm; Face Mapping's anchors move the chin 0.7 mm
+    assert np.abs((mf.align_to(P, C) - C)[152]).max() > 0.05  # the old anchors do tip it

@@ -114,10 +114,12 @@ def apply(srt, P):
     return s * P @ R.T + t
 
 
-def align_to(P: np.ndarray, ref: np.ndarray, scale=True) -> np.ndarray:
-    """P (468, 3) rigidly (+ uniform scale) onto `ref` with the STABLE points: head motion removed."""
-    idx = np.array(list(STABLE))
-    w = np.array(list(STABLE.values()))
+def align_to(P: np.ndarray, ref: np.ndarray, scale=True, anchors: dict | None = None) -> np.ndarray:
+    """P (468, 3) rigidly (+ uniform scale) onto `ref` with the STABLE points (or `anchors`, index -> weight): head
+    motion removed."""
+    anchors = STABLE if anchors is None else anchors
+    idx = np.array(list(anchors))
+    w = np.array(list(anchors.values()))
     return apply(similarity(P[idx], ref[idx], w, scale), P)
 
 

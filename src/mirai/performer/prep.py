@@ -58,6 +58,30 @@ def _unproject(points_norm, matrix, resolution, k):
     return mf.unproject(points_norm, resolution, matrix, foc, k, C)
 
 
+#: the head alignment's anchors are Face Mapping's (`source.STABLE`), but its six forehead points (10, 151, 9, 8, 162,
+#: 389) count only where they stay put. Raised or lowered brows move them, and the alignment then tipped the whole face
+#: to follow - Manu 2026-12-27: „Der Kopf scheint immer noch leicht nach vorn zu kippen auch zB bei Brauen hoch“
+#: (3 mm of forehead lift moved the chin 0.7 mm). Left out entirely, the alignment loses its lever above the eyes
+#: (more pitch error from MediaPipe's depth), so they keep a weight that falls off with their distance after a first
+#: alignment without them: e^-(d/FOREHEAD_SIGMA_CM)² (0.3 mm noise keeps ~90 %, 2 mm of brow lift ~2 %).
+FOREHEAD_ANCHORS = (10, 151, 9, 8, 162, 389)
+FOREHEAD_SIGMA_CM = 0.1  # PROVISIONAL
+ANCHORS = {i: w for i, w in mf.STABLE.items() if i not in FOREHEAD_ANCHORS}
+_A_IDX = np.array(list(ANCHORS))
+_A_W = np.array(list(ANCHORS.values()))
+_F_IDX = np.array(FOREHEAD_ANCHORS)
+_F_W = np.array([mf.STABLE[i] for i in FOREHEAD_ANCHORS])
+
+
+def _align(P: np.ndarray, ref: np.ndarray) -> np.ndarray:
+    """P onto `ref` (similarity): first without the forehead anchors, then with them weighted by how well they fit."""
+    first = mf.apply(mf.similarity(P[_A_IDX], ref[_A_IDX], _A_W), P)
+    d = np.linalg.norm(first[_F_IDX] - ref[_F_IDX], axis=1)
+    idx = np.concatenate([_A_IDX, _F_IDX])
+    w = np.concatenate([_A_W, _F_W * np.exp(-(d / FOREHEAD_SIGMA_CM) ** 2)])
+    return mf.apply(mf.similarity(P[idx], ref[idx], w), P)
+
+
 def calibrate(points: np.ndarray, matrices: np.ndarray, resolution, neutral_rows) -> tuple[float, np.ndarray]:
     """(k, neutral (468, 3)) from the neutral rows of a take (non-empty, all with a face)."""
     rows = [int(r) for r in neutral_rows]
@@ -69,17 +93,17 @@ def calibrate(points: np.ndarray, matrices: np.ndarray, resolution, neutral_rows
     k = float(np.mean([mf.calibrate_depth(points[i][:FACE], res, matrices[i], foc, C, C) for i in rows]))
     if not np.isfinite(k) or k <= 0.0:
         raise PrepError("Darsteller: Tiefe nicht kalibrierbar (neutralen Bereich prüfen)")
-    first = np.mean([mf.align_to(_unproject(points[i], matrices[i], res, k), C) for i in rows], axis=0)
-    base = mf.align_to(first, C)
-    neutral = np.mean([mf.align_to(_unproject(points[i], matrices[i], res, k), base) for i in rows], axis=0)
-    return k, mf.align_to(neutral, base)
+    first = np.mean([_align(_unproject(points[i], matrices[i], res, k), C) for i in rows], axis=0)
+    base = _align(first, C)
+    neutral = np.mean([_align(_unproject(points[i], matrices[i], res, k), base) for i in rows], axis=0)
+    return k, _align(neutral, base)
 
 
 def frame(points_norm: np.ndarray, matrix: np.ndarray, resolution, k: float, neutral: np.ndarray) -> Frame:
     """One frame against the stored calibration."""
     _C, T, mandible = _canon()
     res = tuple(int(v) for v in resolution)
-    S = mf.align_to(_unproject(points_norm, matrix, res, k), neutral)
+    S = _align(_unproject(points_norm, matrix, res, k), neutral)
     angle, R, t = jaw_split.estimate(neutral, S, mandible)
     residual = S
     if angle > 0.0:

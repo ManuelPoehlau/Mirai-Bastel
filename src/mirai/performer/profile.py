@@ -40,9 +40,10 @@ from .vocabulary import INDEX, MOVEMENTS, NAMES, VOCABULARY_ID, BY_KEY, side_of
 SCHEMA = "mirai-performer/1"
 #: how the shapes are cut from the picks; 2 (2026-12-27): both lips in one mask, the pick's lid margins filled from
 #: the skin around them; 3 (2026-12-27): the pick averaged over the frames its pose holds; 4 (2026-12-27): each pick's
-#: „Mitbewegung“ outside its mask (`carry_of`). A file of an older build still loads (same schema) but its shapes are
+#: „Mitbewegung“ outside its mask (`carry_of`); 5 (2026-12-27): head aligned without the forehead points
+#: (`prep.ANCHORS`). A file of an older build still loads (same schema) but its shapes are
 #: the old cut: the room rebuilds them when the profile's ROM take is adopted.
-BUILD = 4
+BUILD = 5
 HOLD_FRAMES = 3  # PROVISIONAL: a pick averages up to 3 neighbours each side while the pose holds (AD-053 §6.1)
 SCHEMA_FAMILY = "mirai-performer/"
 EXTENSION = ".performer.npz"
