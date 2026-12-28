@@ -41,7 +41,8 @@ NON_MODAL_FIELDS = {
     "_eyes",  # AD-033/035/036: the Eye Room (view configuration, presets, gaze, iris import; no interaction session)
     "_animation",  # AD-046: the animation controller (current frame, playback; key edits are History)
     "_brush",  # Brush Mode M1: the mode's controller (its session runs in the slot; the stroke is the session's)
-    "_face_mesh",  # AD-050: the session's face-mesh reference (view data, no interaction session, never saved)
+    "_face_mesh",  # AD-050: the face-mesh reference (view data, no interaction session; a scene names its file)
+    "_face_mesh_wanted", "reference_problems",  # AD-047 §16: a scene file's missing face mesh; its load status phrases
     "_face_mesh_overlay",  # AD-050: its viewport overlay (created with it)
     "_face_mesh_overlay_type",  # AD-050: the GL sink from `GL_TYPES` (like the other `*_overlay_type` wiring)
     "_performer",  # AD-053 slice 1: the performer room controller (no interaction session: it takes no viewport input)
