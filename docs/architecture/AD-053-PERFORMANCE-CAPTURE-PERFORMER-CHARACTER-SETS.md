@@ -1141,6 +1141,10 @@ inside the strip's job (`analysis.run`), which starts only with „Lücken“ on
 here), the panel shows „(glättet ... N %)“, and the strip waits for the filtered landmarks instead of filtering a
 second time. Whether „Glätten“ softens fast lip closures (p, b, m) too much is Manu's call (§14.1).
 
+Manu's verdict on „Glätten“ (2026-12-28, after e504bf3): „viel besser.. lass uns slice 2 angehen“. Not asked or
+answered: fast lip closures (p, b, m) with „Glätten“ on, and the remaining §14.1 questions. Slice 2 starts in its own
+thread on this branch.
+
 ---
 
 ## References
