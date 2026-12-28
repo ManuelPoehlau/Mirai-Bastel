@@ -2529,6 +2529,21 @@ class Application:
             return room.set_link_sides(bool(args[0]))
         if name == "reset_regions":
             return room.reset_overrides(args[0] if args else None)
+        # AD-053 §13 slice 2: the character set (batch proposal, protection, the "nur Topologie" group, binding)
+        if name == "character_profile":
+            return room.load_performer_profile(args[0])
+        if name == "character_propose":
+            return room.propose_character_set(args[0] if args else None)
+        if name == "character_apply":
+            return room.apply_character_proposal(args[0])
+        if name == "character_keep":
+            return room.keep_character(args[0])
+        if name == "character_bind":
+            return room.bind_existing_character(args[0], args[1])
+        if name == "character_topology_confirm":
+            return room.confirm_topology_only()
+        if name == "character_preview":
+            return room.set_character_preview(bool(args[0]))
         raise ValueError(f"unknown face map action {name!r}")
 
     def set_face_map_inset_offset(self, left: float, bottom: float) -> None:

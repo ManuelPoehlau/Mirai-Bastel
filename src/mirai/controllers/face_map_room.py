@@ -53,6 +53,7 @@ from ..face_retarget import retargeter as rt
 from ..face_retarget import source as mf
 from ..face_retarget import take as take_api
 from ..face_retarget import worker as wk
+from ..performer import solver as perf_solver
 from ..face_retarget.target import TargetArrays, eye_sphere, target_arrays
 from ..interaction import commands
 from ..interaction.session import (
@@ -577,6 +578,17 @@ class FaceMapRoom:
         self._shapes_cache: dict = {}
         self._pending_propose = False  # a proposer job runs to fill a new mapping
         self._repropose: Optional[object] = None  # "all" or a cid, waiting for a proposal
+        # -- AD-053 §13 slice 2: the character set --
+        self.performer_profile = None  # mirai.performer.profile.PerformerProfile, None = none loaded
+        self.performer_profile_path = None
+        self.performer_profile_error: Optional[str] = None
+        self.character_preview = False  # P-12: a session-only preview on Gollum, never saved
+        self._character_solver = None
+        self._character_solver_key: Optional[tuple] = None
+        self._character_settings = perf_solver.Settings()
+        self._character_frame_key: Optional[tuple] = None
+        self._character_frame_w: Optional[np.ndarray] = None
+        self._character_preview_frame: Optional[tuple] = None
         #: thread names that applied a build result (tests: always the main thread)
         self.applied_in: list = []
         # -- Phase 2: regions (AD-052) --
@@ -687,6 +699,8 @@ class FaceMapRoom:
         self.target = snapshot(scene, head)
         self.prints = fingerprints(scene, head, self.target.eyes)
         self.preview, self.compare, self.selected, self.source_pick = NEUTRAL, False, None, None
+        self.character_preview = False
+        self._character_preview_frame = None
         self.hover_landmark, self.hover_anchor = -1, None
         self.last_error = None
         self.inset_view.reset()
@@ -819,6 +833,317 @@ class FaceMapRoom:
         self._quick()
         self._show_preview()
         self._show_regions()
+
+    # -- the character set (AD-053 §5.3, §13 slice 2) ----------------------------------------------------------------
+
+    def load_performer_profile(self, path) -> bool:
+        """A performer profile for the batch proposal and the Gollum preview (session state, like the Test-Aufnahme
+        - not part of the document)."""
+        from pathlib import Path
+
+        from ..performer import profile as pf
+
+        try:
+            profile = pf.load(path)
+        except pf.ProfileError as exc:
+            self.performer_profile_error = str(exc)
+            self.services.status(str(exc))
+            return False
+        self.performer_profile = profile
+        self.performer_profile_path = Path(path)
+        self.performer_profile_error = None
+        self.services.status(
+            f"Darsteller-Profil geladen: {profile.display_name or Path(path).name} ({len(profile.picked())} Ausdrücke)"
+        )
+        return True
+
+    def character_rows(self) -> tuple:
+        """One row per performer expression that is picked or already bound: `(expression, picked, entry, status)`;
+        `status` is `character_propose.UNTOUCHED` / `.TOPOLOGY_ONLY` / `.EDITED`, ``"dead"`` (the target is gone) or
+        None (no entry, nothing to compare)."""
+        from .. import character_propose as cp
+        from ..performer.vocabulary import NAMES
+
+        mapping = self.mapping
+        character_set = fm.CharacterSet() if mapping is None else mapping.character_set
+        picked = set(() if self.performer_profile is None else self.performer_profile.picked())
+        mesh = self.head.mesh if self.head is not None else None
+        live_ids = frozenset() if mesh is None else frozenset(int(x) for x in mesh.point_layer_ids())
+        rows = []
+        for name in NAMES:
+            entry = character_set.entry(name)
+            if entry is None and name not in picked:
+                continue
+            status = None
+            if entry is not None:
+                status = "dead" if entry.layer_id not in live_ids else cp.classify(mesh, entry.layer_id, entry)
+            rows.append((name, name in picked, entry, status))
+        return tuple(rows)
+
+    def _free_layer_name(self, mesh, base: str) -> str:
+        taken = {mesh.point_layer_info(x).name for x in mesh.point_layer_ids()}
+        if base not in taken:
+            return base
+        k = 2
+        while f"{base} ({k})" in taken:
+            k += 1
+        return f"{base} ({k})"
+
+    def _apply_character_proposals(self, proposals: dict, description: str) -> bool:
+        """Writes `proposals` (name -> `character_propose.Proposal`) as new or refreshed point layers, each with a
+        fresh ``proposed`` `CharacterSetEntry` - one Undo step (the layer writes and one `FaceMappingCommand`, AD-053
+        §5.3: "one `CompositeCommand`")."""
+        from core import PointLayerInfo
+        from core.ids import LayerId, VertexId
+
+        from .. import character_propose as cp
+        from ..performer.vocabulary import VOCABULARY_ID
+
+        services = self.services
+        mapping = self.mapping
+        character_set = mapping.character_set
+        if not character_set.vocabulary:
+            character_set = replace(character_set, vocabulary=VOCABULARY_ID)
+        performer_sha = None if self.performer_profile is None else self.performer_profile.content_sha256
+        companion = FaceMappingCommand(self.document, mapping, None, description)
+
+        def mutate(m):
+            result = character_set
+            for name, proposal in proposals.items():
+                old = character_set.entry(name)
+                if old is not None and int(old.layer_id) in [int(x) for x in m.point_layer_ids()]:
+                    lid = LayerId(int(old.layer_id))
+                    for vid in old.proposal_vertex_ids:
+                        if vid not in proposal.offsets:
+                            m.set_layer_value(lid, VertexId(vid), (0.0, 0.0, 0.0))
+                else:
+                    lid = m.add_point_layer(PointLayerInfo(self._free_layer_name(m, name)))
+                for vid, offset in proposal.offsets.items():
+                    m.set_layer_value(lid, VertexId(vid), offset)
+                vertex_ids = proposal.vertex_ids()
+                rows = [(v, proposal.offsets[v]) for v in vertex_ids]
+                entry = fm.CharacterSetEntry(
+                    name, int(lid), m.point_layer_info(lid).name, fm.PROPOSED, proposal.content_sha256(),
+                    cp.offsets_sha256(rows), performer_sha, vertex_ids)
+                result = result.with_entry(entry)
+            companion.after = mapping.with_character_set(result)
+            return None
+
+        done = services.mesh_transaction(description, mutate, moved_of=lambda _: set(), companion=companion)
+        if done.changed:
+            self._changed()
+        return done.changed
+
+    def propose_character_set(self, names: Optional[tuple] = None) -> bool:
+        """„Vorschläge für alle Ausdrücke machen“: batch-proposes Gollum targets from the performer profile through
+        the current Face Mapping (`character_propose.propose`, the live preview's own pipeline). A `kept` / `artist`
+        entry is never touched; a `proposed` entry whose layer drifted without protection is promoted to `artist`
+        (never overwritten on its own); one still awaiting its „nur Topologie geändert“ confirmation is left for
+        that action. Default `names`: every expression the profile has picked."""
+        from .. import character_propose as cp
+
+        services = self.services
+        label = "Vorschläge (Gesicht zuordnen)"
+        profile = self.performer_profile
+        mapping = self.mapping
+        if profile is None:
+            services.status(f"{label}: erst ein Darsteller-Profil laden")
+            return False
+        if mapping is None or self.derived is None or self.target is None:
+            services.status(f"{label}: erst einen vollständigen Aufbau abwarten")
+            return False
+        picked = profile.picked()
+        names = picked if names is None else tuple(n for n in names if n in picked)
+        if not names:
+            services.status(f"{label}: das Profil hat noch keinen gewählten Ausdruck")
+            return False
+        mesh = services.scene.mesh
+        character_set = mapping.character_set
+        build_names, promote = [], []
+        for name in names:
+            entry = character_set.entry(name)
+            if entry is None:
+                build_names.append(name)
+                continue
+            if entry.state != fm.PROPOSED:
+                continue  # kept / artist: never touched by a batch run
+            status = cp.classify(mesh, entry.layer_id, entry)
+            if status == cp.UNTOUCHED:
+                build_names.append(name)
+            elif status == cp.EDITED:
+                promote.append(entry)
+            # TOPOLOGY_ONLY: its own action first ("nur Topologie geändert")
+        if not build_names and not promote:
+            services.status(f"{label}: nichts zu tun (geschützt oder „nur Topologie geändert“ wartet)")
+            return False
+        f, hold = self.region_field() or (None, None)
+        proposals = cp.propose(self.derived, self.target, profile, mapping.jaw_max_deg, mapping.strength, f, hold,
+                               names=tuple(build_names))
+        if promote:
+            character_set = mapping.character_set
+            for entry in promote:
+                character_set = character_set.with_entry(replace(entry, state=fm.CHAR_ARTIST))
+            self._push(mapping.with_character_set(character_set),
+                       f"{label}: {len(promote)} bearbeitet - geschützt", before=mapping)
+            mapping = self.mapping
+        if not proposals:
+            services.status(f"{label}: {len(promote)} bearbeitete Ziele geschützt, sonst nichts zu tun")
+            return True
+        n = len(proposals)
+        description = f"{label} ({n} Ausdruck{'e' if n != 1 else ''})"
+        done = self._apply_character_proposals(proposals, description)
+        note = f" · {len(promote)} bearbeitete Ziele geschützt" if promote else ""
+        services.status(f"{label}: {n} Ausdruck{'e' if n != 1 else ''} vorgeschlagen{note} (Strg+Z nimmt es zurück)")
+        return done or bool(promote)
+
+    def apply_character_proposal(self, name: str) -> bool:
+        """„Vorschlag übernehmen“: a fresh proposal for exactly `name`, regardless of its protection - the explicit
+        action a `kept` / `artist` / drifted entry needs (AD-053 §5.3)."""
+        from .. import character_propose as cp
+
+        services = self.services
+        label = f"Vorschlag übernehmen ({name})"
+        profile = self.performer_profile
+        mapping = self.mapping
+        if profile is None or mapping is None or self.derived is None or self.target is None:
+            services.status(f"{label}: Darsteller-Profil und ein vollständiger Aufbau nötig")
+            return False
+        if name not in profile.picked():
+            services.status(f"{label}: im Profil nicht gewählt")
+            return False
+        f, hold = self.region_field() or (None, None)
+        proposals = cp.propose(self.derived, self.target, profile, mapping.jaw_max_deg, mapping.strength, f, hold,
+                               names=(name,))
+        done = self._apply_character_proposals(proposals, label)
+        if done:
+            services.status(f"{label}: übernommen (Strg+Z nimmt es zurück)")
+        return done
+
+    def keep_character(self, name: str) -> bool:
+        """„Behalten“: a `proposed` entry becomes `kept` - protected like `artist`, one Undo step, no mesh change."""
+        mapping = self.mapping
+        if mapping is None:
+            return False
+        entry = mapping.character_set.entry(name)
+        if entry is None or entry.state != fm.PROPOSED:
+            return False
+        after = mapping.with_character_set(mapping.character_set.with_entry(replace(entry, state=fm.KEPT)))
+        done = self._push(after, f"Charakter-Ziel {name!r} behalten")
+        if done:
+            self.services.status(f"{name!r}: behalten (geschützt, Strg+Z nimmt es zurück)")
+        return done
+
+    def bind_existing_character(self, name: str, layer_id) -> bool:
+        """„Dieses Ziel für diesen Ausdruck“: an existing Gollum target bound by hand - `artist`, no proposal (AD-053
+        §5.3). No mesh change, one Undo step."""
+        mesh = self.head.mesh if self.head is not None else None
+        mapping = self.mapping
+        if mesh is None or mapping is None:
+            return False
+        from core.ids import LayerId
+
+        lid = LayerId(int(layer_id))
+        if lid not in mesh.point_layer_ids():
+            return False
+        entry = fm.CharacterSetEntry(name, int(lid), mesh.point_layer_info(lid).name, fm.CHAR_ARTIST)
+        after = mapping.with_character_set(mapping.character_set.with_entry(entry))
+        done = self._push(after, f"Charakter-Ziel {name!r}: {mesh.point_layer_info(lid).name!r} zugewiesen")
+        if done:
+            self.services.status(f"{name!r}: {mesh.point_layer_info(lid).name!r} zugewiesen (Strg+Z nimmt es zurück)")
+        return done
+
+    def topology_only_names(self) -> tuple:
+        """Expressions whose target only gained vertices (a Loop Insert) since the last proposal - shown as one
+        group, one confirmation for all of them (AD-053 §5.3)."""
+        from .. import character_propose as cp
+
+        mapping = self.mapping
+        if mapping is None or self.head is None:
+            return ()
+        mesh = self.head.mesh
+        return tuple(e.expression for e in mapping.character_set.entries
+                     if e.state == fm.PROPOSED and cp.classify(mesh, e.layer_id, e) == cp.TOPOLOGY_ONLY)
+
+    def confirm_topology_only(self) -> bool:
+        """The „nur Topologie geändert“ group's one action: rebases every such entry's hashes and VertexIds on the
+        target as it is now (the artist's values untouched) - no mesh change, one Undo step for the whole group."""
+        from .. import character_propose as cp
+
+        mapping = self.mapping
+        names = self.topology_only_names()
+        if mapping is None or not names:
+            return False
+        mesh = self.head.mesh
+        character_set = mapping.character_set
+        for name in names:
+            entry = character_set.entry(name)
+            lid = entry.layer_id
+            full_hash = cp.layer_sha256(mesh, lid)
+            vertex_ids = tuple(sorted(int(v) for v, _ in cp.layer_rows(mesh, lid)))
+            character_set = character_set.with_entry(replace(
+                entry, proposal_sha256=full_hash, proposal_vertices_sha256=full_hash, proposal_vertex_ids=vertex_ids))
+        done = self._push(mapping.with_character_set(character_set),
+                          f"„Nur Topologie geändert“ bestätigt ({len(names)})")
+        if done:
+            self.services.status(f"{len(names)} Ziel{'e' if len(names) != 1 else ''}: Topologie-Änderung bestätigt "
+                                 "(Strg+Z nimmt es zurück)")
+        return done
+
+    # -- the session-only Gollum preview (P-12, decided) ---------------------------------------------------------------
+
+    def character_preview_result(self) -> Optional[np.ndarray]:
+        """P-12: the weighted mix of the bound targets for the shown take's current frame - `None` outside the
+        preview or without everything it needs. Never a mesh write, never a key, never saved (module docstring: the
+        preview stage only)."""
+        if not self.character_preview or self.target is None:
+            return None
+        mapping = self.mapping
+        profile = self.performer_profile
+        ref = self.host.face_mesh()
+        if mapping is None or profile is None or ref is None or ref.index is None:
+            return None
+        from .. import character_propose as cp
+        from ..performer import prep
+        from ..performer.solver import Solver
+
+        asset = ref.asset
+        row = int(ref.index)
+        if not asset.face[row]:
+            return None
+        bound = tuple((e.expression, e.layer_id) for e in mapping.character_set.entries)
+        names = tuple(sorted({n for n, _ in bound} & set(profile.picked())))
+        if not names:
+            return None
+        solver_key = (profile.content_sha256, names)
+        key = (id(asset), row, solver_key)
+        solver = self._character_solver
+        if solver is None or self._character_solver_key != solver_key:
+            solver = Solver(profile.neutral, profile.solve_shapes(True), names, self._character_settings)
+            self._character_solver, self._character_solver_key = solver, solver_key
+        if self._character_frame_key == key:
+            w = self._character_frame_w
+        else:
+            fr = prep.frame(asset.points[row], asset.matrix[row], asset.resolution, profile.depth_k, profile.neutral)
+            w, _rebuilt = solver.fit(fr.residual[None])
+            w = w[0]
+            self._character_frame_key, self._character_frame_w = key, w
+        mesh = self.head.mesh
+        row_of = self.target.row_of()
+        D = np.zeros_like(self.target.V)
+        by_name = dict(bound)
+        for name, weight in zip(names, w):
+            if weight <= 0.0:
+                continue
+            lid = by_name.get(name)
+            if lid is None:
+                continue
+            from core.ids import LayerId
+
+            for vid, value in cp.layer_rows(mesh, LayerId(int(lid))):
+                r = row_of.get(vid)
+                if r is not None:
+                    D[r] += float(weight) * np.asarray(value, dtype=np.float64)
+        return D
 
     # -- validation (AD-051 §6) -------------------------------------------------------------------------------------
 
@@ -966,6 +1291,12 @@ class FaceMapRoom:
             self.services.status("Gesicht zuordnen: der Kopf fehlt – Raum geschlossen")
             self.host.close()
             return
+        if self.character_preview:
+            ref = self.host.face_mesh()
+            key = None if ref is None or ref.index is None else (id(ref.asset), int(ref.index))
+            if key != self._character_preview_frame:
+                self._character_preview_frame = key
+                self._show_preview()
         result = self.worker.poll()
         if result is None:
             return
@@ -1172,6 +1503,17 @@ class FaceMapRoom:
         if self.session is not None:
             self.host.set_jaw_corrective(self.jaw_corrective)
 
+    def set_character_preview(self, on: bool) -> bool:
+        """P-12: „Aufnahme als Vorschau auf Gollum abspielen“ - view state, never saved, no keys."""
+        on = bool(on)
+        if on == self.character_preview:
+            return False
+        self.character_preview = on
+        self._character_preview_frame = None
+        if self.session is not None:
+            self._show_preview()
+        return True
+
     def set_take_frames(self, neutral=None, compressed=None, stretched=None) -> bool:
         if neutral is not None:
             a, b = int(neutral[0]), int(neutral[1])
@@ -1238,6 +1580,16 @@ class FaceMapRoom:
         if self.session is None:
             return
         host = self.host
+        if not self.compare and self.character_preview:
+            D = self.character_preview_result()
+            if D is not None:
+                from core.ids import VertexId
+
+                host.preview.show(self.head.id, [VertexId(v) for v in self.target.vids], D)
+                self.preview_jaw_percent = 0
+                host.set_jaw_percent(self.preview_jaw_percent)
+                host.refresh_preview()
+                return
         result = None if self.compare else self.preview_result()
         if result is None:
             host.preview.clear()

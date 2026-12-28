@@ -44,6 +44,8 @@ class FaceMapPanel:
         else:
             self._list(st)
         imgui.separator()
+        self._character(st)
+        imgui.separator()
         if imgui.button("Raum schließen##fm_close"):
             app.close_face_map()
             self._note()
@@ -266,6 +268,89 @@ class FaceMapPanel:
             imgui.text_disabled(f"{rp.mismatch} Dreiecke: Lippe/Lid der Quelle auf der Gegenseite")
         if rp.unknown:
             self._wrap(f"Unbekannte Regionen behalten (nicht gerechnet): {', '.join(rp.unknown)}")
+
+    # -- the character set (AD-053 §13 slice 2) ------------------------------------------------------------------
+
+    def _character(self, st: fmm.FaceMapPanelState) -> None:
+        imgui, app, layer = self.imgui, self.app, self.layer
+        if not imgui.collapsing_header("Charakter-Satz (Gollum)##fm_char"):
+            return
+        cst = st.character
+        if cst is None:
+            return
+        imgui.text(f"Darsteller-Profil: {cst.profile_name or '(keins geladen)'}")
+        if cst.profile_error:
+            self._wrap(cst.profile_error)
+        if cst.profiles:
+            imgui.set_next_item_width(_WIDTH)
+            if imgui.begin_combo("##fm_char_profile", "Profil laden …"):
+                for label, path in cst.profiles:
+                    if imgui.selectable(label, False)[0]:
+                        app.face_map_action("character_profile", path)
+                        self._note()
+                imgui.end_combo()
+            layer._remember("fm_char_profile", 0)
+        imgui.begin_disabled(not cst.can_preview)
+        if imgui.button("Vorschläge für alle Ausdrücke##fm_char_propose"):
+            app.face_map_action("character_propose")
+            self._note()
+        imgui.end_disabled()
+        layer._remember("fm_char_propose", 0)
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip("Vorschläge für jeden im Profil gewählten Ausdruck - behaltene und bearbeitete Ziele"
+                              " bleiben unberührt")
+        if cst.topology_pending:
+            imgui.text_colored(imgui.ImVec4(*_WARN), f"{len(cst.topology_pending)} nur Topologie geändert")
+            imgui.same_line()
+            if imgui.small_button("Bestätigen##fm_char_topo"):
+                app.face_map_action("character_topology_confirm")
+                self._note()
+            layer._remember("fm_char_topo", 0)
+        changed, on = imgui.checkbox("Vorschau auf Gollum##fm_char_preview", cst.preview)
+        layer._remember("fm_char_preview", 0)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("P-12: eine Aufnahme spielt mit ihren gelösten Gewichten auf den zugewiesenen Zielen"
+                              " (keine Keys, nichts gespeichert)")
+        if changed:
+            app.face_map_action("character_preview", on)
+            self._note()
+        for row in cst.rows:
+            self._character_row(st, row)
+
+    def _character_row(self, st: fmm.FaceMapPanelState, row: fmm.CharacterRow) -> None:
+        imgui, app, layer = self.imgui, self.app, self.layer
+        cst = st.character
+        imgui.push_id(f"fm_char_{row.expression}")
+        imgui.text_colored(imgui.ImVec4(*row.badge_rgba), row.expression)
+        imgui.same_line()
+        word = row.state_word if not row.status_word else f"{row.state_word} · {row.status_word}"
+        imgui.text_disabled(word)
+        if row.can_keep:
+            imgui.same_line()
+            if imgui.small_button("Behalten"):
+                app.face_map_action("character_keep", row.expression)
+                self._note()
+            layer._remember("fm_char_keep", row.expression)
+        if row.picked:
+            imgui.same_line()
+            if imgui.small_button("Vorschlag übernehmen" if row.has_entry else "Vorschlagen"):
+                if row.has_entry:
+                    app.face_map_action("character_apply", row.expression)
+                else:
+                    app.face_map_action("character_propose", (row.expression,))
+                self._note()
+            layer._remember("fm_char_apply", row.expression)
+        if cst.targets:
+            imgui.same_line()
+            imgui.set_next_item_width(140.0)
+            if imgui.begin_combo("##bind", "Ziel zuweisen …"):
+                for lid, name in cst.targets:
+                    if imgui.selectable(name, False)[0]:
+                        app.face_map_action("character_bind", row.expression, lid)
+                        self._note()
+                imgui.end_combo()
+            layer._remember("fm_char_bind", row.expression)
+        imgui.pop_id()
 
     @staticmethod
     def _label_of(name: str) -> str:

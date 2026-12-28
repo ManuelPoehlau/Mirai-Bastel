@@ -1145,6 +1145,59 @@ Manu's verdict on „Glätten“ (2026-12-28, after e504bf3): „viel besser.. l
 answered: fast lip closures (p, b, m) with „Glätten“ on, and the remaining §14.1 questions. Slice 2 starts in its own
 thread on this branch.
 
+## 19. Slice 2 implementation note (2026-12-28)
+
+Built on `claude/project-thread-xwwfjp`'s tip (d8e82b4, main 5723238 + the smoothing fix) in a fresh project thread.
+
+**§5.3's block, as specified**, with one addition the AD's illustrative JSON leaves out: each entry also carries
+`proposal_vertex_ids` (the VertexIds `proposal_vertices_sha256` was last computed over). Needed to tell "only gained
+vertices" (a Loop Insert) from an edit once the target has grown - an implementation detail, not a new concept.
+`mirai.face_mapping.CharacterSet` / `CharacterSetEntry` (states `proposed` / `kept` / `artist`); read and written
+beside `intent` / `algorithm` / `derived` in `face_mapping_files` (not inside `intent_dict`, so it never enters
+`inputs_sha256`, as specified).
+
+**The batch proposal and the protection check** are pure functions in the new `mirai.character_propose`
+(`propose`, `classify`, `layer_sha256` / `offsets_sha256`) - no mesh, scene or session, tested headless against a
+real `retargeter.Derived` (Head_09) and a synthetic performer profile (`tests.performer_support`). `propose` feeds
+`PerformerProfile.shapes` (masked, jaw-removed) to `retargeter.frame`, never `solve_shapes()`: that adds the
+whole-face "Mitbewegung" correction the *solve* needs (§18.7) - a sculpted target must not carry a correction for
+MediaPipe's own perspective artefacts (the slice-1 thread's review, carried over by the coordinator).
+
+**Orchestration** lives in `FaceMapRoomController` (`controllers/face_map_room.py`): `propose_character_set` (the
+batch run - new targets and untouched `proposed` ones are (re)written, `kept` / `artist` entries are never touched,
+a `proposed` entry whose layer drifted without ever being protected is promoted to `artist` - never overwritten on
+its own - and one awaiting its "nur Topologie geändert" confirmation is left for that action), `apply_character_proposal`
+("Vorschlag übernehmen" - forces a fresh proposal onto a protected entry), `keep_character` ("behalten"),
+`bind_existing_character` (an existing target by hand, `artist`, no proposal), `topology_only_names` /
+`confirm_topology_only` (the group's one action: rebases the hashes and VertexIds on the target as it is now,
+values untouched). The layer writes and the `FaceMappingCommand` are one `CompositeCommand` (`_apply_character_proposals`,
+`Application._mesh_transaction`'s `companion`, as AD-053 §5.3 asks), so Undo removes a batch's new targets and
+entries together.
+
+**The session-only Gollum preview (P-12)** reuses the room's own preview *stage* (`face_map_preview`, the same one
+Neutral/Compressed/Stretched already show) rather than morph-target weights: `character_preview_result` solves the
+shown take's current frame against the performer profile (`performer.solver.Solver`, the same per-frame solve as
+slice 1's own Gegencheck), then mixes the *already-sculpted* Gollum targets by their solved weight and hands the sum
+to the preview overlay - no mesh write, no key, nothing saved, exactly P-12's wording. Driven once per tick
+(`FaceMapRoomController.frame`, the room's existing tick hook) whenever the shown take's frame changes.
+
+**GUI**: a "Charakter-Satz (Gollum)" section in the Face Mapping panel (`gui/face_map_model.py`,
+`gui/face_map_panel.py`) - load a performer profile, "Vorschläge für alle Ausdrücke", per-expression row (badge,
+state, "Behalten" / "Vorschlag übernehmen" / "Ziel zuweisen"), the "nur Topologie geändert" group's one confirmation,
+the preview checkbox. `Application.face_map_action` gained the `character_*` actions.
+
+**Tests** (headless; `tests/test_character_propose.py`, `tests/test_face_map_characters.py`, additions to
+`tests/test_face_mapping.py`): the value's round trip and invariants; `propose` against the real Head_09
+correspondence (deterministic, per-name); `classify`'s three outcomes (untouched / topology-only / edited) against
+a synthetic point layer; the room's batch run through `Application` (one Undo step, protection, promotion, the
+topology group, binding) and the preview's weighted mix. 141 tests pass (the existing slice-1 and Face Mapping
+suites included); nothing in `src/core/` changed.
+
+**Not done in this slice** (outside §13's scope): a Praxistest by Manu (§14.2's steps now all have a matching
+action); the actual Lächeln-left-vs-right side convention is whatever the performer vocabulary and Face Mapping
+already define (§5.1) - slice 2 adds no new side handling. Next: Manu's Praxistest §14.2, then slice 3 (Opus 5.5
+xhigh, Core layers + sampled tracks).
+
 ---
 
 ## References

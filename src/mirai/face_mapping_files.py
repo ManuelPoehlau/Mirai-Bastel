@@ -37,7 +37,7 @@ from . import face_mapping as fm
 SUFFIX = ".facemap.json"
 UNREADABLE_SUFFIX = ".facemap.unreadable.json"
 NEW, OK, REVIEW, REFUSED, UNREADABLE = "new", "ok", "review", "refused", "unreadable"
-_TOP_KEYS = ("schema", "source", "target", "intent", "algorithm", "derived")
+_TOP_KEYS = ("schema", "source", "target", "intent", "algorithm", "derived", "character_set")
 FINGERPRINTS = ("topology_sha256", "rest_sha256", "rig_sha256")
 
 
@@ -133,6 +133,7 @@ def read(scene_path, objects: list, fingerprints_of: Callable, canonical_sha256:
     if source.get("canonical_sha256") not in (None, canonical_sha256):
         reasons.append("Anderes MediaPipe-Modell – Neu anpassen nötig")
     mapping = fm.FaceMapping.from_intent(raw["intent"], object_id=oid)
+    mapping = mapping.with_character_set(fm.CharacterSet.from_dict(raw.get("character_set")))
     return FaceMapDocument(mapping, REVIEW if reasons else OK, raw, binding, algorithm, tuple(reasons),
                            source_sha256=source.get("canonical_sha256"), path=Path(scene_path))
 
@@ -150,6 +151,9 @@ def profile(document: FaceMapDocument, target_block: dict, algorithm: dict, cano
         "algorithm": algorithm,
         "derived": {},
     })
+    character_set = document.mapping.character_set.to_dict()
+    if character_set is not None:
+        out["character_set"] = character_set
     return out
 
 

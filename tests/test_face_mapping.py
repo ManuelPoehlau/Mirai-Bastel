@@ -115,6 +115,58 @@ def test_inputs_hash_ignores_names_but_sees_anchors():
     assert fm.inputs_sha256(renamed, {}, {}, CANON) == h != fm.inputs_sha256(moved, {}, {}, CANON)
 
 
+# -- the character set (AD-053 §5.3) ---------------------------------------------------------------------------------
+
+
+def _char_entry(expression="mouthSmileLeft", layer_id=41, state=fm.PROPOSED, vertex_ids=(7, 9)) -> fm.CharacterSetEntry:
+    return fm.CharacterSetEntry(expression, layer_id, "Smile_L", state, "p" * 64, "q" * 64, "r" * 64,
+                                proposal_vertex_ids=vertex_ids)
+
+
+def test_character_entries_are_unique_by_expression_and_states_are_checked():
+    cs = fm.CharacterSet("arkit-33/1", (_char_entry(),))
+    with pytest.raises(fm.ProfileError):
+        fm.CharacterSet("arkit-33/1", (_char_entry(), _char_entry()))
+    with pytest.raises(fm.ProfileError):
+        fm.CharacterSetEntry("x", 1, "X", state="bogus")
+    assert cs.entry("mouthSmileLeft").layer_id == 41 and cs.entry("nope") is None
+    assert cs.by_layer(41)[0].expression == "mouthSmileLeft" and cs.by_layer(99) == ()
+
+
+def test_character_entry_round_trips_through_to_dict_from_dict():
+    e = _char_entry()
+    again = fm.CharacterSetEntry.from_dict(e.to_dict())
+    assert again == e
+    bound = fm.CharacterSetEntry("mouthPucker", 7, "Pucker", fm.CHAR_ARTIST)  # no proposal, no vertex ids
+    assert fm.CharacterSetEntry.from_dict(bound.to_dict()) == bound
+    assert not bound.has_proposal and e.has_proposal
+
+
+def test_character_set_with_entry_replaces_by_expression_and_without_drops_it():
+    cs = fm.CharacterSet("arkit-33/1", (_char_entry(),))
+    kept = cs.with_entry(replace(cs.entry("mouthSmileLeft"), state=fm.KEPT))
+    assert kept.entry("mouthSmileLeft").state == fm.KEPT and len(kept.entries) == 1
+    added = cs.with_entry(_char_entry("mouthSmileRight", 42))
+    assert {e.expression for e in added.entries} == {"mouthSmileLeft", "mouthSmileRight"}
+    assert added.without("mouthSmileLeft").entry("mouthSmileLeft") is None
+
+
+def test_character_set_to_dict_is_none_when_empty_and_round_trips_through_from_dict():
+    assert fm.CharacterSet().to_dict() is None
+    assert fm.CharacterSet.from_dict(None) == fm.CharacterSet()
+    cs = fm.CharacterSet("arkit-33/1", (_char_entry(),))
+    assert fm.CharacterSet.from_dict(cs.to_dict()) == cs
+
+
+def test_character_set_is_not_in_intent_and_never_enters_the_inputs_hash():
+    m = _mapping()
+    h = fm.inputs_sha256(m, {}, {}, CANON)
+    with_cs = m.with_character_set(fm.CharacterSet("arkit-33/1", (_char_entry(),)))
+    assert "character_set" not in with_cs.intent_dict()
+    assert fm.inputs_sha256(with_cs, {}, {}, CANON) == h
+    assert with_cs.character_set.entry("mouthSmileLeft") is not None and m.character_set == fm.CharacterSet()
+
+
 # -- regions (AD-052 §4, §8) -------------------------------------------------------------------------------------
 
 
@@ -320,3 +372,26 @@ def test_save_as_writes_beside_the_new_path_and_leaves_the_old(tmp_path):
     doc.mapping = doc.mapping.removed(1)
     _save(new, doc, objects)
     assert fmf.sidecar_path(new).is_file() and fmf.sidecar_path(old).read_text(encoding="utf-8") == first
+
+
+def test_character_set_round_trips_through_the_sidecar(tmp_path):
+    scene = _scene(tmp_path)
+    objects = [("a", Obj("Kopf"))]
+    cs = fm.CharacterSet("arkit-33/1", (_char_entry(),))
+    doc = fmf.FaceMapDocument(_mapping(object_id="a").with_character_set(cs), fmf.NEW)
+    _save(scene, doc, objects)
+    raw = json.loads(fmf.sidecar_path(scene).read_text(encoding="utf-8"))
+    assert raw["character_set"]["entries"][0]["expression"] == "mouthSmileLeft"
+    loaded = fmf.read(scene, [("A2", Obj("Kopf"))], _prints, CANON)
+    assert loaded.state == fmf.OK and loaded.mapping.character_set == cs
+
+
+def test_a_mapping_without_a_character_set_writes_none_of_it(tmp_path):
+    scene = _scene(tmp_path)
+    objects = [("a", Obj("Kopf"))]
+    doc = fmf.FaceMapDocument(_mapping(object_id="a"), fmf.NEW)
+    _save(scene, doc, objects)
+    raw = json.loads(fmf.sidecar_path(scene).read_text(encoding="utf-8"))
+    assert "character_set" not in raw
+    loaded = fmf.read(scene, [("A2", Obj("Kopf"))], _prints, CANON)
+    assert loaded.mapping.character_set == fm.CharacterSet()

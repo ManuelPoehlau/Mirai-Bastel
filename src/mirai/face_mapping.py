@@ -622,6 +622,133 @@ class RegionIntent:
                             json.dumps(ignored, sort_keys=True), None, json.dumps(extra, sort_keys=True))
 
 
+#: AD-053 §5.3: a Gollum target's protection - `proposed` (Mirai's, untouched since), `kept` (accepted unchanged,
+#: protected like `artist`), `artist` (shaped by hand, or an existing target bound by hand)
+PROPOSED, KEPT, CHAR_ARTIST = "proposed", "kept", "artist"
+CHARACTER_STATES = (PROPOSED, KEPT, CHAR_ARTIST)
+_CHAR_ENTRY_KEYS = ("expression", "layer_id", "layer_name", "state", "proposal_sha256", "proposal_vertices_sha256",
+                    "performer_sha256", "proposal_vertex_ids")
+
+
+@dataclass(frozen=True)
+class CharacterSetEntry:
+    """One ARKit expression bound to a Gollum target (AD-053 §5.3): `layer_id` / `layer_name` name the target (a
+    morph point layer of the head the sidecar names by object index, AD-051 §8.1); `layer_name` is the check value.
+    `proposal_sha256` / `proposal_vertices_sha256` / `performer_sha256` are None for an `artist` entry with no
+    proposal (an existing target bound by hand). `proposal_vertex_ids` are the VertexIds `proposal_vertices_sha256`
+    was last computed over (frozen at (re-)proposal time) - needed to tell "only gained vertices" (a Loop Insert)
+    from an edit once the target has grown; an implementation detail, not in the AD's illustrative JSON."""
+
+    expression: str
+    layer_id: int
+    layer_name: str
+    state: str = PROPOSED
+    proposal_sha256: Optional[str] = None
+    proposal_vertices_sha256: Optional[str] = None
+    performer_sha256: Optional[str] = None
+    proposal_vertex_ids: tuple = ()
+    extra: str = "{}"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.expression, str) or not self.expression:
+            raise ProfileError("character_set: Ausdruck ohne Namen")
+        if self.state not in CHARACTER_STATES:
+            raise ProfileError(f"character_set {self.expression}: unbekannter Zustand {self.state!r}")
+
+    @property
+    def has_proposal(self) -> bool:
+        return self.proposal_sha256 is not None
+
+    def to_dict(self) -> dict:
+        out = json.loads(self.extra)
+        out.update({
+            "expression": self.expression, "layer_id": int(self.layer_id), "layer_name": self.layer_name,
+            "state": self.state, "proposal_sha256": self.proposal_sha256,
+            "proposal_vertices_sha256": self.proposal_vertices_sha256, "performer_sha256": self.performer_sha256,
+        })
+        if self.proposal_vertex_ids:
+            out["proposal_vertex_ids"] = [int(v) for v in self.proposal_vertex_ids]
+        return out
+
+    @staticmethod
+    def from_dict(raw) -> "CharacterSetEntry":
+        if not isinstance(raw, dict):
+            raise ProfileError("character_set: Eintrag ist kein Objekt")
+        expression = raw.get("expression")
+        if not isinstance(expression, str) or not expression:
+            raise ProfileError("character_set: expression fehlt")
+        state = raw.get("state", PROPOSED)
+        if state not in CHARACTER_STATES:
+            raise ProfileError(f"character_set {expression}: unbekannter Zustand {state!r}")
+        vids = raw.get("proposal_vertex_ids") or []
+        if not isinstance(vids, list):
+            raise ProfileError(f"character_set {expression}: proposal_vertex_ids ist keine Liste")
+        extra = {k: v for k, v in raw.items() if k not in _CHAR_ENTRY_KEYS}
+        return CharacterSetEntry(
+            expression=expression, layer_id=_int(raw.get("layer_id"), "character_set.layer_id"),
+            layer_name=str(raw.get("layer_name", "")), state=state,
+            proposal_sha256=raw.get("proposal_sha256"), proposal_vertices_sha256=raw.get("proposal_vertices_sha256"),
+            performer_sha256=raw.get("performer_sha256"),
+            proposal_vertex_ids=tuple(_int(v, "character_set.proposal_vertex_ids") for v in vids),
+            extra=json.dumps(extra, sort_keys=True))
+
+
+@dataclass(frozen=True)
+class CharacterSet:
+    """The sidecar's ``character_set`` block (AD-053 §5.3): additive, beside ``intent`` / ``algorithm`` / ``derived``
+    - but part of the immutable `FaceMapping` value, so the existing `FaceMappingCommand` (which swaps only
+    ``document.mapping``) covers it; no second command (DEVCHAT-001 SO-4.1). Never enters `inputs_sha256` (it names
+    targets, it does not feed the correspondence build)."""
+
+    vocabulary: str = ""
+    entries: tuple = ()  # (CharacterSetEntry, ...) sorted by expression, unique
+
+    def __post_init__(self) -> None:
+        names = set()
+        for e in self.entries:
+            if e.expression in names:
+                raise ProfileError(f"character_set: Ausdruck {e.expression!r} doppelt")
+            names.add(e.expression)
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.entries and not self.vocabulary
+
+    def entry(self, expression: str) -> Optional[CharacterSetEntry]:
+        for e in self.entries:
+            if e.expression == expression:
+                return e
+        return None
+
+    def by_layer(self, layer_id) -> tuple:
+        """Every entry bound to `layer_id` (usually zero or one)."""
+        return tuple(e for e in self.entries if e.layer_id == int(layer_id))
+
+    def with_entry(self, entry: CharacterSetEntry) -> "CharacterSet":
+        """`entry` replaces any entry of the same expression (added when there is none)."""
+        kept = tuple(e for e in self.entries if e.expression != entry.expression)
+        return replace(self, entries=tuple(sorted((*kept, entry), key=lambda e: e.expression)))
+
+    def without(self, expression: str) -> "CharacterSet":
+        return replace(self, entries=tuple(e for e in self.entries if e.expression != expression))
+
+    def to_dict(self) -> Optional[dict]:
+        if self.is_empty:
+            return None
+        return {"vocabulary": self.vocabulary, "entries": [e.to_dict() for e in self.entries]}
+
+    @staticmethod
+    def from_dict(raw) -> "CharacterSet":
+        if raw is None:
+            return CharacterSet()
+        if not isinstance(raw, dict):
+            raise ProfileError("character_set ist kein Objekt")
+        entries = raw.get("entries")
+        if not isinstance(entries, list):
+            raise ProfileError("character_set.entries fehlt")
+        return CharacterSet(str(raw.get("vocabulary", "")), tuple(CharacterSetEntry.from_dict(e) for e in entries))
+
+
 def check_region_invariants(regions: RegionIntent) -> None:
     """AD-052 §4's invariants (tests): names known, gains finite and in range (`__post_init__`); linked sides equal."""
     if regions.raw is not None or not regions.link_sides:
@@ -650,6 +777,9 @@ class FaceMapping:
     groups_version: int = GROUPS_VERSION
     extra: str = "{}"
     regions: RegionIntent = RegionIntent()
+    #: AD-053 §5.3: the Gollum character set, a sidecar sibling of ``intent`` (not part of `intent_dict`, never in
+    #: `inputs_sha256`); read and written beside the sidecar's other top-level keys (`face_mapping_files`)
+    character_set: CharacterSet = CharacterSet()
 
     def __post_init__(self) -> None:
         ids, names = set(), set()
@@ -735,6 +865,9 @@ class FaceMapping:
 
     def with_regions(self, regions: RegionIntent) -> "FaceMapping":
         return replace(self, regions=regions)
+
+    def with_character_set(self, character_set: CharacterSet) -> "FaceMapping":
+        return replace(self, character_set=character_set)
 
     @staticmethod
     def from_intent(raw, object_id=None) -> "FaceMapping":

@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from mirai import character_propose as cp
 from mirai import face_mapping as fm
 from mirai.controllers import face_map_regions as fmr
 from mirai.controllers import face_map_room as fr
 from mirai.face_retarget import regions as rgn
 from mirai.paint.brush import RADIUS_STEPS_PERCENT
+from mirai.performer import profile as pf
 
 TITLE = "Gesicht zuordnen"
 MENU_OPEN = "Gesicht zuordnen…"
@@ -110,6 +112,80 @@ def region_panel(room) -> RegionPanel:
         unknown=() if regions is None else regions.unknown_names(), reattached=room.region_reattached)
 
 
+#: AD-053 §13 slice 2: the character set's row state / status labels (German, `PROVISIONAL`)
+CHAR_STATE_LABELS = {fm.PROPOSED: "Vorschlag", fm.KEPT: "behalten", fm.CHAR_ARTIST: "gesetzt"}
+CHAR_STATUS_LABELS = {cp.UNTOUCHED: "unverändert", cp.TOPOLOGY_ONLY: "nur Topologie geändert", cp.EDITED: "bearbeitet",
+                      "dead": "Ziel fehlt"}
+
+
+@dataclass(frozen=True)
+class CharacterRow:
+    expression: str
+    picked: bool
+    layer_name: str | None
+    state: str | None
+    status: str | None
+
+    @property
+    def state_word(self) -> str:
+        return CHAR_STATE_LABELS.get(self.state, "kein Vorschlag" if self.picked else "nicht gewählt")
+
+    @property
+    def status_word(self) -> str:
+        return CHAR_STATUS_LABELS.get(self.status, "")
+
+    @property
+    def has_entry(self) -> bool:
+        return self.state is not None
+
+    @property
+    def can_keep(self) -> bool:
+        return self.state == fm.PROPOSED
+
+    @property
+    def badge_rgba(self) -> tuple:
+        if self.status == cp.EDITED:
+            return (1.0, 0.62, 0.35, 1.0)
+        if self.status == cp.TOPOLOGY_ONLY:
+            return (1.0, 0.9, 0.2, 1.0)
+        if self.status == "dead":
+            return (0.9, 0.35, 0.35, 1.0)
+        if self.state in (fm.KEPT, fm.CHAR_ARTIST):
+            return (0.75, 0.95, 0.45, 1.0)
+        if self.has_entry:
+            return (0.45, 0.82, 1.0, 1.0)
+        return (0.55, 0.55, 0.58, 1.0)
+
+
+@dataclass(frozen=True)
+class CharacterPanel:
+    profile_name: str
+    profile_error: str | None
+    profiles: tuple
+    rows: tuple
+    topology_pending: tuple
+    preview: bool
+    can_preview: bool
+    targets: tuple  # ((layer_id, name), ...) every existing Gollum point layer, for "Zuweisen"
+
+
+def character_panel(room) -> CharacterPanel:
+    profile = room.performer_profile
+    rows = tuple(CharacterRow(name, picked, None if entry is None else entry.layer_name,
+                              None if entry is None else entry.state, status)
+                 for name, picked, entry, status in room.character_rows())
+    targets = ()
+    if room.head is not None:
+        mesh = room.head.mesh
+        targets = tuple((int(lid), mesh.point_layer_info(lid).name) for lid in mesh.point_layer_ids())
+    return CharacterPanel(
+        profile_name="" if profile is None else (profile.display_name or "(ohne Namen)"),
+        profile_error=room.performer_profile_error,
+        profiles=tuple((p.name[: -len(pf.EXTENSION)], str(p)) for p in pf.list_profiles()),
+        rows=rows, topology_pending=room.topology_only_names(), preview=room.character_preview,
+        can_preview=profile is not None, targets=targets)
+
+
 MODE_ROWS = tuple(fr.MODE_LABELS.items())
 DISPLAY_ROWS = tuple(fmr.DISPLAY_LABELS.items())
 #: the brush's choices: every region and „keine“
@@ -140,6 +216,7 @@ class FaceMapPanelState:
     build_s: float | None
     read_only: bool = False
     regions: RegionPanel | None = None
+    character: CharacterPanel | None = None
 
 
 def state(app) -> FaceMapPanelState:
@@ -159,7 +236,8 @@ def state(app) -> FaceMapPanelState:
         error=room.last_error, source_pick=None if room.source_pick is None else room.landmark_label(room.source_pick),
         doc_state=None if doc is None else doc.state, reasons=() if doc is None else tuple(doc.reasons),
         quick_s=room.last_quick_s, build_s=room.last_build_s, read_only=room.read_only,
-        regions=region_panel(room) if room.open else None)
+        regions=region_panel(room) if room.open else None,
+        character=character_panel(room) if room.open else None)
 
 
 def menu_label(app) -> str | None:
