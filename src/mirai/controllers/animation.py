@@ -20,21 +20,35 @@
   (§14.1, measured §15): the morph stage keeps the mix of every object with a live morph track at 0 % (`hold_morph`).
   Released (`PROVISIONAL` rule) by the first modelling step, when no live posing or morph track remains, and by a new
   scene.
+- **Layers** (AD-053 §5.4, §7, slice 3): `Animation.tracks` is the base; the layers above it are evaluated per channel
+  (`mirai.animation.layers`) - every reader below is layer-aware (`evaluate`, `live_posing`, `live_morph_objects`,
+  `key_state`, `track_rows`, `manual_edit`), so a scene with only a capture layer plays and gets the C1 hold. The
+  diamond keys the **key layer** (`key_layer`): the layer chosen in the panel (view state, `set_active_layer`), else
+  the topmost hand layer that is not „aus früherer Aufnahme“, else the base; with a capture layer but no usable hand
+  layer, the first key makes a new hand layer in the same Undo step (P-7). In an additive layer a key stores
+  `(desired − below) / W`; keying is refused while the layer is muted or its weight is 0 (SO-1.1). Layer weight, mute,
+  channel / region weights and deleting a layer are one `AnimationCommand` each.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Optional
 
-from core.animation import DEFAULT_INTERP, Animation, Channel, Key
+from core.animation import DEFAULT_INTERP, Animation, AnimationLayer, Channel, Key
 
 from ..animation import channels as kinds
-from ..animation import curves
+from ..animation import layers as lay
+from ..capture import source as csrc
 
 #: `key_state` values (D2's three visible states plus D7's dead track).
 KEYED, ANIMATED, MODIFIED, DEAD, NONE = "keyed", "animated", "modified", "dead", "none"
+#: `set_active_layer(BASE)`: the diamond keys the base even when layers exist
+BASE = 0
+#: the name of a hand layer the app makes (`PROVISIONAL`)
+HAND_NAME = "Hand"
 
 TEXT_MORPH_VIEW = "Abspielen: nicht, während ein Morph-Ziel bearbeitet wird"
 #: kinds whose values pose the rig (the skin stage shows them): they decide the skin stage's C1 hold (§14.1: the gaze
@@ -78,6 +92,9 @@ class AnimationController:
         #: stage, since a keyed jaw or lid drives their weight through 0 % too (wired to the morph provider)
         self.driven_objects: Callable[[], frozenset] = frozenset
         self.held: bool = False
+        #: the layer the panel chose for keys (view state, never History): a layer id, `BASE`, or None = the rule in
+        #: the module docstring
+        self.active_layer_id: Optional[int] = None
         self._origin = self.frame
         self._elapsed = 0.0
 
@@ -93,27 +110,70 @@ class AnimationController:
         return Animation() if animation is None else animation
 
     def track(self, channel: Channel):
+        """The base track of `channel` (None = none)."""
         animation = self.animation
         return None if animation is None else animation.track(channel)
 
+    def _rest(self, channel: Channel) -> float:
+        kind = kinds.kind_of(channel)
+        return 0.0 if kind is None else float(kind.rest)
+
+    def value(self, channel: Channel, frame=None) -> float:
+        """The channel's evaluated value (base and layers, before the kind's clamp and rounding) at `frame` (default the
+        current one)."""
+        animation = self.animation
+        frame = self.frame if frame is None else frame
+        if animation is None:
+            return self._rest(channel)
+        return lay.value_at(animation, channel, frame, self._rest(channel))
+
+    def key_layer(self) -> Optional[AnimationLayer]:
+        """The layer the diamond keys now; None = the base (module docstring)."""
+        animation = self.animation
+        if animation is None or not animation.layers or self.active_layer_id == BASE:
+            return None
+        if self.active_layer_id is not None:
+            chosen = animation.layer(self.active_layer_id)
+            if chosen is not None and self.layer_usable(chosen):
+                return chosen
+        for layer in reversed(animation.layers):
+            if self.layer_usable(layer):
+                return layer
+        return None
+
+    def layer_usable(self, layer: AnimationLayer) -> bool:
+        """A layer that can take keys: keyed (not a capture), not „aus früherer Aufnahme“ (P-7)."""
+        return not layer.samples and not csrc.earlier_take(self.animation, layer)
+
+    def _key_track(self, channel: Channel):
+        layer = self.key_layer()
+        if layer is not None:
+            return layer.track(channel)
+        return self.track(channel)
+
     def key_frames(self, channel: Channel) -> tuple[int, ...]:
-        track = self.track(channel)
+        """The frames of the keys the diamond edits (the key layer's, else the base's)."""
+        track = self._key_track(channel)
         return () if track is None else tuple(key.frame for key in track.keys)
 
+    def animated(self, channel: Channel) -> bool:
+        """The channel has a base track or layer data (AD-053 §5.4)."""
+        return lay.has_data(self.animation, channel)
+
     def key_state(self, channel: Channel) -> str:
-        """`keyed` (a key at this frame, the control shows its value) · `animated` (a track, no key here, the control
-        shows the curve) · `modified` (the control differs from the curve here) · `dead` (a track that is not evaluated,
-        D7) · `none` (no track)."""
-        track = self.track(channel)
-        if track is None:
+        """`keyed` (a key of the key layer at this frame, the control shows its value) · `animated` (data, no key here,
+        the control shows the evaluated value) · `modified` (the control differs from it here) · `dead` (data that is
+        not evaluated, D7) · `none` (no data)."""
+        if not self.animated(channel):
             return NONE
         if not kinds.is_live(channel, self.targets):
             return DEAD
         kind = kinds.kind_of(channel)
         current = kind.read(channel, self.targets)
-        if not kind.same(current, kind.normalize(curves.evaluate(track.keys, self.frame))):
+        if not kind.same(current, kind.normalize(self.value(channel))):
             return MODIFIED
-        return KEYED if track.key_at(self.frame) is not None else ANIMATED
+        track = self._key_track(channel)
+        return KEYED if track is not None and track.key_at(self.frame) is not None else ANIMATED
 
     def joint_key_state(self, channels) -> str:
         """One diamond for several channels (the gaze pad's yaw and pitch, §14.2): the „weaker“ state wins
@@ -130,33 +190,32 @@ class AnimationController:
         return DEAD
 
     def track_rows(self) -> tuple:
-        """`(channel, label, live, key frames)` per track in the panel's order (insertion order, §3.1); a dead track is
+        """`(channel, label, live, key frames)` per animated channel in the panel's order (base tracks in insertion
+        order, §3.1, then the layers' channels); the key frames are the key layer's (else the base's). A dead channel is
         labelled by its kind and reference (D7: marked, never dropped)."""
         animation = self.animation
         if animation is None:
             return ()
         rows = []
-        for track in animation.tracks:
-            channel = track.channel
-            rows.append((channel, kinds.label(channel, self.targets), kinds.is_live(channel, self.targets),
-                         tuple(key.frame for key in track.keys)))
+        for channel in lay.channels(animation):
+            if channel.dead_object:
+                frames = ()
+            else:
+                track = self._key_track(channel)
+                frames = () if track is None else tuple(key.frame for key in track.keys)
+            rows.append((channel, kinds.label(channel, self.targets), kinds.is_live(channel, self.targets), frames))
         return tuple(rows)
 
     def live_morph_objects(self) -> frozenset:
-        """The objects with a live morph track (their mix is held while the timeline drives the frame)."""
-        animation = self.animation
-        if animation is None:
-            return frozenset()
-        return frozenset(track.channel.object for track in animation.tracks
-                         if track.channel.kind == kinds.MORPH and kinds.is_live(track.channel, self.targets))
+        """The objects with a live morph channel (their mix is held while the timeline drives the frame)."""
+        return frozenset(channel.object for channel in lay.channels(self.animation)
+                         if channel.kind == kinds.MORPH and kinds.is_live(channel, self.targets))
 
     def live_posing(self) -> bool:
-        animation = self.animation
         targets = self.targets
-        return animation is not None and any(
-            track.channel.kind in POSING_KINDS and kinds.is_live(track.channel, targets)
-            and kinds.kind_of(track.channel).posing(track.channel, targets)
-            for track in animation.tracks)
+        return any(channel.kind in POSING_KINDS and kinds.is_live(channel, targets)
+                   and kinds.kind_of(channel).posing(channel, targets)
+                   for channel in lay.channels(self.animation))
 
     # -- frame and playback (view state, never History) ----------------------------------------------------------------
 
@@ -179,6 +238,18 @@ class AnimationController:
         if changed or force:
             self.evaluate()
         return True
+
+    def follow(self, frame: int) -> None:
+        """The video drives the frame (AD-053 §5.8, the D8 amendment): its own clock is off, the C1 hold applies as
+        while scrubbing; time stands during a Weight Room stroke (as in `tick`)."""
+        if self.services.weight_stroking:
+            return
+        self.playing = False
+        self._hold_if_posing()
+        frame = self._clamp(frame)
+        if frame != self.frame:
+            self.frame = frame
+            self.evaluate()
 
     def step(self, delta: int) -> bool:
         return self.set_frame(self.frame + int(delta))
@@ -241,14 +312,14 @@ class AnimationController:
         """Applies every live track's value at the current frame (kind order; dead tracks skipped, D7). `only`: just
         these channels (a key edit re-shows its own curve and leaves the other controls' manual values alone, D2)."""
         animation = self.animation
-        if animation is None or not animation.tracks:
+        if animation is None or not (animation.tracks or animation.layers):
             return
         targets = self.targets
         grouped: dict[str, list] = {}
-        for track in animation.tracks:
-            if (only is None or track.channel in only) and kinds.is_live(track.channel, targets):
-                grouped.setdefault(track.channel.kind, []).append(
-                    (track.channel, curves.evaluate(track.keys, self.frame)))
+        for channel in lay.channels(animation):
+            if (only is None or channel in only) and kinds.is_live(channel, targets):
+                grouped.setdefault(channel.kind, []).append(
+                    (channel, lay.value_at(animation, channel, self.frame, self._rest(channel))))
         if not grouped:
             return
         self.evaluating = True
@@ -263,7 +334,7 @@ class AnimationController:
     def manual_edit(self, channel: Channel) -> None:
         """A control value is about to be set from outside the evaluator (the panel, the API): an animated control
         pauses playback (D2)."""
-        if self.evaluating or not self.playing or self.track(channel) is None:
+        if self.evaluating or not self.playing or not self.animated(channel):
             return
         self.pause(f"Pause bei Bild {self.frame}: Regler von Hand geändert")
 
@@ -282,7 +353,8 @@ class AnimationController:
         return self.key_channels((channel,))
 
     def key_channels(self, channels) -> bool:
-        """Keys several channels at the current frame as **one** History entry (the gaze pad's yaw and pitch, §14.2)."""
+        """Keys several channels at the current frame as **one** History entry (the gaze pad's yaw and pitch, §14.2),
+        in the key layer (module docstring) - a new hand layer first when a capture layer has none."""
         label = "Key"
         if self._refused(label):
             return False
@@ -298,22 +370,61 @@ class AnimationController:
                 return False
         before = self.animation
         after = Animation() if before is None else before
+        layer = self.key_layer()
+        made = None
+        if layer is None and self.active_layer_id != BASE and csrc.capture_layers(after):
+            after, layer = self.with_hand_layer(after)
+            made = layer.name
+        if layer is not None:
+            for channel in channels:
+                refusal = lay.key_refusal(layer, channel)
+                if refusal is not None:
+                    self.services.status(f"{label}: {refusal}")
+                    return False
         parts = []
         for channel in channels:
             kind = kinds.kind_of(channel)
-            track = after.track(channel)
-            existing = None if track is None else track.key_at(self.frame)
-            key = Key(self.frame, float(kind.read(channel, targets)),
-                      DEFAULT_INTERP if existing is None else existing.interp)
-            after = after.with_key(channel, key)
-            parts.append(f"{kind.label(channel, targets)} = {key.value:g}")
+            desired = float(kind.read(channel, targets))
+            if layer is None:
+                track = after.track(channel)
+                existing = None if track is None else track.key_at(self.frame)
+                after = after.with_key(channel, Key(self.frame, desired,
+                                                    DEFAULT_INTERP if existing is None else existing.interp))
+            else:
+                below = lay.value_at(after, channel, self.frame, self._rest(channel), below=layer.id)
+                track = layer.track(channel)
+                existing = None if track is None else track.key_at(self.frame)
+                stored = lay.key_value(layer, channel, desired, below)
+                layer = layer.with_key(channel, Key(self.frame, stored,
+                                                    DEFAULT_INTERP if existing is None else existing.interp))
+                after = after.with_layer(layer)
+            parts.append(f"{kind.label(channel, targets)} = {desired:g}")
         names = ", ".join(kinds.kind_of(channel).label(channel, targets) for channel in channels)
         if after == before:
             self.services.status(f"{label}: {names} bei Bild {self.frame} unverändert")
             return False
-        self._push(after, f"Key {names} Bild {self.frame}", channels)
-        self.services.status(f"{label}: {', '.join(parts)} bei Bild {self.frame}")
+        where = "" if layer is None else f" in „{layer.name}“"
+        self._push(after, f"Key {names} Bild {self.frame}{where}", channels)
+        note = f" (neue Ebene „{made}“)" if made else ""
+        self.services.status(f"{label}: {', '.join(parts)} bei Bild {self.frame}{where}{note}")
         return True
+
+    def with_hand_layer(self, animation: Animation, capture=None) -> tuple[Animation, AnimationLayer]:
+        """`animation` with a new (empty, additive) hand layer on top for `capture` (a capture layer; default the
+        topmost one) - the P-7 rule: keys made on two takes never share a layer. Pure; the caller pushes."""
+        if capture is None:
+            listed = csrc.capture_layers(animation)
+            capture = listed[-1][0] if listed else None
+        cs = None if capture is None else csrc.of(capture)
+        taken = {layer.name for layer in animation.layers}
+        name, k = HAND_NAME, 2
+        while name in taken:
+            name, k = f"{HAND_NAME} {k}", k + 1
+        source = "" if cs is None else csrc.HandSource(capture.id, cs.take_sha256, cs.take_name).to_text()
+        layer_id = animation.next_layer_id
+        animation = animation.with_new_layer(name, lay.ADD, source=source)
+        self.active_layer_id = layer_id
+        return animation, animation.layer(layer_id)
 
     def delete_key(self, channel: Channel) -> bool:
         """Removes the key at the current frame; the track's last key removes the track and leaves the current value
@@ -321,35 +432,142 @@ class AnimationController:
         return self.delete_keys((channel,))
 
     def delete_keys(self, channels) -> bool:
-        """Removes the keys at the current frame of every channel that has one, as one History entry."""
+        """Removes the keys at the current frame of every channel that has one in the key layer (else the base), as
+        one History entry."""
         label = "Key löschen"
         if self._refused(label):
             return False
         animation = self.animation
-        hits = [channel for channel in channels
-                if animation is not None and animation.track(channel) is not None
-                and animation.track(channel).key_at(self.frame) is not None]
+        layer = self.key_layer()
+        if layer is None:
+            hits = [channel for channel in channels
+                    if animation is not None and animation.track(channel) is not None
+                    and animation.track(channel).key_at(self.frame) is not None]
+        else:
+            hits = [channel for channel in channels
+                    if layer.track(channel) is not None and layer.track(channel).key_at(self.frame) is not None]
         if not hits:
             self.services.status(f"{label}: kein Key bei Bild {self.frame}")
             return False
         after = animation
         for channel in hits:
-            after = after.without_key(channel, self.frame)
+            if layer is None:
+                after = after.without_key(channel, self.frame)
+            else:
+                layer = layer.without_key(channel, self.frame)
+        if layer is not None:
+            after = after.with_layer(layer)
         names = ", ".join(kinds.label(channel, self.targets) for channel in hits)
         self._push(after, f"Key löschen {names} Bild {self.frame}", hits)
         self.services.status(f"{label}: {names} bei Bild {self.frame}")
         return True
 
     def delete_track(self, channel: Channel) -> bool:
-        """Removes a whole track (also a dead one, D7: only on request); the current value stays."""
+        """Removes a whole track (also a dead one, D7: only on request) - the base's, else the key layer's; the current
+        value stays."""
         label = "Spur löschen"
         if self._refused(label):
             return False
         animation = self.animation
-        if animation is None or animation.track(channel) is None:
+        if animation is not None and animation.track(channel) is not None:
+            self._push(animation.without_track(channel), f"{label} {channel.kind}", (channel,))
+            return True
+        layer = self.key_layer()
+        track = None if layer is None else layer.track(channel)
+        if track is None:
             self.services.status(f"{label}: keine Spur")
             return False
-        self._push(animation.without_track(channel), f"{label} {channel.kind}", (channel,))
+        for key in track.keys:
+            layer = layer.without_key(channel, key.frame)
+        self._push(animation.with_layer(layer), f"{label} {channel.kind} in „{layer.name}“", (channel,))
+        return True
+
+    # -- layers (AD-053 §5.4; one History entry each) ------------------------------------------------------------------
+
+    def set_active_layer(self, layer_id) -> bool:
+        """Which layer the diamond keys (view state, no Undo): a keyed layer's id, `BASE`, or None (the rule)."""
+        animation = self.animation
+        if layer_id not in (None, BASE):
+            layer = None if animation is None else animation.layer(int(layer_id))
+            if layer is None:
+                return False
+            if not self.layer_usable(layer):
+                self.services.status("Ebene: eine Aufnahme-Ebene oder eine aus früherer Aufnahme nimmt keine Keys")
+                return False
+            layer_id = int(layer_id)
+        if self.active_layer_id == layer_id:
+            return False
+        self.active_layer_id = layer_id
+        return True
+
+    def _layer_edit(self, layer_id: int, label: str):
+        if self._refused(label):
+            return None
+        animation = self.animation
+        layer = None if animation is None else animation.layer(int(layer_id))
+        if layer is None:
+            self.services.status(f"{label}: keine Ebene {layer_id}")
+        return layer
+
+    def set_layer_weight(self, layer_id: int, weight: float) -> bool:
+        """A layer's strength (0…1), one History entry (the panel commits on release)."""
+        layer = self._layer_edit(layer_id, "Ebenen-Stärke")
+        if layer is None:
+            return False
+        try:
+            changed = replace(layer, weight=min(max(float(weight), 0.0), 1.0))
+        except (TypeError, ValueError) as error:
+            self.services.status(f"Ebenen-Stärke: {error}")
+            return False
+        if changed == layer:
+            return False
+        self._push(self.animation.with_layer(changed), f"Ebene „{layer.name}“: Stärke {changed.weight:.0%}")
+        return True
+
+    def set_layer_muted(self, layer_id: int, muted: bool) -> bool:
+        layer = self._layer_edit(layer_id, "Ebene stumm")
+        if layer is None or layer.muted == bool(muted):
+            return False
+        changed = replace(layer, muted=bool(muted))
+        self._push(self.animation.with_layer(changed),
+                   f"Ebene „{layer.name}“ {'stumm' if muted else 'wieder an'}")
+        return True
+
+    def set_channel_weights(self, layer_id: int, weights: dict, description: str) -> bool:
+        """Several channels' weights in one layer as one History entry (a region = all its channels, AD-053 §10)."""
+        layer = self._layer_edit(layer_id, "Kanal-Stärke")
+        if layer is None:
+            return False
+        changed = layer
+        try:
+            for channel, weight in weights.items():
+                changed = changed.with_channel_weight(channel, min(max(float(weight), 0.0), 1.0))
+        except (TypeError, ValueError) as error:
+            self.services.status(f"Kanal-Stärke: {error}")
+            return False
+        if changed == layer:
+            return False
+        self._push(self.animation.with_layer(changed), description)
+        return True
+
+    def delete_layer(self, layer_id: int) -> bool:
+        layer = self._layer_edit(layer_id, "Ebene löschen")
+        if layer is None:
+            return False
+        if self.active_layer_id == layer.id:
+            self.active_layer_id = None
+        self._push(self.animation.without_layer(layer.id), f"Ebene „{layer.name}“ gelöscht")
+        self.services.status(f"Ebene „{layer.name}“ gelöscht (Strg+Z holt sie zurück)")
+        return True
+
+    def commit(self, after: Optional[Animation], description: str) -> bool:
+        """Another part of the app (the capture import, a binding) replaces the document as one History entry; every
+        curve is shown again. False = refused (an interaction runs) or nothing changed."""
+        if self._refused(description):
+            return False
+        if after == self.animation:
+            return False
+        self._push(after, description)
         return True
 
     def set_settings(self, **changes) -> bool:
@@ -402,6 +620,7 @@ class AnimationController:
         set the saved frame afterwards, `view_state`)."""
         self.playing = False
         self.release_hold()
+        self.active_layer_id = None
         self.frame = self.settings().start
         self.evaluate()
 

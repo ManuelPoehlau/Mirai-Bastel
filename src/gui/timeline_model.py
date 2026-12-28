@@ -66,7 +66,7 @@ def timeline_state(app) -> TimelineState:
     for channel, label, live, frames in app.animation_tracks():
         if live:
             ticks.update(frames)
-        else:
+        elif channel.kind != "expression":  # AD-053 SO-1.5: an expression without a Gollum target waits, it is not dead
             dead.append((channel, label))
     owner = app.interaction_owner
     return TimelineState(

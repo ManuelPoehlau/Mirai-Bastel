@@ -682,19 +682,26 @@ class PerformerRoom:
         job = self.worker.job
         if job is not None and job.key == key:
             return
-        asset = self.current_asset()
-        prof = self.profile
-        solver = self.solver()
+        self.worker.request(self.analysis_job(key, self.current_asset(), self.profile, self.solver().names))
+        self.strip = None
+        self._strip_cells = {}
+
+    def analysis_job(self, key: tuple, asset, profile: pf.PerformerProfile, names: tuple) -> an.Job:
+        """A whole-take job for `asset` with `profile` and this room's options (smoothing, prior, solve settings) -
+        the strip's, and the capture import's (AD-053 §13 slice 3: the same solve, so the curves match the strip)."""
+        settings = self.settings()
         prior = None
         if self.prior:
             s = self._scores_of(asset)
-            prior = None if s is None else s[:, [INDEX[n] for n in solver.names]]
-        self.worker.request(an.Job(key, asset.points, asset.t_ms, asset.face, asset.matrix, asset.resolution,
-                                   asset.median_dt_ms, self.smooth, self._filtered.get(key[0]), prof.depth_k,
-                                   prof.neutral, prof.solve_shapes(self.settings().carry), prof.noise, solver.names,
-                                   self.settings(), prior))
-        self.strip = None
-        self._strip_cells = {}
+            prior = None if s is None else s[:, [INDEX[n] for n in names]]
+        return an.Job(key, asset.points, asset.t_ms, asset.face, asset.matrix, asset.resolution, asset.median_dt_ms,
+                      self.smooth, self._filtered.get(self._asset_key(asset)), profile.depth_k, profile.neutral,
+                      profile.solve_shapes(settings.carry), profile.noise, tuple(names), settings, prior)
+
+    def names_of(self, profile: pf.PerformerProfile) -> tuple[str, ...]:
+        """The names of the chosen set (16 / 33) that `profile` has picked, in the set's order."""
+        picked = set(profile.picked())
+        return tuple(n for n in SETS[self.set_size] if n in picked)
 
     @property
     def strip_busy(self) -> bool:

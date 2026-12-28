@@ -55,6 +55,7 @@ class Result:
     filtered: Optional[np.ndarray] = None  # the filtered landmarks when this job filtered them
     error: Optional[str] = None
     seconds: float = 0.0
+    jaw_deg: np.ndarray = None  # (F,) the jaw's opening angle per row (the capture import's jaw, AD-053 §6.3)
 
 
 def run(job: Job, cancel: threading.Event, progress=lambda f: None) -> Result:
@@ -72,24 +73,27 @@ def run(job: Job, cancel: threading.Event, progress=lambda f: None) -> Result:
     solver = Solver(job.neutral, job.shapes, job.names, job.settings)
     W = np.zeros((len(rows), solver.K))
     G = np.zeros((len(rows), len(gap.REGIONS)), dtype=np.float32)
+    J = np.zeros(len(rows))
     for s in range(0, len(rows), CHUNK):
         if cancel.is_set():
             raise Cancelled
         chunk = rows[s:s + CHUNK]
-        X = np.stack([prep.frame(pts[r], job.matrices[r], job.resolution, job.depth_k, job.neutral).residual
-                      for r in chunk])
+        frames = [prep.frame(pts[r], job.matrices[r], job.resolution, job.depth_k, job.neutral) for r in chunk]
+        X = np.stack([fr.residual for fr in frames])
         P = None if job.prior is None else job.prior[chunk]
         w, rebuilt = solver.fit(X, P)
         W[s:s + len(chunk)] = w
         G[s:s + len(chunk)] = gap.region_gaps(X, rebuilt, job.noise, job.neutral)
+        J[s:s + len(chunk)] = [fr.jaw_deg for fr in frames]
         progress((s + len(chunk)) / max(len(rows), 1))
-    return Result(job.key, rows, W, G, filtered, seconds=time.perf_counter() - t0)
+    return Result(job.key, rows, W, G, filtered, seconds=time.perf_counter() - t0, jaw_deg=J)
 
 
 class AnalysisWorker:
     """At most one running job and one pending one; `poll` on the main thread hands back a finished result."""
 
-    def __init__(self) -> None:
+    def __init__(self, name: str = "performer") -> None:
+        self._name = name
         self._executor: Optional[concurrent.futures.ThreadPoolExecutor] = None
         self._future: Optional[concurrent.futures.Future] = None
         self._cancel: Optional[threading.Event] = None
@@ -111,7 +115,7 @@ class AnalysisWorker:
 
     def _start(self, job: Job) -> None:
         if self._executor is None:
-            self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="performer")
+            self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix=self._name)
         self._cancel, self.job, self.progress = threading.Event(), job, 0.0
         cancel = self._cancel
 

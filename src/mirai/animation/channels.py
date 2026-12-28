@@ -31,6 +31,9 @@ JAW_OPEN = "jaw.open"
 LID = "lid"
 GAZE = "gaze"
 MORPH = "morph"
+#: AD-053 §5.4 (SO-1.5): a capture's weight of an expression that has no Gollum target yet - `(name,)`, object = the
+#: head. No kind evaluates it (not live, kept, D7); binding a target converts the channel to `morph (layer_id,)`.
+EXPRESSION = "expression"
 
 #: Evaluation order of the kinds (§7: jaw → lids → morph → gaze); unknown kinds are never evaluated.
 ORDER = (JAW_OPEN, LID, MORPH, GAZE)
@@ -64,6 +67,10 @@ def morph_channel(object_id, layer_id) -> Channel:
 
 class _Kind:
     """Shared defaults: integer values compared exactly, one setter call per track."""
+
+    #: the value without any track (AD-053 §5.4: what a layer is laid over when no base track exists; never the
+    #: control's current value)
+    rest = 0
 
     def same(self, a, b) -> bool:
         return a == b
@@ -203,6 +210,7 @@ class GazeKind(_Kind):
     „Ziel“ angles: evaluating a live gaze track sets the gaze mode „Ziel“."""
 
     kind = GAZE
+    rest = 0.0  # 0° / 0° in mode „Ziel“ (evaluating a gaze channel sets „Ziel“, SO-1)
 
     @staticmethod
     def axis(channel: Channel):
@@ -331,6 +339,8 @@ def label(channel: Channel, targets) -> str:
     kind = kind_of(channel)
     if kind is None:
         ref = " ".join(str(item) for item in channel.ref)
+        if channel.kind == EXPRESSION:
+            return f"Ausdruck {ref} (noch kein Gollum-Ziel)"
         return f"{channel.kind} {ref}".strip() + " (unbekannt)"
     if is_live(channel, targets):
         return kind.label(channel, targets)

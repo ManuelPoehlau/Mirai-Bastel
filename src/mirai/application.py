@@ -147,7 +147,8 @@ from .symmetry import mirrored_selection
 from .symmetry_display import SymmetryDisplay
 from .resymmetrize import ResymPlan
 from .animation.channels import gaze_channels, jaw_channel, lid_channel, morph_channel
-from .controllers.animation import AnimationController
+from .controllers.animation import BASE as ANIMATION_BASE, TEXT_MORPH_VIEW, AnimationController
+from .controllers.capture import CaptureController, CaptureHost, SolveSource
 from .controllers.services import AppServices
 from .controllers.gestures import (
     CONSTRAINT_ONE_SHOT,
@@ -776,7 +777,9 @@ class Application:
             rest_view=self._face_map_rest_view, restore_view=self._face_map_restore_view,
             set_jaw_percent=self._face_map_jaw, set_jaw_corrective=self._face_map_corrective,
             jaw_corrective_names=self._face_map_corrective_names, face_mesh=lambda: self._face_mesh,
-            shown_surface=self._query_cage, close=lambda: self.close_face_map()))
+            shown_surface=self._query_cage, close=lambda: self.close_face_map(),
+            capture_binding=lambda head, bound: self._capture.binding_command(head, bound),
+            capture_changed=self._animation.after_history))
         # The Brush Mode (Manu 2026-11-29, M1): its session in the slot, the per-brush settings and the button-free stroke.
         self._brush = BrushModeController(self._services, self._gestures)
         # The LookDev room (AD-038 §2): view configuration + session studio and materials; no interaction session.
@@ -799,6 +802,18 @@ class Application:
             face_mesh=lambda: self._face_mesh, seek_seconds=self._performer_seek,
             video_range_seconds=self._performer_lane_range))
         self._performer_overlays = None  # (tracked wire, rebuilt wire, gap points) while the room is open
+        # AD-053 slice 3: the capture import (the performer room's whole-take solve on a worker of its own; one
+        # AnimationCommand through the animation controller) and the video ↔ timeline sync (§5.8)
+        self._capture = CaptureController(self._services, CaptureHost(
+            face_mesh=lambda: self._face_mesh, video=lambda: self._likeness_room.session.video,
+            video_range_seconds=self._performer_lane_range, solve_source=self._capture_solve_source,
+            bindings=self._face_map.capture_bindings, has_eyes=lambda: self._objects.gaze_frame() is not None,
+            rig=lambda: self.scene.rig, animation=lambda: self.scene.animation,
+            with_hand_layer=self._animation.with_hand_layer, commit=self._animation.commit,
+            set_channel_weights=self._animation.set_channel_weights, follow=self._animation.follow,
+            frame=lambda: self._animation.frame, play_video=self._capture_play_video,
+            resume_clock=self._animation.play,
+            blocked=lambda: TEXT_MORPH_VIEW if self._morph.view is not None else None))
         # WP-KNIFE-01 UX2b: any Shift key held, as the window reports it
         # (`set_shift_held`). Only the Knife's hover reads it (the midpoint before
         # the click); a click keeps deciding by its press modifiers (A2, AD-019).
@@ -1028,6 +1043,7 @@ class Application:
         self.skin.attach(self.viewport)  # a load starts at rest (the pose is not saved, AD-028 §6)
         self._skeleton.reset()
         self._animation.reset()  # AD-046: stopped at the scene's start frame, its curves shown (a view section may move it)
+        self._capture.reset()  # AD-053 slice 3: no running import, the video drives nothing yet
         self._weight_view_follow()  # the view stays on across a load; the new scene's current bone is shown
         self._morph.ab.clear()
         self._morph.solo_restore.clear()
@@ -1889,6 +1905,83 @@ class Application:
             raise ValueError(f"unknown performer action {name!r}")
         self._performer_tick()
         return done
+
+    # -- AD-053 slice 3: the capture layer (import, layers, regions, video sync; names `PROVISIONAL`) -----------------
+
+    @property
+    def capture(self) -> CaptureController:
+        """The capture controller (read by the panel „Aufnahme“)."""
+        return self._capture
+
+    @property
+    def animation_key_layer(self):
+        """The layer the diamond keys now (`core.animation.AnimationLayer`), None = the base."""
+        return self._animation.key_layer()
+
+    @property
+    def animation_active_layer(self):
+        """The panel's choice for keys: a layer id, `ANIMATION_BASE` (0) or None (the rule)."""
+        return self._animation.active_layer_id
+
+    def capture_action(self, name: str, *args) -> bool:
+        """The panel „Aufnahme“'s buttons, one call each: ``import`` ([start frame]: „Aufnahme importieren“),
+        ``resolve`` (layer id: „Neu rechnen“), ``retake`` (layer id: „Aufnahme ersetzen“), ``cancel``, ``sync`` (bool),
+        ``start_frame`` (frame or None) - those are view state or start a solve; one Undo step each: ``layer_weight``
+        (id, 0…1), ``layer_muted`` (id, bool), ``delete_layer`` (id), ``region_weight`` (id, region, 0…1); and
+        ``key_layer`` (id, `ANIMATION_BASE` or None: where the diamond keys, view state)."""
+        capture = self._capture
+        if name == "import":
+            return capture.import_take(*args)
+        if name == "resolve":
+            return capture.resolve(args[0])
+        if name == "retake":
+            return capture.retake(args[0])
+        if name == "cancel":
+            return capture.cancel()
+        if name == "sync":
+            return capture.set_sync(args[0])
+        if name == "start_frame":
+            value = args[0]
+            capture.start_frame = None if value is None else int(value)
+            return True
+        if name == "layer_weight":
+            return self._animation.set_layer_weight(args[0], args[1])
+        if name == "layer_muted":
+            return self._animation.set_layer_muted(args[0], args[1])
+        if name == "delete_layer":
+            return self._animation.delete_layer(args[0])
+        if name == "region_weight":
+            return capture.set_region_weight(args[0], args[1], args[2])
+        if name == "key_layer":
+            return self._animation.set_active_layer(args[0])
+        raise ValueError(f"unknown capture action {name!r}")
+
+    def _capture_solve_source(self):
+        """The performer side of an import (`controllers.capture`): the performer room's profile, else the one loaded
+        in „Gesicht zuordnen“; the room's set and options."""
+        room = self._performer
+        profile = room.profile if room.profile is not None else self._face_map.performer_profile
+        if profile is None:
+            return ("erst ein Darsteller-Profil: im Raum „Darsteller“ (Bewegungs-Aufnahme oder „Profil laden“) oder "
+                    "unter „Gesicht zuordnen“ > „Darsteller-Profil laden“")
+        names = room.names_of(profile)
+        if not names:
+            return f"das Darsteller-Profil hat in Satz {room.set_size} noch keinen gewählten Ausdruck"
+        return SolveSource(profile, names, lambda key, asset: room.analysis_job(key, asset, profile, names),
+                           room.set_size, room.smooth)
+
+    def _capture_play_video(self) -> bool:
+        """The synced timeline's play (AD-053 §5.8): the video plays - only while looking through its camera (AD-047
+        §6); False = it cannot here (the timeline plays on its own clock)."""
+        session = self._likeness_room.session
+        video = session.video
+        if video is None or not video.loaded:
+            return False
+        if video.playing:
+            return True
+        if session.view is None or session.view.index != session.video_camera:
+            return False
+        return video.play()
 
     def _performer_seek(self, seconds: float) -> bool:
         video = self._likeness_room.session.video
@@ -3381,7 +3474,8 @@ class Application:
 
     @property
     def animation_playing(self) -> bool:
-        return self._animation.playing
+        """The timeline plays: on its own clock, or the video drives it (AD-053 §5.8)."""
+        return self._animation.playing or self._capture.driving
 
     def animation_settings(self):
         """FPS, start, end and loop (`core.animation.Animation`; the defaults while the scene has no animation)."""
@@ -3389,26 +3483,47 @@ class Application:
 
     def set_animation_frame(self, frame) -> bool:
         """The timeline's frame (scrub, field): clamped to start…end, pauses playback, re-evaluates the curves. View
-        state, no Undo step."""
-        return self._animation.set_frame(frame)
+        state, no Undo step. While synced (AD-053 §5.8) the video follows with coalesced seeks."""
+        done = self._animation.set_frame(frame)
+        if done:
+            self._capture.timeline_moved(self._animation.frame, exact=False)
+        return done
+
+    def end_animation_scrub(self, frame) -> bool:
+        """The timeline's scrub released over `frame`: while synced, the video's exact seek there."""
+        done = self._animation.set_frame(frame)
+        if done:
+            self._capture.end_scrub(self._animation.frame)
+        return done
 
     def step_animation(self, delta: int) -> bool:
-        """One frame (or `delta`) forward / back; view state."""
-        return self._animation.step(delta)
+        """One frame (or `delta`) forward / back; view state (synced: the video's exact seek)."""
+        done = self._animation.step(delta)
+        if done:
+            self._capture.timeline_moved(self._animation.frame, exact=True)
+        return done
 
     def jump_animation(self, to_end: bool) -> bool:
-        """To the start or the end frame; view state."""
-        return self._animation.jump(to_end)
+        """To the start or the end frame; view state (synced: the video's exact seek)."""
+        done = self._animation.jump(to_end)
+        if done:
+            self._capture.timeline_moved(self._animation.frame, exact=True)
+        return done
 
     def play_animation(self) -> bool:
-        """Real-time playback with frame skipping (D8); refused while a morph target's editing view is open (D12)."""
+        """Real-time playback with frame skipping (D8); refused while a morph target's editing view is open (D12).
+        Synced with a video (AD-053 §5.8) the video plays and the timeline follows it - only while looking through the
+        video's camera (AD-047 §6); otherwise the timeline's own clock."""
+        synced = self._capture.timeline_play()
+        if synced is not None:
+            return synced
         return self._animation.play()
 
     def pause_animation(self) -> bool:
-        return self._animation.pause()
+        return self._capture.timeline_pause() or self._animation.pause()
 
     def toggle_animation_play(self) -> bool:
-        return self._animation.toggle_play()
+        return self.pause_animation() if self.animation_playing else self.play_animation()
 
     def set_animation_settings(self, **changes) -> bool:
         """`fps`, `start`, `end`, `loop` (E2): one Undo step; refused (status) for invalid values."""
@@ -8431,6 +8546,8 @@ class Application:
             self._likeness_room.video_step()  # AD-047 §8: the backend (GL current) after the frame with the status line
         if self._likeness_room.session.video is not None and self._likeness_room.video_tick():
             self._push_backdrop()  # AD-047 §8: a new video frame in the camera view - a new backdrop serial
+        self._capture.frame()  # AD-053 slice 3: a finished import solve is applied here, on the main thread
+        self._capture.sync_tick()  # AD-053 §5.8: the timeline follows the video's frame (only while synced)
         if self._face_mesh is not None:
             self._face_mesh_tick()  # AD-050 §5: the mesh follows the video's time (after its new frame)
         if self._performer.open:
@@ -8486,6 +8603,7 @@ class Application:
         self.remove_face_mesh(status=False)
         self._performer_detach()
         self._performer.shutdown()
+        self._capture.shutdown()
         chain = self._skeleton.chain
         if chain is not None:
             chain.end(quiet=True)

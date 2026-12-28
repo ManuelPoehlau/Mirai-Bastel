@@ -261,7 +261,8 @@ def test_smoothing_comes_from_the_worker_and_changes_nothing_on_a_clean_take(app
     before = room.view.weights["mouthSmileLeft"]
     assert not room.gaps_on
     assert app.performer_action("option", "smooth", True)
-    assert not room.filtered_ready() and room.filter_progress == 0.0
+    # Not ready until a tick takes the result; the worker's progress itself races the test (it may already be done).
+    assert not room.filtered_ready()
     _ticks(app, 1)
     room.filter_worker.wait(60)
     _ticks(app, 2)

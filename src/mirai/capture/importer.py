@@ -1,0 +1,211 @@
+"""A solved take becomes a capture layer's sampled tracks (AD-053 §5.4, §6.2, §6.3; P-10). Pure: arrays in, values out.
+
+The worker (`performer.analysis.run`, the strip's own whole-take solve) gives one weight per active expression and the
+jaw's opening angle for every take row with a face; this module puts them, and the gaze and lid values of the take's
+CSV, on the animation's frame grid:
+
+- **Time, not index** (§5.8): animation frame `start + i` ↔ take time `offset_s + i / fps` (seconds; the take's own
+  real times, VFR safe). A value between two take rows is linear in time; rows without a face hold the last good
+  value (the first good one before any). The take covers `floor((last − offset) · fps) + 1` frames.
+- **Expressions** (§6.2): weight × 100, whole percent (D4: 1 % of a 1 cm target is 0.1 mm, below MediaPipe's noise).
+  A name bound in the character set (§5.3) goes to `morph (layer_id,)` on the head; an unbound one to `expression
+  (name,)` on the head (SO-1.5: kept, not live, converted when a target is bound).
+- **Jaw** (§6.3): the angle of the existing jaw split as a fraction of each jaw control's captured „Offen“ angle
+  (`face_retarget.jaw.gollum_fraction`: the same angle as the performer), 0…100 %.
+- **Lids and gaze** (§6.3, P-10, the mappings of ``experiments/face_tracking_mediapipe/track_to_keys.py`` promoted):
+  per eye `blink % = 100 · clamp((closure − open) / (closed − open))` from the landmark closure, the viewer's left eye
+  on the eye bone with the left side token (Manu 2026-12-17), 0 % on a frame without a face; the gaze `yaw = gain ·
+  gaze_x` (and `pitch = gain_y · gaze_y` when asked), held while a lid is closed, the eye is narrower than
+  `min_eye_px` or no face was found (widened by `hold_pad` frames), then a centred moving average over `gaze_smooth`
+  frames, clamped to the pad. Constants as in the script (`PROVISIONAL`).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from core.animation import Channel, SampledTrack
+
+from .. import jaw_controls
+from ..animation import channels as kinds
+from ..face_retarget.jaw import gollum_fraction
+from ..lid_controls import name_side_sign
+
+
+@dataclass(frozen=True)
+class Options:
+    fps: float
+    start: int
+    offset_s: float = 0.0
+    gaze: bool = True
+    pitch: bool = False  # the vertical gaze is less reliable (the script's report §12.8): off by default
+    gain: float = 35.0
+    gain_y: float = 20.0
+    hold_closure: float = 0.35
+    min_eye_px: float = 10.0
+    hold_pad: int = 2
+    gaze_smooth: int = 3
+    lid_open: float = 0.10
+    lid_closed: float = 0.85
+    pad_degrees: tuple = (45.0, 35.0)
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What an import writes into its capture layer."""
+
+    samples: tuple[SampledTrack, ...]
+    frames: int
+    bound: tuple[str, ...] = ()
+    unbound: tuple[str, ...] = ()
+    expressions: dict = field(default_factory=dict)  # int LayerId -> expression name
+    notes: tuple[str, ...] = ()
+
+    @property
+    def end(self) -> int:
+        return self.samples[0].end if self.samples else 0
+
+
+def frame_times(last_s: float, fps: float, offset_s: float) -> np.ndarray:
+    """The take times (s) of the animation frames `start`, `start + 1`, … the take covers (at least one)."""
+    n = max(1, int(math.floor((last_s - offset_s) * fps + 1e-9)) + 1)
+    return offset_s + np.arange(n) / float(fps)
+
+
+def held(values: np.ndarray) -> np.ndarray:
+    """NaN replaced by the last good value (the first good one before any); all NaN -> zeros."""
+    v = np.asarray(values, dtype=np.float64).copy()
+    good = np.isfinite(v)
+    if not good.any():
+        return np.zeros_like(v)
+    idx = np.where(good, np.arange(len(v)), -1)
+    np.maximum.accumulate(idx, out=idx)
+    first = int(np.argmax(good))
+    idx[idx < 0] = first
+    return v[idx]
+
+
+def resample(times_s: np.ndarray, values: np.ndarray, ts: np.ndarray) -> np.ndarray:
+    """`values` per take row (NaN = no value) at the times `ts`: held over missing rows, linear in time between rows,
+    held at the ends."""
+    return np.interp(ts, times_s, held(values))
+
+
+def _moving_average(v: np.ndarray, width: int) -> np.ndarray:
+    if width <= 1 or len(v) == 0:
+        return v
+    h = width // 2
+    c = np.concatenate([[0.0], np.cumsum(v)])
+    i = np.arange(len(v))
+    lo, hi = np.maximum(0, i - h), np.minimum(len(v), i + h + 1)
+    return (c[hi] - c[lo]) / (hi - lo)
+
+
+def _widen(bad: np.ndarray, pad: int) -> np.ndarray:
+    if pad <= 0 or not bad.any():
+        return bad
+    out = bad.copy()
+    for d in range(1, pad + 1):
+        out[d:] |= bad[:-d]
+        out[:-d] |= bad[d:]
+    return out
+
+
+def _hold_where(v: np.ndarray, bad: np.ndarray) -> np.ndarray:
+    w = v.astype(np.float64).copy()
+    w[bad] = np.nan
+    return held(w) if (~bad).any() else v
+
+
+def _whole(values: np.ndarray) -> tuple:
+    return tuple(float(x) for x in np.rint(values))
+
+
+def plan(*, t_ms: np.ndarray, face: np.ndarray, rows: np.ndarray, weights: np.ndarray, jaw_deg: np.ndarray,
+         names: tuple, eyes, rig, head, bound: dict, opts: Options, has_eyes: bool = True,
+         last_s: float | None = None) -> Plan:
+    """The sampled tracks of one take (module docstring). `rows` / `weights` / `jaw_deg`: the solve's rows with a face
+    and their values; `eyes`: `track_csv.EyeColumns` or None; `head`: the head's ObjectId (None: no expression
+    channels); `bound`: expression name -> LayerId of its Gollum target; `last_s`: the last take time to cover (the
+    video lane's „Bis“; None = the take's end)."""
+    times = np.asarray(t_ms, dtype=np.float64) / 1000.0
+    n_rows = len(times)
+    end_s = float(times[-1]) if last_s is None else min(float(times[-1]), float(last_s))
+    ts = frame_times(max(end_s, opts.offset_s), opts.fps, opts.offset_s)
+    start = int(opts.start)
+    samples: list[SampledTrack] = []
+    notes: list[str] = []
+    expressions: dict = {}
+    bound_names, unbound_names = [], []
+    rows = np.asarray(rows, dtype=np.int64)
+
+    def per_row(column: np.ndarray) -> np.ndarray:
+        out = np.full(n_rows, np.nan)
+        out[rows] = column
+        return out
+
+    # the jaw (§6.3)
+    jaws = [c for c in (rig.jaw_controls if rig is not None else ()) if c.open_rotation is not None]
+    if rig is not None and rig.jaw_controls and not jaws:
+        notes.append("Kiefer: noch keine Offen-Pose übernommen - keine Kiefer-Werte")
+    if rows.size and jaws:
+        angle = resample(times, per_row(np.asarray(jaw_deg, dtype=np.float64)), ts)
+        for control in jaws:
+            open_deg = jaw_controls.angle_degrees(control.open_rotation)
+            pct = np.clip(100.0 * np.array([gollum_fraction(a, open_deg) for a in angle]), 0.0, 100.0)
+            samples.append(SampledTrack(kinds.jaw_channel(control.bone), start, _whole(pct)))
+    # the lids (P-10)
+    face_on_grid = resample(times, np.asarray(face, dtype=np.float64), ts) > 0.5
+    if eyes is not None and rig is not None:
+        for control in rig.lid_controls:
+            sign = name_side_sign(rig, control.eye)
+            if sign == 0:
+                notes.append(f"Lid-Regler an {rig.bone(control.eye).name!r}: kein Seiten-Token - ohne Lid-Werte")
+                continue
+            side = "L" if sign < 0 else "R"
+            if not eyes.has_lid(side):
+                continue
+            closure = resample(times, eyes.closure[side], ts)
+            span = opts.lid_closed - opts.lid_open
+            pct = np.clip((closure - opts.lid_open) / span, 0.0, 1.0) * 100.0
+            pct[~face_on_grid] = 0.0
+            samples.append(SampledTrack(kinds.lid_channel((control.eye, "blink")), start, _whole(pct)))
+    # the gaze (P-10)
+    if opts.gaze and eyes is not None and eyes.has_gaze and has_eyes:
+        no_face = ~(np.nan_to_num(eyes.face, nan=0.0) >= 0.5) | ~np.isfinite(eyes.gaze_x)
+        closed = np.maximum(np.nan_to_num(eyes.closure["L"]), np.nan_to_num(eyes.closure["R"])) > opts.hold_closure
+        small = np.isfinite(eyes.eye_width_px) & (eyes.eye_width_px < opts.min_eye_px)
+        bad_src = no_face | closed | small
+        bad = _widen(np.interp(ts, times, bad_src.astype(np.float64)) > 0.0, opts.hold_pad)
+        yaw_max, pitch_max = opts.pad_degrees
+        for column, axis, gain, limit, on in ((eyes.gaze_x, kinds.YAW, opts.gain, yaw_max, True),
+                                              (eyes.gaze_y, kinds.PITCH, opts.gain_y, pitch_max, opts.pitch)):
+            if not on:
+                continue
+            src = column.astype(np.float64).copy()
+            src[bad_src] = np.nan
+            v = np.interp(ts, times, held(src))
+            v = _hold_where(v, bad)
+            v = _moving_average(v, opts.gaze_smooth)
+            deg = np.clip(gain * v, -limit, limit)
+            samples.append(SampledTrack(Channel(kinds.GAZE, (axis,)), start, tuple(round(float(x), 3) for x in deg)))
+    # the expressions (§6.2)
+    if rows.size and names and head is None:
+        notes.append("Ausdrücke: ohne „Gesicht zuordnen“ kein Kopf - nur Kiefer, Lider und Blick")
+    elif rows.size:
+        W = np.asarray(weights, dtype=np.float64)
+        for k, name in enumerate(names):
+            pct = resample(times, per_row(W[:, k]), ts) * 100.0
+            layer_id = bound.get(name)
+            if layer_id is not None:
+                channel = kinds.morph_channel(head, layer_id)
+                expressions[int(layer_id)] = name
+                bound_names.append(name)
+            else:
+                channel = Channel(kinds.EXPRESSION, (name,), object=head)
+                unbound_names.append(name)
+            samples.append(SampledTrack(channel, start, _whole(pct)))
+    return Plan(tuple(samples), len(ts), tuple(bound_names), tuple(unbound_names), expressions, tuple(notes))

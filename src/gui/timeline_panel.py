@@ -89,6 +89,8 @@ class TimelinePanel:
             imgui.set_tooltip("Ziehen = Scrubben (Ansicht, kein Undo-Schritt); Marken = Keys")
         if changed and value != st.frame:
             app.set_animation_frame(value)
+        if imgui.is_item_deactivated():
+            app.end_animation_scrub(value)  # AD-053 §5.8: a synced video's exact seek on release
         a, b = imgui.get_item_rect_min(), imgui.get_item_rect_max()
         inset = imgui.get_style().grab_min_size * 0.5 + 2.0
         dl = imgui.get_window_draw_list()

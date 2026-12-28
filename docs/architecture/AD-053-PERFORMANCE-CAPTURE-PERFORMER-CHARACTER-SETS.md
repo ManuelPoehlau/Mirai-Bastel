@@ -1,7 +1,9 @@
 # AD-053 — Performance capture: performer set ↔ character set
 
 **Status:** ACCEPTED (2026-12-26, Manu: „P1-P12 wie empfohlen“; every row of §16 decided as its recommendation). **Slice 1
-built 2026-12-26** (implementation note §18); its Praxistest §14.1 is open; slices 2-5 not built. Proposed 2026-12-25. Second opinion
+built 2026-12-26** (implementation note §18); its Praxistest §14.1 is open. **Slice 2 built 2026-12-28** (§19), Praxistest
+§14.2 open. **Slice 3 built 2026-12-28** (§20: Core layers, format 24, import, video sync), Praxistest §14.3 open;
+slices 4-5 not built. Proposed 2026-12-25. Second opinion
 [DEVCHAT-001](../archive/performance_capture/reviews/AD-053_REVIEW_DEVCHAT_001.md) (planning project "Mirai Bastel",
 2026-12-25): ACCEPT WITH CHANGES; every required change is accepted and worked in (disposition §15).
 **Baseline:** `main` @ `f77a3148`. **Type:** C, Architecture Gate, docs only (M5: Discovery → Production after Manu).
@@ -783,13 +785,62 @@ Vorschläge für alle Ausdrücke machen lassen; ein Ziel (z. B. Lächeln links) 
 „Vorschlag übernehmen“ nur auf Wunsch. Eine Aufnahme als Vorschau auf Gollum abspielen (P-12; keine Keys,
 nichts gespeichert).
 
-### 14.3 Slice 3 (Umriss): Aufnahme importieren, Hand-Ebene, neue Aufnahme
+### 14.3 Slice 3: „Wird meine Aufnahme eine Gollum-Animation, die ich von Hand korrigieren kann?“ (ca. 30 Minuten)
 
-Test-Aufnahme in Mirai importieren, Video läuft synchron mit der Zeitleiste. **Ein umgeformtes Gollum-Ziel ändert das
-Aussehen, aber nicht das Timing** (die Kurve in der Zeitleiste bleibt gleich). An zwei Stellen von Hand korrigieren
-(Hand-Ebene), einmal bei halber Ebenen-Stärke (der Wert muss trotzdem genau stimmen). Region „Mund“ stumm schalten und
-wieder an. Dieselbe Aufnahme neu rechnen → **deine Handkorrektur bleibt**. Eine andere Aufnahme laden → die alte
-Hand-Ebene bleibt, ist als „aus früherer Aufnahme“ markiert, neue Korrekturen landen in einer neuen Hand-Ebene.
+**Vorbereitung.** Head_14 mit dem Charakter-Satz aus Slice 2: ein paar Ausdrücke einem Gollum-Ziel zugeordnet, ein paar
+noch ohne Ziel (die gehören zum Test). Dein Darsteller-Profil aus Slice 1. Zwei kurze Aufnahmen (je 20–60 Sekunden,
+frei spielen), jede mit Video, `.facemesh.npz` und `.csv` („Video analysieren“). **Wichtig:** Darts nennt jede Aufnahme
+`session.mkv`, und „Video analysieren“ überschreibt dann `session.facemesh.npz`. Lege jede Aufnahme mit ihren drei
+Dateien in einen eigenen Ordner (z. B. `recordings\take1\`, `recordings\take2\`), bevor du die nächste aufnimmst.
+Speichere erst eine Kopie von Head_14 (z. B. `Head_14_Aufnahme.mirai.json`). Eine Szene mit Aufnahme bleibt bei dir wie
+Head_14, nichts davon kommt ins Git (P-11).
+
+1. Mirai starten (`python src\main.py`), die Kopie laden, Arbeitsbereich „Animation“. Darsteller-Profil: im Abschnitt
+   „Darsteller“ öffnen und dein Profil laden, oder es ist unter „Gesicht zuordnen“ schon geladen. Die Einstellungen des
+   Darsteller-Abschnitts („Satz 33“, „Glätten“) gelten auch für den Import; „Glätten“ bitte an.
+2. Unter „Video und Face Mesh“ Aufnahme 1 laden (Video und `.facemesh.npz` aus `take1`). Abschnitt „Aufnahme“
+   aufklappen: oben stehen die geladene Aufnahme, das Profil und „Gollum-Ziele: N von 33 Ausdrücken zugeordnet“.
+3. **„Aufnahme importieren“** → ein Balken zeigt das Rechnen („Abbrechen“ geht). Danach stehen zwei Ebenen da:
+   „Hand“ (Hand-Korrektur) über „Aufnahme“, darunter die Regionen der Aufnahme. Ganz unten steht, welche Ausdrücke
+   noch kein Gollum-Ziel haben. `Strg+Z` nimmt den ganzen Import zurück, `Strg+Y` bringt ihn wieder.
+4. **Synchron:** durch die Kamera des Videos schauen, in der Zeitleiste Play. Video und Gollum laufen zusammen: Kiefer,
+   Lider, Blick und die zugeordneten Ausdrücke. Auf der Zeitleiste scrubben → das Video folgt. Auf der Videoleiste ein
+   Bild weiter → die Zeitleiste folgt. Am Ende: Loop an → beide fangen vorne an; Loop aus → beide halten. „Synchron mit
+   Video“ aus → beide laufen wieder getrennt. Kameraansicht verlassen und Play → die Zeitleiste spielt allein (das Video
+   spielt nur, während du durch seine Kamera schaust).
+5. **Aussehen, nicht Timing:** zu einem Bild, auf dem du lächelst; den Wert des Lächeln-Reglers merken. Das zugeordnete
+   Gollum-Ziel nachformen → Gollum sieht anders aus, der Regler zeigt bei diesem Bild denselben Wert.
+6. **Hand-Korrektur:** ein Bild, auf dem der Mund zu weit offen ist (z. B. Bild 50). Erst ein paar Bilder davor und
+   danach (z. B. 44 und 56) bei „Öffnen“ die Raute klicken, **ohne etwas zu ändern** (Anker: dort keine Korrektur). Dann
+   bei Bild 50 „Öffnen“ auf den gewünschten Wert und Raute. Abspielen: nur um Bild 50 herum ist der Mund weniger offen.
+   Die Keys landen in der Ebene „Hand“, die Aufnahme bleibt unberührt. (Ohne die Anker gilt eine einzelne Korrektur für
+   die ganze Aufnahme – so arbeiten Korrektur-Ebenen.)
+7. **Halbe Stärke:** Stärke der Ebene „Hand“ auf 50 %. Die erste Korrektur wirkt jetzt halb, das ist richtig so. Eine
+   zweite Stelle genauso korrigieren (Anker, dann der Wert): nach der Raute zeigt der Regler **genau** deinen Wert,
+   obwohl die Ebene nur halb wirkt.
+8. **Region stumm:** unter „Aufnahme“ „Mund stumm“ an → der Mund folgt der Aufnahme nicht mehr (der Kiefer schon, er ist
+   die eigene Region „Kiefer“); aus → wieder da. Jeder Klick ist ein Undo-Schritt.
+9. **Neu rechnen:** im Darsteller-Abschnitt „Glätten“ umschalten, dann bei der Ebene „Aufnahme“ „Neu rechnen“ → die
+   Kurven der Aufnahme ändern sich, deine Hand-Korrekturen bleiben auf ihren Bildern.
+10. **Andere Aufnahme:** Aufnahme 2 laden (Video und Face Mesh aus `take2`). Bei der Ebene „Aufnahme“ „Ersetzen“ → die
+    alte Hand-Ebene steht jetzt als „aus früherer Aufnahme“ da und nimmt keine Keys mehr; eine neue Ebene „Hand“ liegt
+    oben, neue Raute-Keys landen dort.
+11. **Ein Ausdruck bekommt sein Ziel:** unter „Gesicht zuordnen“ einem der freien Ausdrücke ein Gollum-Ziel geben
+    („Vorschlag übernehmen“ oder ein vorhandenes Ziel zuweisen). Im Abschnitt „Aufnahme“ wird die Liste der Ausdrücke
+    ohne Ziel kürzer, und Gollum spielt den Ausdruck jetzt mit, ohne neu zu rechnen. `Strg+Z` nimmt Zuordnung und
+    Umwandlung zusammen zurück.
+12. **Speichern und neu laden** → alle Ebenen, Stärken, stummen Regionen und Korrekturen sind da; Video und Face Mesh
+    kommen mit der Szene zurück (AD-047 §16), und es läuft wieder synchron.
+
+**Gut zu wissen.** Die Lider nutzen noch die festen Schwellen aus dem alten Skript, nicht deinen eigenen Bereich aus der
+Bewegungs-Aufnahme (§6.3, §20). Der Blick folgt nur zur Seite, nicht nach oben und unten (die Höhe ist unzuverlässiger).
+Die Kopfdrehung wird nicht übertragen (§17).
+
+**Was ich von dir wissen möchte (kurz genügt).**
+- Sieht der Import nach deiner Aufnahme aus (Timing, Mund, Blick, Lider)? Was springt oder zittert?
+- Bleibt es synchron, auch beim Scrubben und am Ende (Loop an / aus)?
+- Ist das Korrigieren über die Hand-Ebene verständlich (die Anker davor und danach)?
+- Was fehlt im Abschnitt „Aufnahme“, was stört?
 
 ### 14.4 Slice 4 (Umriss): Kombinations-Korrektur
 
@@ -1213,6 +1264,70 @@ bumped only on an actual change (`_changed()`, `enter()`, `load_performer_profil
 `topology_only_names()` reads that cache instead of hashing again. `test_character_rows_caches_classify_until_something_actually_changes`
 (`tests/test_face_map_characters.py`) pins it: repeated `character_rows()` / `topology_only_names()` calls spend no
 further `classify()` calls until a real mutation (`keep_character` in the test) bumps the version.
+
+---
+
+## 20. Slice 3 implementation note (2026-12-28)
+
+Built on branch `claude/project-thread-s2odz3` from `main` @ `c5b0981` (slice 2 + its panel fix), in a fresh project
+thread after Manu's „slice 3 angehen“ (2026-12-28). No Artist verdict on slice 2's Praxistest §14.2 or on the panel fix
+is recorded; slice 2 is therefore *not* treated as validated here.
+
+**Core (format 24)** as §5.4 specifies, names kept; the freeze record is in
+[CORE_V1_FREEZE §7.1](CORE_V1_FREEZE.md) („AD-053 slice 3, animation layers and sampled tracks, Core part“), with the
+twelve „first unknown version“ pins moved 24 → 25. Files without layers stay byte for byte as before (contract tests
+`tests/test_animation_layers_core.py`, 79).
+
+**Evaluation and keying (app).** `mirai.animation.layers` is pure: `value_at` (base or rest, then each layer in order:
+`replace v += W(s − v)`, `add v += W·a`, `W = weight · channel_weight`, muted and outside-`none` skipped; a per-animation
+index caches which layers drive a channel), `key_value` (`add`: `a = (desired − below) / W`; `replace`:
+`below + (desired − below) / W`), `key_refusal` (muted, `W = 0`, a sampled layer). The six readers §5.4 names
+(`evaluate`, `live_posing`, `live_morph_objects`, `key_state`, `track_rows`, `manual_edit`) read through it. **The key
+layer** is the one chosen in the panel („Keys hier“ / „Keys in der Basis“, view state, never saved), else the topmost
+usable hand layer, else the base; a key on a channel a capture layer drives, with no usable hand layer, makes a new hand
+layer in the same Undo step (`AnimationController.with_hand_layer`). Kind `expression` (`channels.EXPRESSION`) is
+known to the app only as „not live“, so the timeline does not list those channels as dead.
+
+**Import** (`mirai.capture`: `source` the `mirai-capture-source/1` JSON, `importer` the pure resample, `compose` the
+layer edits, `regions`, `track_csv`, `sync`; `controllers/capture.py` `CaptureController` behind a `CaptureHost` of
+callbacks, AD-027). The solve is the performer room's own whole-take job (`PerformerRoomController.analysis_job`: the
+same set, options and filtered-take cache as the room's strip; `performer.analysis.Result` now also carries the jaw
+angle), run on its own `AnalysisWorker` with progress and „Abbrechen“. Values: expressions × 100 whole percent (D4),
+bound names on `morph (layer_id,)`, unbound on `expression (name,)`; jaw `gollum_fraction` of each jaw control's „Offen“
+angle; **lids and gaze are the `track_to_keys.py` mappings promoted (P-10)** with the script's constants (lid open
+0.10 / closed 0.85; gaze yaw 35 · `gaze_x`, held while closed, narrow or faceless, ± 2 frames, moving average 3, clamped
+to 45° / 35°; pitch off by default) - §6.3's lid range from the performer's own ROM frames is **not** built yet (named
+deviation, open). One `AnimationCommand` per import / re-solve / re-take; re-solve keeps the take's part, offset and
+import fps (the samples stay on their frames); re-take needs another take (SHA-256) and puts the old hand layer to
+„aus früherer Aufnahme“ with a new hand layer above. Binding a target converts its `expression` channel to `morph`
+(`compose.convert_expressions`), bundled with the `FaceMappingCommand` in one `CompositeCommand`
+(`FaceMapHost.capture_binding`, both binding paths of slice 2). Region mute / weight writes all channels of a region in
+one step through `channel_weights` (`regions.REGIONS`: brows, lids, gaze, cheeks, nose, mouth, jaw). The script is
+archived (header of `track_to_keys.py`, `experiments/README.md`).
+
+**Video sync (§5.8)** is the AD-047 §17 addendum and the AD-046 D8 amendment; `CaptureController.sync_tick` runs after
+the video's tick and calls `AnimationController.follow(frame)`.
+
+**`PROVISIONAL` agent choices** (none confirmed by Manu): the take's identity is the face mesh's SHA-256, the video's
+identity its name and size; the offset is stored in seconds; the video lane's „Von“ / „Bis“ import that part of the take
+only; a scene without animation takes the take's whole fps; the jaw is its own region (muting „Mund“ keeps the jaw);
+region un-mute = 100 %; the profile comes from the performer room, else from „Gesicht zuordnen“; „Synchron mit Video“
+is on by default, session only; the first link never moves the timeline; an import is refused during an interaction; a
+changed scene fps is named on the capture row (§5.4) and the samples are not resampled.
+
+**Tests** (headless, synthetic only; Head_09 and a performer built from the canonical face): `test_animation_layers_core`
+(79), `test_animation_layers_eval` (21), `test_capture_import` (25), `test_capture_room` (19, incl. sync with the fake
+video backend), `test_gui_capture_window` (1, GL), and the **§11 scenario** `test_capture_scenario` (build the set →
+import with an unbound name → a hand key on a half-weight layer over a base key → Loop Insert on the head → Undo to the
+start / Redo to the end exact → save → load with renumbered ObjectIds → re-solve keeps the hand layer → second take →
+bind the unbound name in one step → sculpt a bound target, samples unchanged → delete a target and Undo; `face_regions`
+changes only by the Loop Insert). **Mutation checks, run by hand:** layer order reversed, `replace` as `W·s`, keying
+without `/ W`, `remapped` ignoring layers — each fails the scenario; the files were restored afterwards. Found on the
+way: `test_performer_room.py::test_smoothing_comes_from_the_worker…` (slice 1) failed 5 of 12 runs on `main` itself -
+it asserted the filter worker's progress was still 0 right after starting it; the assertion now checks only that the
+result is not taken before a tick.
+
+**Open:** Manu's Praxistest §14.3; §6.3's lid range from the performer's ROM; slices 4 and 5.
 
 ---
 

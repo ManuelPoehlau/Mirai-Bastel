@@ -2,7 +2,7 @@
 
 **Status:** FROZEN (with authorized exceptions; see §7.1)
 **Datum:** 2026-08-27
-**Revidiert:** 2026-12-13 (AD-048 slice 1: the four gaze kinds in `DRIVER_KINDS` / `GAZE_DRIVER_KINDS`, `LidControl.upper_follow` / `lower_follow`, format version 23); previously 2026-12-07 (AD-045 slice 2: `MorphDriver`, `DRIVER_KINDS`, `PointLayerInfo.driver`, format version 22); previously 2026-12-06 (AD-037 Phase 5: `PaintLayer.channel`, `PaintStack.channel_layers` / `channels`, format version 21); previously 2026-12-05 (AD-046: `core.animation` - `Animation`, `Track`, `Key`, `Channel` -, `Scene.animation` checked, format version 20); previously 2026-12-04 (AD-044 slice 1: `JawControl`, `Rig.jaw_controls`, the rotation validator shared with `LidControl`, format version 19); previously 2026-12-03 (AD-043 slice 1: `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`, format version 18); previously 2026-11-24 (AD-039 §9 S6: `RegionLook`, `SceneObject.look_regions`, format version 17); previously 2026-11-24 (AD-039 §10 S7: `LookMaps`, `LookMaterial.maps`, format version 16); previously 2026-11-21 (AD-038 §18 LD-2: `LookMaterial`, `SceneObject.look`, format version 15); previously 2026-11-18 (AD-037 Phase 1d: `PaintLayer`, `PaintStack`, `SceneObject.paint`, format version 14); previously 2026-11-18 (AD-036 slice 1: `SceneObject.bone`, format version 13); previously 2026-11-17 (AD-035 M1: `EyeSpec.sclera_texture`, format version 12); previously 2026-11-16 (Eye LookDev phase 4: `EyeIris`, `EyeLook.iris`, format version 11); previously 2026-11-16 (Eye LookDev phase 3: `EyeLook`, `EyeSpec.look`, format version 10); previously 2026-11-15 (AD-033 eyes: `EyeSpec`, `SceneObject.eye`, format version 9); previously 2026-11-02 (AD-028 skeleton and skinning: the WEIGHTS point-layer kind, `PackedWeights`, `BoneId`, `core.rig`, `Scene.rig: Rig | None`, format version 7); previously 2026-10-29 (AD-026 face-corner UVs on the Mesh, `SceneObject.texture`, format version 6); previously 2026-10-24 (object material: `ObjectMaterial`, `SceneObject.material`, format version 4); previously 2026-10-23 (object mirror pairs: `MirrorPair`, `Scene.mirror_pairs`, format version 3); previously 2026-10-21 (AD-023 §9: Mesh change journal, `MeshDeltaCommand`, vertex → edge index); previously 2026-10-15 (AD-021 M0: Scene objects, `ObjectId`, `Selection.objects`, format version 2); previously 2026-10-14 (AD-SYM-05 SS1: weighted transforms in the Core loop, `params["influence"]`); previously 2026-10-06 (WP Delete/Dissolve: `Mesh.dissolve_vertex/dissolve_edges/dissolve_faces` and `delete_vertices/delete_edges/delete_faces` added); previously 2026-10-01 (AD-017 K1 `Mesh.split_face` extension added, WP-KNIFE-00); previously 2026-09-24 (AD-SYM-02 symmetric Move extension added, WP-SYM-01 Slice 2); previously 2026-09-24 (AD-SYM-01 SymmetryDefinition extension added); previously 2026-09-22 (AD-017 split_edge(t) extension added); previously 2026-09-17 (AP-05 `add_edge()` precedent added; previously 2026-09-04, ADR-001 precedent added)
+**Revidiert:** 2026-12-28 (AD-053 slice 3: `core.animation` - `AnimationLayer`, `SampledTrack`, `Animation.layers` / `next_layer_id` -, format version 24); previously 2026-12-13 (AD-048 slice 1: the four gaze kinds in `DRIVER_KINDS` / `GAZE_DRIVER_KINDS`, `LidControl.upper_follow` / `lower_follow`, format version 23); previously 2026-12-07 (AD-045 slice 2: `MorphDriver`, `DRIVER_KINDS`, `PointLayerInfo.driver`, format version 22); previously 2026-12-06 (AD-037 Phase 5: `PaintLayer.channel`, `PaintStack.channel_layers` / `channels`, format version 21); previously 2026-12-05 (AD-046: `core.animation` - `Animation`, `Track`, `Key`, `Channel` -, `Scene.animation` checked, format version 20); previously 2026-12-04 (AD-044 slice 1: `JawControl`, `Rig.jaw_controls`, the rotation validator shared with `LidControl`, format version 19); previously 2026-12-03 (AD-043 slice 1: `LidControl`, `Rig.lid_controls`, the rig updates via `dataclasses.replace`, format version 18); previously 2026-11-24 (AD-039 §9 S6: `RegionLook`, `SceneObject.look_regions`, format version 17); previously 2026-11-24 (AD-039 §10 S7: `LookMaps`, `LookMaterial.maps`, format version 16); previously 2026-11-21 (AD-038 §18 LD-2: `LookMaterial`, `SceneObject.look`, format version 15); previously 2026-11-18 (AD-037 Phase 1d: `PaintLayer`, `PaintStack`, `SceneObject.paint`, format version 14); previously 2026-11-18 (AD-036 slice 1: `SceneObject.bone`, format version 13); previously 2026-11-17 (AD-035 M1: `EyeSpec.sclera_texture`, format version 12); previously 2026-11-16 (Eye LookDev phase 4: `EyeIris`, `EyeLook.iris`, format version 11); previously 2026-11-16 (Eye LookDev phase 3: `EyeLook`, `EyeSpec.look`, format version 10); previously 2026-11-15 (AD-033 eyes: `EyeSpec`, `SceneObject.eye`, format version 9); previously 2026-11-02 (AD-028 skeleton and skinning: the WEIGHTS point-layer kind, `PackedWeights`, `BoneId`, `core.rig`, `Scene.rig: Rig | None`, format version 7); previously 2026-10-29 (AD-026 face-corner UVs on the Mesh, `SceneObject.texture`, format version 6); previously 2026-10-24 (object material: `ObjectMaterial`, `SceneObject.material`, format version 4); previously 2026-10-23 (object mirror pairs: `MirrorPair`, `Scene.mirror_pairs`, format version 3); previously 2026-10-21 (AD-023 §9: Mesh change journal, `MeshDeltaCommand`, vertex → edge index); previously 2026-10-15 (AD-021 M0: Scene objects, `ObjectId`, `Selection.objects`, format version 2); previously 2026-10-14 (AD-SYM-05 SS1: weighted transforms in the Core loop, `params["influence"]`); previously 2026-10-06 (WP Delete/Dissolve: `Mesh.dissolve_vertex/dissolve_edges/dissolve_faces` and `delete_vertices/delete_edges/delete_faces` added); previously 2026-10-01 (AD-017 K1 `Mesh.split_face` extension added, WP-KNIFE-00); previously 2026-09-24 (AD-SYM-02 symmetric Move extension added, WP-SYM-01 Slice 2); previously 2026-09-24 (AD-SYM-01 SymmetryDefinition extension added); previously 2026-09-22 (AD-017 split_edge(t) extension added); previously 2026-09-17 (AP-05 `add_edge()` precedent added; previously 2026-09-04, ADR-001 precedent added)
 **Grundlage:** Hardening-Phasen A–E + Gesamtarchitektur-Review
 
 ## 1. Entscheidung
@@ -455,6 +455,46 @@ untouched: every existing signature's behaviour on a mesh without UVs (export: o
 vertex record shapes, point layers; (5) tests `tests/test_core_face_uvs.py` (every primitive incl. seams, journal
 exactness, file validation, random sequences against U1 and exact Undo), `tests/mesh_invariants.assert_uv_invariants`,
 `tests/test_obj_uvs.py`, `tests/test_point_layers.py` (the pinned export key list now ends with `"face_uvs"`).
+
+**Decision:** AD-053 slice 3, animation layers and sampled tracks, Core part (2026-12-28;
+[AD-053](AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md) §5.4 / §9 / §11 / §13 / §20; Manu 2026-12-26: „P1-P12
+wie empfohlen“ - P-6 releases this Core build - and 2026-12-28: „slice 3 angehen“; the second opinion of record is
+DEVCHAT-001, AD-053 §15, whose SO-1 fixed the data model before it was built)
+
+Freeze rule (§7): (1) requirement - a performance take becomes animation the artist corrects by hand without touching
+the take's curves, and a re-solve or another take keeps those corrections, saved with the scene (Manu 2026-12-21 „eine
+Mischung“, AD-053 E-a / E-h / P-7); (2) not solvable with the public API: `Animation.tracks` holds keys only, one track
+per channel - per-frame samples as keys would be one key per frame that a hand key overwrites, and a re-solve would
+erase the hand keys; a second track per channel is refused by `_unique_channels` (AD-053 §3.2); (3) documented in
+AD-053 §5.4 / §9; (4) smallest extension, **data only**, in `src/core/animation.py`: `SampledTrack` (a channel, an int
+`start`, one finite value per frame - ints converted, `-0.0` normalized, at least one and at most `MAX_SAMPLES` =
+216 000), `AnimationLayer` (`id` an int ≥ 1, a `name` string (display only), `mode` ∈ {`replace`, `add`}, `weight` in [0, 1],
+`muted`, `outside` ∈ {`none`, `hold`}, keyed `tracks` **or** `samples`, never both - a sampled layer takes no key -, a
+channel at most once per layer except dead-object channels, `channel_weights` in [0, 1] (`with_channel_weight` drops an
+entry set back to 1, so the default is never written by the app), `source`
+an app string the Core never reads, ≤ `MAX_SOURCE_BYTES` = 4096 UTF-8 bytes; pure `with_key` / `without_key` /
+`with_channel_weight` / `remapped`), `Animation.layers` (ids unique and below `next_layer_id`) and
+`Animation.next_layer_id` (≥ 1; ids are never reused: `with_new_layer` takes it and counts up, `without_layer` leaves
+it); `Animation.remapped` maps the layers' tracks, samples **and** channel weights by the AD-046 §3.4 rule, two deleted
+objects meeting on one dead channel included. `to_dict` writes `"layers"` and `"next_layer_id"` after `"tracks"` only
+when `next_layer_id` > 1 (`has_layers`), so an animation without layers is the AD-046 text character for character;
+every layer writes all ten keys; a whole sampled value is written as an int. `src/core/serialization.py` writes
+**version 24** (`ANIMATION_LAYER_FORMAT_VERSION`) at the top of the cascade only then (else 4-23 as before, byte for
+byte); reads 2-24; invalid (the file is refused, the input untouched): either key in an animation of a file below 24,
+one key without the other, a `"next_layer_id"` below 2 and every malformed layer, sample or weight. `AnimationLayer`
+and `SampledTrack` exported from `core`. Not touched: `Track`, `Key`, `Channel`, `Scene`, `Mesh`, `Rig`, the journal,
+every existing signature (`layers` and `next_layer_id` are the last fields of `Animation`); no NumPy in the Core; the
+Core neither evaluates a layer nor reads `source` (the app does, `mirai.animation.layers`, `mirai.capture.source`).
+Existing tests unchanged except the twelve pins of „24 is the first unknown version“ (now 25, and 24 read:
+`test_rig.py`, `test_eye_sclera.py`, `test_bone_link_format.py`, `test_paint_format.py`, `test_look_format.py`,
+`test_look_maps_format.py`, `test_look_regions_format.py`, `test_lid_control_format.py`, `test_jaw_control_format.py`,
+`test_animation_format.py`, `test_morph_driver.py`, `test_gaze_format.py`). (5) contract tests
+`tests/test_animation_layers_core.py` (every value rule refused, a sampled layer refusing keys, a channel weight set back to 1
+dropped, ids unique and never reused, the remap of base tracks, layer tracks, samples and channel weights incl. two
+deleted objects on one dead channel, the layer shape, the round trip text-identical, an animation without layers the
+same text, a given-out id keeping version 24, the Maus and Gollum rigging fixtures byte-identical, 20-24 read, layers
+below 24 refused with the input untouched, 25 refused, every malformed layer); the app's side
+`tests/test_capture_scenario.py` (AD-053 §11).
 
 **Decision:** AD-048 slice 1, gaze correctives and the lids' gaze follow, Core part (2026-12-13;
 [AD-048](AD-048-GAZE-CORRECTIVES.md) §4 / §5 / §6 / §9.2 / §19 / §20; Manu 2026-12-13: „OK, wie 1-9 wie empfohlen“ - E4

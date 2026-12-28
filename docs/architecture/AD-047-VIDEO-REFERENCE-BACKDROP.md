@@ -5,6 +5,7 @@ Claude gibt das Go“, then „bauen“ to the offer „write the AD first (vide
 session only, no Undo), then build“. The AD was written and built in one go: it hits no stop point (§11). Every
 engineering value below is `PROVISIONAL` until Manu's Praxistest (§13). Implementation note §14. **Addendum §15
 (2026-12-10, Manu „bauen wir das erstmal so“):** the video lane above the timeline and its navigation range; Praxistest §15.4.
+**Addendum §17 (2026-12-28, AD-053 §5.8):** video and timeline in sync while a capture layer belongs to the loaded take.
 **Mode (M5):** Architecture Gate (Type C) + promotion of spike code into `src/` (M3), ordered by Manu.
 **Baseline:** `main` @ `64f5025` (the spike's tip; it already contains AD-042 M5b, `325fcf2`).
 **References (binding):** [VIDEO_REFERENCE_SPIKE_2026-12-09](../research/VIDEO_REFERENCE_SPIKE_2026-12-09.md) §3, §5.1,
@@ -401,3 +402,40 @@ Tests: `tests/test_scene_references.py`.
 |---|---|
 | Alles wieder da nach dem Neustart | |
 | Öffnet gleich durch die Video-Kamera — ok? (`PROVISIONAL`) | |
+
+---
+
+## 17. Addendum — video and timeline in sync (AD-053 §5.8, 2026-12-28)
+
+**Decision:** AD-053 §5.8 (accepted with AD-053, Manu 2026-12-26 „P1-P12 wie empfohlen“; built with slice 3 after
+„slice 3 angehen“, 2026-12-28). It changes §15's „video and timeline are deliberately separate“ for one case only, and
+amends AD-046 D8 (the timeline's own clock). Everything else in this AD is unchanged: `media/*` is not touched, the
+video stays 0-based, nothing new is saved (the take reference lives in the capture layer's `source`, the working
+references in §16), no Undo.
+
+- **When:** „Synchron mit Video“ (panel „Aufnahme“, on by default, session only, `PROVISIONAL`) is on, a video with a
+  frame rate is loaded, and a capture layer's `source` names the loaded face mesh (same file name, then the same
+  SHA-256 of the `.facemesh.npz`) and the loaded video (name and size, `PROVISIONAL`). Otherwise both run separately
+  as before; the panel names why (`CaptureController.sync_refusal`).
+- **Who supplies the time:** `CaptureController.sync_tick`, called by `Application.update_viewport` after the video's
+  own tick, maps the shown video frame to an animation frame and calls `AnimationController.follow(frame)` (no own
+  clock, no play state, the C1 hold as for playback). Controllers do not import each other (AD-027): the capture
+  controller reaches video and timeline through `CaptureHost` callbacks.
+- **Mapping by time:** take time `t = (frame − start) / fps_import + offset_s`; video frame `floor(t · video_fps + ½)`,
+  animation frame `start + round((t − offset_s) · fps_import)` (`mirai.capture.sync`). Rates may differ: frames
+  repeat or skip, never drift.
+- **Timeline → video:** the scrub slider seeks with the coalesced scrub of §7 and an exact seek on release
+  (`Application.end_animation_scrub`); the frame field, ±1 and |< >| seek exactly. Timeline Play while synced plays
+  the **video** from the animation's frame (only while looking through the video camera, §6; else the timeline plays
+  its own clock); Pause pauses the video.
+- **Video → timeline:** the lane's own Play, scrub and ±1 move the timeline. The first link (a video or take loaded,
+  „Synchron“ switched on) never moves the timeline.
+- **End of the range:** loop on → the video seeks to the range start; loop off → the video pauses and the timeline
+  stands on the last frame. The video's own end pauses it, and the timeline stays where it is.
+- **Video removed or another take loaded while playing:** the timeline resumes its own clock at the current frame, no
+  jump. A morph view opened while the video drives pauses it (AD-046 D12: no playback while a morph editing view is open).
+
+Tests: `tests/test_capture_room.py` (drive while synced, scrub and step seek, the paused lane moves the timeline, end
+with loop on / off, sync off and video removed, not looking through, another take) with the fake backend; Praxistest
+AD-053 §14.3 step 4.
+

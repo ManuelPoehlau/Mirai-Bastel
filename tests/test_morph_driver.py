@@ -263,13 +263,13 @@ def test_the_gollum_scene_loads_and_saves_unchanged():
     assert json.dumps(json.loads(scene_to_json(scene)), indent=2) == text
 
 
-def test_versions_2_to_23_read_files_without_drivers_and_24_is_refused():
+def test_versions_2_to_24_read_files_without_drivers_and_25_is_refused():
     data = scene_to_dict(_scene(None))
-    for version in range(2, 24):
+    for version in range(2, 25):
         data["version"] = version
         scene = scene_from_dict(json.loads(json.dumps(data)))
         assert all(scene.mesh.point_layer_info(lid).driver is None for lid in scene.mesh.point_layer_ids())
-    data["version"] = 24  # 23: gaze correctives / lid follow (AD-048)
+    data["version"] = 25  # 24: animation layers (AD-053); 23: gaze correctives / lid follow (AD-048)
     with pytest.raises(ValueError):
         scene_from_dict(data)
 

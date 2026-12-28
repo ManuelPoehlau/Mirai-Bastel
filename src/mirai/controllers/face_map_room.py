@@ -180,6 +180,11 @@ class FaceMapHost:
     shown_surface: Callable[[], object]
     #: close the room (Esc idle)
     close: Callable[[], None]
+    #: AD-053 SO-1.5 (slice 3): a not yet applied command that converts the capture's `expression` channels of newly
+    #: bound names (head ObjectId, {name: LayerId}) to morph channels - it joins the binding's Undo step; None = none
+    capture_binding: Callable[[object, dict], object] = lambda head, bound: None
+    #: after such a command ran: the animation shows the converted curves
+    capture_changed: Callable[[], None] = lambda: None
 
 
 # -- the target snapshot ----------------------------------------------------------------------------------------------
@@ -813,7 +818,10 @@ class FaceMapRoom:
 
     # -- the document's value --------------------------------------------------------------------------------------
 
-    def _push(self, after: fm.FaceMapping, description: str, before: Optional[fm.FaceMapping] = None) -> bool:
+    def _push(self, after: fm.FaceMapping, description: str, before: Optional[fm.FaceMapping] = None,
+              companion=None) -> bool:
+        """One History entry for the mapping value; `companion` (a not yet applied command, the capture conversion of
+        a binding) joins it."""
         doc = self.document
         before = doc.mapping if before is None else before
         if after == before:
@@ -823,10 +831,39 @@ class FaceMapRoom:
         selection_before = services.selection_snapshot()
         doc.mapping = after
         doc.dirty = True
-        services.history.push(FaceMappingCommand(doc, before, after, description))
+        command = FaceMappingCommand(doc, before, after, description)
+        if companion is not None:
+            from ..scene_objects import CompositeCommand
+
+            companion.redo()
+            command = CompositeCommand([command, companion], description)
+        services.history.push(command)
         services.record_selection_history(selection_before, mesh_step=False)
         self._changed()
+        if companion is not None:
+            self.host.capture_changed()
         return True
+
+    def capture_bindings(self) -> tuple:
+        """`(head ObjectId or None, {expression: LayerId})` for the capture import (AD-053 §6.2): the mapping's head
+        and every character-set entry whose target is still there under the name it was bound with (§5.3's
+        `layer_name` check: a renamed or deleted target counts as unbound, so its samples stay `expression`)."""
+        from core.ids import LayerId
+
+        mapping = self.mapping
+        if mapping is None or mapping.object_id is None:
+            return None, {}
+        head = self.services.scene.objects.get(mapping.object_id)
+        if head is None or head.mesh is None:
+            return None, {}
+        mesh = head.mesh
+        live = {int(x): x for x in mesh.point_layer_ids()}
+        bound = {}
+        for entry in mapping.character_set.entries:
+            lid = live.get(int(entry.layer_id))
+            if lid is not None and mesh.point_layer_info(lid).name == entry.layer_name:
+                bound[entry.expression] = LayerId(int(entry.layer_id))
+        return mapping.object_id, bound
 
     def after_history(self) -> None:
         """After Undo / Redo (the app's hook): re-validate and refresh the quick preview."""
@@ -915,6 +952,7 @@ class FaceMapRoom:
 
         from .. import character_propose as cp
         from ..performer.vocabulary import VOCABULARY_ID
+        from ..scene_objects import CompositeCommand
 
         services = self.services
         mapping = self.mapping
@@ -923,9 +961,13 @@ class FaceMapRoom:
             character_set = replace(character_set, vocabulary=VOCABULARY_ID)
         performer_sha = None if self.performer_profile is None else self.performer_profile.content_sha256
         companion = FaceMappingCommand(self.document, mapping, None, description)
+        # AD-053 SO-1.5: the capture's expression channels of the names bound here are converted in the same step
+        bundle = CompositeCommand([companion], description)
+        head_id = mapping.object_id if mapping.object_id is not None else (None if self.head is None else self.head.id)
 
         def mutate(m):
             result = character_set
+            bound = {}
             for name, proposal in proposals.items():
                 old = character_set.entry(name)
                 if old is not None and int(old.layer_id) in [int(x) for x in m.point_layer_ids()]:
@@ -943,12 +985,18 @@ class FaceMapRoom:
                     name, int(lid), m.point_layer_info(lid).name, fm.PROPOSED, proposal.content_sha256(),
                     cp.offsets_sha256(rows), performer_sha, vertex_ids)
                 result = result.with_entry(entry)
+                bound[name] = lid
             companion.after = mapping.with_character_set(result)
+            converted = self.host.capture_binding(head_id, bound)
+            if converted is not None:
+                bundle.commands.append(converted)
             return None
 
-        done = services.mesh_transaction(description, mutate, moved_of=lambda _: set(), companion=companion)
+        done = services.mesh_transaction(description, mutate, moved_of=lambda _: set(), companion=bundle)
         if done.changed:
             self._changed()
+            if len(bundle.commands) > 1:
+                self.host.capture_changed()
         return done.changed
 
     def propose_character_set(self, names: Optional[tuple] = None) -> bool:
@@ -1064,7 +1112,10 @@ class FaceMapRoom:
             return False
         entry = fm.CharacterSetEntry(name, int(lid), mesh.point_layer_info(lid).name, fm.CHAR_ARTIST)
         after = mapping.with_character_set(mapping.character_set.with_entry(entry))
-        done = self._push(after, f"Charakter-Ziel {name!r}: {mesh.point_layer_info(lid).name!r} zugewiesen")
+        companion = self.host.capture_binding(
+            self.head.id if mapping.object_id is None else mapping.object_id, {name: lid})
+        done = self._push(after, f"Charakter-Ziel {name!r}: {mesh.point_layer_info(lid).name!r} zugewiesen",
+                          companion=companion)
         if done:
             self.services.status(f"{name!r}: {mesh.point_layer_info(lid).name!r} zugewiesen (Strg+Z nimmt es zurück)")
         return done

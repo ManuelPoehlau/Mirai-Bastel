@@ -182,6 +182,18 @@ Verknüpfung oder die Folge still zu verlieren. Gelesen werden 2-23. Ungültig (
 Blick-Quelle in einer Datei unter 23, ein `"upper_follow"` / `"lower_follow"` in einer Datei unter 23, eine Folge ohne
 ihren Lidknochen, als `[0, 0]` oder `null` geschrieben, nicht genau zwei Zahlen oder außerhalb von [0, 1].
 
+Version 24 (Animations-Ebenen, AD-053 §5.4 / §13 Slice 3, Manu 2026-12-26 „P1-P12 wie empfohlen“ - P-6 gibt den Kern
+frei - und 2026-12-28 „slice 3 angehen“, CORE_V1_FREEZE §7.1) ist additiv: eine Animation mit Ebenen trägt nach
+`"tracks"` `"layers": [{"id", "name", "mode", "weight", "muted", "outside", "tracks", "samples", "channel_weights",
+"source"}, ...]` und `"next_layer_id"` (die Werte von `core.animation.AnimationLayer` / `SampledTrack`; ein abgetasteter
+Wert steht als ganze Zahl, wenn er ganz ist). Beide Schlüssel stehen nur zusammen und nur, wenn je eine Ebenen-ID vergeben
+wurde (`next_layer_id` > 1, auch wenn alle Ebenen wieder gelöscht sind: eine ID wird nie wieder vergeben); sonst 4-23
+wie bisher, eine Animation ohne Ebenen bleibt Zeichen für Zeichen gleich. Damit lehnt ein älterer Build die Datei ab,
+statt die Aufnahme und die Hand-Ebenen beim Speichern still zu verlieren. Gelesen werden 2-24. Ungültig (die Datei wird
+abgelehnt): ein `"layers"` / `"next_layer_id"` in einer Datei unter 24, nur einer der beiden Schlüssel, ein
+`"next_layer_id"` unter 2 und jede ungültige Ebene (Keys und Werte zugleich, eine doppelte oder nicht vergebene ID, ein
+Kanal doppelt in einer Ebene, ein Gewicht außerhalb von [0, 1], ein `"source"` über 4 KiB).
+
 Selection und History werden bewusst NICHT mitgespeichert - beides ist
 transienter UI-/Session-Zustand, kein persistenter Scene-Inhalt. Das
 Edit-Objekt dagegen ist Scene-Zustand und wird gespeichert (AD-021 §2).
@@ -237,6 +249,8 @@ PAINT_CHANNEL_FORMAT_VERSION = 21
 DRIVER_FORMAT_VERSION = 22
 #: Written when a driver has a gaze kind or a lid control follows the gaze (AD-048 §6; name PROVISIONAL).
 GAZE_FORMAT_VERSION = 23
+#: Written when the animation has layers (`Animation.layers` / `next_layer_id`, AD-053 §5.4; name PROVISIONAL).
+ANIMATION_LAYER_FORMAT_VERSION = 24
 
 
 def scene_to_dict(scene: Scene) -> dict:
@@ -248,7 +262,9 @@ def scene_to_dict(scene: Scene) -> dict:
         obj.state is ObjectState.GROUP or obj.hidden or obj.parent is not None for obj in scene.objects.values()
     ) or (scene.rig is not None and bool(scene.rig.hidden_ids()))
     looks = [obj.eye.look for obj in objects if obj.eye is not None and obj.eye.look is not None]
-    if any(_has_gaze_driver(obj.mesh) for obj in objects) or _has_lid_follow(scene.rig):
+    if scene.animation is not None and scene.animation.has_layers:
+        version = ANIMATION_LAYER_FORMAT_VERSION
+    elif any(_has_gaze_driver(obj.mesh) for obj in objects) or _has_lid_follow(scene.rig):
         version = GAZE_FORMAT_VERSION
     elif any(_has_driver(obj.mesh) for obj in objects):
         version = DRIVER_FORMAT_VERSION
@@ -351,7 +367,8 @@ def scene_from_dict(data: dict) -> Scene:
                    EYE_FORMAT_VERSION, EYE_LOOK_FORMAT_VERSION, EYE_IRIS_FORMAT_VERSION, EYE_SCLERA_FORMAT_VERSION,
                    BONE_LINK_FORMAT_VERSION, PAINT_FORMAT_VERSION, LOOK_FORMAT_VERSION, LOOK_MAPS_FORMAT_VERSION,
                    LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION,
-                   ANIMATION_FORMAT_VERSION, PAINT_CHANNEL_FORMAT_VERSION, DRIVER_FORMAT_VERSION, GAZE_FORMAT_VERSION):
+                   ANIMATION_FORMAT_VERSION, PAINT_CHANNEL_FORMAT_VERSION, DRIVER_FORMAT_VERSION, GAZE_FORMAT_VERSION,
+                   ANIMATION_LAYER_FORMAT_VERSION):
         _check_drivers_allowed(data, version)
         scene = Scene.from_objects(
             (_object_from_dict(raw, version) for raw in data["objects"]),
@@ -386,6 +403,9 @@ def scene_from_dict(data: dict) -> Scene:
     raw_animation = data.get("animation")
     if raw_animation is not None and version < ANIMATION_FORMAT_VERSION:
         raise ValueError(f"\"animation\" erst ab Version {ANIMATION_FORMAT_VERSION}, Datei {version}")
+    if (isinstance(raw_animation, dict) and ("layers" in raw_animation or "next_layer_id" in raw_animation)
+            and version < ANIMATION_LAYER_FORMAT_VERSION):
+        raise ValueError(f"animation: Ebenen erst ab Version {ANIMATION_LAYER_FORMAT_VERSION}, Datei {version}")
     # Malformed keys make the file invalid, like a malformed rig: the keys are the document (AD-046 §4.4).
     scene.animation = None if raw_animation is None else Animation.from_dict(raw_animation)
     return scene

@@ -32,7 +32,7 @@ SECTIONS: dict[str, tuple[Section, ...]] = {
     SKINNING: (Section("weight", "Gewichte malen"), Section("skin", "Gewichte aus der Auswahl"), _CAMERAS),
     ANIMATION: (Section("jaw", "Kiefer"), Section("lids", "Lider"), Section("gaze", "Blick"),
                 Section("morph_weights", "Morph-Gewichte"), Section("face_map", "Gesicht zuordnen", False),
-                Section("performer", "Darsteller", False), _CAMERAS,
+                Section("performer", "Darsteller", False), Section("capture", "Aufnahme", False), _CAMERAS,
                 Section("video", "Video und Face Mesh", False)),
     LOOKDEV: (Section("lookdev", "Studio, Licht, Material"), Section("eye_look", "Augen-Look", False),
               Section("paint", "Bemalen", False), _CAMERAS, Section("lens", "Objektiv", False)),

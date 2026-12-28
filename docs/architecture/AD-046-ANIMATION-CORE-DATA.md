@@ -66,7 +66,7 @@ names and defaults the Artist has not checked.
 | D5 | Turntable: the view-side counter-rotation is a candidate only; it shares the clock and stays a separate presentation feature | Not in the Core (§7) |
 | D6 | Modelling at posed frames stays refused | App; no Core effect |
 | D7 | „Keep dead tracks and mark them visibly.“ Skip them in evaluation; never delete silently | §3.4, §4.3 |
-| D8 | Real-time playback with frame skipping; deterministic direct evaluation; **24 FPS** default, configurable; animation does not loop by default; the turntable loops | `fps` default 24, `loop` default false (§3.1, E2) |
+| D8 | Real-time playback with frame skipping; deterministic direct evaluation; **24 FPS** default, configurable; animation does not loop by default; the turntable loops | `fps` default 24, `loop` default false (§3.1, E2). **Amended 2026-12-28 ([AD-053 §5.8](AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md#58-video-and-timeline-sync-slice-3--a-contract-change-so-52), slice 3, DEVCHAT-001 SO-5.2):** while a capture layer's take is the loaded face mesh and video and „Synchron mit Video“ is on, the video's shown frame drives the timeline ([AD-047 §17](AD-047-VIDEO-REFERENCE-BACKDROP.md#17-addendum--video-and-timeline-in-sync-ad-053-58-2026-12-28)); otherwise the own clock as before |
 | D9 | No new key bindings | App |
 | D10 | C2 fixed separately | Done in `7bb9401` (§1, F-8) |
 | D11 | C1 measured before any surface hold | App / probe; no Core effect |
@@ -316,7 +316,7 @@ zusammen mit dem Jaw-Open-Durchstich).
 
 Evaluation, playback, the timeline UI, the turntable, kinds other than the four named, Bézier or other curves, key
 selection or copy / paste, NLA, layers, drivers (AD-045 Part B), float value types (D4), keymap entries (D9).
-Layers for performance capture are proposed in [AD-053 §5.4](AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md#54-core-animation-layers-and-sampled-tracks-format-24-so-1) (2026-12-25, PROPOSED).
+Layers for performance capture: [AD-053 §5.4](AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md#54-core-animation-layers-and-sampled-tracks-format-24-so-1) (accepted 2026-12-26, **built 2026-12-28**, format 24, CORE_V1_FREEZE §7.1); `Animation.tracks` keeps its meaning as the base.
 
 ---
 

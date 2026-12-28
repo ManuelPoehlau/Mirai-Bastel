@@ -4,7 +4,7 @@ Contract tests for the four gaze kinds of `MorphDriver` (construction, equality,
 existing `layer_meta` record), `LidControl.upper_follow` / `lower_follow` (range, NaN / inf, `-0.0`, a follow without its
 lid bone refused, `without_side` clearing it, default text unchanged, the rig command's Undo), and the file: format 23
 only with a gaze kind or a follow (the v23 round trip on the JSON text; every other file - the Gollum rigging scene too
-- written exactly as before; 2-23 read, 24 refused; a gaze kind or a follow below 23 refused with the input untouched;
+- written exactly as before; 2-24 read, 25 refused; a gaze kind or a follow below 23 refused with the input untouched;
 a dead eye bone loads). Plus the app's guard (§19.5 R5): a gaze source is dead until slice 2 evaluates it.
 """
 
@@ -247,15 +247,15 @@ def test_the_gollum_scene_loads_and_saves_byte_identical():
     assert json.dumps(json.loads(scene_to_json(scene)), indent=2) == text
 
 
-def test_versions_2_to_23_read_and_24_is_refused():
+def test_versions_2_to_24_read_and_25_is_refused():
     data = scene_to_dict(_gaze_scene(None))
     data["rig"].pop("lid_controls", None)
-    for version in range(2, 24):
+    for version in range(2, 25):
         data["version"] = version
         scene_from_dict(json.loads(json.dumps(data)))
     gaze = json.loads(scene_to_json(_gaze_scene(TEMPLE_L, FOLLOWING)))
     assert scene_from_dict(copy.deepcopy(gaze)).rig.lid_control(EYE_L) == FOLLOWING
-    gaze["version"] = 24
+    gaze["version"] = 25  # 24: animation layers (AD-053)
     with pytest.raises(ValueError, match="Version"):
         scene_from_dict(gaze)
 

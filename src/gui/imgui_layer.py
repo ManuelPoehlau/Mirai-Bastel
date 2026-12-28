@@ -227,6 +227,7 @@ class ImguiLayer:
         self.weight = None  # AD-041 §7: das Weight-Room-Panel, offen solange `app.weight_room_open`
         self.face_map = None  # AD-051: das Panel „Gesicht zuordnen“, offen solange `app.face_map_open`
         self.performer = None  # AD-053: der Abschnitt „Darsteller“ im Bereich Animation
+        self.capture = None  # AD-053 Slice 3: der Abschnitt „Aufnahme“ im Bereich Animation
         self.brush = None  # Brush Mode M1: das Brush-Mode-Panel, offen solange `app.brush_mode_open` (Knopf „Brush“ schaltet)
         self.lookdev = None  # AD-038: das LookDev-Fenster, offen solange `app.lookdev_open`
         self.zone = zl.RightZone()  # AD-030 §15: Variante, gewählter Reiter, eingeklappt (Sitzungszustand)
@@ -294,6 +295,9 @@ class ImguiLayer:
         from .performer_panel import PerformerPanel
 
         self.performer = PerformerPanel(imgui, self.app, self)
+        from .capture_panel import CapturePanel
+
+        self.capture = CapturePanel(imgui, self.app, self)
         from .brush_panel import BrushPanel
 
         self.brush = BrushPanel(imgui, self.app, self)

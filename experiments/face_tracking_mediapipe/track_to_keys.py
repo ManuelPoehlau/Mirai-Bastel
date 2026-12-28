@@ -1,4 +1,10 @@
-"""Praxistest 1 (offline, route B): a face track (``mirai-face-track/0`` CSV from ``analyze_video.py``) becomes keys
+"""**Archived 2026-12-28 (AD-053 §13 slice 3, P-10 decided 2026-12-26): superseded by the import inside Mirai**
+(Animation area, section „Aufnahme“: a take becomes a capture layer of the scene's animation, no scene copy). Its
+gaze and lid mappings were promoted to ``src/mirai/capture/importer.py`` (same constants); the jaw there comes from
+the performer solve's jaw angle, the expressions from the performer set. This file stays frozen for scene copies made
+with it and for its regression tests (``tests/test_track_to_keys.py``); no new features.
+
+Praxistest 1 (offline, route B): a face track (``mirai-face-track/0`` CSV from ``analyze_video.py``) becomes keys
 in a saved Mirai scene - the gaze pad (yaw, optional pitch), the blink of each eye's lid control and the jaw
 control's „Öffnen“. Nothing in
 ``src/`` changes: the keys are the Core's own ``Animation`` (AD-046), written through ``core.serialization``.
