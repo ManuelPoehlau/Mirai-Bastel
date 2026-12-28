@@ -25,12 +25,14 @@ def _alpha(cutoff, dt):
 
 
 def _pass(px: np.ndarray, t_s: np.ndarray, rows: np.ndarray, gap_s: float, min_cutoff: float, beta: float,
-          d_cutoff: float) -> np.ndarray:
+          d_cutoff: float, tick=None) -> np.ndarray:
     out = np.empty_like(px)
     prev = None
     prev_t = 0.0
     dx_hat = None
-    for r in rows:
+    for n, r in enumerate(rows):
+        if tick is not None and n % 64 == 0:
+            tick(n)
         x = px[r]
         t = float(t_s[r])
         dt = abs(t - prev_t)
@@ -51,9 +53,10 @@ def _pass(px: np.ndarray, t_s: np.ndarray, rows: np.ndarray, gap_s: float, min_c
 
 
 def filter_take(points: np.ndarray, t_ms: np.ndarray, face: np.ndarray, resolution, median_dt_ms: float,
-                min_cutoff: float = MIN_CUTOFF_HZ, beta: float = BETA, d_cutoff: float = D_CUTOFF_HZ) -> np.ndarray:
+                min_cutoff: float = MIN_CUTOFF_HZ, beta: float = BETA, d_cutoff: float = D_CUTOFF_HZ,
+                progress=None) -> np.ndarray:
     """(N, L, 3) float32: `points` (normalized landmarks) filtered forward and backward and averaged; rows without a
-    face are returned unchanged."""
+    face are returned unchanged. `progress(fraction)` is called along the way (from the calling thread)."""
     points = np.asarray(points)
     w, h = (float(v) for v in resolution)
     scale = np.array([w, h, w])
@@ -64,7 +67,11 @@ def filter_take(points: np.ndarray, t_ms: np.ndarray, face: np.ndarray, resoluti
         return out
     t_s = np.asarray(t_ms, dtype=np.float64) / 1000.0
     gap_s = GAP_FACTOR * max(float(median_dt_ms), 1e-3) / 1000.0
-    fwd = _pass(px, t_s, rows, gap_s, min_cutoff, beta, d_cutoff)
-    bwd = _pass(px, t_s, rows[::-1], gap_s, min_cutoff, beta, d_cutoff)
+    n = len(rows)
+    tick = (lambda half: (lambda k: progress((half * n + k) / (2 * n)))) if progress is not None else (lambda half: None)
+    fwd = _pass(px, t_s, rows, gap_s, min_cutoff, beta, d_cutoff, tick(0))
+    bwd = _pass(px, t_s, rows[::-1], gap_s, min_cutoff, beta, d_cutoff, tick(1))
+    if progress is not None:
+        progress(1.0)
     out[rows] = (0.5 * (fwd[rows] + bwd[rows]) / scale).astype(np.float32)
     return out

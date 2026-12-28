@@ -270,7 +270,9 @@ def test_the_offline_filter_reduces_jitter_without_lag_and_never_crosses_a_lost_
     face = np.ones(n, bool)
     face[60] = False
     noisy[60] = np.nan
-    out = one_euro.filter_take(noisy.astype(np.float32), t, face, (640, 480), 33.333)
+    seen = []
+    out = one_euro.filter_take(noisy.astype(np.float32), t, face, (640, 480), 33.333, progress=seen.append)
+    assert seen[-1] == 1.0 and seen == sorted(seen)  # the panel's „glättet ... %“
     ok = face.copy()
     err_in = np.abs(noisy[ok] - truth[ok]).mean()
     err_out = np.abs(out[ok] - truth[ok]).mean()

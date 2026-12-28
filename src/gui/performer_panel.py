@@ -170,7 +170,7 @@ class PerformerPanel:
                     "(vorwärts und rückwärts, ohne Verzögerung)")
         if st.smooth and not st.smooth_ready:
             imgui.same_line()
-            imgui.text_disabled("(rechnet ...)")
+            imgui.text_disabled(f"(glättet ... {int(100 * st.smooth_progress)} %)")
         imgui.same_line()
         self._check("MediaPipe-Hilfe", st.prior, "prior", "Zieht die Gewichte leicht zu MediaPipes eigenen Werten "
                     "(braucht die CSV neben der Aufnahme)")

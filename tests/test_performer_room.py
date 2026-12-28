@@ -252,21 +252,30 @@ def test_the_gap_view_colours_points_and_the_worker_fills_the_strip(app, tmp_pat
 
 
 def test_smoothing_comes_from_the_worker_and_changes_nothing_on_a_clean_take(app, tmp_path):
+    """„Glätten“ runs on its own, also with „Lücken“ off (Manu 2026-12-28: „glätten dauert immer scheinbar ewig, da
+    steht immer nur, "rechnet..."“ - it ran only inside the strip's job)."""
     _path, plan, backend = _rom_ready(app, tmp_path)
     room = app.performer
     _with_neutral(app, backend)
     _seek(app, backend, plan["mouthSmile"])
     before = room.view.weights["mouthSmileLeft"]
+    assert not room.gaps_on
     assert app.performer_action("option", "smooth", True)
-    assert not room.filtered_ready()
-    assert app.performer_action("option", "gaps_on", True)
-    room.worker.wait(60)
+    assert not room.filtered_ready() and room.filter_progress == 0.0
+    _ticks(app, 1)
+    room.filter_worker.wait(60)
     _ticks(app, 2)
-    assert room.filtered_ready()
+    assert room.filtered_ready() and room.filter_progress == 1.0
+    assert not room.worker.busy and room.strip is None  # no strip was needed for it
     after = room.view.weights["mouthSmileLeft"]
     assert after != before and 0.5 < after <= before  # a 3-frame hold is softened, not lost
     _seek(app, backend, 4)
     assert room.view.weights["mouthSmileLeft"] < 0.05  # the neutral stays neutral
+    assert app.performer_action("option", "gaps_on", True)  # the strip then uses the filtered landmarks
+    _ticks(app, 1)
+    room.worker.wait(60)
+    _ticks(app, 1)
+    assert room.strip is not None and room.strip.key[-1] is True and room.strip.filtered is None
 
 
 # -- save, load, close ------------------------------------------------------------------------------------------------------

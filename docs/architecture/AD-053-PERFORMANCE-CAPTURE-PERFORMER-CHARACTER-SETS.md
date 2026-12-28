@@ -1130,6 +1130,17 @@ above the eyes (8 red cells in the projection round-trip test instead of 0). In 
 frames stay red instead of 1 (the jaw split reads the drift as 1-2° of jaw); its bound moved from 5 % to 10 %.
 Profile **build 5** (rebuilt from the ROM take, then „Profil speichern“).
 
+### 18.9 „Glätten“ on its own (2026-12-28)
+
+Manu: head tilt „sehr verbessert“; „Das zittern, vor allem im Mundbereich stört aktuell am meisten“. His reports had
+„Glätten“ off (the default). Measured `[M, synthetic]`, MediaPipe-like noise 0.3 mm, Satz 33: mouth jitter (rms
+second difference) of the tracked face 1.45 mm, of the rebuilt face 0.77 mm without and 0.15 mm with „Glätten“.
+Then: „glätten dauert immer scheinbar ewig, da steht immer nur, "rechnet..."“. Cause `[V]`: the filter ran only
+inside the strip's job (`analysis.run`), which starts only with „Lücken“ on, so with „Lücken“ off it never ran. Now
+`analysis.FilterWorker` filters the shown take on its own thread as soon as „Glätten“ is on (0.2 s for 2 056 frames
+here), the panel shows „(glättet ... N %)“, and the strip waits for the filtered landmarks instead of filtering a
+second time. Whether „Glätten“ softens fast lip closures (p, b, m) too much is Manu's call (§14.1).
+
 ---
 
 ## References

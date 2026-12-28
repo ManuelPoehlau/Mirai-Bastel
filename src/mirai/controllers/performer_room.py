@@ -131,12 +131,14 @@ class PerformerRoom:
         self._solver: Optional[Solver] = None
         self._solver_key = None
         self._filtered: dict = {}  # asset path -> filtered landmarks
+        self._filter_failed: set = set()
         self._scores: dict = {}  # asset path -> scores or None
         self._view_key = None
         self.view: Optional[FrameView] = None
         self.revision = 0
         # the strip
         self.worker = an.AnalysisWorker()
+        self.filter_worker = an.FilterWorker()  # „Glätten“, independent of the strip
         self.strip: Optional[an.Result] = None
         self.strip_error: Optional[str] = None
         self._strip_cells: dict = {}
@@ -177,6 +179,7 @@ class PerformerRoom:
 
     def shutdown(self) -> None:
         self.worker.shutdown()
+        self.filter_worker.shutdown()
 
     # -- takes ----------------------------------------------------------------------------------------------------------
 
@@ -626,6 +629,16 @@ class PerformerRoom:
             if result.filtered is not None and result.key:
                 self._filtered[result.key[0]] = result.filtered
                 self._view_key = None
+        done = self.filter_worker.poll()
+        if done is not None:
+            key, filtered = done
+            if filtered is not None:
+                self._filtered[key] = filtered
+                self._view_key = None
+            else:
+                self.services.status("Glätten: diese Aufnahme ließ sich nicht glätten")
+                self._filter_failed.add(key)
+        self._want_filter()
         self._want_strip()
         return self._update_view()
 
@@ -639,9 +652,30 @@ class PerformerRoom:
             return None
         return (self._asset_key(asset), self.profile.content_sha256, solver.names, self.settings(), self.smooth)
 
+    def _want_filter(self) -> None:
+        if not self.smooth:
+            return
+        asset = self.current_asset()
+        if asset is None:
+            return
+        akey = self._asset_key(asset)
+        if akey in self._filtered or akey in self._filter_failed:
+            return
+        self.filter_worker.request(akey, asset.points, asset.t_ms, asset.face, asset.resolution, asset.median_dt_ms)
+
+    @property
+    def filter_progress(self) -> float:
+        """0..1 of „Glätten“ for the shown take (1 when ready or not running)."""
+        asset = self.current_asset()
+        if asset is not None and self.filter_worker.key == self._asset_key(asset):
+            return float(self.filter_worker.progress)
+        return 1.0 if self.filtered_ready() else 0.0
+
     def _want_strip(self) -> None:
         if not self.gaps_on:
             return
+        if self.smooth and not self.filtered_ready():
+            return  # the strip waits for „Glätten“ (`_want_filter`) instead of filtering a second time
         key = self._strip_key()
         if key is None or (self.strip is not None and self.strip.key == key):
             return

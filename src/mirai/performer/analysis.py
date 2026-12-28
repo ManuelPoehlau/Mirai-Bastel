@@ -154,3 +154,51 @@ class AnalysisWorker:
             self._executor.shutdown(wait=False, cancel_futures=True)
             self._executor = None
         self._future, self._cancel, self.job = None, None, None
+
+
+class FilterWorker:
+    """„Glätten“ on its own thread: the landmarks of one take filtered (`one_euro.filter_take`), whether or not the
+    strip „Lücke“ is on. Before 2026-12-28 the filter ran only inside the strip's job, so with „Lücken“ off the panel
+    said „rechnet ...“ for ever (Manu: „glätten dauert immer scheinbar ewig, da steht immer nur, "rechnet..."“)."""
+
+    def __init__(self) -> None:
+        self._executor: Optional[concurrent.futures.ThreadPoolExecutor] = None
+        self._future: Optional[concurrent.futures.Future] = None
+        self.key = None
+        self.progress = 0.0  # written by the worker thread
+
+    @property
+    def busy(self) -> bool:
+        return self._future is not None
+
+    def request(self, key, points, t_ms, face, resolution, median_dt_ms) -> None:
+        """Start filtering for `key` unless that key is already being filtered (one at a time; a different key waits
+        until the running one is polled)."""
+        if self._future is not None:
+            return
+        if self._executor is None:
+            self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="performer-filter")
+        self.key, self.progress = key, 0.0
+        self._future = self._executor.submit(one_euro.filter_take, points, t_ms, face, resolution, median_dt_ms,
+                                             progress=lambda f: setattr(self, "progress", f))
+
+    def poll(self):
+        """(key, filtered landmarks) once finished, else None; an error gives (key, None)."""
+        future = self._future
+        if future is None or not future.done():
+            return None
+        key, self._future, self.key = self.key, None, None
+        try:
+            return key, future.result()
+        except Exception:  # noqa: BLE001 - a bad take must not kill the tick
+            return key, None
+
+    def wait(self, timeout: float | None = None) -> None:
+        if self._future is not None:
+            concurrent.futures.wait([self._future], timeout=timeout)
+
+    def shutdown(self) -> None:
+        if self._executor is not None:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._executor = None
+        self._future, self.key = None, None
