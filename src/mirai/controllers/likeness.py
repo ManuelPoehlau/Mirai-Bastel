@@ -16,10 +16,12 @@ LikenessRoom` runs the cameras and their setters on this session; `Application` 
   serves every camera), `arrows_shown`, `arrow_scale`, and the tool's click target `mark_target` (not saved);
 - `flip_held`: „Umschalten“ - while held the photo is shown alone at full strength (never saved);
 - `pending_photo`: the two-step load (the status line is drawn before a long decode, AD-042 §8.1);
-- (AD-047 §6) the session's one video reference `video` (`media.video_reference.VideoReference`, never saved),
+- (AD-047 §6) the session's one video reference `video` (`media.video_reference.VideoReference`),
   the camera it belongs to `video_camera`, its two-step load `pending_video`, and the serial of its current frame
   `video_serial`; the caller releases the video before `reset` and before removing its camera; (AD-047 §15) the
   video's navigation range `video_range` for the video lane (`(lo, hi)`, None = the whole video; reset on release);
+  (AD-047 §16) `video_wanted`: the video a scene file names, until it is open at its frame - or for good when it is
+  missing, so the next save keeps it;
 - a serial counter for photos (and video frames).
 
 The cameras belong to the scene (Q-LC-3): a scene replacement empties the session (`reset`), a file brings its own.
@@ -31,7 +33,7 @@ The cameras belong to the scene (Q-LC-3): a scene replacement empties the sessio
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..likeness import FreeView, LikenessCamera
@@ -80,6 +82,16 @@ class CameraView:
     saved: FreeView
 
 
+@dataclass(frozen=True)
+class WantedVideo:
+    """AD-047 §16: a scene file's video - its camera's index, the frame shown and Von/Bis (None = the whole video)."""
+
+    camera: int
+    path: Path
+    frame: int = 0
+    range: tuple[int, int] | None = None
+
+
 class LikenessSession:
     def __init__(self) -> None:
         self.cameras: list[LikenessCamera] = []
@@ -113,6 +125,7 @@ class LikenessSession:
         self.pending_video_frames = 0
         self.video_serial = 0
         self.video_range: tuple[int, int] | None = None  # AD-047 §15: the lane's Von–Bis (navigation only), None = all
+        self.video_wanted: WantedVideo | None = None  # AD-047 §16
         self._serial = 0
 
     def reset(self) -> None:
@@ -179,6 +192,9 @@ class LikenessSession:
             pending = self.pending_video[0]
             self.pending_video = None if pending == index else (
                 (pending - 1, self.pending_video[1]) if pending > index else self.pending_video)
+        wanted = self.video_wanted
+        if wanted is not None and wanted.camera >= index:
+            self.video_wanted = None if wanted.camera == index else replace(wanted, camera=wanted.camera - 1)
         if self.video_camera is not None and self.video_camera > index:
             self.video_camera -= 1
         if self.active is not None:

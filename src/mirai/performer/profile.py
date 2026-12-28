@@ -122,6 +122,17 @@ class Draft:
         return Draft((min(a, b), max(a, b)), self.picks, self.unsplit)
 
 
+def draft_from_lists(neutral, picks, unsplit) -> Draft:
+    """A draft as a scene file keeps it (JSON lists). `ValueError` / `TypeError` on a broken one; a name or movement
+    this vocabulary lacks is skipped."""
+    rng = None
+    if neutral is not None:
+        lo, hi = neutral
+        rng = (min(int(lo), int(hi)), max(int(lo), int(hi)))
+    known = [(str(n), int(f), ARTIST if o == ARTIST else SUGGESTED) for n, f, o in picks or () if n in NAMES]
+    return Draft(rng, tuple(sorted(known)), tuple(sorted(str(k) for k in unsplit or () if k in BY_KEY)))
+
+
 # -- masks ------------------------------------------------------------------------------------------------------------------
 
 

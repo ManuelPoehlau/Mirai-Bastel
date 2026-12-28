@@ -1,4 +1,5 @@
-"""The face-mesh reference (AD-050): an animated MediaPipe face mesh beside the video reference, session only.
+"""The face-mesh reference (AD-050): an animated MediaPipe face mesh beside the video reference; a scene file
+names it (AD-047 §16).
 
 `FaceMeshReference` holds one loaded `media.face_mesh.FaceMeshAsset` (never changed: the original tracking data),
 the presentation, and the world positions of the frame shown (one reused float32 buffer). `Application` owns it,

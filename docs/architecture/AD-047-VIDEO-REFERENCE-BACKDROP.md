@@ -114,7 +114,8 @@ no input bindings. Render parameters: the Mirai FBO, `FLIP_Y=1`, `BLOCK_FOR_TARG
 - **Marks and model points** (AD-042 §20/§21) are (u, v) on the photo: while the viewed camera shows a video they are
   not drawn, the arrows neither, and „Merkpunkte setzen“ is refused („Merkpunkte gelten dem Foto“). Marks per video
   frame would be time-dependent data — a later decision, not this AD.
-- **Nothing is saved:** no field in `view.likeness`, no scene format change, no Core, no History. A scene replacement,
+- **Nothing is saved** (superseded 2026-12-27 by §16: the scene names the file): no field in `view.likeness`, no scene
+  format change, no Core, no History. A scene replacement,
   deleting the camera, „Entfernen“, loading another video and closing the window release it.
 - **Leaving the camera view pauses** it (no decode while nothing shows it); looking through again shows the same frame.
   A video attached to a camera other than the one looked through is not drawn and stays paused.
@@ -362,3 +363,41 @@ Container 2026-12-10, four parallel file shards of `tests/` (without GL, xvfb) +
 this change: `test_layer_gate::test_every_mutating_method_and_menu_method_is_classified` (`set_morph_driver`, known on
 `main` since `c4fa07c`) and `test_gui_imgui_window::test_paint_channels_the_channel_view_and_lookdev_inside_the_room_…`
 (under the load of four parallel shards; passes when re-run alone). Knife oracle not run (no trigger file touched).
+
+## 16. The scene file brings the references back (2026-12-27)
+
+**Decision (Manu, 2026-12-27):** „ich muss immer alles neu aufbauen nach einem App Neustart. Video Laden. Face Dateien
+ect. Muss sich in der Datei speichern können“. This replaces „nothing is saved“ (§6, §15.1), AD-050 §5 and the
+session-only takes of AD-053 §18; the content itself (video, mesh, profile) stays outside the scene.
+
+**What is saved:** `view.references` (`mirai/reference_files.py`), an optional part of the view section (no Core field,
+no format version, no Undo; an older build drops it when it saves):
+
+| Part | Kept |
+|---|---|
+| `video` | file, camera index, frame, Von/Bis, whether its camera was looked through |
+| `face_mesh` | file, shown, presentation |
+| `performer` | ROM take (+ SHA-256), profile file, name, picks and neutral range (unsaved ones too), options, open |
+
+**Engineering (`PROVISIONAL`):**
+- **Linked, not copied** — videos are large, and they, the meshes and the profiles show a real person while scenes go to
+  a public repository. Paths inside the repository or beside the scene are relative, others absolute.
+- **A missing file** (or no libmpv) is named in the load status line; its entry is written again on the next save.
+- **The scene opens looking through the video's camera** when it was saved that way (a video shows only there); the
+  file's free view stays the free view (AD-042 §5.5).
+- **Unsaved performer picks** come back unsaved. Loading a scene never replaces unsaved picks of the running room.
+
+Tests: `tests/test_scene_references.py`.
+
+### 16.1 Praxistest für Manu (Deutsch, ca. 5 Minuten)
+
+1. Deine Gollum-Szene öffnen, Video und Face Mesh laden, Darsteller öffnen, Bewegungs-Aufnahme übernehmen, ein paar
+   Bilder wählen, `Von`/`Bis` setzen. **Strg+S.**
+2. Mirai ganz schließen, neu starten, dieselbe Szene über „Datei“ öffnen.
+3. Steht alles wieder da: Video am selben Bild, Bereich, Face Mesh, Darsteller mit deiner Auswahl?
+4. Soll die Szene gleich durch die Video-Kamera schauen, oder lieber in der freien Ansicht öffnen?
+
+| Punkt | Urteil |
+|---|---|
+| Alles wieder da nach dem Neustart | |
+| Öffnet gleich durch die Video-Kamera — ok? (`PROVISIONAL`) | |

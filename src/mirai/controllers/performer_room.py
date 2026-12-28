@@ -1,6 +1,7 @@
 """The performer room (AD-053 slice 1, §6.1, §10, §13): build the performer set from a range-of-motion (ROM) take, solve
 any take against it and compare it side by side - tracked face left, rebuilt face right - with the performer-side
-gap view. No Core, no format, no scene data: the profile is its own file in ``performers/`` (git-ignored).
+gap view. No Core, no format, no scene data: the profile is its own file in ``performers/`` (git-ignored). The scene
+file only names the ROM take and the profile and keeps the picks and options (`scene_state`, AD-047 §16).
 
 **Takes.** The room has no file loading of its own: the take it works on is the session's face-mesh reference
 (AD-050, „Video und Face Mesh“), shown at the video's time. „Als Bewegungs-Aufnahme übernehmen“ makes the loaded take
@@ -21,7 +22,7 @@ it opens its mouth like the tracked one; the gap is measured on the jaw-removed 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -61,6 +62,23 @@ class PerformerHost:
     video_range_seconds: Callable[[], Optional[tuple[float, float]]]  # the lane's Von/Bis as times, None = whole
 
 
+#: the options a scene file keeps (`PerformerRoom.set_option`)
+OPTIONS = ("set_size", "bounded", "smooth", "prior", "pose", "carry", "gaps_on", "side_by_side", "offset_cm")
+
+
+@dataclass(frozen=True)
+class SceneState:
+    """What a scene file keeps of the room (AD-047 §16): file names, frame numbers and options - never a face."""
+
+    rom: Optional[Path]
+    rom_sha256: str
+    profile: Optional[Path]
+    display_name: str
+    draft: pf.Draft
+    options: dict
+    open: bool
+
+
 @dataclass(frozen=True)
 class FrameView:
     """The frame shown (session only)."""
@@ -97,6 +115,7 @@ class PerformerRoom:
         self.loaded_profile: Optional[pf.PerformerProfile] = None  # what „Profil laden“ read (meta kept on save)
         self.display_name = ""
         self.saved_path: Optional[Path] = None
+        self.kept: Optional[SceneState] = None  # a scene file's state whose ROM take is missing: saved again as it was
         # view / solve settings (session)
         self.set_size = 33  # Manu 2026-12-27 (Praxistest): „bei Satz 33 sieht man das einrollen- 16 reichen also nicht“
         self.bounded = True
@@ -189,6 +208,7 @@ class PerformerRoom:
             self.services.status(f"Darsteller: ›{asset.path.name}‹ ist schon die Bewegungs-Aufnahme")
             return True
         self.rom, self.rom_sha256 = asset, sha
+        self.kept = None
         self.rom_scores = self._scores_of(asset)
         draft = pf.Draft()
         lp = self.loaded_profile
@@ -487,6 +507,7 @@ class PerformerRoom:
             self.services.status(str(exc))
             return False
         self.loaded_profile = prof
+        self.kept = None
         self.profile, self.profile_error = prof, None
         self.display_name = prof.display_name
         self.saved_path = Path(path)
@@ -514,6 +535,65 @@ class PerformerRoom:
         self._saved = self.draft
         self._rebuild_profile()
         return self.close(force=True)
+
+    # -- the scene file (AD-047 §16) --------------------------------------------------------------------------------------
+
+    def scene_state(self) -> Optional[SceneState]:
+        """What a save of the scene keeps; None = nothing was set up."""
+        if self.rom is None and self.kept is not None:
+            return replace(self.kept, open=self.open)
+        if self.rom is None and self.saved_path is None:
+            return None
+        return SceneState(None if self.rom is None else self.rom.path, self.rom_sha256, self.saved_path,
+                          self.display_name, self.draft, {name: getattr(self, name) for name in OPTIONS}, self.open)
+
+    def restore(self, state: SceneState, rom) -> list[str]:
+        """Set the room up as a scene file kept it; `rom` = the ROM take's asset (None = missing or not named). Unsaved
+        picks come back unsaved. Returns the problems (German, one phrase each). Work not saved as a profile yet is
+        never replaced."""
+        if self.dirty:
+            return ["Darsteller: ungespeicherte Auswahl behalten, die der Szene nicht geladen"]
+        problems = []
+        prof = None
+        if state.profile is not None:
+            try:
+                prof = pf.load(state.profile)
+            except pf.ProfileError as exc:
+                problems.append(str(exc))
+        if rom is not None:
+            try:
+                prep.check_take(rom)
+            except prep.PrepError as exc:
+                problems.append(str(exc))
+                rom = None
+        for name, value in state.options.items():
+            try:
+                self.set_option(name, value)
+            except (TypeError, ValueError):
+                continue  # the option keeps its value
+        self.loaded_profile, self.saved_path = prof, state.profile
+        self.display_name = state.display_name
+        self.rom, self.rom_sha256, self.rom_scores = None, "", None
+        self.profile, self.profile_error = prof, None
+        draft = state.draft
+        if rom is None:
+            self.kept = state if state.rom is not None else None
+            draft = pf.Draft() if prof is None else prof.draft()
+            self._saved = draft
+        else:
+            self.kept = None
+            self.rom, self.rom_sha256 = rom, pf.file_sha256(rom.path)
+            self.rom_scores = self._scores_of(rom)
+            if state.rom_sha256 and self.rom_sha256 != state.rom_sha256:
+                problems.append(f"Darsteller: ›{rom.path.name}‹ wurde neu analysiert, bitte die Auswahl prüfen")
+            own = prof is not None and prof.meta.get("rom_take", {}).get("sha256") == self.rom_sha256
+            if own and not prof.outdated:
+                self._saved = prof.draft()
+            else:
+                self._saved = draft if draft == pf.Draft() else None
+        self._history, self._at = [draft], 0
+        self._set_draft(draft, push=False)
+        return problems
 
     # -- view settings (no Undo) ------------------------------------------------------------------------------------------
 

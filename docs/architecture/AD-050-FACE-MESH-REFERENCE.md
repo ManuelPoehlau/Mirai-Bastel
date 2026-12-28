@@ -24,7 +24,8 @@ Every engineering value below is `PROVISIONAL` until Manu's Praxistest.
 - **„Bild einfrieren“** macht aus dem gezeigten Bild ein ganz normales Objekt („Face Mesh Frame 123“, 468 Punkte, die
   Dreiecke von MediaPipe): auswählen, sculpten, glätten, speichern wie jedes andere. Abspielen und „Entfernen“ fassen
   es nie an.
-- Die Referenz selbst ist **nur für diese Sitzung**: kein Teil der Szene, nicht anklickbar, nicht gespeichert.
+- Die Referenz selbst ist kein Objekt der Szene und nicht anklickbar. Seit 2026-12-27 merkt sich die Szene, welche
+  Datei geladen war (AD-047 §16).
 - **Wichtig:** MediaPipes Tiefe ist geschätzt, nicht gemessen. Das Netz ist eine plausible Gesichtsfläche, keine
   Vermessung deines Gesichts.
 
@@ -132,7 +133,8 @@ World: 1 unit = 1 cm, Y up, the front looks down +Z (AD-033). MediaPipe pixels `
   or a dropped stretch). Evaluated as not appropriate by default, because the video itself never shows in-between
   frames; it matters only if the mesh comes from a different frame rate than the video.
 - **Lifecycle:** load (replaces an earlier reference; a refused file keeps the loaded one), „Entfernen“, scene
-  replacement and shutdown release it (overlay removed from the viewport and its GL list freed). Nothing is saved.
+  replacement and shutdown release it (overlay removed from the viewport and its GL list freed). Since 2026-12-27 the scene file names
+  it and brings it back (AD-047 §16); its data is never saved.
 - **Belongs to the video:** `source` stem = video stem, or the video is a `prepare_reference.py` copy
   (`<stem>_ref_…`); otherwise it still follows the video's time and the info line says „anderes Video?“.
 

@@ -515,7 +515,7 @@ therefore its own item, an AD-047 addendum and an AD-046 D8 amendment when slice
   the video pauses. Whichever ends first (range or video) stops both.
 - **Video removed:** the timeline falls back to its own clock at the current frame, no jump.
 - Scrubbing the timeline seeks the video with the existing coalesced exact seeks [V AD-047 §7]. Nothing about the
-  video is saved beyond the take reference in `source` (AD-047 stays session-only).
+  video is saved beyond the take reference in `source` and the scene's working references (AD-047 §16).
 
 ---
 
@@ -911,6 +911,7 @@ section „Darsteller“ in the Animation area; also a closable room tab in the 
 the strip in `gui/video_lane_panel.py`. `.gitignore`: `/performers/`, `*.capture/`.
 
 **Decisions taken while building (engineering, `PROVISIONAL` unless the Praxistest settles them):**
+- **The scene file names the ROM take and the profile and keeps the picks** (since 2026-12-27, AD-047 §16).
 - **Takes come from the session's face-mesh reference** (AD-050, „Video und Face Mesh“), shown at the video's time; the
   room loads no files of its own. „Als Bewegungs-Aufnahme übernehmen“ makes the loaded take the ROM take; it is kept
   while a test take is loaded, but frames can be picked only while it is loaded again (checked by path and frame
