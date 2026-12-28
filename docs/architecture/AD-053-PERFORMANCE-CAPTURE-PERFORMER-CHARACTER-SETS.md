@@ -1198,6 +1198,22 @@ action); the actual Lächeln-left-vs-right side convention is whatever the perfo
 already define (§5.1) - slice 2 adds no new side handling. Next: Manu's Praxistest §14.2, then slice 3 (Opus 5.5
 xhigh, Core layers + sampled tracks).
 
+### 19.1 Panel crawl after „alle übernehmen“ (2026-12-28)
+
+Manu, straight after accepting the batch proposal for every expression: „jetzt haben wir ein großes
+Performance-Problem wenn ich die Shape-Vorschläge für alle Ausdrücke annehme.“ Cause: `classify()` hashes a
+target's *whole* stored value set (JSON + sha256) to tell UNTOUCHED / TOPOLOGY_ONLY / EDITED apart, and the panel's
+per-frame draw (`gui.face_map_model.state` -> `character_panel` -> `FaceMapRoomController.character_rows()`) ran it
+again for every entry on every GUI frame - and `topology_only_names()`, polled the same way, ran its own second
+`classify()` pass over the same entries. With no entries yet (before accepting anything) this cost nothing to
+notice; with up to 33 real targets it meant roughly 60-120 full layer hashes a second.
+
+Fixed in `face_map_room.py`: `character_rows()` now caches its result behind `self._character_version`, an int
+bumped only on an actual change (`_changed()`, `enter()`, `load_performer_profile()`) - never by a draw call;
+`topology_only_names()` reads that cache instead of hashing again. `test_character_rows_caches_classify_until_something_actually_changes`
+(`tests/test_face_map_characters.py`) pins it: repeated `character_rows()` / `topology_only_names()` calls spend no
+further `classify()` calls until a real mutation (`keep_character` in the test) bumps the version.
+
 ---
 
 ## References

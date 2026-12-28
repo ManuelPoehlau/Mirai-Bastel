@@ -589,6 +589,13 @@ class FaceMapRoom:
         self._character_frame_key: Optional[tuple] = None
         self._character_frame_w: Optional[np.ndarray] = None
         self._character_preview_frame: Optional[tuple] = None
+        #: `character_rows()` classifies every entry by hashing its layer's values - too costly to redo on every
+        #: GUI frame (`gui.face_map_model.state` polls it for drawing). Bumped by `_changed()`/`enter()` (mesh or
+        #: mapping may differ) and by `load_performer_profile` (changes which names are picked); the cache itself
+        #: holds the last computed rows for that version pair.
+        self._character_version = 0
+        self._character_rows_cache_key: Optional[tuple] = None
+        self._character_rows_cache: tuple = ()
         #: thread names that applied a build result (tests: always the main thread)
         self.applied_in: list = []
         # -- Phase 2: regions (AD-052) --
@@ -701,6 +708,7 @@ class FaceMapRoom:
         self.preview, self.compare, self.selected, self.source_pick = NEUTRAL, False, None, None
         self.character_preview = False
         self._character_preview_frame = None
+        self._character_version += 1
         self.hover_landmark, self.hover_anchor = -1, None
         self.last_error = None
         self.inset_view.reset()
@@ -833,6 +841,7 @@ class FaceMapRoom:
         self._quick()
         self._show_preview()
         self._show_regions()
+        self._character_version += 1
 
     # -- the character set (AD-053 §5.3, §13 slice 2) ----------------------------------------------------------------
 
@@ -852,6 +861,7 @@ class FaceMapRoom:
         self.performer_profile = profile
         self.performer_profile_path = Path(path)
         self.performer_profile_error = None
+        self._character_version += 1
         self.services.status(
             f"Darsteller-Profil geladen: {profile.display_name or Path(path).name} ({len(profile.picked())} Ausdrücke)"
         )
@@ -860,7 +870,12 @@ class FaceMapRoom:
     def character_rows(self) -> tuple:
         """One row per performer expression that is picked or already bound: `(expression, picked, entry, status)`;
         `status` is `character_propose.UNTOUCHED` / `.TOPOLOGY_ONLY` / `.EDITED`, ``"dead"`` (the target is gone) or
-        None (no entry, nothing to compare)."""
+        None (no entry, nothing to compare). `classify()` hashes a layer's values, so this is cached across the GUI's
+        per-frame polling (`gui.face_map_model.state`) and only recomputed when `_character_version` moves (a real
+        mesh/mapping change, or a newly loaded profile) - Manu 2026-12-28, the batch proposal made the panel crawl."""
+        key = self._character_version
+        if self._character_rows_cache_key == key:
+            return self._character_rows_cache
         from .. import character_propose as cp
         from ..performer.vocabulary import NAMES
 
@@ -878,7 +893,9 @@ class FaceMapRoom:
             if entry is not None:
                 status = "dead" if entry.layer_id not in live_ids else cp.classify(mesh, entry.layer_id, entry)
             rows.append((name, name in picked, entry, status))
-        return tuple(rows)
+        self._character_rows_cache_key = key
+        self._character_rows_cache = tuple(rows)
+        return self._character_rows_cache
 
     def _free_layer_name(self, mesh, base: str) -> str:
         taken = {mesh.point_layer_info(x).name for x in mesh.point_layer_ids()}
@@ -1054,15 +1071,13 @@ class FaceMapRoom:
 
     def topology_only_names(self) -> tuple:
         """Expressions whose target only gained vertices (a Loop Insert) since the last proposal - shown as one
-        group, one confirmation for all of them (AD-053 §5.3)."""
+        group, one confirmation for all of them (AD-053 §5.3). Reads `character_rows()`'s own (cached) classification
+        rather than hashing the layers again - this and `character_rows()` used to each run `classify()` once per
+        entry, per GUI frame."""
         from .. import character_propose as cp
 
-        mapping = self.mapping
-        if mapping is None or self.head is None:
-            return ()
-        mesh = self.head.mesh
-        return tuple(e.expression for e in mapping.character_set.entries
-                     if e.state == fm.PROPOSED and cp.classify(mesh, e.layer_id, e) == cp.TOPOLOGY_ONLY)
+        return tuple(name for name, _picked, entry, status in self.character_rows()
+                     if entry is not None and entry.state == fm.PROPOSED and status == cp.TOPOLOGY_ONLY)
 
     def confirm_topology_only(self) -> bool:
         """The „nur Topologie geändert“ group's one action: rebases every such entry's hashes and VertexIds on the

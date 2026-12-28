@@ -146,6 +146,33 @@ def test_rows_lists_every_picked_name_even_without_an_entry(built, profile_path)
     app.shutdown()
 
 
+def test_character_rows_caches_classify_until_something_actually_changes(built, profile_path, monkeypatch):
+    """Manu 2026-12-28: the panel crawled after accepting the batch - `classify()` hashes a layer's whole value set,
+    and the GUI polls `character_rows()` (and, before this fix, `topology_only_names()` separately) every frame."""
+    app = _opened(built, profile_path)
+    room = app.face_map
+    assert room.propose_character_set(("mouthSmileLeft", "browInnerUp"))
+    calls = []
+    real_classify = cp.classify
+
+    def counting(*a, **kw):
+        calls.append(1)
+        return real_classify(*a, **kw)
+
+    monkeypatch.setattr(cp, "classify", counting)
+    room.character_rows()
+    after_first = len(calls)
+    assert after_first > 0
+    room.character_rows()
+    room.character_rows()
+    room.topology_only_names()
+    assert len(calls) == after_first, "unchanged rows must not re-hash the layers"
+    assert room.keep_character("mouthSmileLeft")
+    room.character_rows()
+    assert len(calls) > after_first, "a real mutation (here: behalten) must invalidate the cache"
+    app.shutdown()
+
+
 # -- protection: kept / artist survive, a drifted proposal is promoted ------------------------------------------------
 
 
