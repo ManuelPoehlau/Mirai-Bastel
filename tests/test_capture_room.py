@@ -157,7 +157,7 @@ def test_import_writes_jaw_lids_gaze_and_bound_and_unbound_expressions(app):
     rig = app.scene.rig
     assert by_kind[kinds.JAW_OPEN] == [kinds.jaw_channel(rig.jaw_controls[0].bone)]
     assert set(by_kind[kinds.LID]) == {kinds.lid_channel((c.eye, "blink")) for c in rig.lid_controls}
-    assert by_kind[kinds.GAZE] == [kinds.gaze_channels()[0]]  # yaw only (pitch off by default)
+    assert by_kind[kinds.GAZE] == list(kinds.gaze_channels())
     assert by_kind[kinds.MORPH] == [kinds.morph_channel(head.id, 9)]
     assert len(by_kind[kinds.EXPRESSION]) == 32 and all(c.object == head.id for c in by_kind[kinds.EXPRESSION])
     lid = capture.sample(by_kind[kinds.LID][0])
@@ -244,7 +244,7 @@ def test_region_mute_is_one_step_and_silences_only_that_region(app):
     bone = app.scene.rig.jaw_controls[0].bone
     jaw = kinds.jaw_channel(bone)
     rows = dict((r, w) for r, _label, w in app._capture.region_rows(capture.id))
-    assert set(rows) == {"brauen", "lider", "blick", "wangen", "nase", "mund", "kiefer"} and set(rows.values()) == {1.0}
+    assert set(rows) == {"brauen", "lider", "blick", "blickhoehe", "wangen", "nase", "mund", "kiefer"} and set(rows.values()) == {1.0}
     steps = len(app.history)
     assert app.capture_action("region_weight", capture.id, "mund", 0.0)
     assert len(app.history) == steps + 1

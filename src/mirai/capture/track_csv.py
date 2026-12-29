@@ -3,7 +3,9 @@ what the gaze and the lids are keyed from (AD-053 §6.3, P-10: the mappings of `
 
 Columns read (viewer-relative ``L_*`` / ``R_*``, as the export writes them): ``face``, ``gaze_x``, ``gaze_y`` (the
 combined landmark gaze, calibrated to the person's own extremes, + = toward the viewer's right / up), ``L_closure`` /
-``R_closure`` (0 open .. 1 closed, from the lid landmarks) and ``eye_width_px``. A take without the CSV, or a CSV
+``R_closure`` (0 open .. 1 closed, from the lid landmarks), ``eye_width_px``, and ``L_raw_open`` / ``R_raw_open`` (lid
+gap / eye width, also above the calibrated opening: wide eyes) and
+``bs_gaze_y`` (MediaPipe's own up / down score), both optional. A take without the CSV, or a CSV
 without these columns, has no gaze and no lid values: the import then keys neither.
 """
 
@@ -16,7 +18,8 @@ import numpy as np
 
 from ..performer.scores import csv_path_for
 
-COLUMNS = ("face", "gaze_x", "gaze_y", "L_closure", "R_closure", "eye_width_px")
+COLUMNS = ("face", "gaze_x", "gaze_y", "L_closure", "R_closure", "eye_width_px", "L_raw_open", "R_raw_open",
+           "bs_gaze_y")
 
 
 @dataclass(frozen=True)
@@ -28,6 +31,8 @@ class EyeColumns:
     gaze_y: np.ndarray
     closure: dict  # "L" / "R" -> (N,)
     eye_width_px: np.ndarray
+    openness: np.ndarray | None = None  # mean lid gap / eye width of both eyes; None = the CSV does not carry it
+    score_y: np.ndarray | None = None  # MediaPipe's look-up minus look-down score, + = up
 
     @property
     def has_gaze(self) -> bool:
@@ -70,5 +75,8 @@ def read(face_mesh_path, frames: np.ndarray) -> EyeColumns | None:
             out[i] = vals
     if not np.isfinite(out[:, 1:]).any():
         return None
+    openness = 0.5 * (out[:, 6] + out[:, 7])
     return EyeColumns(face=out[:, 0], gaze_x=out[:, 1], gaze_y=out[:, 2],
-                      closure={"L": out[:, 3], "R": out[:, 4]}, eye_width_px=out[:, 5])
+                      closure={"L": out[:, 3], "R": out[:, 4]}, eye_width_px=out[:, 5],
+                      openness=openness if np.isfinite(openness).any() else None,
+                      score_y=out[:, 8] if np.isfinite(out[:, 8]).any() else None)

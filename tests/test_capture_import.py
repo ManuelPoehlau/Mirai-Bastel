@@ -5,6 +5,7 @@ index, held face gaps, jaw / lid / gaze mappings promoted from `track_to_keys.py
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from types import SimpleNamespace
 
@@ -136,9 +137,75 @@ def test_gaze_is_gain_times_gaze_x_clamped_and_held_while_a_lid_is_closed():
                  weights=np.zeros((n, 1)), jaw=np.zeros(n))
     yaw = _sample(plan, kinds.GAZE, (kinds.YAW,))
     assert all(v == pytest.approx(17.5) for v in yaw.values)  # 35 · 0.5, the closed frame held
-    assert not any(s.channel.ref == (kinds.PITCH,) for s in plan.samples)  # vertical gaze off by default
     wide = _plan(n=n, eyes=_eyes(n, gaze_x=3.0), weights=np.zeros((n, 1)), jaw=np.zeros(n))
     assert max(_sample(wide, kinds.GAZE, (kinds.YAW,)).values) == 45.0
+
+
+# -- the gaze height (AD-053 §20.1) ------------------------------------------------------------------------------------
+
+
+def _height(eyes, n, weights=None, **kw):
+    plan = _plan(n=n, eyes=eyes, weights=weights, gaze_smooth=1, hold_pad=0, **kw)
+    return np.array(_sample(plan, kinds.GAZE, (kinds.PITCH,)).values)
+
+
+def _with(eyes, **kw):
+    return dataclasses.replace(eyes, **{k: np.asarray(v, dtype=np.float64) for k, v in kw.items()})
+
+
+def test_gaze_height_follows_up_and_down_from_the_neutral_look():
+    n = 40
+    y = np.full(n, 0.5)  # a constant offset (camera above the eyes) is not a look up
+    y[20:25], y[30:35] = 0.9, 0.1
+    weights = np.zeros((n, 1))
+    weights[20:] = 0.8  # the neutral frames are the ones without an expression
+    v = _height(_eyes(n, gaze_y=y), n, weights)
+    assert np.allclose(v[:20], 0.0) and np.allclose(v[20:25], 10.0) and np.allclose(v[30:35], -10.0)  # 25 · ±0.4
+
+
+def test_the_neutral_look_comes_from_the_calm_frames_not_from_the_most_frequent_ones():
+    n = 40
+    y = np.full(n, -0.4)
+    y[:10] = 0.2
+    weights = np.full((n, 1), 0.8)
+    weights[:10] = 0.0
+    assert np.allclose(_height(_eyes(n, gaze_y=y), n, weights)[:10], 0.0)
+
+
+def test_wide_and_narrow_lids_do_not_move_the_gaze_height():
+    n = 40
+    gap, y = np.full(n, 0.30), np.full(n, 0.5)
+    gap[20:25], y[20:25] = 0.45, 0.5 - 0.65 * 0.5  # wide eyes, looking straight: the landmarks read „down“
+    gap[30:35], y[30:35] = 0.15, 0.5 + 0.30 * 0.5  # half-closed: they read „up“
+    v = _height(_with(_eyes(n, gaze_y=y), openness=gap), n)
+    assert np.allclose(v, 0.0, atol=1e-6)
+    raw = _height(_with(_eyes(n, gaze_y=y), openness=gap), n, lid_leak=(0.0, 0.0))
+    assert raw[22] < -7.0 and raw[32] > 3.0  # the test bites without the correction
+
+
+def test_a_look_down_with_lowered_lids_is_not_held_but_a_blink_is():
+    n = 40
+    y, closure = np.zeros(n), np.full(n, 0.1)
+    y[10:20], closure[10:20] = -0.8, 0.6
+    y[30:32], closure[30:32] = 1.5, 1.0
+    v = _height(_eyes(n, gaze_y=y, closure=closure), n)
+    assert np.all(v[10:20] < -15.0)
+    assert np.allclose(v[30:32], v[29])
+
+
+def test_a_lost_iris_is_held():
+    n = 40
+    y, score = np.zeros(n), np.zeros(n)
+    y[10:15] = -1.4  # the landmarks jump, MediaPipe's own score does not
+    y[25:30], score[25:30] = -0.4, -0.3  # a real look down: both move
+    v = _height(_with(_eyes(n, gaze_y=y), score_y=score), n)
+    assert np.allclose(v[10:15], 0.0) and np.allclose(v[25:30], -10.0)
+
+
+def test_a_csv_without_a_height_writes_no_height_channel():
+    plan = _plan(n=5, eyes=_eyes(5, gaze_x=0.2, gaze_y=np.nan))
+    refs = [s.channel.ref for s in plan.samples if s.channel.kind == kinds.GAZE]
+    assert refs == [(kinds.YAW,)]
 
 
 def test_no_eyes_in_the_scene_means_no_gaze_channels():
@@ -279,6 +346,7 @@ def test_regions_group_channels_by_stem_and_kind():
     assert regions.of_channel(kinds.jaw_channel(JAW_BONE), {}) == "kiefer"
     assert regions.of_channel(kinds.lid_channel((EYE_L, "blink")), {}) == "lider"
     assert regions.of_channel(Channel(kinds.GAZE, (kinds.YAW,)), {}) == "blick"
+    assert regions.of_channel(Channel(kinds.GAZE, (kinds.PITCH,)), {}) == "blickhoehe"
     assert regions.of_channel(kinds.morph_channel(HEAD, 41), expressions) is None
 
 

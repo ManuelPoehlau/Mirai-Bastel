@@ -2,9 +2,9 @@
 = all its channels in one Undo step). Names and grouping `PROVISIONAL`; Latin-1 labels (the panel font).
 
 Expressions by their ARKit stem (`brow…` Brauen, `cheek…` Wangen, `nose…` Nase, `mouth…` Mund); the controls by kind
-(jaw → Kiefer, lid → Lider, gaze → Blick). The jaw is its own region beside the mouth, so „Mund stumm“ keeps the jaw
-opening and both can be muted together. A morph channel's expression is read from the capture layer's source
-(`CaptureSource.expressions`), because a LayerId alone does not say which expression it carries.
+(jaw → Kiefer, lid → Lider, gaze → Blick, side and height apart because the height is measured less reliably). The jaw is
+its own region beside the mouth, so „Mund stumm“ keeps the jaw opening and both can be muted together. A morph channel's
+expression is read from the capture layer's source (`CaptureSource.expressions`), because a LayerId alone does not say which expression it carries.
 """
 
 from __future__ import annotations
@@ -12,7 +12,8 @@ from __future__ import annotations
 from ..animation import channels as kinds
 
 REGIONS: tuple[tuple[str, str], ...] = (
-    ("brauen", "Brauen"), ("lider", "Lider"), ("blick", "Blick"), ("wangen", "Wangen"), ("nase", "Nase"),
+    ("brauen", "Brauen"), ("lider", "Lider"), ("blick", "Blick seitlich"),
+    ("blickhoehe", "Blick hoch/runter"), ("wangen", "Wangen"), ("nase", "Nase"),
     ("mund", "Mund"), ("kiefer", "Kiefer"),
 )
 LABELS = dict(REGIONS)
@@ -33,7 +34,7 @@ def of_channel(channel, expressions: dict) -> str | None:
     if kind == kinds.LID:
         return "lider"
     if kind == kinds.GAZE:
-        return "blick"
+        return "blickhoehe" if channel.ref == (kinds.PITCH,) else "blick"
     if kind == kinds.EXPRESSION and channel.ref and isinstance(channel.ref[0], str):
         return of_expression(channel.ref[0])
     if kind == kinds.MORPH and channel.ref:

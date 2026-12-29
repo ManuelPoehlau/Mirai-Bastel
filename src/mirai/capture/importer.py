@@ -15,9 +15,12 @@ CSV, on the animation's frame grid:
 - **Lids and gaze** (§6.3, P-10, the mappings of ``experiments/face_tracking_mediapipe/track_to_keys.py`` promoted):
   per eye `blink % = 100 · clamp((closure − open) / (closed − open))` from the landmark closure, the viewer's left eye
   on the eye bone with the left side token (Manu 2026-12-17), 0 % on a frame without a face; the gaze `yaw = gain ·
-  gaze_x` (and `pitch = gain_y · gaze_y` when asked), held while a lid is closed, the eye is narrower than
+  gaze_x` and `pitch = gain_y · gaze_height(…)`, held while a lid is closed, the eye is narrower than
   `min_eye_px` or no face was found (widened by `hold_pad` frames), then a centred moving average over `gaze_smooth`
-  frames, clamped to the pad. Constants as in the script (`PROVISIONAL`).
+  frames, clamped to the pad. Constants as in the script (`PROVISIONAL`), except the gaze hold and the height.
+- **Gaze height** (AD-053 §20.1): the landmark `gaze_y` moves with the lids (wide eyes read as looking down, half-closed
+  ones as looking up), so `lid_leak` times the lid opening relative to the neutral one is added, and the take's own
+  neutral frames (no expression, eyes open) are 0°. Rows where the iris landmarks jumped off the eye are held.
 """
 
 from __future__ import annotations
@@ -35,16 +38,23 @@ from ..face_retarget.jaw import gollum_fraction
 from ..lid_controls import name_side_sign
 
 
+#: Closure up to which an eye counts as open when the neutral look is searched (`PROVISIONAL`).
+OPEN_EYE = 0.30
+#: Least disagreement of the two height measures that counts as a lost iris (`PROVISIONAL`).
+IRIS_LOST = 0.5
+
+
 @dataclass(frozen=True)
 class Options:
     fps: float
     start: int
     offset_s: float = 0.0
     gaze: bool = True
-    pitch: bool = False  # the vertical gaze is less reliable (the script's report §12.8): off by default
+    pitch: bool = True
     gain: float = 35.0
-    gain_y: float = 20.0
-    hold_closure: float = 0.35
+    gain_y: float = 25.0
+    hold_closure: float = 0.75  # really shut: a look down lowers the lids to 0.3-0.7 (report §12.8)
+    lid_leak: tuple = (0.65, 0.30)  # gaze_y units per 100 % of the neutral lid opening: wider, narrower than neutral
     min_eye_px: float = 10.0
     hold_pad: int = 2
     gaze_smooth: int = 3
@@ -120,6 +130,51 @@ def _hold_where(v: np.ndarray, bad: np.ndarray) -> np.ndarray:
     return held(w) if (~bad).any() else v
 
 
+def gaze_height(eyes, activity: np.ndarray | None, opts: Options) -> np.ndarray:
+    """`gaze_y` per take row without the lids' share and with the take's neutral look at 0 (NaN = no value).
+    `activity`: how much expression a row shows (NaN = unknown), None without expressions. The neutral rows are the
+    calmest quarter of the rows with open eyes; a take without expression values uses all its rows with open eyes."""
+    y = eyes.gaze_y.astype(np.float64)
+    closure = np.fmax(eyes.closure["L"], eyes.closure["R"])
+    usable = np.isfinite(y) & (np.nan_to_num(eyes.face, nan=0.0) >= 0.5)
+    neutral = usable & (np.nan_to_num(closure, nan=0.0) <= OPEN_EYE)
+    if activity is not None and (neutral & np.isfinite(activity)).any():
+        known = neutral & np.isfinite(activity)
+        neutral = known & (activity <= np.quantile(activity[known], 0.25))
+    if not neutral.any():
+        neutral = usable
+    if not neutral.any():
+        return np.full_like(y, np.nan)
+    rest = float("nan")
+    if eyes.openness is not None:
+        gaps = eyes.openness[neutral]
+        gaps = gaps[np.isfinite(gaps)]
+        rest = float(np.median(gaps)) if len(gaps) else float("nan")
+    if rest > 1e-6:
+        relative = np.clip(eyes.openness / rest - 1.0, -1.0, 1.0)
+    else:  # an older CSV: only the closing side is known
+        relative = -closure
+    relative = np.nan_to_num(relative, nan=0.0)
+    wide, narrow = opts.lid_leak
+    y = y + np.where(relative > 0.0, wide, narrow) * relative
+    return y - float(np.median(y[neutral]))
+
+
+def _iris_lost(eyes, usable: np.ndarray) -> np.ndarray:
+    """Rows where the iris landmarks jumped off the eye: `gaze_y` and MediaPipe's own look score, which otherwise move
+    together, suddenly disagree (measured: five frames of a -30° jump while the eyes looked straight ahead)."""
+    lost = np.zeros(len(eyes.gaze_y), dtype=bool)
+    if eyes.score_y is None:
+        return lost
+    apart = eyes.gaze_y - eyes.score_y
+    known = usable & np.isfinite(apart)
+    if known.any():
+        off = np.abs(apart - np.median(apart[known]))
+        limit = max(IRIS_LOST, 5.0 * 1.4826 * float(np.median(off[known])))
+        lost[known] = off[known] > limit
+    return lost
+
+
 def _whole(values: np.ndarray) -> tuple:
     return tuple(float(x) for x in np.rint(values))
 
@@ -179,14 +234,19 @@ def plan(*, t_ms: np.ndarray, face: np.ndarray, rows: np.ndarray, weights: np.nd
         closed = np.maximum(np.nan_to_num(eyes.closure["L"]), np.nan_to_num(eyes.closure["R"])) > opts.hold_closure
         small = np.isfinite(eyes.eye_width_px) & (eyes.eye_width_px < opts.min_eye_px)
         bad_src = no_face | closed | small
-        bad = _widen(np.interp(ts, times, bad_src.astype(np.float64)) > 0.0, opts.hold_pad)
         yaw_max, pitch_max = opts.pad_degrees
-        for column, axis, gain, limit, on in ((eyes.gaze_x, kinds.YAW, opts.gain, yaw_max, True),
-                                              (eyes.gaze_y, kinds.PITCH, opts.gain_y, pitch_max, opts.pitch)):
-            if not on:
-                continue
+        axes = [(eyes.gaze_x, bad_src, kinds.YAW, opts.gain, yaw_max)]
+        if opts.pitch and np.isfinite(eyes.gaze_y).any():
+            activity = None
+            if rows.size and names:
+                activity = per_row(np.abs(np.asarray(weights, dtype=np.float64)).sum(axis=1))
+            height = gaze_height(eyes, activity, opts)
+            bad_height = bad_src | _iris_lost(eyes, ~bad_src) | ~np.isfinite(height)
+            axes.append((height, bad_height, kinds.PITCH, opts.gain_y, pitch_max))
+        for column, bad_rows, axis, gain, limit in axes:
+            bad = _widen(np.interp(ts, times, bad_rows.astype(np.float64)) > 0.0, opts.hold_pad)
             src = column.astype(np.float64).copy()
-            src[bad_src] = np.nan
+            src[bad_rows] = np.nan
             v = np.interp(ts, times, held(src))
             v = _hold_where(v, bad)
             v = _moving_average(v, opts.gaze_smooth)

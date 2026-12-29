@@ -833,7 +833,7 @@ Head_14, nichts davon kommt ins Git (P-11).
     kommen mit der Szene zurück (AD-047 §16), und es läuft wieder synchron.
 
 **Gut zu wissen.** Die Lider nutzen noch die festen Schwellen aus dem alten Skript, nicht deinen eigenen Bereich aus der
-Bewegungs-Aufnahme (§6.3, §20). Der Blick folgt nur zur Seite, nicht nach oben und unten (die Höhe ist unzuverlässiger).
+Bewegungs-Aufnahme (§6.3, §20). Der Blick folgt seit 2026-12-29 auch nach oben und unten (Praxistest §14.3a).
 Die Kopfdrehung wird nicht übertragen (§17).
 
 **Was ich von dir wissen möchte (kurz genügt).**
@@ -841,6 +841,20 @@ Die Kopfdrehung wird nicht übertragen (§17).
 - Bleibt es synchron, auch beim Scrubben und am Ende (Loop an / aus)?
 - Ist das Korrigieren über die Hand-Ebene verständlich (die Anker davor und danach)?
 - Was fehlt im Abschnitt „Aufnahme“, was stört?
+
+### 14.3a „Schauen die Augen hoch und runter wie in der Vorlage?“ (ca. 10 Minuten, 2026-12-29)
+
+1. Branch holen, Mirai starten, deine Szene **mit** der Aufnahme laden (am besten eine Kopie), Arbeitsbereich „Animation“.
+2. Video und `.facemesh.npz` der Aufnahme laden, falls sie nicht mit der Szene kommen. Bei der Ebene „Aufnahme“
+   **„Neu rechnen“**. Deine Hand-Korrekturen bleiben. (Neue Aufnahme: „Aufnahme importieren“ wie bisher.)
+3. Unter der Ebene stehen jetzt „Blick seitlich“ und **„Blick hoch/runter“** getrennt, jeweils mit „stumm“ und Stärke.
+4. Synchron abspielen und drei Stellen ansehen: Blick nach oben, Blick nach unten, Augen aufgerissen oder
+   zusammengekniffen bei geradem Blick. Beim Aufreißen und Kneifen soll der Blick stehen bleiben.
+5. „Blick hoch/runter stumm“ an und aus: das ist der Vergleich mit vorher.
+
+**Was ich wissen möchte:** Stimmt die Richtung? Ist die Bewegung zu stark oder zu schwach? Wo springt sie noch?
+Geradeaus kommt aus den ruhigen Bildern der Aufnahme: ein paar Sekunden neutral in die Kamera schauen hilft. Für den
+Blick nach unten hilft die Kamera auf Augenhöhe.
 
 ### 14.4 Slice 4 (Umriss): Kombinations-Korrektur
 
@@ -1330,6 +1344,26 @@ result is not taken before a tick.
 **Open:** Manu's Praxistest §14.3; §6.3's lid range from the performer's ROM; slices 4 and 5.
 
 ---
+
+### 20.1 The gaze height follows (2026-12-29)
+
+Manu (2026-12-29): „je nachdem was die lider machen, gucken die augen mal hoch mal runter, und nicht passend zur
+vorlage“; he then chose „Mit Lid-Korrektur einbauen“. §20 had left the pitch off, so the eyes stayed at one height while
+the lids moved over them. Amends §20 (pitch off by default; hold at closure 0.35).
+
+`importer.gaze_height`: `gaze_y + leak · (opening / neutral opening − 1)`, minus its median over the take's neutral rows
+(eyes open, the calmest quarter by summed expression weight). `leak` 0.65 above the neutral opening, 0.30 below: the
+landmarks read wide eyes as a look down and half-closed ones as a look up (feasibility report §12.8, finding 5). Both
+gaze axes are now held only from closure 0.75 (a look down lowers the lids to 0.3-0.7). Rows where `gaze_y` and
+MediaPipe's own `bs_gaze_y` suddenly part are held (the iris landmarks jumped off the eye). Side and height are separate
+regions („Blick seitlich“ / „Blick hoch/runter“), so the strength is a live channel weight. An existing layer gets the
+height with „Neu rechnen“. All constants, the pitch gain of 25°/unit and the names are `PROVISIONAL`.
+
+Measured on one person (Multiface ROM, uncalibrated; frames labelled by eye by the agent, constants tuned on the same
+frames, so optimistic): 29 straight looks spread 5.3° instead of 7.5° for the plain switched-on pitch, the worst one
+12.5° instead of 34°; five looks up read +4…+25°, three looks down −6…−16°. A brow term did not hold on frames it was not
+fitted on and was left out. **Not covered:** the side → height cross-talk (§12.8 finding 12), a take without a neutral
+look into the camera, and glasses. Open: Manu's Praxistest §14.3a.
 
 ## References
 
