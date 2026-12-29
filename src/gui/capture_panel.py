@@ -9,6 +9,7 @@ unter einer Aufnahme-Ebene ihre Regionen (stumm, Stärke) | Keys in der Basis | 
 from __future__ import annotations
 
 from . import capture_model as cm
+from . import face_refresh
 
 
 class CapturePanel:
@@ -88,6 +89,7 @@ class CapturePanel:
         if not st.layers:
             return
         imgui.separator_text("Ebenen (oben wirkt zuletzt)")
+        face_refresh.draw(imgui, self.app, layer, "capture")
         for row in st.layers:
             imgui.push_id(f"capture_layer_{row.id}")
             self._layer_row(st, row)
@@ -119,6 +121,9 @@ class CapturePanel:
         self._tip(row.tip)
         if row.fps_note is not None:
             imgui.text_wrapped(row.fps_note)
+        if row.stale is not None:
+            imgui.text_colored(imgui.ImVec4(*face_refresh.RGBA), "veraltet")
+            self._tip(row.stale)
         changed, muted = imgui.checkbox("stumm", row.muted)
         layer._remember("capture_layer_mute", row.id)
         if changed:
@@ -135,13 +140,13 @@ class CapturePanel:
             self._tip("Die Raute keyt in diese Ebene (der Wert stimmt bei jeder Stärke)")
             imgui.same_line()
         if row.role == cm.cap.CAPTURE:
-            imgui.begin_disabled(not row.loaded or st.busy)
+            imgui.begin_disabled(not row.can_resolve or st.busy)
             if imgui.small_button("Neu rechnen"):
                 self._act("resolve", row.id)
             imgui.end_disabled()
             layer._remember("capture_layer_resolve", row.id)
             self._tip("Dieselbe Aufnahme mit dem aktuellen Darsteller-Profil neu rechnen: deine Hand-Korrekturen bleiben"
-                      if row.loaded else "Erst diese Aufnahme laden (Video und Face Mesh)")
+                      if row.can_resolve else "Erst diese Aufnahme laden (Video und Face Mesh)")
             imgui.same_line()
             imgui.begin_disabled(row.loaded or st.take_name is None or st.busy or not st.profile_ok)
             if imgui.small_button("Ersetzen"):
@@ -160,7 +165,8 @@ class CapturePanel:
             changed, muted = imgui.checkbox(f"{region.label} stumm", region.muted)
             layer._remember("capture_region_mute", f"{row.id}:{region.key}")
             if changed:
-                self._act("region_weight", row.id, region.key, 0.0 if muted else 1.0)
+                self._act("region_muted", row.id, region.key, muted)
+            self._tip("Aus: die Region bekommt ihre Stärke von vorher zurück")
             imgui.same_line()
             self._weight_slider(f"capture_r_{row.id}_{region.key}", region.weight, 100.0,
                                 lambda w, key=region.key: self._act("region_weight", row.id, key, w))

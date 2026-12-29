@@ -20,8 +20,9 @@ from typing import Optional
 
 import numpy as np
 
+from .face_mapping import PerformerPick
 from .face_retarget import retargeter as rt
-from .performer.vocabulary import INDEX
+from .performer.vocabulary import INDEX, MOVEMENT_OF
 
 UNTOUCHED, TOPOLOGY_ONLY, EDITED = "untouched", "topology_only", "edited"
 #: a point moved by less than this (cm) is not part of the proposal (AD-053 §5.3's content-hash payload)
@@ -80,6 +81,43 @@ def propose(derived, target, profile, jaw_max_deg: Optional[float] = None, stren
         offsets = {vids[r]: (float(d[r, 0]), float(d[r, 1]), float(d[r, 2])) for r in moved}
         out[name] = Proposal(name, offsets, result.jaw_fraction, result.jaw_angle_deg)
     return out
+
+
+def pick_of(profile, name: str) -> Optional[PerformerPick]:
+    """What `profile` measured expression `name` from (`face_mapping.PerformerPick`), None when it does not say."""
+    if profile is None or name not in profile.picked():
+        return None
+    meta = profile.meta
+    rom = str((meta.get("rom_take") or {}).get("sha256") or "")
+    if not rom:
+        return None
+    draft = profile.draft()
+    return PerformerPick(rom, int(draft.pick(name)[0]), draft.neutral, draft.split(MOVEMENT_OF[name].key),
+                         int(meta.get("build", 1)))
+
+
+def outdated(entry, profile, profile_sha256: str = "") -> Optional[str]:
+    """Why the proposal of `entry` no longer fits `profile` (German, for the panel), None = it does, or there is nothing
+    to compare (no proposal, the expression is not picked). An entry of an older sidecar without a `performer_pick`
+    only knows the whole profile's hash (`profile_sha256` = the hash of `profile` now)."""
+    if not entry.has_proposal or profile is None or entry.expression not in profile.picked():
+        return None
+    now, then = pick_of(profile, entry.expression), entry.performer_pick
+    if then is None or now is None:
+        if entry.performer_sha256 in (None, "") or entry.performer_sha256 == profile_sha256:
+            return None
+        return "das Darsteller-Profil wurde seitdem geändert"
+    if then == now:
+        return None
+    if then.rom_sha256 != now.rom_sha256:
+        return "stammt aus einer anderen Bewegungs-Aufnahme"
+    if then.frame != now.frame:
+        return f"stammt aus Bild {then.frame}, gewählt ist jetzt Bild {now.frame}"
+    if then.neutral != now.neutral:
+        return "der neutrale Bereich wurde seitdem geändert"
+    if then.split != now.split:
+        return "„L/R geteilt“ wurde seitdem umgestellt"
+    return "Mirai schneidet die Ausdrücke inzwischen genauer aus"
 
 
 # -- re-run / protection (AD-053 §5.3) ---------------------------------------------------------------------------------

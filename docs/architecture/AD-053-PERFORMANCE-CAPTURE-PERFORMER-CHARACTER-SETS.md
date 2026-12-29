@@ -2,8 +2,9 @@
 
 **Status:** ACCEPTED (2026-12-26, Manu: „P1-P12 wie empfohlen“; every row of §16 decided as its recommendation). **Slice 1
 built 2026-12-26** (implementation note §18); its Praxistest §14.1 is open. **Slice 2 built 2026-12-28** (§19), Praxistest
-§14.2 open. **Slice 3 built 2026-12-28** (§20: Core layers, format 24, import, video sync), Praxistest §14.3 open;
-slices 4-5 not built. Proposed 2026-12-25. Second opinion
+§14.2 open. **Slice 3 built 2026-12-28** (§20: Core layers, format 24, import, video sync), Praxistest §14.3 open.
+**Repairs to slices 1-3 built 2026-12-29** (§21: wrong frames, out-of-date targets, protected targets), Praxistest
+§14.3b open; slices 4-5 not built. Proposed 2026-12-25. Second opinion
 [DEVCHAT-001](../archive/performance_capture/reviews/AD-053_REVIEW_DEVCHAT_001.md) (planning project "Mirai Bastel",
 2026-12-25): ACCEPT WITH CHANGES; every required change is accepted and worked in (disposition §15).
 **Baseline:** `main` @ `f77a3148`. **Type:** C, Architecture Gate, docs only (M5: Discovery → Production after Manu).
@@ -317,14 +318,16 @@ covers it; no second command (DEVCHAT-001 SO-4.1).
   "vocabulary": "arkit-33/1",
   "entries": [
     {"expression": "mouthSmileLeft", "layer_id": 41, "layer_name": "Smile_L", "state": "proposed",
-     "proposal_sha256": "…", "proposal_vertices_sha256": "…", "performer_sha256": "…"}
+     "proposal_sha256": "…", "proposal_vertices_sha256": "…", "performer_sha256": "…",
+     "performer_pick": {"rom_sha256": "…", "frame": 460, "neutral": [5, 60], "split": true, "build": 5}}
   ]
 }
 ```
 
 - `layer_id` names the Gollum target (a morph point layer of the head the sidecar names by object index [V AD-051
   §8.1]); `layer_name` is the check value, as `object_name` is for the head. Scene and sidecar are two files and can be
-  restored separately: on a name mismatch the entry shows „prüfen“ and nothing is written to that target (SO-4.3).
+  restored separately: on a name mismatch the entry shows „umbenannt“ and nothing is written to that target (SO-4.3).
+  A rename in the Morph panel takes the entry along (§21.3).
 - **States** (SO-4.2, SO-4.4):
   - `proposed`: made by Mirai, untouched since. „Neu vorschlagen“ rewrites it.
   - `kept` („behalten“): the artist accepted a proposal unchanged; protected like `artist`.
@@ -337,8 +340,9 @@ covers it; no second command (DEVCHAT-001 SO-4.1).
   AD-025]); these are listed separately with one action for all of them, and the panel says that an edit on the new
   points themselves cannot be told apart. Any other difference → protected as `artist`.
 - **Re-run:** writes only `proposed` entries with an unchanged hash (and the „nur Topologie“ group after its one
-  confirmation). A protected entry gets its new proposal as an explicit action („Vorschlag übernehmen“, one Undo step);
-  never overwritten on its own (E-c).
+  confirmation). A protected entry gets its new proposal as an explicit action („Neu holen“, one Undo step); never
+  overwritten on its own (E-c). **Changed 2026-12-29 (§21.3):** the explicit action does not write over a protected
+  target either; the new shape becomes a target of its own.
 - A proposal run is one `CompositeCommand` (the targets' `MeshDeltaCommand`s + one `FaceMappingCommand`) [V both exist].
 - A deleted target makes its entry dead (kept, shown as missing, like AD-046 D7 dead tracks).
 - `performer_sha256` is the profile's content hash (§5.2). AD-051 §8 says the profile never contains performer data
@@ -533,7 +537,8 @@ therefore its own item, an AD-047 addendum and an AD-046 D8 amendment when slice
 3. L/R split for a symmetric performance: one take of "smile", split by a smooth weight across the canonical face's
    midline (`PROVISIONAL` width 1 cm); a one-sided performance can replace either side.
 4. Suggestion: the frame where MediaPipe's own score of that name peaks inside the ROM take is offered as the default
-   pick (origin `suggested`); Manu confirms or moves it (origin `artist`).
+   pick (origin `suggested`); Manu confirms or moves it (origin `artist`). A score that never leaves the noise suggests
+   nothing: three movements are looked up in the measured motion instead, else „nicht gefunden“ (2026-12-29, §21.1).
 
 ### 6.2 Per frame
 
@@ -783,7 +788,7 @@ Vorschläge für alle Ausdrücke machen lassen; ein Ziel (z. B. Lächeln links) 
 „behalten“, ein schon vorhandenes Gollum-Ziel einem Ausdruck zuweisen; einen Loop durch den Mund einfügen →
 „nur Topologie geändert“ erscheint getrennt; „Neu vorschlagen“ → deine geformten und behaltenen Ziele bleiben;
 „Vorschlag übernehmen“ nur auf Wunsch. Eine Aufnahme als Vorschau auf Gollum abspielen (P-12; keine Keys,
-nichts gespeichert).
+nichts gespeichert). Seit 2026-12-29 heißt der Knopf „Neu holen“ und lässt geschützte Ziele stehen (§14.3b).
 
 ### 14.3 Slice 3: „Wird meine Aufnahme eine Gollum-Animation, die ich von Hand korrigieren kann?“ (ca. 30 Minuten)
 
@@ -855,6 +860,33 @@ Die Kopfdrehung wird nicht übertragen (§17).
 **Was ich wissen möchte:** Stimmt die Richtung? Ist die Bewegung zu stark oder zu schwach? Wo springt sie noch?
 Geradeaus kommt aus den ruhigen Bildern der Aufnahme: ein paar Sekunden neutral in die Kamera schauen hilft. Für den
 Blick nach unten hilft die Kamera auf Augenhöhe.
+
+### 14.3b „Kann ich ein falsches Bild reparieren, ohne etwas zu verlieren?“ (ca. 15 Minuten, 2026-12-29)
+
+1. Branch holen, Mirai starten, eine **Kopie** deiner Szene mit Aufnahme und Charakter-Satz laden, Arbeitsbereich
+   „Animation“. Das Video und die `.facemesh.npz` deiner **Bewegungs-Aufnahme** laden, „Darsteller öffnen“.
+2. Die Ausdrücke durchsehen. Rot mit Fragezeichen („Bild 123 ?“) heißt: Mirai ist unsicher, bitte ansehen. „nicht
+   gefunden“ heißt: Mirai rät nicht mehr. **„Kandidat im Video zeigen“** springt reihum zu den Bildern, in denen sich
+   die Stelle am stärksten bewegt.
+3. Bei „Backen aufblasen“ das richtige Bild im Video suchen und **„Hier“** klicken. Darüber erscheint in Orange
+   „Veraltet: …“ mit dem Knopf **„Alles auffrischen“**. Einmal klicken und warten: „Gesicht zuordnen“ geht dafür kurz
+   von selbst auf und wieder zu, danach rechnet die Aufnahme neu. Auf deinem PC kann das eine Minute oder länger
+   dauern, beim ersten Mal werden alle Ausdrücke neu geholt.
+4. Gollum abspielen: Kommen die Backen jetzt? Deine Hand-Korrekturen müssen noch da sein. Danach im Darsteller „Profil
+   speichern“, sonst gilt nach dem Schließen wieder das alte Bild.
+5. „Gesicht zuordnen“ öffnen, „Charakter-Satz“ aufklappen. Jede Zeile hat jetzt den deutschen Namen, darunter ihr
+   Morph-Ziel und die Knöpfe. Einem Ausdruck dein eigenes Morph-Ziel geben (Liste aufklappen) und dann **„Neu holen“**:
+   dein Ziel muss unverändert bleiben, die neue Form kommt in ein eigenes Ziel. Strg+Z nimmt es zurück.
+6. In derselben Liste „Verbindung lösen“ probieren. Das Morph-Ziel selbst bleibt.
+7. „Vorschau auf Gollum“ mit einer geladenen Aufnahme: Kiefer, Lider und Blick bewegen sich jetzt mit.
+8. Raum schließen, im Morph-Panel ein verbundenes Ziel umbenennen, die Aufnahme „Neu rechnen“: der Ausdruck bewegt sich
+   weiter.
+9. Unter der Aufnahme eine Region auf 40 % stellen, „stumm“ an und wieder aus: sie steht wieder auf 40 %.
+
+**Was ich wissen möchte:** Findest du mit den Kandidaten schneller das richtige Bild? Ist „nicht gefunden“ bei deiner
+Aufnahme berechtigt, oder hast du die Bewegung gemacht und Mirai sieht sie nicht? Reicht der eine Knopf? „Glätten“ ist
+jetzt von Anfang an an: Fehlen dir kurze Spitzen (Blinzeln der Wangen, schnelle Lippen)? Dann „Glätten“ aus und „Neu
+rechnen“.
 
 ### 14.4 Slice 4 (Umriss): Kombinations-Korrektur
 
@@ -1325,7 +1357,7 @@ the video's tick and calls `AnimationController.follow(frame)`.
 **`PROVISIONAL` agent choices** (none confirmed by Manu): the take's identity is the face mesh's SHA-256, the video's
 identity its name and size; the offset is stored in seconds; the video lane's „Von“ / „Bis“ import that part of the take
 only; a scene without animation takes the take's whole fps; the jaw is its own region (muting „Mund“ keeps the jaw);
-region un-mute = 100 %; the profile comes from the performer room, else from „Gesicht zuordnen“; „Synchron mit Video“
+region un-mute = 100 % (until §21.3); the profile comes from the performer room, else from „Gesicht zuordnen“; „Synchron mit Video“
 is on by default, session only; the first link never moves the timeline; an import is refused during an interaction; a
 changed scene fps is named on the capture row (§5.4) and the samples are not resampled.
 
@@ -1364,6 +1396,79 @@ frames, so optimistic): 29 straight looks spread 5.3° instead of 7.5° for the 
 12.5° instead of 34°; five looks up read +4…+25°, three looks down −6…−16°. A brow term did not hold on frames it was not
 fitted on and was left out. **Not covered:** the side → height cross-talk (§12.8 finding 12), a take without a neutral
 look into the camera, and glasses. Open: Manu's Praxistest §14.3a.
+
+---
+
+## 21. Repairs after the review of the whole face system (2026-12-29)
+
+Manu (2026-12-29): „Das falsche Bild /Frame für CheekPuff war zB falsch gewählt, dadurch wurde jetzt auch ein falsche
+morphtarget erstellt. Wie korrigiere ich das wieder“. He then asked for a review of the whole face system and ordered
+its first package („ok, mit Paket 1 starten“): repair the wrong frame, remove the silent errors. No Core change, format
+24 stays; sidecar and capture source each gained one optional field. No Artist verdict on slices 1-3 is recorded here.
+
+### 21.1 Suggestions that are measured, or none (amends §6.1 step 4)
+
+On the Multiface ROM MediaPipe's scores for `cheekPuff`, `cheekSquint` and `noseSneer` never pass 0.003; every other
+movement passes 0.5 [M]. Their „peak“ was noise and Mirai offered it as a pick. Now a movement needs a score of 0.1; for
+these three `performer.motion` measures the aligned face over the whole take (nose wings up, cheeks up, cheeks out along
+their normal while the lips are closed, less what the mouth corners go down). Under the movement's minimum there is no
+pick („nicht gefunden“). `PerformerRoom.doubt` judges suggested picks, old guesses included: `measured` or `unsure`
+(red, „Bild N ?“); „Alle Vorschläge passen“ leaves the unsure ones open. „Kandidat im Video zeigen“ walks up to four peaks.
+
+Measured (one person, the thresholds tuned on the same take, all `PROVISIONAL`): sneer and squint found at the right
+frame; the take holds no real cheek puff (best 2.8 mm, minimum 3.5 mm) and says so. That a real one passes is tested only
+with synthetic faces. The search takes about 0.25 s for 1700 frames in the container.
+
+### 21.2 Out of date, and one button
+
+A proposal keeps what it was measured from (`PerformerPick`: ROM take, frame, neutral range, split, cut), so
+`character_propose.outdated` names the reason without the old profile file; an older sidecar entry has only the whole
+profile's hash, so the first changed pick marks all of them once. A capture layer is out of date when its profile hash
+differs or a bound target is not the one its curve drives (`CaptureController.stale_layers`).
+
+„Alles auffrischen“ (`controllers.face_refresh`, the same row in Darsteller, Charakter-Satz and Aufnahme) opens the Face
+Mapping room when needed, writes the out-of-date proposals (one Undo step), closes it again and solves the capture layers
+again (one step each). A room the artist opened stays open and the layers wait until it is closed. „Neu rechnen“ now
+also works while another take is loaded, when the take's file is where this session read it or beside a take it read
+(checked by SHA-256). **One profile everywhere** (`FaceMapRoom.current_profile`): the performer room's, unsaved picks
+included; a file loaded in „Gesicht zuordnen“ counts until that one changes.
+
+### 21.3 Targets (amends §5.3)
+
+- **Only a proposal nobody worked on is written over**, and then completely: before, offsets of the old shape stayed
+  mixed in. For a kept, sculpted or hand-bound target „Neu holen“ (was „Vorschlag übernehmen“) makes a new target
+  („cheekPuff (2)“) and binds that; the old one stays on the mesh, unbound.
+- A rename in the Morph panel takes the binding along in its own Undo step (`MorphController.rename_companion`); before,
+  the expression dropped out of the import without a word. Renamed by other means: „umbenannt“, „Wieder verbinden“.
+- „Verbindung lösen“ is new. The capture's curve turns back into an `expression` channel; binding another target moves
+  the curve, and the keys of its hand layer, to that target.
+- Two expressions on one target: the stronger value counts, in the import and in the preview (it made the import fail).
+- Morph targets only: „Skin“ (a weights layer) is neither offered nor accepted.
+- A deleted target is proposed again by the batch.
+- A region's „stumm“ remembers its strength (`CaptureSource.muted_regions`), also after saving and „Neu rechnen“; a
+  channel that „Neu rechnen“ adds takes its region's strength.
+
+### 21.4 Preview, defaults, panel
+
+„Vorschau auf Gollum“ shows what the import would write: jaw, lids and gaze beside the targets, put back when it ends.
+One frame at a time, so without „Glätten“, and the gaze's neutral look comes from all open-eye rows, not the calmest
+ones (§20.1): a small constant offset against the import is possible. The target offsets are read once per change: 6 ms
+per frame instead of 50 ms in the container [M], without drawing.
+
+„Glätten“ is on from the start (Manu 2026-12-28: „viel besser“). On 9 s of speech it halves the frame-to-frame jitter of
+the weights and leaves the median peak at 92 %, the worst at 63 % [M].
+
+The character rows have two lines (German name and one word of state; target, „Behalten“, „Neu holen“), because the
+buttons lay outside the 340 px panel. The character set moved to `controllers/face_map_characters.py`. Found on the way:
+two methods named `release` in `FaceMapRoom` hid the one that drops the document, so a mapping and an open room survived
+a scene change; fixed.
+
+**Tests:** `test_performer_motion` (new), `test_face_map_characters`, `test_character_propose`, `test_capture_import`,
+`test_capture_room`, `test_gui_face_map_window`, `test_gui_capture_window`; the chain wrong frame → „Hier“ → one button
+→ new shapes and curves also ran in the real window with the Multiface take on Head_09. **Not tested:** Manu's own take,
+Head_14, the reference PC.
+
+**Open:** Manu's Praxistest §14.3b.
 
 ## References
 

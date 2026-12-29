@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from mirai.capture import regions
 from mirai.controllers import capture as cap
+from mirai.performer.vocabulary import german
 
 TITLE = "Aufnahme"
 HINT_TAKE = 'Erst oben unter "Video und Face Mesh" das Video und seine .facemesh.npz laden'
@@ -56,6 +57,8 @@ class LayerRow:
     take: str | None  # the take's file name (capture) / the take its keys were made on (hand)
     loaded: bool  # capture: its take is the loaded face mesh
     regions: tuple[RegionRow, ...] = ()
+    can_resolve: bool = False  # capture: its take is loaded, or its file is where this session last read it
+    stale: str | None = None  # capture: why its curves no longer fit the profile or the targets (§21.2)
     fps_note: str | None = None  # capture: the scene's rate is no longer the rate the take was imported at (§5.4)
 
     @property
@@ -104,7 +107,7 @@ class CaptureState:
     def unbound_text(self) -> str | None:
         if not self.unbound:
             return None
-        shown = ", ".join(self.unbound[:MAX_UNBOUND_SHOWN])
+        shown = ", ".join(german(n) for n in self.unbound[:MAX_UNBOUND_SHOWN])
         more = f" und {len(self.unbound) - MAX_UNBOUND_SHOWN} weitere" if len(self.unbound) > MAX_UNBOUND_SHOWN else ""
         return (f"Noch ohne Gollum-Ziel ({len(self.unbound)}): {shown}{more}. Unter Gesicht zuordnen > Charakter-Satz "
                 "ein Ziel zuweisen: die Kurve wandert dann mit (ein Undo-Schritt).")
@@ -143,15 +146,17 @@ def state(app) -> CaptureState:
     profile_text, profile_ok = _profile(app)
     key_layer = app.animation_key_layer
     animation = app.scene.animation
+    stale = capture.stale_layers()
     rows = []
     for layer, role, src in capture.layer_rows():
         take = None
-        loaded = False
+        loaded = can_resolve = False
         region_rows: tuple = ()
         fps_note = None
         if role == cap.CAPTURE:
             take = src.take_name
             loaded = held is not None and held[0].id == layer.id
+            can_resolve = loaded or capture.finds_take(src)
             region_rows = tuple(RegionRow(k, lbl, w) for k, lbl, w in capture.region_rows(layer.id))
             fps_note = _fps_note(src.fps, animation.fps)
         elif src is not None and hasattr(src, "take_name"):
@@ -159,7 +164,8 @@ def state(app) -> CaptureState:
         rows.append(LayerRow(layer.id, latin1(layer.name), role, layer.muted, layer.weight,
                              key_layer is not None and key_layer.id == layer.id,
                              role == cap.HAND and not layer.samples, None if take is None else latin1(take), loaded,
-                             region_rows, fps_note))
+                             region_rows, can_resolve,
+                             None if layer.id not in stale else latin1(stale[layer.id]), fps_note))
     lane = capture.host.video_range_seconds()
     mode = capture.busy_mode
     refusal = capture.sync_refusal()

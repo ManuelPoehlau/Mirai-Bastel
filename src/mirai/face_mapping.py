@@ -627,7 +627,37 @@ class RegionIntent:
 PROPOSED, KEPT, CHAR_ARTIST = "proposed", "kept", "artist"
 CHARACTER_STATES = (PROPOSED, KEPT, CHAR_ARTIST)
 _CHAR_ENTRY_KEYS = ("expression", "layer_id", "layer_name", "state", "proposal_sha256", "proposal_vertices_sha256",
-                    "performer_sha256", "proposal_vertex_ids")
+                    "performer_sha256", "proposal_vertex_ids", "performer_pick")
+
+
+@dataclass(frozen=True)
+class PerformerPick:
+    """What an expression's performer shape was measured from (AD-053 §21.2): the ROM take, the picked frame, the
+    neutral range, whether a pair was split from one frame, and the cut (`performer.profile.BUILD`). Kept with a
+    proposal, so Mirai can say that its Gollum target is out of date once another frame is picked - without the
+    profile file the proposal was made from."""
+
+    rom_sha256: str
+    frame: int
+    neutral: Optional[tuple] = None
+    split: bool = True
+    build: int = 1
+
+    def to_dict(self) -> dict:
+        return {"rom_sha256": self.rom_sha256, "frame": int(self.frame),
+                "neutral": None if self.neutral is None else [int(v) for v in self.neutral], "split": bool(self.split),
+                "build": int(self.build)}
+
+    @staticmethod
+    def from_dict(raw) -> Optional["PerformerPick"]:
+        """None for a missing or unreadable block: the entry then falls back to `performer_sha256`."""
+        try:
+            neutral = raw.get("neutral")
+            return PerformerPick(str(raw["rom_sha256"]), int(raw["frame"]),
+                                 None if neutral is None else (int(neutral[0]), int(neutral[1])),
+                                 bool(raw.get("split", True)), int(raw.get("build", 1)))
+        except (AttributeError, KeyError, TypeError, ValueError, IndexError):
+            return None
 
 
 @dataclass(frozen=True)
@@ -648,6 +678,7 @@ class CharacterSetEntry:
     performer_sha256: Optional[str] = None
     proposal_vertex_ids: tuple = ()
     extra: str = "{}"
+    performer_pick: Optional[PerformerPick] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.expression, str) or not self.expression:
@@ -668,6 +699,8 @@ class CharacterSetEntry:
         })
         if self.proposal_vertex_ids:
             out["proposal_vertex_ids"] = [int(v) for v in self.proposal_vertex_ids]
+        if self.performer_pick is not None:
+            out["performer_pick"] = self.performer_pick.to_dict()
         return out
 
     @staticmethod
@@ -690,7 +723,8 @@ class CharacterSetEntry:
             proposal_sha256=raw.get("proposal_sha256"), proposal_vertices_sha256=raw.get("proposal_vertices_sha256"),
             performer_sha256=raw.get("performer_sha256"),
             proposal_vertex_ids=tuple(_int(v, "character_set.proposal_vertex_ids") for v in vids),
-            extra=json.dumps(extra, sort_keys=True))
+            extra=json.dumps(extra, sort_keys=True),
+            performer_pick=PerformerPick.from_dict(raw.get("performer_pick")))
 
 
 @dataclass(frozen=True)

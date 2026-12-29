@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 import tests._bootstrap  # noqa: F401
-from core.animation import Animation, AnimationLayer, Channel, SampledTrack
+from core.animation import Animation, AnimationLayer, Channel, Key, SampledTrack, Track
 from core.ids import BoneId, LayerId, ObjectId
 from core.rig import JawControl, LidControl
 from mirai.animation import channels as kinds
@@ -240,9 +240,10 @@ def test_without_a_head_there_are_no_expression_channels_and_a_note():
 # -- compose ---------------------------------------------------------------------------------------------------------
 
 
-def _source(sha="a" * 64, start=1, frames=3, expressions=None):
+def _source(sha="a" * 64, start=1, frames=3, expressions=None, muted_regions=None):
     return csrc.CaptureSource(take_name="take.facemesh.npz", take_sha256=sha, fps=30.0, start=start, frames=frames,
-                              expressions={} if expressions is None else expressions)
+                              expressions={} if expressions is None else expressions,
+                              muted_regions={} if muted_regions is None else muted_regions)
 
 
 def test_new_capture_on_a_scene_without_animation_takes_the_rate_and_covers_the_take():
@@ -305,6 +306,52 @@ def test_binding_leaves_other_heads_and_unnamed_expressions_alone():
     assert compose.convert_expressions(None, HEAD, {"browInnerUp": LayerId(40)}) is None
 
 
+def test_one_target_for_two_expressions_takes_the_stronger_value():
+    """§21.3: the import used to fail here (two samples on one channel)."""
+    plan = _plan(n=2, names=("mouthSmileLeft", "mouthSmileRight"), weights=[[0.3, 0.1], [0.2, 0.6]],
+                 bound={"mouthSmileLeft": LayerId(40), "mouthSmileRight": LayerId(40)})
+    morphs = [s for s in plan.samples if s.channel.kind == kinds.MORPH]
+    assert len(morphs) == 1 and morphs[0].values == (30.0, 60.0)
+    assert plan.bound == ("mouthSmileLeft", "mouthSmileRight") and plan.unbound == ()
+    assert plan.expressions == {40: "mouthSmileLeft"}
+    assert any("teilen sich ein Ziel" in note for note in plan.notes)
+    animation, _ = compose.new_capture(None, plan, _source())
+    assert compose.unbound_names(animation) == ()
+
+
+def _bound_capture():
+    """A capture layer whose browInnerUp drives target 40, with a hand layer that has a key on it."""
+    plan = _plan(n=2, names=("browInnerUp",), weights=[[0.3], [0.6]], bound={"browInnerUp": LayerId(40)})
+    animation, layer_id = compose.new_capture(None, plan, _source(expressions=plan.expressions))
+    old = kinds.morph_channel(HEAD, 40)
+    hand = csrc.HandSource(layer_id, "c" * 64, "take")
+    animation = animation.with_new_layer("Hand", "add", tracks=(Track(old, (Key(1, 12.0),)),), source=hand.to_text())
+    layer = animation.layer(layer_id).with_channel_weight(old, 0.5)
+    return animation.with_layer(layer), layer_id, old
+
+
+def test_another_target_takes_the_curve_and_the_hand_keys_along():
+    animation, layer_id, old = _bound_capture()
+    after = compose.convert_expressions(animation, HEAD, {"browInnerUp": LayerId(41)})
+    new = kinds.morph_channel(HEAD, 41)
+    capture, hand = after.layers
+    assert capture.sample(old) is None and capture.sample(new).values == (30.0, 60.0)
+    assert capture.channel_weight(new) == 0.5 and csrc.of(capture).expressions == {41: "browInnerUp"}
+    assert hand.track(old) is None and hand.track(new).keys == animation.layers[1].track(old).keys
+
+
+def test_an_unbound_expression_waits_with_its_curve():
+    animation, layer_id, old = _bound_capture()
+    after = compose.convert_expressions(animation, HEAD, {"browInnerUp": None})
+    waiting = Channel(kinds.EXPRESSION, ("browInnerUp",), object=HEAD)
+    capture, hand = after.layers
+    assert capture.sample(old) is None and capture.sample(waiting).values == (30.0, 60.0)
+    assert csrc.of(capture).expressions == {} and compose.unbound_names(after) == ("browInnerUp",)
+    assert hand == animation.layers[1]  # the keys stay on the target they were made for
+    again = compose.convert_expressions(after, HEAD, {"browInnerUp": LayerId(40)})
+    assert again.layer(layer_id) == animation.layer(layer_id)
+
+
 def test_binding_two_names_to_one_target_keeps_the_second_as_expression():
     plan = _plan(n=2, names=("browInnerUp", "browOuterUpLeft"), weights=[[0.3, 0.1], [0.6, 0.2]])
     animation, layer_id = compose.new_capture(None, plan, _source())
@@ -318,7 +365,9 @@ def test_binding_two_names_to_one_target_keeps_the_second_as_expression():
 
 def test_source_text_round_trips_and_unknown_text_is_no_source():
     src = _source(expressions={7: "jawOpen"})
-    assert csrc.parse(src.to_text()) == src
+    assert csrc.parse(src.to_text()) == src and "muted_regions" not in src.to_text()
+    muted = _source(muted_regions={"mund": 0.4})
+    assert csrc.parse(muted.to_text()) == muted
     hand = csrc.HandSource(3, "c" * 64, "take")
     assert csrc.parse(hand.to_text()) == hand
     for text in ("", "not json", '{"schema": "other/1"}', '{"schema": "mirai-capture-source/1", "role": "x"}'):

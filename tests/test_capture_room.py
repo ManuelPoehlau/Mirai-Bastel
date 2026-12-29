@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,7 @@ import tests._bootstrap  # noqa: F401
 from core.ids import LayerId
 from mirai.animation import channels as kinds
 from mirai.application import Application
+from mirai.capture import regions
 from mirai.capture import source as csrc
 from mirai.controllers import capture as cap
 from mirai.interaction.input import Input
@@ -278,11 +280,73 @@ def test_resolve_keeps_the_hand_layer_valid_and_its_keys(app):
     assert app.animation_key_layer.id == hand.id
 
 
+def test_resolve_refuses_when_the_layers_take_is_nowhere_to_be_found(app, takes, tmp_path):
+    run(app, "import")
+    capture = app.scene.animation.layers[0]
+    gone = replace(csrc.of(capture), take_name="weg.facemesh.npz", take_sha256="0" * 64)
+    assert not app.capture.finds_take(gone)
+    assert app._animation.commit(app.scene.animation.with_layer(replace(capture, source=gone.to_text())), "Test")
+    assert not app.capture_action("resolve", capture.id)
+    assert "weg.facemesh.npz" in app.status_message
+
+
+def test_a_muted_region_gets_its_strength_back(app, tmp_path):
+    run(app, "import")
+    capture = app.scene.animation.layers[0]
+    weight = lambda: {k: w for k, _label, w in app.capture.region_rows(capture.id)}["mund"]  # noqa: E731
+    assert app.capture_action("region_weight", capture.id, "mund", 0.4)
+    steps = len(app.history)
+    assert app.capture_action("region_muted", capture.id, "mund", True) and weight() == 0.0
+    app.performer.set_size = 16
+    run(app, "resolve", capture.id)  # the strength outlives „Neu rechnen“
+    assert weight() == 0.0
+    assert app.capture_action("region_muted", capture.id, "mund", False) and weight() == 0.4
+    assert len(app.history) == steps + 3
+    assert app.key_press(CTRL_Z) and weight() == 0.0
+
+
+def test_a_new_channel_takes_the_strength_of_its_region(app):
+    """„Mund stumm“ stays the whole mouth when „Neu rechnen“ brings more expressions along."""
+    app.performer.set_size = 16
+    run(app, "import")
+    capture = app.scene.animation.layers[0]
+    assert app.capture_action("region_muted", capture.id, "mund", True)
+    before = set(capture.channels())
+    app.performer.set_size = 33
+    run(app, "resolve", capture.id)
+    after = app.scene.animation.layer(capture.id)
+    src = csrc.of(after)
+    new = [c for c in after.channels() if c not in before and regions.of_channel(c, src.expressions) == "mund"]
+    assert new and all(after.channel_weight(c) == 0.0 for c in new)
+
+
+def test_curves_are_stale_once_the_profile_or_a_target_changed(app, takes, tmp_path):
+    run(app, "import")
+    capture = app.scene.animation.layers[0]
+    assert app.capture.stale_layers() == {}
+    head = head_of(app)
+    app._capture.host.bindings = lambda: (head.id, {"mouthSmileLeft": LayerId(9), "browInnerUp": LayerId(10)})
+    assert "anderes Gollum-Ziel" in app.capture.stale_layers()[capture.id]
+    app._capture.host.bindings = lambda: (head.id, {"mouthSmileLeft": LayerId(9)})
+    assert app.capture.stale_layers() == {}
+    prof = pf.load(takes["profile"])
+    shapes = prof.shapes.copy()
+    shapes[0] *= 1.1
+    app.face_map.load_performer_profile(pf.save(replace(prof, shapes=shapes), tmp_path / "Neu.performer.npz"))
+    assert "Darsteller-Profils" in app.capture.stale_layers()[capture.id]
+    assert app.load_face_mesh(takes["b"])
+    assert app.capture.resolve_all() == 1
+    wait_import(app)
+    assert app.capture.stale_layers() == {}
+
+
 def test_retake_marks_the_old_hand_layer_and_new_keys_go_to_a_new_one(app, takes):
     run(app, "import")
     capture, hand = app.scene.animation.layers
     assert app.load_face_mesh(takes["b"]), app.status_message
-    assert not app.capture_action("resolve", capture.id)  # another take: „Neu rechnen“ refuses
+    before = app.scene.animation
+    run(app, "resolve", capture.id)  # „Neu rechnen“ finds the layer's own take, though another one is loaded (§21.2)
+    assert app.scene.animation == before  # the same take, the same curves
     run(app, "retake", capture.id)
     after = app.scene.animation
     names = [layer.name for layer in after.layers]

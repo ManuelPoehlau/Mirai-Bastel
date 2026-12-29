@@ -15,10 +15,12 @@ from __future__ import annotations
 from mirai.controllers import face_map_room as fr
 
 from . import face_map_model as fmm
+from . import face_refresh
 
 _PLAIN = (0.88, 0.9, 0.94, 1.0)
 _WARN = (1.0, 0.62, 0.35, 1.0)
 _WIDTH = 230.0
+_TARGET_WIDTH = 132.0  # the character rows' target list: „Behalten“ and „Neu holen“ fit beside it
 
 
 class FaceMapPanel:
@@ -278,7 +280,8 @@ class FaceMapPanel:
         cst = st.character
         if cst is None:
             return
-        imgui.text(f"Darsteller-Profil: {cst.profile_name or '(keins geladen)'}")
+        where = " (aus Darsteller)" if cst.live else ""
+        imgui.text(f"Darsteller-Profil: {cst.profile_name or '(keins geladen)'}{where}")
         if cst.profile_error:
             self._wrap(cst.profile_error)
         if cst.profiles:
@@ -299,6 +302,7 @@ class FaceMapPanel:
         if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
             imgui.set_tooltip("Vorschläge für jeden im Profil gewählten Ausdruck - behaltene und bearbeitete Ziele"
                               " bleiben unberührt")
+        face_refresh.draw(imgui, app, layer, "face_map")
         if cst.topology_pending:
             imgui.text_colored(imgui.ImVec4(*_WARN), f"{len(cst.topology_pending)} nur Topologie geändert")
             imgui.same_line()
@@ -309,8 +313,8 @@ class FaceMapPanel:
         changed, on = imgui.checkbox("Vorschau auf Gollum##fm_char_preview", cst.preview)
         layer._remember("fm_char_preview", 0)
         if imgui.is_item_hovered():
-            imgui.set_tooltip("P-12: eine Aufnahme spielt mit ihren gelösten Gewichten auf den zugewiesenen Zielen"
-                              " (keine Keys, nichts gespeichert)")
+            imgui.set_tooltip("Die geladene Aufnahme auf Gollum ansehen, ohne sie zu importieren: die zugewiesenen"
+                              " Ziele, Kiefer, Lider und Blick (keine Keys, nichts gespeichert)")
         if changed:
             app.face_map_action("character_preview", on)
             self._note()
@@ -318,38 +322,58 @@ class FaceMapPanel:
             self._character_row(st, row)
 
     def _character_row(self, st: fmm.FaceMapPanelState, row: fmm.CharacterRow) -> None:
+        """Two lines, so every button fits the panel: the expression and its state; its target, „Behalten“ and „Neu
+        holen“."""
         imgui, app, layer = self.imgui, self.app, self.layer
         cst = st.character
         imgui.push_id(f"fm_char_{row.expression}")
-        imgui.text_colored(imgui.ImVec4(*row.badge_rgba), row.expression)
+        imgui.text_colored(imgui.ImVec4(*row.badge_rgba), row.label)
+        layer._remember("fm_char_name", row.expression)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(row.tip)
         imgui.same_line()
-        word = row.state_word if not row.status_word else f"{row.state_word} · {row.status_word}"
-        imgui.text_disabled(word)
-        if row.can_keep:
+        imgui.text_disabled(row.word)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(row.tip)
+        imgui.indent(12.0)
+        imgui.set_next_item_width(_TARGET_WIDTH)
+        if imgui.begin_combo("##bind", row.layer_name or "kein Ziel"):
+            if row.has_entry and imgui.selectable("Verbindung lösen", False)[0]:
+                app.face_map_action("character_unbind", row.expression)
+                self._note()
+            if row.has_entry and cst.targets:
+                imgui.separator()
+            for lid, name in cst.targets:
+                if imgui.selectable(f"{name}##{lid}", name == row.layer_name)[0] and name != row.layer_name:
+                    app.face_map_action("character_bind", row.expression, lid)
+                    self._note()
+            imgui.end_combo()
+        layer._remember("fm_char_bind", row.expression)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Welches Morph-Ziel dieser Ausdruck bewegt: ein eigenes wählen oder die Verbindung lösen")
+        if row.can_reconnect:
+            imgui.same_line()
+            if imgui.small_button("Wieder verbinden"):
+                app.face_map_action("character_reconnect", row.expression)
+                self._note()
+            layer._remember("fm_char_reconnect", row.expression)
+        if row.can_keep and not row.can_reconnect:
             imgui.same_line()
             if imgui.small_button("Behalten"):
                 app.face_map_action("character_keep", row.expression)
                 self._note()
             layer._remember("fm_char_keep", row.expression)
-        if row.picked:
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("Schützt dieses Ziel: Vorschläge überschreiben es nicht mehr")
+        if row.picked and not row.can_reconnect:
             imgui.same_line()
-            if imgui.small_button("Vorschlag übernehmen" if row.has_entry else "Vorschlagen"):
-                if row.has_entry:
-                    app.face_map_action("character_apply", row.expression)
-                else:
-                    app.face_map_action("character_propose", (row.expression,))
+            if imgui.small_button(row.fetch_label):
+                app.face_map_action("character_apply", row.expression)
                 self._note()
             layer._remember("fm_char_apply", row.expression)
-        if cst.targets:
-            imgui.same_line()
-            imgui.set_next_item_width(140.0)
-            if imgui.begin_combo("##bind", "Ziel zuweisen …"):
-                for lid, name in cst.targets:
-                    if imgui.selectable(name, False)[0]:
-                        app.face_map_action("character_bind", row.expression, lid)
-                        self._note()
-                imgui.end_combo()
-            layer._remember("fm_char_bind", row.expression)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(row.fetch_tip)
+        imgui.unindent(12.0)
         imgui.pop_id()
 
     @staticmethod

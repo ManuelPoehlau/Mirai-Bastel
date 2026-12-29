@@ -604,23 +604,6 @@ class AnimationController:
                    f"Ebene „{layer.name}“ {'stumm' if muted else 'wieder an'}")
         return True
 
-    def set_channel_weights(self, layer_id: int, weights: dict, description: str) -> bool:
-        """Several channels' weights in one layer as one History entry (a region = all its channels, AD-053 §10)."""
-        layer = self._layer_edit(layer_id, "Kanal-Stärke")
-        if layer is None:
-            return False
-        changed = layer
-        try:
-            for channel, weight in weights.items():
-                changed = changed.with_channel_weight(channel, min(max(float(weight), 0.0), 1.0))
-        except (TypeError, ValueError) as error:
-            self.services.status(f"Kanal-Stärke: {error}")
-            return False
-        if changed == layer:
-            return False
-        self._push(self.animation.with_layer(changed), description)
-        return True
-
     def delete_layer(self, layer_id: int) -> bool:
         layer = self._layer_edit(layer_id, "Ebene löschen")
         if layer is None:

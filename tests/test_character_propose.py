@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import types
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -156,24 +157,60 @@ def test_layer_rows_lists_only_stored_values():
     assert dict(cp.layer_rows(mesh, lid)) == {0: (0.1, 0.0, 0.0), 3: (0.0, 0.0, 0.3)}
 
 
+# -- what a proposal was measured from (§21.2) ------------------------------------------------------------------------
+
+
+def _proposed(profile, name, sha="a" * 64):
+    return fm.CharacterSetEntry(name, 1, name, fm.PROPOSED, "b" * 64, "b" * 64, sha, (), performer_pick=cp.pick_of(profile, name))
+
+
+def test_a_proposal_is_out_of_date_once_another_frame_is_picked(profile):
+    entry = _proposed(profile, "mouthSmileLeft")
+    assert entry.performer_pick is not None and cp.outdated(entry, profile, "c" * 64) is None  # another profile file,
+    # the same picks: still good
+    meta = json.loads(json.dumps(profile.meta))
+    frame = meta["expressions"]["mouthSmileLeft"]["frame"]
+    meta["expressions"]["mouthSmileLeft"]["frame"] = frame + 3
+    changed = replace(profile, meta=meta)
+    assert cp.outdated(entry, changed) == f"stammt aus Bild {frame}, gewählt ist jetzt Bild {frame + 3}"
+    assert cp.outdated(_proposed(profile, "browInnerUp"), changed) is None  # the others keep fitting
+
+
+def test_an_older_sidecar_without_the_pick_compares_the_whole_profile(profile):
+    entry = replace(_proposed(profile, "mouthSmileLeft"), performer_pick=None)
+    assert cp.outdated(entry, profile, "a" * 64) is None
+    assert "Darsteller-Profil" in cp.outdated(entry, profile, "c" * 64)
+    by_hand = fm.CharacterSetEntry("mouthSmileLeft", 1, "x", fm.CHAR_ARTIST)
+    assert cp.outdated(by_hand, profile, "c" * 64) is None  # nothing was proposed
+
+
+def test_the_pick_survives_the_sidecar_and_a_broken_one_is_ignored(profile):
+    entry = _proposed(profile, "mouthSmileLeft")
+    raw = json.loads(json.dumps(entry.to_dict()))
+    assert fm.CharacterSetEntry.from_dict(raw) == entry
+    raw["performer_pick"] = {"frame": "x"}
+    assert fm.CharacterSetEntry.from_dict(raw).performer_pick is None
+    del raw["performer_pick"]
+    old = fm.CharacterSetEntry.from_dict(raw)
+    assert old.performer_pick is None and "performer_pick" not in old.to_dict()
+
+
 # -- the session-only Gollum preview (P-12, decided) -------------------------------------------------------------
 
 
 def _preview_room(mesh, target, mapping, profile, asset, row) -> fr.FaceMapRoom:
-    """A `FaceMapRoom` with only what `character_preview_result` touches set up - no `AppServices`, no session
-    (the method reads session/document state and the host's face-mesh reference, nothing else)."""
+    """A `FaceMapRoom` with only what `character_preview_result` touches set up - no `Application`, no session (the
+    method reads the scene, the document and the host's face-mesh reference, nothing else)."""
     room = fr.FaceMapRoom.__new__(fr.FaceMapRoom)
+    room._init_characters()
     room.character_preview = True
     room.target = target
     room.document = fmf.FaceMapDocument(mapping, fmf.OK)
     room.performer_profile = profile
     room.head = types.SimpleNamespace(mesh=mesh)
-    room.host = types.SimpleNamespace(face_mesh=lambda: types.SimpleNamespace(asset=asset, index=row))
-    room._character_solver = None
-    room._character_solver_key = None
-    room._character_settings = Settings()
-    room._character_frame_key = None
-    room._character_frame_w = None
+    room.services = types.SimpleNamespace(scene=types.SimpleNamespace(rig=None, objects={"H": room.head}))
+    room.host = types.SimpleNamespace(face_mesh=lambda: types.SimpleNamespace(asset=asset, index=row),
+                                      live_profile=lambda: None, solve_settings=lambda: Settings())
     return room
 
 
@@ -200,11 +237,29 @@ def test_character_preview_mixes_bound_targets_by_their_solved_weight(profile, s
     V = np.array([mesh.vertex_position(v) for v in mesh.all_vertex_ids()], dtype=float)
     target = target_arrays(vids, V, [], (), None)
     room = _preview_room(mesh, target, mapping, profile, asset, plan["mouthSmile"])
-    D = room.character_preview_result()
-    assert D is not None and D.shape == target.V.shape
+    shown = room.character_preview_result()
+    assert shown is not None and shown.offsets.shape == target.V.shape
+    D = shown.offsets
     row_of = target.row_of()
     assert D[row_of[0], 0] > 0.5  # the smile dominates at its own held frame
     assert D[row_of[1], 1] < 0.3  # browInnerUp was not performed there
+
+
+def test_character_preview_lets_the_stronger_expression_move_a_shared_target(profile, smile_take):
+    """§21.3: one target for the left and the right smile - never both on top of each other (as the import)."""
+    asset, plan = smile_take
+    mesh = cube_mesh()
+    lid = _make_layer(mesh, {0: (1.0, 0.0, 0.0)}, "S")
+    character_set = fm.CharacterSet("arkit-33/1", tuple(
+        fm.CharacterSetEntry(n, int(lid), "S", fm.CHAR_ARTIST) for n in ("mouthSmileLeft", "mouthSmileRight")))
+    mapping = fm.FaceMapping(object_id="H").with_character_set(character_set)
+    vids = [int(v) for v in mesh.all_vertex_ids()]
+    V = np.array([mesh.vertex_position(v) for v in mesh.all_vertex_ids()], dtype=float)
+    target = target_arrays(vids, V, [], (), None)
+    room = _preview_room(mesh, target, mapping, profile, asset, plan["mouthSmile"])
+    moved = room.character_preview_result().offsets[target.row_of()[0], 0]
+    weights = room._frame_fit[0]
+    assert len(weights) == 2 and moved == pytest.approx(max(weights))
 
 
 def test_character_preview_is_none_outside_the_preview_or_without_a_take(profile, smile_take):
@@ -221,5 +276,5 @@ def test_character_preview_is_none_outside_the_preview_or_without_a_take(profile
     room.character_preview = False
     assert room.character_preview_result() is None
     room.character_preview = True
-    room.host = types.SimpleNamespace(face_mesh=lambda: None)
+    room.host.face_mesh = lambda: None
     assert room.character_preview_result() is None

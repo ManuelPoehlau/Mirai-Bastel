@@ -70,6 +70,7 @@ def _rom_ready(app, tmp_path):
     path, plan = ps.rom_take(tmp_path)
     backend = _video(app)
     assert app.load_face_mesh(path), app.status_message
+    app.performer.set_option("smooth", False)  # exact values here: the synthetic peaks last a few frames only
     assert app.open_performer()
     assert app.performer_action("adopt"), app.status_message
     return path, plan, backend

@@ -177,6 +177,7 @@ from .controllers.morph import MorphController
 from .controllers.paint_room import RESOLUTIONS as PAINT_RESOLUTIONS, PaintRoomController
 from .controllers.weight_room import WeightRoomController
 from .controllers.face_map_room import FaceMapHost, FaceMapRoom
+from .controllers.face_refresh import FaceRefresh
 from .face_map_preview import FaceMapPreviewProvider
 from . import face_mapping_files
 from .controllers.objects import OBJECT_MODE_ROUTES, PLACEMENT_COMMANDS, ObjectController, selection_state
@@ -779,7 +780,10 @@ class Application:
             jaw_corrective_names=self._face_map_corrective_names, face_mesh=lambda: self._face_mesh,
             shown_surface=self._query_cage, close=lambda: self.close_face_map(),
             capture_binding=lambda head, bound: self._capture.binding_command(head, bound),
-            capture_changed=self._animation.after_history))
+            capture_changed=self._animation.after_history, live_profile=lambda: self._performer.profile,
+            solve_settings=lambda: self._performer.settings(), show_controls=self._face_map_controls))
+        self._face_map_own_controls: tuple | None = None  # the lids and gaze under the room's preview (view state)
+        self._morph.rename_companion = self._face_map.rename_command
         # The Brush Mode (Manu 2026-11-29, M1): its session in the slot, the per-brush settings and the button-free stroke.
         self._brush = BrushModeController(self._services, self._gestures)
         # The LookDev room (AD-038 §2): view configuration + session studio and materials; no interaction session.
@@ -810,10 +814,14 @@ class Application:
             bindings=self._face_map.capture_bindings, has_eyes=lambda: self._objects.gaze_frame() is not None,
             rig=lambda: self.scene.rig, animation=lambda: self.scene.animation,
             with_hand_layer=self._animation.with_hand_layer, commit=self._animation.commit,
-            set_channel_weights=self._animation.set_channel_weights, follow=self._animation.follow,
+            follow=self._animation.follow,
             frame=lambda: self._animation.frame, play_video=self._capture_play_video,
             resume_clock=self._animation.play,
-            blocked=lambda: TEXT_MORPH_VIEW if self._morph.view is not None else None))
+            blocked=lambda: TEXT_MORPH_VIEW if self._morph.view is not None else None,
+            load_take=self._capture_load_take))
+        # AD-053 §21.2: „Alles auffrischen“ - out-of-date Gollum targets, then the capture layers solved with them
+        self._face_refresh = FaceRefresh(self._services, self._face_map, self._capture, self.open_face_map,
+                                         self.close_face_map)
         # WP-KNIFE-01 UX2b: any Shift key held, as the window reports it
         # (`set_shift_held`). Only the Knife's hover reads it (the midpoint before
         # the click); a click keeps deciding by its press modifiers (A2, AD-019).
@@ -1043,6 +1051,7 @@ class Application:
         self.skin.attach(self.viewport)  # a load starts at rest (the pose is not saved, AD-028 §6)
         self._skeleton.reset()
         self._animation.reset()  # AD-046: stopped at the scene's start frame, its curves shown (a view section may move it)
+        self._face_refresh.reset()
         self._capture.reset()  # AD-053 slice 3: no running import, the video drives nothing yet
         self._weight_view_follow()  # the view stays on across a load; the new scene's current bone is shown
         self._morph.ab.clear()
@@ -1716,6 +1725,7 @@ class Application:
         self._face_mesh_tick()
         from .controllers.face_mesh import info_line
 
+        self._capture.note_take(ref.asset.path)
         self._set_status(f"Face Mesh geladen: {info_line(ref, self._likeness_room.session.video)}")
         return True
 
@@ -1862,8 +1872,8 @@ class Application:
         """The performer panel's buttons, one call each (AD-053 §10: picks, neutral range and split are steps of the
         room's own history; the rest is view state): ``adopt`` („Als Bewegungs-Aufnahme übernehmen“), ``neutral``
         (`"start"` / `"end"`), ``neutral_lane``, ``select`` (key[, side]), ``step`` (key, ±1[, side]), ``pick_current``
-        (key[, side]), ``clear_pick`` (key[, side]), ``confirm`` (key), ``confirm_all``, ``split`` (key, bool),
-        ``undo``, ``redo``, ``save`` (name), ``load`` (path), ``option`` (name, value: ``set_size`` 16 / 33,
+        (key[, side]), ``clear_pick`` (key[, side]), ``confirm`` (key), ``confirm_all``, ``candidate`` (key),
+        ``split`` (key, bool), ``undo``, ``redo``, ``save`` (name), ``load`` (path), ``option`` (name, value: ``set_size`` 16 / 33,
         ``bounded``, ``smooth``, ``prior``, ``gaps_on``, ``side_by_side``, ``offset_cm``), ``report`` („Lücken-Bericht“,
         a text file in ``performers/reports/``)."""
         room = self._performer
@@ -1887,6 +1897,8 @@ class Application:
             done = room.confirm(args[0])
         elif name == "confirm_all":
             done = room.confirm_all()
+        elif name == "candidate":
+            done = room.show_candidate(args[0])
         elif name == "split":
             done = room.set_split(args[0], args[1])
         elif name == "undo":
@@ -1923,11 +1935,17 @@ class Application:
         """The panel's choice for keys: a layer id, `ANIMATION_BASE` (0) or None (the rule)."""
         return self._animation.active_layer_id
 
+    @property
+    def face_refresh(self) -> FaceRefresh:
+        """„Alles auffrischen“ (AD-053 §21.2): what is out of date and whether it runs - read by the panels."""
+        return self._face_refresh
+
     def capture_action(self, name: str, *args) -> bool:
         """The panel „Aufnahme“'s buttons, one call each: ``import`` ([start frame]: „Aufnahme importieren“),
         ``resolve`` (layer id: „Neu rechnen“), ``retake`` (layer id: „Aufnahme ersetzen“), ``cancel``, ``sync`` (bool),
         ``start_frame`` (frame or None) - those are view state or start a solve; one Undo step each: ``layer_weight``
-        (id, 0…1), ``layer_muted`` (id, bool), ``delete_layer`` (id), ``region_weight`` (id, region, 0…1); and
+        (id, 0…1), ``layer_muted`` (id, bool), ``delete_layer`` (id), ``region_weight`` (id, region, 0…1),
+        ``region_muted`` (id, region, bool); ``refresh_faces`` („Alles auffrischen“, `controllers.face_refresh`); and
         ``key_layer`` (id, `ANIMATION_BASE` or None: where the diamond keys, view state)."""
         capture = self._capture
         if name == "import":
@@ -1952,15 +1970,30 @@ class Application:
             return self._animation.delete_layer(args[0])
         if name == "region_weight":
             return capture.set_region_weight(args[0], args[1], args[2])
+        if name == "region_muted":
+            return capture.set_region_muted(args[0], args[1], args[2])
+        if name == "refresh_faces":
+            return self._face_refresh.start()
         if name == "key_layer":
             return self._animation.set_active_layer(args[0])
         raise ValueError(f"unknown capture action {name!r}")
 
+    @staticmethod
+    def _capture_load_take(path):
+        """A face-mesh file for „Neu rechnen“ (not shown, not the session's reference); None = Mirai does not read it."""
+        from .media.face_mesh import FaceMeshError, load_face_mesh
+
+        try:
+            return load_face_mesh(path)
+        except FaceMeshError:
+            return None
+
     def _capture_solve_source(self):
-        """The performer side of an import (`controllers.capture`): the performer room's profile, else the one loaded
-        in „Gesicht zuordnen“; the room's set and options."""
+        """The performer side of an import (`controllers.capture`): the profile „Gesicht zuordnen“ proposes from too
+        (`FaceMapRoom.current_profile`: the performer room's, or the one loaded there since); the room's set and
+        options."""
         room = self._performer
-        profile = room.profile if room.profile is not None else self._face_map.performer_profile
+        profile = self._face_map.current_profile()
         if profile is None:
             return ("erst ein Darsteller-Profil: im Raum „Darsteller“ (Bewegungs-Aufnahme oder „Profil laden“) oder "
                     "unter „Gesicht zuordnen“ > „Darsteller-Profil laden“")
@@ -2568,7 +2601,10 @@ class Application:
         ``check_all`` („Alle prüfen“), ``enable`` / ``disable`` / ``remove`` / ``confirm`` / ``select`` (cid), ``preview`` (choice), ``compare``
         (bool), ``corrective`` (bool), ``frames`` (neutral range, compressed, stretched); AD-052: ``mode``,
         ``region_display``, ``active_region``, ``gain`` (name, value, live), ``gain_commit``, ``lock`` (name, bool),
-        ``link`` (bool), ``reset_regions`` (name or none = all)."""
+        ``link`` (bool), ``reset_regions`` (name or none = all); AD-053, the character set: ``character_profile``
+        (path), ``character_propose`` ([names]), ``character_apply`` („Neu holen“), ``character_keep``,
+        ``character_bind`` (name, layer id), ``character_unbind``, ``character_reconnect`` (name each),
+        ``character_topology_confirm``, ``character_preview`` (bool)."""
         room = self._face_map
         if not room.open:
             return False
@@ -2633,6 +2669,10 @@ class Application:
             return room.keep_character(args[0])
         if name == "character_bind":
             return room.bind_existing_character(args[0], args[1])
+        if name == "character_unbind":
+            return room.unbind_character(args[0])
+        if name == "character_reconnect":
+            return room.reconnect_character(args[0])
         if name == "character_topology_confirm":
             return room.confirm_topology_only()
         if name == "character_preview":
@@ -2690,6 +2730,31 @@ class Application:
         values = skeleton.jaw_values.with_value(control.bone, max(0, min(100, int(percent))))
         if values != skeleton.jaw_values:
             skeleton.jaw_values = values
+            skeleton.show_pose()
+
+    def _face_map_controls(self, lids: dict | None, gaze: tuple | None) -> None:
+        """The preview's lids and gaze (AD-053 P-12; view state, bypasses the manual paths): the values of the shown take
+        frame, or ``None, None`` = back to what the lids and eyes showed before the preview."""
+        from .eye_gaze import pad_target
+
+        skeleton, display, own = self._skeleton, self.display, self._face_map_own_controls
+        now = (skeleton.lid_values, display.eye_gaze)
+        if lids is None and gaze is None:
+            if own is None:
+                return
+            self._face_map_own_controls, wanted = None, own
+        else:
+            if own is None:
+                self._face_map_own_controls = own = now
+            values, look = lid_controls.ZERO, own[1]
+            for slot, percent in (lids or {}).items():
+                values = values.with_value(slot, percent)
+            frame = self._objects.gaze_frame()
+            if gaze is not None and frame is not None:
+                look = dataclasses.replace(look, mode="target", target=pad_target(frame, *gaze, look.focus))
+            wanted = (values, look)
+        if wanted != now:
+            skeleton.lid_values, display.eye_gaze = wanted
             skeleton.show_pose()
 
     def _face_map_corrective(self, on: bool) -> None:
@@ -8554,6 +8619,7 @@ class Application:
             self._likeness_room.video_step()  # AD-047 §8: the backend (GL current) after the frame with the status line
         if self._likeness_room.session.video is not None and self._likeness_room.video_tick():
             self._push_backdrop()  # AD-047 §8: a new video frame in the camera view - a new backdrop serial
+        self._face_refresh.frame()  # AD-053 §21.2: the targets when the room's build is done, then the capture layers
         self._capture.frame()  # AD-053 slice 3: a finished import solve is applied here, on the main thread
         self._capture.sync_tick()  # AD-053 §5.8: the timeline follows the video's frame (only while synced)
         if self._face_mesh is not None:

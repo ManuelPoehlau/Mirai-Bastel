@@ -8,6 +8,7 @@ das gezeigte Bild (Gewichte, größte Lücke) | Profil (Name, speichern, laden) 
 
 from __future__ import annotations
 
+from . import face_refresh
 from . import performer_model as pm
 
 
@@ -93,10 +94,13 @@ class PerformerPanel:
             self._act("confirm_all")
         imgui.end_disabled()
         layer._remember("performer_confirm_all", 0)
+        face_refresh.draw(imgui, self.app, layer, "performer")
         imgui.text_disabled("Klick auf einen Ausdruck: sein Bild im Video")
-        imgui.text_colored(imgui.ImVec4(*pm.SUGGESTED_RGBA), "blau = Vorschlag")
+        imgui.text_colored(imgui.ImVec4(*pm.SUGGESTED_RGBA), "blau: Vorschlag")
         imgui.same_line()
-        imgui.text_colored(imgui.ImVec4(*pm.ARTIST_RGBA), "orange = gewählt")
+        imgui.text_colored(imgui.ImVec4(*pm.ARTIST_RGBA), "orange: gewählt")
+        imgui.same_line()
+        imgui.text_colored(imgui.ImVec4(*pm.WARN_RGBA), "rot: prüfen")
         for row in st.rows:
             if not row.in_set:
                 continue
@@ -115,7 +119,22 @@ class PerformerPanel:
                     self._act("split", row.key, on)
             for cell in row.cells:
                 self._cell(st, row, cell)
+            if row.candidates:
+                self._candidates(st, row)
             imgui.pop_id()
+
+    def _candidates(self, st: pm.PanelState, row: pm.MovementRow) -> None:
+        """MediaPipe names no frame for this movement: the frames its measured motion offers, one after the other."""
+        imgui = self.imgui
+        imgui.indent()
+        imgui.begin_disabled(not st.rom_loaded)
+        if imgui.small_button(f"Kandidat im Video zeigen ({row.candidates})"):
+            self._act("candidate", row.key)
+        imgui.end_disabled()
+        self.layer._remember("performer_candidate", row.key)
+        self._tip("Springt reihum zu den Bildern, in denen sich diese Stelle am stärksten bewegt; 'Hier' nimmt das "
+                  "gezeigte")
+        imgui.unindent()
 
     def _cell(self, st: pm.PanelState, row: pm.MovementRow, cell: pm.PickCell) -> None:
         imgui, layer = self.imgui, self.layer
@@ -125,9 +144,7 @@ class PerformerPanel:
         if cell.side is not None:
             imgui.text("links" if cell.side == "L" else "rechts")
             imgui.same_line()
-        rgba = pm.MISSING_RGBA if cell.frame is None else (pm.SUGGESTED_RGBA if cell.origin == "suggested"
-                                                           else pm.ARTIST_RGBA)
-        imgui.text_colored(imgui.ImVec4(*rgba), cell.text)
+        imgui.text_colored(imgui.ImVec4(*cell.rgba), cell.text)
         self._tip(cell.tip)
         imgui.begin_disabled(not st.rom_loaded)
         for label, action, tip in (("<", ("step", row.key, -1, *side), "Ein Bild zurück"),
@@ -167,7 +184,8 @@ class PerformerPanel:
         self._check("Begrenzt", st.bounded, "bounded", "An: jedes Gewicht zwischen 0 und 120 %. Aus: unbegrenzt")
         imgui.same_line()
         self._check("Glätten", st.smooth, "smooth", "One-Euro-Filter auf den Punkten der ganzen Aufnahme "
-                    "(vorwärts und rückwärts, ohne Verzögerung)")
+                    "(vorwärts und rückwärts, ohne Verzögerung). An: weniger Zittern, sehr kurze Spitzen werden "
+                    "etwas kleiner")
         if st.smooth and not st.smooth_ready:
             imgui.same_line()
             imgui.text_disabled(f"(glättet ... {int(100 * st.smooth_progress)} %)")

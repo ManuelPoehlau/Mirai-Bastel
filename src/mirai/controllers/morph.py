@@ -138,6 +138,9 @@ class MorphController:
         #: AD-051 §6.2 (A-6): a temporary filter over the derived overlay ({ObjectId: {LayerId: weight}} -> the same) set
         #: by the Face Mapping room while „Kiefer-Korrektur mitzeigen“ is off; None = the weights as derived
         self.driven_filter = None
+        #: AD-053 §21.3: (ObjectId, LayerId, new name) -> a not yet applied command that joins a rename's Undo step (the
+        #: Face Mapping's character set keeps its target), None = nothing to follow
+        self.rename_companion = lambda object_id, layer_id, new: None
         # what the open view's pose context was last computed from (rig, shown pose, base placement, weights, target)
         self._follow_key: tuple | None = None
         self.display.after_refresh = self.follow_pose
@@ -507,7 +510,7 @@ class MorphController:
         services.mesh_transaction(
             f"Rename morph target {info.name!r} {new!r}",
             lambda m: m.set_point_layer_info(lid, dataclasses.replace(info, name=new)),
-            moved_of=lambda _: set(),
+            moved_of=lambda _: set(), companion=self.rename_companion(services.scene.edit_object_id, lid, new),
         )
         services.status(f"Morph target {info.name!r} is now {new!r} (again: next name)")
         return True

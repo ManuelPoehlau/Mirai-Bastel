@@ -6,7 +6,8 @@ file only names the ROM take and the profile and keeps the picks and options (`s
 **Takes.** The room has no file loading of its own: the take it works on is the session's face-mesh reference
 (AD-050, „Video und Face Mesh“), shown at the video's time. „Als Bewegungs-Aufnahme übernehmen“ makes the loaded take
 the ROM take (kept while another take is loaded); frames can be picked only while the ROM take is the loaded one.
-MediaPipe's scores come from the CSV beside the ``.facemesh.npz`` (`performer.scores`).
+MediaPipe's scores come from the CSV beside the ``.facemesh.npz`` (`performer.scores`); three movements they do not see
+are looked up in the measured motion (`performer.motion`, §21.1).
 
 **History.** The draft (neutral range, one frame per expression, left/right split) has a **room-local history** that
 ends with the room (DEVCHAT-001 SO-5.1, the Knife's isolated history, AD-017): while the room is open Ctrl+Z / Ctrl+Y
@@ -29,13 +30,15 @@ from typing import Callable, Optional
 import numpy as np
 
 from ..performer import analysis as an
-from ..performer import gap, prep
+from ..performer import gap, motion, prep
 from ..performer import profile as pf
 from ..performer import report
 from ..performer import scores as sc
 from ..performer.solver import Settings, Solver
-from ..performer.vocabulary import BY_KEY, INDEX, MOVEMENTS, NAMES, SETS
+from ..performer.vocabulary import BY_KEY, INDEX, MOVEMENT_OF, MOVEMENTS, SETS
 
+#: why a suggested frame needs a look (`PerformerRoom.doubt`)
+MEASURED, UNSURE = "measured", "unsure"
 OFFSET_CM = 12.0  # PROVISIONAL: each face this far from x = 0 (tracked at -x, the viewer's left)
 OFFSET_RANGE = (4.0, 40.0)
 HEIGHT_CM = 0.0
@@ -119,7 +122,7 @@ class PerformerRoom:
         # view / solve settings (session)
         self.set_size = 33  # Manu 2026-12-27 (Praxistest): „bei Satz 33 sieht man das einrollen- 16 reichen also nicht“
         self.bounded = True
-        self.smooth = False
+        self.smooth = True  # Manu 2026-12-28 on „Glätten“: „viel besser“; on from the start since 2026-12-29
         self.prior = False
         self.pose = True  # „Kopf nachführen“ (2026-12-27)
         self.carry = True  # „Mitbewegung“ (2026-12-27, AD-053 §18.7)
@@ -133,6 +136,8 @@ class PerformerRoom:
         self._filtered: dict = {}  # asset path -> filtered landmarks
         self._filter_failed: set = set()
         self._scores: dict = {}  # asset path -> scores or None
+        self._found: Optional[tuple] = None  # (ROM asset, {movement key: `motion.Found`}) - measured once per ROM take
+        self._candidate: dict = {}  # movement key -> index of the candidate shown last
         self._view_key = None
         self.view: Optional[FrameView] = None
         self.revision = 0
@@ -227,8 +232,7 @@ class PerformerRoom:
         # an outdated profile is rebuilt here from its own picks and counts as unsaved, so it gets saved in the new cut
         self._saved = draft if (own and not outdated) or not draft.picks else None
         self._set_draft(draft, push=False)
-        n = len({m.key for m in MOVEMENTS for name in m.names if draft.pick(name) is not None})
-        hint = f"{n} Vorschläge aus MediaPipe" if self.rom_scores is not None and n else "keine MediaPipe-Werte (CSV fehlt)"
+        hint = self._suggestion_text(draft)
         if outdated:
             hint = "Profil neu berechnet (neue Rechnung) - bitte „Profil speichern“"
         self.services.status(f"Bewegungs-Aufnahme: ›{asset.path.name}‹ · {hint}")
@@ -240,34 +244,107 @@ class PerformerRoom:
             self._scores[key] = sc.read_scores(asset.path, asset.frame)
         return self._scores[key]
 
+    def _usable(self, neutral) -> np.ndarray:
+        """The ROM rows a suggestion may name: a face, outside the neutral range."""
+        usable = np.asarray(self.rom.face, dtype=bool).copy()
+        if neutral is not None:
+            frames = np.asarray(self.rom.frame)
+            usable &= ~((frames >= neutral[0]) & (frames <= neutral[1]))
+        return usable
+
+    def found(self) -> dict:
+        """{movement key: `motion.Found`} for the movements MediaPipe's scores do not see (`motion.MEASURED`): searched
+        once per ROM take in the measured motion. {} without a ROM take or its scores."""
+        if self.rom is None or self.rom_scores is None:
+            return {}
+        if self._found is None or self._found[0] is not self.rom:
+            neutral = self.draft.neutral
+            rows = None if neutral is None else pf._rows_for(self.rom, *neutral)
+            rows = None if rows is None or not len(rows) else rows
+            self._found = (self.rom, motion.search(self.rom, self.rom_scores, self._usable(neutral), rows))
+            self._candidate = {}
+        return self._found[1]
+
+    def _peak(self, m, usable) -> tuple:
+        """(row, score) where MediaPipe's score of a movement's names peaks, (None, 0.0) without one. The score is the
+        higher of a pair's two sides; the row is where both together are highest."""
+        s = self.rom_scores[:, [INDEX[n] for n in m.names]]
+        col = np.nansum(s, axis=1)
+        col = np.where(usable & np.isfinite(col), col, -np.inf)
+        if not np.isfinite(col).any() or col.max() <= 0.0:
+            return None, 0.0
+        r = int(col.argmax())
+        return r, float(np.nanmax(s[r]))
+
     def _suggest(self, draft: pf.Draft) -> pf.Draft:
-        """Every movement without a pick gets the frame where MediaPipe's score of its names peaks (outside the
-        neutral range), origin „vorgeschlagen“."""
-        s = self.rom_scores
-        if s is None or self.rom is None:
+        """Every movement without a pick gets a frame, origin „vorgeschlagen“: where MediaPipe's score of its names
+        peaks (outside the neutral range); a movement whose score never leaves the noise gets the frame its measured
+        motion peaks at (`motion.search`) or none - no guess (Manu 2026-12-29, AD-053 §21.1)."""
+        if self.rom_scores is None or self.rom is None:
             return draft
-        face = np.asarray(self.rom.face, dtype=bool)
         frames = np.asarray(self.rom.frame)
-        usable = face.copy()
-        if draft.neutral is not None:
-            usable &= ~((frames >= draft.neutral[0]) & (frames <= draft.neutral[1]))
+        usable = self._usable(draft.neutral)
         for m in MOVEMENTS:
             if any(draft.pick(n) is not None for n in m.names):
                 continue
-            col = np.nansum(s[:, [INDEX[n] for n in m.names]], axis=1)
-            col = np.where(usable & np.isfinite(col), col, -np.inf)
-            if not np.isfinite(col).any() or col.max() <= 0.0:
+            row, score = self._peak(m, usable)
+            if row is not None and score >= motion.MIN_SCORE:
+                draft = draft.with_pick(m.key, int(frames[row]), pf.SUGGESTED)
                 continue
-            draft = draft.with_pick(m.key, int(frames[int(col.argmax())]), pf.SUGGESTED)
+            found = self.found().get(m.key)
+            if found is not None and found.frame is not None:
+                draft = draft.with_pick(m.key, found.frame, pf.SUGGESTED)
         return draft
 
-    def suggestion(self, key: str) -> Optional[int]:
-        """The suggested frame of a movement (the score peak), None without scores."""
-        if self.rom_scores is None:
+    def doubt(self, key: str, side: Optional[str] = None) -> Optional[str]:
+        """Why a suggested pick needs a look, None = MediaPipe names it clearly, the artist chose it, or there is no
+        pick / no score to judge by: `MEASURED` (found in the measured motion) or `UNSURE` (neither the score nor the
+        motion speaks for this frame - also a guess an older version made)."""
+        p = self.draft.pick(self._name(key, side))
+        if p is None or p[1] != pf.SUGGESTED or self.rom is None or self.rom_scores is None:
             return None
-        d = self._suggest(pf.Draft(self.draft.neutral))
-        p = d.pick(BY_KEY[key].names[0])
-        return None if p is None else p[0]
+        row = pf.row_of(self.rom, p[0])
+        if row is None:
+            return UNSURE
+        scores = self.rom_scores[row, [INDEX[n] for n in BY_KEY[key].names]]
+        if np.isfinite(scores).any() and float(np.nanmax(scores)) >= motion.MIN_SCORE:
+            return None
+        found = self.found().get(key)
+        if found is not None and found.sure and any(f == p[0] and v >= motion.MIN_CM[key] for f, v in found.candidates):
+            return MEASURED
+        return UNSURE
+
+    def candidates(self, key: str) -> tuple:
+        """The frames the measured motion offers for a movement (best first), () for one MediaPipe's scores see."""
+        found = self.found().get(key)
+        return () if found is None else tuple(f for f, _v in found.candidates)
+
+    def show_candidate(self, key: str) -> bool:
+        """„Kandidat“: the video jumps to the movement's next candidate frame; „Hier“ then takes it. No pick changes."""
+        if not self._need_rom():
+            return False
+        frames = self.candidates(key)
+        label = BY_KEY[key].label
+        if not frames:
+            self.services.status(f"{label}: kein Kandidat in dieser Aufnahme")
+            return False
+        k = (self._candidate.get(key, -1) + 1) % len(frames)
+        self._candidate[key] = k
+        self.selected = key
+        r = pf.row_of(self.rom, frames[k])
+        shown = r is not None and bool(self.host.seek_seconds(float(self.rom.t_ms[r]) / 1000.0))
+        self.services.status(f"{label}: Kandidat {k + 1} von {len(frames)}, Bild {frames[k]}"
+                             + (" - passt es, dann „Hier“" if shown else " - kein Video geladen"))
+        return shown
+
+    def _suggestion_text(self, draft: pf.Draft) -> str:
+        if self.rom_scores is None:
+            return "keine MediaPipe-Werte (CSV fehlt)"
+        n = len({m.key for m in MOVEMENTS for name in m.names if draft.pick(name) is not None})
+        missing = [m.label for m in MOVEMENTS if all(draft.pick(name) is None for name in m.names)]
+        text = f"{n} Vorschläge"
+        return text + (f", nicht gefunden: {', '.join(missing)}" if missing and len(missing) <= 3 else
+                       f", {len(missing)} nicht gefunden" if missing else "")
 
     # -- the draft (room-local history) -----------------------------------------------------------------------------------
 
@@ -401,9 +478,16 @@ class PerformerRoom:
         return self._set_draft(d)
 
     def confirm_all(self) -> bool:
+        """„Alle Vorschläge passen“: every suggested pick becomes the artist's - except the unsure ones (`doubt`), which
+        want a look of their own."""
         d = self.draft
-        d = pf.Draft(d.neutral, tuple((n, f, pf.ARTIST) for n, f, _o in d.picks), d.unsplit)
-        return self._set_draft(d)
+        unsure = {n for m in MOVEMENTS for side, n in zip(("L", "R"), m.names) if self.doubt(m.key, side) == UNSURE}
+        d = pf.Draft(d.neutral, tuple((n, f, o if n in unsure else pf.ARTIST) for n, f, o in d.picks), d.unsplit)
+        done = self._set_draft(d)
+        if unsure:
+            labels = dict.fromkeys(MOVEMENT_OF[n].label for n in sorted(unsure))
+            self.services.status(f"Unsicher, bitte einzeln ansehen: {', '.join(labels)}")
+        return done
 
     def set_split(self, key: str, on: bool) -> bool:
         return self._set_draft(self.draft.with_split(key, on))

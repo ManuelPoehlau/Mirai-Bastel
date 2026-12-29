@@ -11,11 +11,14 @@ from dataclasses import dataclass
 
 from mirai import character_propose as cp
 from mirai import face_mapping as fm
+from mirai.controllers import face_map_characters as fmc
 from mirai.controllers import face_map_regions as fmr
 from mirai.controllers import face_map_room as fr
 from mirai.face_retarget import regions as rgn
 from mirai.paint.brush import RADIUS_STEPS_PERCENT
+from mirai.morph_targets import morph_target_ids
 from mirai.performer import profile as pf
+from mirai.performer.vocabulary import german
 
 TITLE = "Gesicht zuordnen"
 MENU_OPEN = "Gesicht zuordnen…"
@@ -112,10 +115,14 @@ def region_panel(room) -> RegionPanel:
         unknown=() if regions is None else regions.unknown_names(), reattached=room.region_reattached)
 
 
-#: AD-053 §13 slice 2: the character set's row state / status labels (German, `PROVISIONAL`)
+#: AD-053 §13 slice 2 / §21.2: what a character row says about its target - one word beside the expression's name, the
+#: whole story in the tooltip (German, `PROVISIONAL`)
 CHAR_STATE_LABELS = {fm.PROPOSED: "Vorschlag", fm.KEPT: "behalten", fm.CHAR_ARTIST: "gesetzt"}
-CHAR_STATUS_LABELS = {cp.UNTOUCHED: "unverändert", cp.TOPOLOGY_ONLY: "nur Topologie geändert", cp.EDITED: "bearbeitet",
-                      "dead": "Ziel fehlt"}
+CHAR_STATUS_LABELS = {fmc.DEAD: "Ziel fehlt", fmc.RENAMED: "umbenannt", cp.EDITED: "bearbeitet",
+                      cp.TOPOLOGY_ONLY: "Topologie"}
+#: a proposal measured from another frame than the one picked now (§21.2); a protected target is only told
+OUTDATED, OUTDATED_PROTECTED = "veraltet", "Bild geändert"
+NO_TARGET = "ohne Ziel"
 
 
 @dataclass(frozen=True)
@@ -125,14 +132,55 @@ class CharacterRow:
     layer_name: str | None
     state: str | None
     status: str | None
+    outdated: str | None = None  # why the proposal no longer fits the profile
+    by_hand: bool = False  # an existing target the artist bound: nothing was proposed, nothing to compare
 
     @property
-    def state_word(self) -> str:
-        return CHAR_STATE_LABELS.get(self.state, "kein Vorschlag" if self.picked else "nicht gewählt")
+    def label(self) -> str:
+        return german(self.expression)
 
     @property
-    def status_word(self) -> str:
-        return CHAR_STATUS_LABELS.get(self.status, "")
+    def word(self) -> str:
+        """The one word that matters now: a lost or renamed target, then an out-of-date shape, then who made it."""
+        if self.state is None:
+            return NO_TARGET
+        if self.status in (fmc.DEAD, fmc.RENAMED):
+            return CHAR_STATUS_LABELS[self.status]
+        if self.outdated is not None:
+            return OUTDATED if self.state == fm.PROPOSED else OUTDATED_PROTECTED
+        if self.state != fm.KEPT and not self.by_hand and self.status in CHAR_STATUS_LABELS:
+            return CHAR_STATUS_LABELS[self.status]
+        return CHAR_STATE_LABELS[self.state]
+
+    @property
+    def tip(self) -> str:
+        """The tooltip of the row's name (Latin-1)."""
+        lines = [f"MediaPipe-Name: {self.expression}"]
+        if self.layer_name is not None:
+            lines.append(f"Morph-Ziel: {self.layer_name} ({CHAR_STATE_LABELS[self.state]})")
+        if self.outdated is not None:
+            lines.append(f"Der Vorschlag {_panel(self.outdated)}" if self.outdated.startswith("stammt")
+                         else _panel(self.outdated[0].upper() + self.outdated[1:]))
+        if self.status == fmc.RENAMED:
+            lines.append("Das Morph-Ziel hat jetzt einen anderen Namen: 'Wieder verbinden'")
+        return "\n".join(lines)
+
+    @property
+    def fetch_label(self) -> str:
+        return "Neu holen" if self.has_entry else "Holen"
+
+    @property
+    def fetch_tip(self) -> str:
+        if not self.has_entry:
+            return "Macht aus deinem Gesicht ein Gollum-Ziel für diesen Ausdruck"
+        if self.state == fm.PROPOSED and self.status in (cp.UNTOUCHED, cp.TOPOLOGY_ONLY, fmc.RENAMED):
+            return "Holt die Form neu aus dem Darsteller-Profil, in dasselbe Ziel (Strg+Z nimmt es zurück)"
+        return ("Holt die Form neu aus dem Darsteller-Profil. Dein jetziges Ziel bleibt, wie es ist: die neue Form "
+                "wird ein eigenes Ziel und bekommt die Verbindung (Strg+Z nimmt es zurück)")
+
+    @property
+    def can_reconnect(self) -> bool:
+        return self.status == fmc.RENAMED
 
     @property
     def has_entry(self) -> bool:
@@ -144,12 +192,14 @@ class CharacterRow:
 
     @property
     def badge_rgba(self) -> tuple:
-        if self.status == cp.EDITED:
+        if self.status == fmc.DEAD:
+            return (0.9, 0.35, 0.35, 1.0)
+        if self.status == fmc.RENAMED or (self.outdated is not None and self.state == fm.PROPOSED):
+            return (1.0, 0.62, 0.35, 1.0)
+        if self.status == cp.EDITED and not self.by_hand:
             return (1.0, 0.62, 0.35, 1.0)
         if self.status == cp.TOPOLOGY_ONLY:
             return (1.0, 0.9, 0.2, 1.0)
-        if self.status == "dead":
-            return (0.9, 0.35, 0.35, 1.0)
         if self.state in (fm.KEPT, fm.CHAR_ARTIST):
             return (0.75, 0.95, 0.45, 1.0)
         if self.has_entry:
@@ -166,24 +216,33 @@ class CharacterPanel:
     topology_pending: tuple
     preview: bool
     can_preview: bool
-    targets: tuple  # ((layer_id, name), ...) every existing Gollum point layer, for "Zuweisen"
+    targets: tuple  # ((layer_id, name), ...) every existing Gollum morph target, for "Zuweisen"
+    live: bool = False  # the profile is the one of the performer room, not a file loaded here
+
+
+def _panel(text: str) -> str:
+    """German status text for the panel font (Latin-1)."""
+    return text.translate({ord("„"): '"', ord("“"): '"', ord("–"): "-", ord("…"): "..."})
 
 
 def character_panel(room) -> CharacterPanel:
-    profile = room.performer_profile
+    profile = room.current_profile()
+    outdated = room.outdated_targets()
     rows = tuple(CharacterRow(name, picked, None if entry is None else entry.layer_name,
-                              None if entry is None else entry.state, status)
+                              None if entry is None else entry.state, status, outdated.get(name),
+                              entry is not None and not entry.has_proposal)
                  for name, picked, entry, status in room.character_rows())
     targets = ()
     if room.head is not None:
         mesh = room.head.mesh
-        targets = tuple((int(lid), mesh.point_layer_info(lid).name) for lid in mesh.point_layer_ids())
+        targets = tuple((int(lid), mesh.point_layer_info(lid).name) for lid in morph_target_ids(mesh))
     return CharacterPanel(
         profile_name="" if profile is None else (profile.display_name or "(ohne Namen)"),
         profile_error=room.performer_profile_error,
         profiles=tuple((p.name[: -len(pf.EXTENSION)], str(p)) for p in pf.list_profiles()),
         rows=rows, topology_pending=room.topology_only_names(), preview=room.character_preview,
-        can_preview=profile is not None, targets=targets)
+        can_preview=profile is not None, targets=targets,
+        live=profile is not None and profile is not room.performer_profile)
 
 
 MODE_ROWS = tuple(fr.MODE_LABELS.items())

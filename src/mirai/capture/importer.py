@@ -26,7 +26,7 @@ CSV, on the animation's frame grid:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -36,6 +36,7 @@ from .. import jaw_controls
 from ..animation import channels as kinds
 from ..face_retarget.jaw import gollum_fraction
 from ..lid_controls import name_side_sign
+from ..performer.vocabulary import german
 
 
 #: Closure up to which an eye counts as open when the neutral look is searched (`PROVISIONAL`).
@@ -257,12 +258,22 @@ def plan(*, t_ms: np.ndarray, face: np.ndarray, rows: np.ndarray, weights: np.nd
         notes.append("Ausdrücke: ohne „Gesicht zuordnen“ kein Kopf - nur Kiefer, Lider und Blick")
     elif rows.size:
         W = np.asarray(weights, dtype=np.float64)
+        shared: dict = {}  # LayerId of a bound target -> its place in `samples`
         for k, name in enumerate(names):
             pct = resample(times, per_row(W[:, k]), ts) * 100.0
             layer_id = bound.get(name)
+            if layer_id is not None and int(layer_id) in shared:
+                # two expressions on one target (one smile for left and right): the stronger value counts
+                i = shared[int(layer_id)]
+                samples[i] = replace(samples[i], values=_whole(np.maximum(samples[i].values, pct)))
+                notes.append(f"„{german(name)}“ und „{german(expressions[int(layer_id)])}“ teilen sich ein Ziel: "
+                             "der stärkere Wert zählt")
+                bound_names.append(name)
+                continue
             if layer_id is not None:
                 channel = kinds.morph_channel(head, layer_id)
                 expressions[int(layer_id)] = name
+                shared[int(layer_id)] = len(samples)
                 bound_names.append(name)
             else:
                 channel = Channel(kinds.EXPRESSION, (name,), object=head)

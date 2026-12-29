@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from mirai.controllers.performer_room import MEASURED, UNSURE
 from mirai.performer import gap
 from mirai.performer import profile as pf
 from mirai.performer.vocabulary import CORE_16, MOVEMENTS, NAMES
@@ -22,6 +23,7 @@ BIN_RGBA = {gap.GREEN: (0.35, 0.85, 0.4, 1.0), gap.YELLOW: (1.0, 0.85, 0.2, 1.0)
 SUGGESTED_RGBA = (0.45, 0.82, 1.0, 1.0)
 ARTIST_RGBA = (1.0, 0.65, 0.25, 1.0)
 MISSING_RGBA = (0.6, 0.6, 0.62, 1.0)
+WARN_RGBA = (1.0, 0.45, 0.4, 1.0)
 STRIP_NONE_RGBA = (0.3, 0.3, 0.32, 1.0)
 ORIGIN_WORDS = {pf.SUGGESTED: "Vorschlag", pf.ARTIST: "gewählt"}
 
@@ -31,16 +33,36 @@ class PickCell:
     side: str | None  # None = the movement's one pick (unsided or split), "L" / "R" for an unsplit pair's side
     frame: int | None
     origin: str | None
+    doubt: str | None = None  # `performer_room.MEASURED` / `UNSURE` for a suggestion that wants a look
+    searched: bool = False  # Mirai looked for this movement and found nothing it would vouch for
 
     @property
     def text(self) -> str:
-        return "fehlt" if self.frame is None else f"Bild {self.frame}"
+        if self.frame is None:
+            return "nicht gefunden" if self.searched else "fehlt"
+        return f"Bild {self.frame}" + (" ?" if self.doubt == UNSURE else "")
 
     @property
     def tip(self) -> str:
         if self.frame is None:
+            if self.searched:
+                return ("In dieser Aufnahme ist die Bewegung nicht sicher zu erkennen: im Video selbst hinspringen und "
+                        "'Hier'")
             return "Noch kein Bild: im Video hinspringen und 'Hier'"
+        if self.doubt == UNSURE:
+            return (f"Bild {self.frame}: unsicher. MediaPipe erkennt die Bewegung hier nicht - bitte ansehen, sonst "
+                    "entsteht ein falsches Gollum-Ziel")
+        if self.doubt == MEASURED:
+            return f"Bild {self.frame}: Vorschlag aus der gemessenen Bewegung, bitte ansehen"
         return f"Bild {self.frame}: {ORIGIN_WORDS.get(self.origin, self.origin)}"
+
+    @property
+    def rgba(self) -> tuple:
+        if self.frame is None:
+            return WARN_RGBA if self.searched else MISSING_RGBA
+        if self.doubt == UNSURE:
+            return WARN_RGBA
+        return SUGGESTED_RGBA if self.origin == pf.SUGGESTED else ARTIST_RGBA
 
 
 @dataclass(frozen=True)
@@ -52,6 +74,7 @@ class MovementRow:
     in_set: bool  # part of the chosen set (16 / 33)
     selected: bool
     cells: tuple[PickCell, ...]
+    candidates: int = 0  # frames the measured motion offers („Kandidat“)
 
 
 @dataclass(frozen=True)
@@ -89,14 +112,17 @@ class PanelState:
 
 def _cells(room, m) -> tuple[PickCell, ...]:
     d = room.draft
+    searched = room.rom is not None and room.rom_scores is not None
+
+    def cell(side, name):
+        p = d.pick(name)
+        if p is None:
+            return PickCell(side, None, None, None, searched)
+        return PickCell(side, p[0], p[1], room.doubt(m.key, side))
+
     if m.paired and not d.split(m.key):
-        out = []
-        for side, name in (("L", m.names[0]), ("R", m.names[1])):
-            p = d.pick(name)
-            out.append(PickCell(side, None if p is None else p[0], None if p is None else p[1]))
-        return tuple(out)
-    p = d.pick(m.names[0])
-    return (PickCell(None, None if p is None else p[0], None if p is None else p[1]),)
+        return cell("L", m.names[0]), cell("R", m.names[1])
+    return (cell(None, m.names[0]),)
 
 
 def _frame_line(room) -> str:
@@ -147,7 +173,7 @@ def state(app) -> PanelState:
         profile_line = "noch kein Darsteller-Satz"
     rows = tuple(
         MovementRow(m.key, m.label, m.paired, room.draft.split(m.key), all(n in (CORE_16 if room.set_size == 16
-                    else NAMES) for n in m.names), m.key == room.selected, _cells(room, m))
+                    else NAMES) for n in m.names), m.key == room.selected, _cells(room, m), len(room.candidates(m.key)))
         for m in MOVEMENTS)
     weights = ()
     if room.view is not None:

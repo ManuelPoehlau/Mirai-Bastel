@@ -30,7 +30,7 @@ except Exception as exc:  # kein Display
 from mirai import face_mapping_files as fmf  # noqa: E402
 from mirai.application import Application  # noqa: E402
 
-from tests.test_gui_imgui_window import _center, _click, _frame, run  # noqa: E402
+from tests.test_gui_imgui_window import _center, _click, _frame, _scroll_into_view, run  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENE = ROOT / "scenes" / "Gollum_Head_09_angry_test.mirai.json"
@@ -129,6 +129,74 @@ def test_the_regions_part_of_the_panel_draws_and_its_clicks_reach_the_room(built
         _frame(window, 2)
         assert room.active_region == "nose"
         assert app.face_map_open
+    finally:
+        layer.close()
+        window.close()
+
+
+def test_the_character_rows_fit_the_panel_and_the_one_button_works(built, tmp_path, monkeypatch):
+    """AD-053 §21: every row's buttons lie inside the panel (they used to sit outside its 340 px) and reach the room;
+    „Alles auffrischen“ fetches the shape of the frame that is picked now."""
+    import json
+
+    from imgui_bundle import imgui
+
+    from mirai import face_mapping as fm
+    from mirai.media.face_mesh import load_face_mesh
+    from mirai.performer import profile as pf
+    from tests import performer_support as ps
+
+    monkeypatch.setattr(pf, "PERFORMER_DIR", tmp_path / "performers")
+    path, plan = ps.rom_take(tmp_path)
+    prof = pf.build(ps.picked_draft(plan), load_face_mesh(path), rom_sha256=pf.file_sha256(path), display_name="Test")
+    header = imgui.collapsing_header
+
+    def opened(label, *args, **kwargs):
+        if "fm_char" in label:
+            imgui.set_next_item_open(True)
+        return header(label, *args, **kwargs)
+
+    monkeypatch.setattr(imgui, "collapsing_header", opened)
+    # the anchors' batch is kept per process: a fresh one for this window's GL context
+    production._face_map_reset()
+    try:
+        window, app, layer = run.build(argv=["cube"])
+    except Exception as exc:
+        pytest.skip(f"kein GL/Display: {exc}")
+    try:
+        app.load_scene("file", scene_path=str(SCENE), **production.GL_TYPES)
+        app.set_viewport_size(window.width, window.height)
+        head = _head(app)
+        mapping = replace(built["mapping"], object_id=head.id)
+        app.face_map.set_document(fmf.FaceMapDocument(mapping, fmf.OK, cache=dict(built["cache"])))
+        app.performer.profile = prof
+        assert app.open_face_map(), app.status_message
+        room = app.face_map
+        assert room.propose_character_set(("browInnerUp", "mouthLowerDownRight", "mouthSmileLeft"))
+        _frame(window, 3)
+
+        def click(*item):
+            _click(window, _center(_scroll_into_view(window, layer, item)))
+            _frame(window, 2)
+
+        click("fm_char_keep", "browInnerUp")
+        assert room.mapping.character_set.entry("browInnerUp").state == fm.KEPT, app.status_message
+        zone = layer.zone_rect_now["right"] if getattr(layer, "zone_rect_now", None) else None
+        right = zone[0] + zone[2] if zone else window.width
+        rects = [r for (kind, _name), r in layer.item_rects.items() if kind in ("fm_char_bind", "fm_char_keep", "fm_char_apply")]
+        assert rects and all(r[2] <= right for r in rects)
+        meta = json.loads(json.dumps(prof.meta))
+        meta["expressions"]["mouthSmileLeft"]["frame"] += 1
+        app.performer.profile = replace(prof, meta=meta, shapes=prof.shapes * 0.9)
+        _frame(window, 2)
+        assert app.face_refresh.counts() == (1, 0)
+        click("face_refresh", "face_map")
+        app.update_viewport(0.0)
+        assert app.face_refresh.counts() == (0, 0), app.status_message
+        assert room.mapping.character_set.entry("mouthSmileLeft").performer_pick.frame == (
+            meta["expressions"]["mouthSmileLeft"]["frame"])
+        click("fm_char_apply", "browDownLeft")  # „Holen“: a row that had no target yet
+        assert room.mapping.character_set.entry("browDownLeft") is not None, app.status_message
     finally:
         layer.close()
         window.close()

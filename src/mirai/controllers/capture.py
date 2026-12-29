@@ -6,13 +6,15 @@
   `AnimationCommand` through the animation controller (`host.commit`). „Aufnahme importieren“ adds a capture layer for
   the loaded take (refused when this take already is one: „Neu rechnen“ there) plus an empty hand layer; „Neu rechnen“
   replaces a capture layer's samples with the same take (its hand layer stays valid, P-7); „Aufnahme ersetzen“ puts
-  the loaded (other) take into it - the old hand layer becomes „aus früherer Aufnahme“ and a new one is added. The
-  video lane's Von / Bis, when set, is the part of the take that is imported.
+  the loaded (other) take into it - the old hand layer becomes „aus früherer Aufnahme“ and a new one is added. „Neu
+  rechnen“ also finds a take that is not the loaded one (`_take_of`), and `resolve_all` runs it for every layer whose
+  profile or targets changed since (`stale_layers`, §21.2). The video lane's Von / Bis, when set, is the part of the take that is imported.
 - **The performer side:** the performer room's profile when it has one, else the profile loaded in „Gesicht
   zuordnen“; the names and options are the room's (Satz 16 / 33, Glätten, …). **The character side:** the Face
   Mapping's head and its bound targets (`host.bindings`, name-checked there); a name without a target becomes an
   `expression` channel and is converted when a target is bound (`binding_command`, bundled with the binding).
-- **Region mute** (§5.4): a region's channels get one channel weight, one Undo step (`capture.regions`).
+- **Region mute** (§5.4): a region's channels get one channel weight, one Undo step (`capture.regions`); „stumm“ off
+  brings the strength back that it had (§21.3).
 - **Video sync** (§5.8): while „Synchron“ is on and a capture layer's take is the loaded face mesh (SHA-256, cached per
   file) beside its video (name and size as recorded), the video is the clock: each tick the animation follows the
   video's frame (`sync_tick`, view state), timeline play / pause / scrub drive the video. The video plays only while
@@ -25,10 +27,11 @@ Imports no other controller (AD-027): the `Application` wires the host.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Optional
 
+from ..animation import channels as kinds
 from ..capture import compose, importer, regions
 from ..capture import source as csrc
 from ..capture import sync, track_csv
@@ -67,12 +70,13 @@ class CaptureHost:
     animation: Callable[[], object]  # the scene's `Animation` or None
     with_hand_layer: Callable  # (animation, capture layer) -> (animation, hand layer)
     commit: Callable[[object, str], bool]  # one `AnimationCommand`
-    set_channel_weights: Callable[[int, dict, str], bool]
     follow: Callable[[int], None]  # the animation shows this frame (the video drives)
     frame: Callable[[], int]  # the animation's current frame
     play_video: Callable[[], bool]  # play the video (refused - status - when not looked through)
     resume_clock: Callable[[], None]  # the timeline plays on its own clock from the current frame
     blocked: Callable[[], Optional[str]]  # why playback cannot run now (a morph view open, D12), None = it can
+    #: reads a ``.facemesh.npz`` („Neu rechnen“ of a take that is not the loaded one), None = not possible here
+    load_take: Callable[[Path], object] = lambda path: None
 
 
 @dataclass(frozen=True)
@@ -105,6 +109,11 @@ class CaptureController:
         self._seen: Optional[int] = None  # the video frame the timeline last showed or asked for
         #: „Aufnahme ab Bild“ of the next import (None = the timeline's start)
         self.start_frame: Optional[int] = None
+        self._found: dict = {}  # take name -> a file of that name is there (`finds_take`, asked by the panel per frame)
+        self._paths: list = []  # every take file this session has loaded, newest first (`_take_of`)
+        self._queue: list[int] = []  # capture layers waiting for „Neu rechnen“ (`resolve_all`)
+        self._stale_key: Optional[tuple] = None
+        self._stale: dict = {}
 
     # -- identity --------------------------------------------------------------------------------------------------
 
@@ -121,6 +130,12 @@ class CaptureController:
         if sha is None:
             sha = self._sha[key] = pf.file_sha256(path)
         return sha
+
+    def note_take(self, path) -> None:
+        """A face mesh was loaded from `path`: „Neu rechnen“ finds it there again while another take is loaded."""
+        path = Path(path)
+        self._paths = [path, *(p for p in self._paths if p != path)]
+        self._found.clear()
 
     def _video_identity(self, video) -> tuple[str, int]:
         if video is None:
@@ -139,6 +154,29 @@ class CaptureController:
         """The loaded face mesh's asset, None without one."""
         ref = self.host.face_mesh()
         return None if ref is None else ref.asset
+
+    def _take_of(self, src):
+        """The asset of a capture layer's take: the loaded face mesh, else its file - where this session last read it,
+        or beside the loaded face mesh (the same content by SHA-256, never by name alone). None = not found."""
+        asset = self.loaded_take()
+        if asset is not None and asset.path.name == src.take_name and self.take_sha256(asset) == src.take_sha256:
+            return asset
+        for path in self._places(src.take_name):
+            other = self.host.load_take(path)
+            if other is not None and self.take_sha256(other) == src.take_sha256:
+                return other
+        return None
+
+    def _places(self, name: str) -> list:
+        """The files a take called `name` may be: where this session read it, then beside every take it read."""
+        places = [p for p in self._paths if p.name == name] + [p.with_name(name) for p in self._paths]
+        return [p for p in dict.fromkeys(places) if p.is_file()]
+
+    def finds_take(self, src) -> bool:
+        """„Neu rechnen“ can look for the layer's take (a file of its name is there; the content is checked then)."""
+        if src.take_name not in self._found:
+            self._found[src.take_name] = bool(self._places(src.take_name))
+        return self._found[src.take_name]
 
     def capture_of_take(self, sha: str):
         """`(layer, source)` of the topmost capture layer holding take `sha`, None without one."""
@@ -180,7 +218,51 @@ class CaptureController:
     def retake(self, layer_id: int) -> bool:
         return self._request(RETAKE, int(layer_id), None)
 
+    def resolve_all(self) -> int:
+        """„Neu rechnen“ for every capture layer that is out of date (`stale_layers`), one after the other, each its own
+        Undo step; also for a take that is not the loaded one, when its file is found. Returns how many wait."""
+        self._queue = [lid for lid in self.stale_layers() if lid not in self._queue]
+        self._next_in_queue()
+        return len(self._queue) + (1 if self._pending is not None else 0)
+
+    def _next_in_queue(self) -> None:
+        while self._queue and self._pending is None and self.services.interaction_owner is None:
+            layer_id = self._queue.pop(0)
+            if layer_id in self.stale_layers():  # it may have waited for a room to close
+                self._request(RESOLVE, layer_id, None)
+
+    @property
+    def waiting(self) -> int:
+        """How many layers wait for their „Neu rechnen“ (`resolve_all`)."""
+        return len(self._queue)
+
+    def stale_layers(self) -> dict:
+        """{capture layer id: why its curves no longer fit} (German): solved with another state of the performer
+        profile, or an expression drives another Gollum target by now. Read by the panel every frame, so it is kept
+        until the animation, the profile or the bindings change."""
+        animation = self.host.animation()
+        solve = self.host.solve_source()
+        if animation is None or isinstance(solve, str):
+            return {}
+        head, bound = self.host.bindings()
+        key = (animation, solve.profile, solve.names, head, tuple(sorted((n, int(x)) for n, x in bound.items())))
+        old = self._stale_key
+        if old is not None and old[0] is key[0] and old[1] is key[1] and old[2:] == key[2:]:
+            return dict(self._stale)
+        out = {}
+        profile_sha = solve.profile.content_sha256
+        for layer, src in csrc.capture_layers(animation):
+            if src.profile_sha256 and src.profile_sha256 != profile_sha:
+                out[layer.id] = "mit einem anderen Stand des Darsteller-Profils gerechnet"
+                continue
+            waiting = {s.channel.ref[0] for s in layer.samples if s.channel.kind == kinds.EXPRESSION and s.channel.ref}
+            if any(n in waiting or int(bound[n]) not in src.expressions for n in solve.names if n in bound):
+                out[layer.id] = "ein Ausdruck hat seitdem ein anderes Gollum-Ziel"
+        self._stale_key, self._stale = key, out
+        return dict(out)
+
     def cancel(self) -> bool:
+        self._queue = []
         if self._pending is None:
             return False
         self._pending = None
@@ -197,9 +279,18 @@ class CaptureController:
         if owner is not None:  # its result could not be committed (the animation controller refuses then too)
             services.status(f"{label}: nicht während der {owner}-Interaktion")
             return False
-        asset = self.loaded_take()
+        animation = host.animation()
+        asset, src = self.loaded_take(), None
+        if mode == RESOLVE:
+            layer = None if animation is None else animation.layer(layer_id)
+            src = None if layer is None else csrc.of(layer)
+            if isinstance(src, csrc.CaptureSource):
+                asset = self._take_of(src) or asset
+            else:
+                src = None
         if asset is None:
-            services.status(f"{label}: erst unter „Video und Face Mesh“ ein Face Mesh laden")
+            what = "ein Face Mesh" if mode != RESOLVE or src is None else f"›{src.take_name}‹"
+            services.status(f"{label}: erst unter „Video und Face Mesh“ {what} laden")
             return False
         try:
             prep.check_take(asset)
@@ -207,7 +298,6 @@ class CaptureController:
             services.status(f"{label}: {str(exc).replace('Darsteller: ', '')}")
             return False
         take_sha = self.take_sha256(asset)
-        animation = host.animation()
         lane = host.video_range_seconds()
         offset_s, last_s = (0.0, None) if lane is None else (float(lane[0]), float(lane[1]))
         if mode == IMPORT:
@@ -266,7 +356,12 @@ class CaptureController:
         return float(max(1, round(1000.0 / dt))) if dt > 0 else 24.0
 
     def frame(self) -> None:
-        """Once per tick: a finished solve is applied here, on the main thread."""
+        """Once per tick: a finished solve is applied here, on the main thread; then the next waiting „Neu rechnen“."""
+        self._poll()
+        if self._queue:
+            self._next_in_queue()
+
+    def _poll(self) -> None:
         result = self.worker.poll()
         if result is None:
             return
@@ -397,8 +492,25 @@ class CaptureController:
             return False
         w = min(max(float(weight), 0.0), 1.0)
         what = "stumm" if w == 0.0 else f"{w:.0%}"
-        return self.host.set_channel_weights(layer.id, {c: w for c in channels},
-                                             f"Region „{label}“ in „{layer.name}“: {what}")
+        now = regions.weight_of(layer, src.expressions, region)
+        if w == now:
+            return False
+        muted = {k: v for k, v in src.muted_regions.items() if k != region}
+        if w == 0.0 and now not in (0.0, 1.0):
+            muted[region] = now  # what „stumm“ off goes back to
+        changed = replace(layer, source=replace(src, muted_regions=muted).to_text())
+        for c in channels:
+            changed = changed.with_channel_weight(c, w)
+        return self.host.commit(animation.with_layer(changed), f"Region „{label}“ in „{layer.name}“: {what}")
+
+    def set_region_muted(self, layer_id: int, region: str, on: bool) -> bool:
+        """„stumm“ of a region: 0 %, and off again the strength it had before (kept in the layer's source, so also
+        after saving), one Undo step each."""
+        animation = self.host.animation()
+        layer = None if animation is None else animation.layer(int(layer_id))
+        src = None if layer is None else csrc.of(layer)
+        before = src.muted_regions.get(region, 1.0) if isinstance(src, csrc.CaptureSource) else 1.0
+        return self.set_region_weight(layer_id, region, 0.0 if on else before)
 
     # -- video sync (§5.8) ------------------------------------------------------------------------------------------
 
@@ -564,6 +676,8 @@ class CaptureController:
         if self._pending is not None:
             self.worker.cancel()
         self._pending = None
+        self._queue = []
+        self._stale_key, self._stale = None, {}
         self.driving = False
         self._seen = None
         self.start_frame = None

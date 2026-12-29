@@ -81,6 +81,10 @@ def test_the_section_draws_the_layers_and_its_controls_reach_the_app(env):
     capture = app.scene.animation.layer(1)
     assert capture.channel_weight(kinds.jaw_channel(BoneId(1))) == 0.0
     assert capture.channel_weight(kinds.Channel(kinds.EXPRESSION, ("mouthSmileLeft",), object=ObjectId(1))) == 1.0
+    assert app.capture_action("region_weight", 1, "kiefer", 0.4)
+    _press(window, layer, "capture_region_mute", "1:kiefer")
+    _press(window, layer, "capture_region_mute", "1:kiefer")  # on and off again: the strength of before
+    assert app.scene.animation.layer(1).channel_weight(kinds.jaw_channel(BoneId(1))) == 0.4, layer.last_note
     _press(window, layer, "capture_base_keys", 0)
     assert app.animation_key_layer is None and app.animation_active_layer == 0
     _press(window, layer, "capture_layer_keys", 2)

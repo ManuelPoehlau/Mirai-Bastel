@@ -84,6 +84,14 @@ assert len(CORE_16) == 16 and set(CORE_16) <= set(NAMES)
 assert len(MOVEMENTS) == 22 and sum(m.paired for m in MOVEMENTS) == 11
 
 
+def german(name: str) -> str:
+    """The expression as Manu reads it: the movement's label without its bracket, plus the side („Lächeln links“)."""
+    m = MOVEMENT_OF[name]
+    label = m.label.split(" (")[0] if name != "mouthFunnel" else "Trichter (Uuu)"
+    side = side_of(name)
+    return label if side is None else f"{label} {'links' if side == 'L' else 'rechts'}"
+
+
 def side_of(name: str) -> str | None:
     """"L" / "R" (subject-relative) for a paired name, None for an unsided one."""
     m = MOVEMENT_OF[name]

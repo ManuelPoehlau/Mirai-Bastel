@@ -7,8 +7,8 @@ unbekannt“ and never stops evaluation (DEVCHAT-001 SO-1): `parse` returns None
   (`start`), the video offset in seconds, **the fps used at import** (the scene's rate can change later; the samples
   then no longer match the video, and the panel says so), the performer profile's content hash and name, the
   vocabulary, the solve settings, the video it was imported beside (name and size: a cheap identity, `PROVISIONAL`),
-  and which expression each morph channel carries (`expressions`, LayerId -> name: the region of a channel, AD-053
-  §5.4 region mute). No ObjectIds: the file renumbers objects on load and this text is not remapped.
+  which expression each morph channel carries (`expressions`, LayerId -> name: the region of a channel, AD-053 §5.4
+  region mute) and the strength a muted region goes back to (`muted_regions`, optional). No ObjectIds: the file renumbers objects on load and this text is not remapped.
 - **Hand layer:** the capture layer it sits on (by layer id) and the take its keys were made on. A hand layer whose
   capture layer now holds another take is „aus früherer Aufnahme“ (P-7): kept, shown, no new keys.
 """
@@ -38,6 +38,7 @@ class CaptureSource:
     video_name: str = ""
     video_bytes: int = 0
     expressions: dict = field(default_factory=dict)  # int LayerId -> expression name
+    muted_regions: dict = field(default_factory=dict)  # region key -> its strength (0…1) before „stumm“
 
     role = CAPTURE
 
@@ -47,6 +48,8 @@ class CaptureSource:
                "profile": {"name": self.profile_name, "sha256": self.profile_sha256}, "vocabulary": self.vocabulary,
                "settings": dict(self.settings), "video": {"name": self.video_name, "bytes": self.video_bytes},
                "expressions": {str(int(k)): v for k, v in sorted(self.expressions.items())}}
+        if self.muted_regions:
+            raw["muted_regions"] = {str(k): float(v) for k, v in sorted(self.muted_regions.items())}
         return json.dumps(raw, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
@@ -87,12 +90,14 @@ def _parse(text: str):
         profile, video = raw.get("profile") or {}, raw.get("video") or {}
         expressions = {int(k): str(v) for k, v in (raw.get("expressions") or {}).items()}
         settings = raw.get("settings") or {}
+        muted = {str(k): min(max(float(v), 0.0), 1.0) for k, v in (raw.get("muted_regions") or {}).items()}
         return CaptureSource(
             take_name=str(take.get("name", "")), take_sha256=str(take.get("sha256", "")), fps=float(raw["fps"]),
             start=int(raw["start"]), frames=int(raw.get("frames", 0)), offset_s=float(raw.get("offset_s", 0.0)),
             profile_name=str(profile.get("name", "")), profile_sha256=str(profile.get("sha256", "")),
             vocabulary=str(raw.get("vocabulary", "")), settings=dict(settings) if isinstance(settings, dict) else {},
-            video_name=str(video.get("name", "")), video_bytes=int(video.get("bytes", 0)), expressions=expressions)
+            video_name=str(video.get("name", "")), video_bytes=int(video.get("bytes", 0)), expressions=expressions,
+            muted_regions=muted)
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
 
