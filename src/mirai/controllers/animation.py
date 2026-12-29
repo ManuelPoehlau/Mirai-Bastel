@@ -34,10 +34,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Optional
 
-from core.animation import DEFAULT_INTERP, Animation, AnimationLayer, Channel, Key
+from core.animation import DEFAULT_INTERP, Animation, AnimationLayer, Channel, Key, SampledTrack, Track
 
 from ..animation import channels as kinds
 from ..animation import layers as lay
@@ -47,6 +47,7 @@ from ..capture import source as csrc
 KEYED, ANIMATED, MODIFIED, DEAD, NONE = "keyed", "animated", "modified", "dead", "none"
 #: `set_active_layer(BASE)`: the diamond keys the base even when layers exist
 BASE = 0
+BASE_NAME = "Basis"
 #: the name of a hand layer the app makes (`PROVISIONAL`)
 HAND_NAME = "Hand"
 
@@ -55,6 +56,24 @@ TEXT_MORPH_VIEW = "Abspielen: nicht, während ein Morph-Ziel bearbeitet wird"
 #: only while it drives eye bones, `GazeKind.posing`). Morph weights hold the morph stage instead (`hold_morph`): a
 #: 0 ↔ non-zero weight rebuilt the mix surface (§15).
 POSING_KINDS = (kinds.JAW_OPEN, kinds.LID, kinds.GAZE)
+
+
+@dataclass(frozen=True)
+class StoredTrack:
+    """One stored track for the track list (AD-046 §16). `layer_id` is `BASE` for the base. `track` (an immutable
+    value) names what a delete removes: two dead tracks can share a channel, and a list drawn before another edit must
+    not hit a different track."""
+
+    layer_id: int
+    layer_name: str
+    track: Track | SampledTrack
+    label: str
+    live: bool
+
+    @property
+    def frames(self) -> tuple[int, ...]:
+        """The key frames; empty for a sampled (capture) track, which has values but no keys."""
+        return () if isinstance(self.track, SampledTrack) else tuple(key.frame for key in self.track.keys)
 
 
 class AnimationCommand:
@@ -205,6 +224,19 @@ class AnimationController:
                 frames = () if track is None else tuple(key.frame for key in track.keys)
             rows.append((channel, kinds.label(channel, self.targets), kinds.is_live(channel, self.targets), frames))
         return tuple(rows)
+
+    def stored_tracks(self) -> tuple[StoredTrack, ...]:
+        """Every stored track, the topmost layer first and the base last (as the panel „Aufnahme“ lists the layers);
+        unlike `track_rows` a channel appears once per layer that holds it."""
+        animation = self.animation
+        if animation is None:
+            return ()
+        targets = self.targets
+        held = [(layer.id, layer.name, layer.tracks or layer.samples) for layer in reversed(animation.layers)]
+        held.append((BASE, BASE_NAME, animation.tracks))
+        return tuple(StoredTrack(layer_id, name, track, kinds.label(track.channel, targets),
+                                 kinds.is_live(track.channel, targets))
+                     for layer_id, name, tracks in held for track in tracks)
 
     def live_morph_objects(self) -> frozenset:
         """The objects with a live morph channel (their mix is held while the timeline drives the frame)."""
@@ -480,6 +512,45 @@ class AnimationController:
         for key in track.keys:
             layer = layer.without_key(channel, key.frame)
         self._push(animation.with_layer(layer), f"{label} {channel.kind} in „{layer.name}“", (channel,))
+        return True
+
+    def delete_stored(self, rows, frame: Optional[int] = None) -> bool:
+        """The track list's delete (AD-046 §16), one History entry for all `rows` (`StoredTrack`): the key at `frame`
+        of each row that has one, or with `frame` None the whole tracks. Works on any layer, whichever the diamond keys.
+        A capture layer that loses its last track goes with it: left empty it would count as a hand layer."""
+        label = "Spur löschen" if frame is None else "Key löschen"
+        if self._refused(label):
+            return False
+        before = self.animation
+        if before is None:
+            return False
+        tracks = {BASE: list(before.tracks)}
+        for layer in before.layers:
+            tracks[layer.id] = list(layer.tracks or layer.samples)
+        hits = []
+        for row in rows:
+            held = tracks.get(row.layer_id, [])
+            if row.track not in held or (frame is not None and frame not in row.frames):
+                continue
+            index = held.index(row.track)
+            keys = () if frame is None else tuple(key for key in row.track.keys if key.frame != frame)
+            held[index:index + 1] = [Track(row.track.channel, keys)] if keys else []
+            hits.append(row)
+        if not hits:
+            self.services.status(f"{label}: " + ("keine Spur" if frame is None else f"kein Key bei Bild {frame}"))
+            return False
+        after = replace(before, tracks=tuple(tracks[BASE]))
+        for layer in before.layers:
+            held = tuple(tracks[layer.id])
+            if layer.samples and not held:
+                after = after.without_layer(layer.id)
+            elif held != (layer.tracks or layer.samples):
+                after = after.with_layer(replace(layer, samples=held) if layer.samples else replace(layer, tracks=held))
+        what = f"{hits[0].label} ({hits[0].layer_name})" if len(hits) == 1 else (
+            f"{len(hits)} Spuren" if frame is None else f"{len(hits)} Keys")
+        text = f"{label}: {what}" + ("" if frame is None else f" bei Bild {frame}")
+        self._push(after, text, {row.track.channel for row in hits})
+        self.services.status(f"{text} (Strg+Z holt {'sie' if len(hits) > 1 or frame is None else 'ihn'} zurück)")
         return True
 
     # -- layers (AD-053 §5.4; one History entry each) ------------------------------------------------------------------

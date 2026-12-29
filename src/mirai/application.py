@@ -3552,6 +3552,14 @@ class Application:
         """A whole track removed (one Undo step); the only way a dead track goes (D7)."""
         return self._animation.delete_track(channel)
 
+    def stored_animation_tracks(self) -> tuple:
+        """Every stored track, layer by layer (`controllers.animation.StoredTrack`): the timeline's track list."""
+        return self._animation.stored_tracks()
+
+    def delete_stored_tracks(self, rows, frame=None) -> bool:
+        """The track list's delete, one Undo step: the rows' keys at `frame`, or (None) the whole tracks."""
+        return self._animation.delete_stored(rows, frame)
+
     # -- AD-046 §14: lids, gaze and morph weights as animation channels (names `PROVISIONAL`) ---------------------
 
     @staticmethod

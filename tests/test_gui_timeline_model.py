@@ -83,3 +83,34 @@ def test_the_video_lane_sits_on_the_strip_or_on_the_hud_and_the_zones_end_above_
         zone_bottom = h - tm.zone_bottom_inset(hud, strip_open, video_open) - MARGIN
         assert zone_bottom == top - MARGIN, (strip_open, video_open)
     assert tm.zone_bottom_inset(hud, True) == tm.zone_bottom_inset(hud, True, False)
+
+
+def test_the_track_list_groups_ranges_and_marks():
+    from core.animation import Key, SampledTrack, Track
+    from mirai.controllers.animation import StoredTrack
+
+    jaw, dead, name = Channel("jaw.open", (1,)), Channel("gaze", ("yaw",)), Channel("expression", ("smile",))
+    app = _App()
+    app.stored_animation_tracks = lambda: (
+        StoredTrack(2, "Aufnahme", SampledTrack(name, 5, (1.0, 2.0, 3.0)), "Ausdruck", False),
+        StoredTrack(0, "Basis", Track(jaw, (Key(-4, 0), Key(7, 1), Key(90, 2))), "Kiefer ‚Öffnen‘", True),
+        StoredTrack(0, "Basis", Track(dead, (Key(3, 0),)), "gaze yaw", False))
+    capture, base = groups = tm.track_groups(app)
+    assert (capture.name, base.name, len(base.lines)) == ("Aufnahme", "Basis", 2)
+    assert capture.lines[0].span == (5, 7) and capture.lines[0].waiting and not base.lines[1].waiting
+    assert [line.here for line in base.lines] == [True, False] and base.lines[0].count_text == "3 Keys"
+    assert base.lines[0].label == "Kiefer 'Öffnen'"  # the panel font is Latin-1
+    lo, hi = tm.lane_range(groups, 1, 60)
+    assert (lo, hi) == (-4, 90)  # keys outside the range can be seen, so they can be deleted
+    assert tm.mark_at(110.0, base.lines[0].frames, lo, hi, 940.0) == 7
+    assert tm.mark_at(130.0, base.lines[0].frames, lo, hi, 940.0) is None and tm.mark_at(0, (), lo, hi, 940.0) is None
+
+
+def test_the_track_list_sits_on_the_strip_and_the_zones_end_above_it():
+    w, h, hud = 1200.0, 900.0, 30.0
+    for video in (False, True):
+        below = tm.video_lane_rect(w, h, hud, True) if video else tm.strip_rect(w, h, hud)
+        rect = tm.tracks_rect(w, h, hud, video, 200.0)
+        assert rect[1] + rect[3] == below[1] - tm.LANE_GAP
+        assert h - tm.zone_bottom_inset(hud, True, video, 200.0) == rect[1]
+    assert tm.tracks_height((), h) < tm.tracks_height((tm.TrackGroup(0, "Basis", (None,) * 99),), h) == h * 0.35

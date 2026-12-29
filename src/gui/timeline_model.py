@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .capture_model import latin1
 from .zone_layout import MARGIN, Rect
 
 #: Höhe des Streifens über dem HUD (Pixel, `PROVISIONAL`).
@@ -82,12 +83,14 @@ def strip_rect(window_w: float, window_h: float, bottom_inset: float) -> Rect:
             STRIP_HEIGHT)
 
 
-def zone_bottom_inset(bottom_inset: float, open_: bool, video_open: bool = False) -> float:
-    """Die Zonen enden über dem Streifen, solange er offen ist, und über der Videoleiste (AD-047 §15), solange sie
-    sichtbar ist."""
+def zone_bottom_inset(bottom_inset: float, open_: bool, video_open: bool = False, tracks_height: float = 0.0) -> float:
+    """Die Zonen enden über dem Streifen, solange er offen ist, über der Videoleiste (AD-047 §15), solange sie
+    sichtbar ist, und über der Spurenliste (§16; `tracks_height` 0 = zu)."""
     inset = bottom_inset + (STRIP_HEIGHT + MARGIN if open_ else 0.0)
     if video_open:
         inset += VIDEO_LANE_HEIGHT + (LANE_GAP if open_ else MARGIN)
+    if tracks_height:
+        inset += tracks_height + LANE_GAP
     return inset
 
 
@@ -131,3 +134,80 @@ def channel_click(app, channel, shift: bool) -> bool:
 def gaze_click(app, shift: bool) -> bool:
     """Der Diamant neben dem Blick-Pad: Seite und Höhe zusammen (ein Undo-Schritt); Shift+Klick löscht beide Keys."""
     return app.delete_gaze_key() if shift else app.key_gaze()
+
+
+# -- die Spurenliste (AD-046 §16) ---------------------------------------------------------------------------------------
+
+TRACKS_BUTTON = "Spuren"
+TRACKS_HINT = "Alle Spuren zeigen: einzelne Keys oder ganze Spuren löschen"
+NO_TRACKS = "Noch keine Spuren: ein Klick auf eine Raute neben einem Regler setzt den ersten Key"
+LANE_HINT = "Klick auf eine Marke = zu diesem Bild springen; Shift+Klick = diesen Key löschen"
+SAMPLED_HINT = ("Kurve der Aufnahme: ein Wert pro Bild, keine einzelnen Keys. Ganze Spur löschen geht; "
+                '"Neu rechnen" holt sie zurück')
+#: Zeilenhöhe, Kopf, höchster Anteil am Fenster, Fangweite einer Marke in Pixeln (`PROVISIONAL`)
+TRACK_ROW, TRACKS_HEADER, TRACKS_MAX_PART, MARK_REACH = 20.0, 44.0, 0.35, 6.0
+
+
+@dataclass(frozen=True)
+class TrackLine:
+    stored: object  # `controllers.animation.StoredTrack`: was ein Löschen trifft
+    label: str
+    live: bool
+    waiting: bool  # ein Ausdruck ohne Gollum-Ziel (AD-053 SO-1.5): wartet, ist nicht tot
+    frames: tuple[int, ...]
+    span: tuple[int, int] | None  # Aufnahme-Spur: erstes und letztes Bild
+    here: bool  # ein Key beim aktuellen Bild
+
+    @property
+    def count_text(self) -> str:
+        if self.span is not None:
+            return "Aufnahme"
+        return "1 Key" if len(self.frames) == 1 else f"{len(self.frames)} Keys"
+
+
+@dataclass(frozen=True)
+class TrackGroup:
+    layer_id: int
+    name: str
+    lines: tuple[TrackLine, ...]
+
+
+def track_groups(app) -> tuple[TrackGroup, ...]:
+    """Die Spuren je Ebene, die oberste zuerst, die Basis zuletzt; Ebenen ohne Spur fehlen."""
+    groups: dict[int, tuple[str, list]] = {}
+    for stored in app.stored_animation_tracks():
+        frames = stored.frames
+        span = None if frames else (stored.track.start, stored.track.end)
+        line = TrackLine(stored, latin1(stored.label), stored.live,
+                         not stored.live and stored.track.channel.kind == "expression", frames, span,
+                         app.animation_frame in frames)
+        groups.setdefault(stored.layer_id, (latin1(stored.layer_name), []))[1].append(line)
+    return tuple(TrackGroup(layer_id, name, tuple(lines)) for layer_id, (name, lines) in groups.items())
+
+
+def lane_range(groups, start: int, end: int) -> tuple[int, int]:
+    """Der Bereich der Spuren-Leisten: Start…Ende, erweitert um Keys außerhalb (E4: sie bleiben erhalten - hier muss man
+    sie sehen, um sie löschen zu können)."""
+    frames = [f for group in groups for line in group.lines for f in line.frames]
+    return min([start, *frames]), max([end, *frames])
+
+
+def mark_at(x: float, frames, lo: int, hi: int, width: float) -> int | None:
+    """Der Key, dessen Marke `x` (Pixel ab dem ersten Bild) am nächsten liegt, None außerhalb von `MARK_REACH`."""
+    if not frames:
+        return None
+    scale = width / max(1, hi - lo)
+    nearest = min(frames, key=lambda frame: abs((frame - lo) * scale - x))
+    return nearest if abs((nearest - lo) * scale - x) <= MARK_REACH else None
+
+
+def tracks_height(groups, window_h: float) -> float:
+    """So hoch wie der Inhalt, höchstens `TRACKS_MAX_PART` des Fensters (darüber rollt die Liste)."""
+    rows = sum(1 + len(group.lines) for group in groups) or 1
+    return min(TRACKS_HEADER + rows * TRACK_ROW, max(TRACKS_HEADER + 2 * TRACK_ROW, window_h * TRACKS_MAX_PART))
+
+
+def tracks_rect(window_w: float, window_h: float, bottom_inset: float, video_open: bool, height: float) -> Rect:
+    """Die Spurenliste: volle Breite, direkt über dem Streifen bzw. der Videoleiste."""
+    top = window_h - zone_bottom_inset(bottom_inset, True, video_open) - LANE_GAP - height
+    return (MARGIN, max(0.0, top), max(0.0, window_w - 2 * MARGIN), height)

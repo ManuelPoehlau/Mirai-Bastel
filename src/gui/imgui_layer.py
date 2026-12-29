@@ -571,14 +571,17 @@ class ImguiLayer:
         areas = self.areas.on
         timeline = self.timeline is not None and (self.areas.timeline_open if areas else self.timeline_open)
         video_lane = self.video_lane is not None and vlm.visible(self.app)
-        self.lane_inset = tm.zone_bottom_inset(0.0, timeline, video_lane)
+        # AD-046 §16: the track list above the strip (and the video lane); the zones end above it
+        tracks_h = self.timeline.tracks_height(h) if timeline else 0.0
+        self.lane_inset = tm.zone_bottom_inset(0.0, timeline, video_lane, tracks_h)
         left, right = zl.zone_rects(w, h, max(row_bottom, float(inset_top)) + 4.0,
-                                    tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane),
+                                    tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane, tracks_h),
                                     self.open_panel, (areas or bool(listed)) and self.zone.open)
         self.zone_rect_now = {"left": left, "right": right}
         if self.app.face_map_open:  # AD-051 §5: the inset sits in the free corner, right of the Outliner
             self.app.set_face_map_inset_offset(0.0 if left is None else left[0] + left[2],
-                                               tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane))
+                                               tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane,
+                                                                    tracks_h))
         self._drawn = set()
         if left is not None:
             rects.append(self._zone_window("Outliner", left, self._left_zone))
@@ -589,6 +592,9 @@ class ImguiLayer:
         if video_lane:  # AD-047 §15: its own window right above the strip (or above the HUD while the strip is closed)
             rects.append(self._zone_window("Videoleiste", tm.video_lane_rect(w, h, float(inset_bottom), timeline),
                                            self.video_lane.draw))
+        if tracks_h:
+            rects.append(self._zone_window("Spuren", tm.tracks_rect(w, h, float(inset_bottom), video_lane, tracks_h),
+                                           self.timeline.draw_tracks))
         if self.paint is not None and self.app.paint_room_open:
             rects.extend(self.paint.extra_rects)  # AD-037 §14: the import card (a floating window)
         # AD-037 §14: the picker's thumbnails live while the room is open. They are freed after the render: the frame that

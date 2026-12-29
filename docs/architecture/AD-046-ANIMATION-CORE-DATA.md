@@ -665,3 +665,31 @@ am Kopf (Morph-Panel „+ Neues Ziel“ oder ein vorhandenes).
 10. **Antwort:** „Lider, Blick und Morph passen“ oder was stört (Platz der Diamanten, ein Diamant für den Blick,
     Toleranz, Blick-Modus). Und bitte der Messlauf: `python experiments\drag_cost\probe_morph_gl.py --only-rest-cross
     --reps 10` (neu sind `clock blink`, `clock morph`, `morph no hold`).
+
+## 16. Implementation note — the track list: deleting keys and whole tracks (built 2026-12-29)
+
+Manu, 2026-12-29: „brauche die möglichkeit keyframes zu löschen bzw ganze spuren“. Before: one key per diamond with
+Shift+click, only at the current frame; a whole track (`delete_track`) had no button, dead tracks could not be removed
+from the UI at all. No Core or format change. Layout, texts and names `PROVISIONAL`; no key binding (D9).
+
+- **UI:** „Spuren [+]“ in the timeline strip opens a list above it (above the video lane if there is one; the zones end
+  above it, at most 35 % of the window, then it scrolls). Per layer, topmost first and the base last: name, a lane with
+  one mark per key, the key count, „Key löschen“ (the key at the current frame), „Spur löschen“; per layer „Alle
+  löschen“; in the header „Alle Keys bei Bild n löschen“. A click on a mark jumps to its frame, Shift+click deletes that
+  key (as on the diamond). The lanes widen to keys outside start…end (E4), which the current frame cannot reach.
+- **Every layer, not only the diamond's:** a row names its layer and its stored track value (`StoredTrack`), so a delete
+  is independent of „Keys hier“ and a stale row hits nothing. Each button is one Undo step (`delete_stored`).
+- **Capture curves** (AD-053): a sampled track has no keys but can be deleted whole; „Neu rechnen“ brings it back (a
+  region's „stumm“ is the lasting way). A capture layer that loses its last curve is removed: empty it would count as a
+  hand layer and take keys. The hand layers stay.
+- D2 / D7 hold: the control keeps its current value when its last data goes; a dead track goes only by request.
+- Tests: `test_capture_room` (every layer, one step, Undo, stale rows), `test_gui_timeline_model`,
+  `test_gui_timeline_window` (`xvfb-run`: the clicks).
+
+### Praxistest für Manu (Deutsch, ca. 5 Minuten)
+
+1. Szene mit Animation laden, Zeitleiste offen, **„Spuren [+]“** klicken → die Liste erscheint über der Zeitleiste.
+2. Auf eine gelbe Marke klicken → die Zeitleiste springt dorthin. **Shift+Klick** auf eine Marke → nur dieser Key ist weg.
+3. „Alle Keys bei Bild n löschen“ → alle Spuren verlieren ihren Key bei diesem Bild. `Strg+Z` holt sie zusammen zurück.
+4. „Spur löschen“ in einer Zeile, danach „Alle löschen“ bei einer Ebene; jeweils `Strg+Z`.
+5. Antwort: „Löschen passt“ oder was stört (Platz, Höhe der Liste, fehlt ein Bereich von Bild bis Bild?).

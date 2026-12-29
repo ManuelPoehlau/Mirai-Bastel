@@ -434,3 +434,46 @@ def test_a_changed_scene_rate_is_named_on_the_capture_row(app):
     assert app.key_press(CTRL_Z)
     row = next(r for r in cm.state(app).layers if r.id == capture.id)
     assert row.fps_note is None
+
+
+# -- AD-046 §16: the track list deletes on every layer --------------------------------------------------------------------
+
+
+def _rows(app, layer_id):
+    return [row for row in app.stored_animation_tracks() if row.layer_id == layer_id]
+
+
+def test_the_track_list_deletes_on_every_layer_in_one_step(app):
+    bone = app.scene.rig.jaw_controls[0].bone
+    assert app.key_jaw_open(bone)  # a base key, before any layer exists
+    run(app, "import")
+    capture, hand = app.scene.animation.layers
+    assert app.set_jaw_value(bone, 60) and app.key_jaw_open(bone)
+    app.set_animation_frame(8)
+    assert app.set_jaw_value(bone, 30) and app.key_jaw_open(bone)
+    assert [row.layer_id for row in app.stored_animation_tracks()][0] == hand.id  # the top layer first, the base last
+    assert app.stored_animation_tracks()[-1].layer_id == 0
+    # one key, on a frame that is not the current one
+    steps = len(app.history)
+    assert app.delete_stored_tracks(_rows(app, hand.id), 1)
+    assert len(app.history) == steps + 1 and _rows(app, hand.id)[0].frames == (8,)
+    assert not app.delete_stored_tracks(_rows(app, hand.id), 1) and "kein Key" in app.status_message
+    # the base's track goes although the diamond keys the hand layer; the other layers stay
+    layers = app.scene.animation.layers
+    assert app.delete_stored_tracks(_rows(app, 0))
+    assert app.scene.animation.tracks == () and app.scene.animation.layers == layers
+    # one capture curve
+    jaw = next(row for row in _rows(app, capture.id) if row.track.channel.kind == "jaw.open")
+    assert jaw.frames == ()
+    assert app.delete_stored_tracks([jaw])
+    left = app.scene.animation.layer(capture.id)
+    assert left.samples == tuple(s for s in capture.samples if s.channel.kind != "jaw.open")
+    assert not app.delete_stored_tracks([jaw])  # a stale row hits nothing
+    # all of them: an empty capture layer would take keys, so it goes too - in one step
+    steps = len(app.history)
+    assert app.delete_stored_tracks(_rows(app, capture.id))
+    assert app.scene.animation.layer(capture.id) is None and len(app.history) == steps + 1
+    for _ in range(4):
+        assert app.key_press(CTRL_Z)
+    assert app.scene.animation.layer(capture.id).samples == capture.samples
+    assert _rows(app, hand.id)[0].frames == (1, 8) and len(app.scene.animation.tracks) == 1

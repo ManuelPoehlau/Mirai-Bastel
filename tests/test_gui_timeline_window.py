@@ -126,3 +126,47 @@ def test_the_zones_end_above_the_strip(env):
     layer.timeline_open = False
     _frame(window, 2)
     assert not any(abs(r[1] - strip[1]) < 1.0 and abs(r[3] - strip[3]) < 1.0 for r in layer.panel_rects)
+
+
+def test_the_track_list_deletes_keys_and_tracks(env):
+    """AD-046 §16: „Spuren“ opens the list above the strip; a mark jumps / Shift+click deletes that key, the row's
+    buttons delete the key here and the whole track, the header the keys of every track at this frame."""
+    window, app, layer, jaw = env
+    rects = layer.item_rects
+    blink = app.lid_channel((None, "blink"))
+    for frame, value in ((1, 0), (24, 70), (48, 20)):
+        app.set_animation_frame(frame)
+        app.set_jaw_value(jaw, value)
+        assert app.key_jaw_open(jaw)
+    app.set_animation_frame(24)
+    lids = app.key_property(blink)  # only with a lid control in the scene
+    _click(window, _center(rects[("tl_tracks", 0)]))
+    _frame(window, 2)
+    list_rect = tm.tracks_rect(*window.get_size(), float(layer.hud_insets[1]), False,
+                               layer.timeline.tracks_height(window.get_size()[1]))
+    for rect in layer.zone_rect_now.values():
+        if rect is not None:
+            assert rect[1] + rect[3] <= list_rect[1] + 0.5
+    channel = jaw_channel(jaw)
+    frames = lambda: app.animation_key_frames(channel)  # noqa: E731
+    row = (0, 0)
+    x, y, w, h = rects[("tl_track_lane", row)]
+    first = (x + tm.MARK_REACH, y + h / 2)
+    last = (x + w - tm.MARK_REACH, y + h / 2)
+    _click(window, last)
+    assert app.animation_frame == 48 and frames() == (1, 24, 48)
+    _click(window, first, modifiers=key.MOD_SHIFT)
+    assert frames() == (24, 48) and app.animation_frame == 48, app.status_message
+    _click(window, _center(rects[("tl_track_key", row)]))
+    assert frames() == (24,)
+    app.set_animation_frame(24)
+    _frame(window, 2)
+    depth = len(app.history._undo_stack)
+    _click(window, _center(rects[("tl_keys_here", 0)]))
+    assert app.scene.animation.tracks == () and len(app.history._undo_stack) == depth + 1
+    app.history.undo()
+    app._animation.after_history()
+    _frame(window, 2)
+    assert len(app.scene.animation.tracks) == 1 + bool(lids)
+    _click(window, _center(rects[("tl_track_delete", row)]))
+    assert app.scene.animation.track(channel) is None, app.status_message

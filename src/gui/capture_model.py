@@ -27,7 +27,8 @@ MAX_UNBOUND_SHOWN = 6
 
 def latin1(text: str) -> str:
     """`text` with every character the panel font lacks replaced (file names, quotes, dashes)."""
-    table = {"„": '"', "“": '"', "”": '"', "‹": "<", "›": ">", "–": "-", "—": "-", "…": "...", "→": "->"}
+    table = {"‚": "'", "‘": "'", "„": '"', "“": '"', "”": '"', "‹": "<", "›": ">", "–": "-", "—": "-", "…": "...",
+             "→": "->"}
     out = "".join(table.get(ch, ch) for ch in text)
     return out.encode("latin-1", "replace").decode("latin-1")
 
