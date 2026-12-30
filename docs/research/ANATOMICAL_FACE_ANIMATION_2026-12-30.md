@@ -357,7 +357,8 @@ Das größte Risiko ist nicht die Technik, sondern zu viel davon.
 
 **Stand 2026-12-30.** Gebaut auf `claude/project-thread-b6zluy` (Basis `main` @ `496df2b`). Freigabe durch Manu am selben
 Tag: E-1 (Ansicht zuerst) und E-2 (Morph-Targets bleiben die Grundlage), „ONLY to the first implementation slice“.
-**Offen: Manus Praxistest (§17.8).** Danach entscheidet Manu, ob und wie es weitergeht.
+**Erstes Urteil von Manu am selben Tag: „sehr hilfreich“ (Wortlaut in §17.9).** Die einzelnen Schritte aus §17.8 sind noch
+offen. Ob und wie es weitergeht, entscheidet Manu.
 
 ### 17.1 Was gebaut wurde
 
@@ -506,3 +507,14 @@ Arbeite mit einer **Kopie** deiner Szene, am besten von `Gollum_Head_14`.
 
 **Die entscheidende Frage:** Hilft dir die Ansicht, Verformungsfehler zu finden und zu beheben, die du sonst schwer sehen
 oder verstehen würdest? Wenn nein, bleibt sie ein kleiner Schalter, und wir bauen darauf nicht weiter.
+
+### 17.9 Urteile
+
+**Manu, 2026-12-30, erstes Urteil:** „Linien über die vergleichen sehr hilfreich. Dehnen und stauchen auch. Damit könnten
+wir zB auch später Textur Maps steuern, zusätzlicher Mehrwert“
+
+- **Nicht genannt und deshalb offen:** welche Schritte aus §17.8, welche Szene und welcher PC getestet wurden, die
+  „Rechenzeit je Bild“ und ob damit schon ein Fehler gefunden und behoben wurde.
+- **Idee für später, kein Bauauftrag:** Stauchung und Dehnung steuern Textur-Maps. Prozedurale Falten und
+  LookDev-Änderungen gehörten ausdrücklich nicht zu Slice 1. Der Satz gibt keinen weiteren Slice frei, E-3 bis E-7 bleiben
+  offen.
