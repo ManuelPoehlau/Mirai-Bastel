@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mirai.morph_drivers import same_source
+from mirai.morph_drivers import COMBINE_WORDS, same_source, with_first, with_second
 from mirai.morph_targets import MAX_TARGETS, REST_WEIGHT
 
 
@@ -44,6 +44,17 @@ class MorphPanelState:
     follow_options: tuple = (("—", None),)
     #: was das aktuelle Ziel gerade folgt („—“ = nichts; eine tote Quelle mit ihrem Text)
     current_follow: str = "—"
+    #: AD-053 §5.5: „und:“ - dieselbe Auswahl ohne die erste Quelle, jeder Eintrag schon die ganze neue Verknüpfung;
+    #: leer, solange das Ziel nichts folgt
+    second_options: tuple = ()
+    current_second: str = "—"
+    #: „Produkt“ / „Kleinster Wert“ (Text, Verknüpfung) - leer ohne zweite Quelle - und die geltende Regel
+    combine_options: tuple = ()
+    current_combine: str = ""
+    #: „100 % × 60 % = 60 %“ (None: keine zwei lebenden Quellen)
+    combination: str | None = None
+    #: warum das aktuelle Ziel nichts folgen darf (es ist selbst eine Quelle), None = es darf
+    follow_refusal: str | None = None
 
     @property
     def has_targets(self) -> bool:
@@ -117,16 +128,38 @@ def state(app) -> MorphPanelState:
         )
         for lid, name, weight, current in app.morph_target_rows()
     )
-    options = (("—", None),) + tuple(app.morph_driver_options())
+    options = tuple(app.morph_driver_options())
     driver = app.morph_driver()
-    current = "—"
+    current, second_label = "—", "—"
+    second_options: tuple = ()
+    combine_options: tuple = ()
+    combination = None
     if driver is not None:
-        current = next((label for label, d in options[1:] if same_source(d, driver)), None) or "tot"
+        second = driver.second
+        current = _label(options, driver)
+        second_label = "—" if second is None else _label(options, second)
+        second_options = (("—", with_second(driver, None)),) + tuple(
+            (label, with_second(driver, d)) for label, d in options if not same_source(d, driver))
+        # eine neue erste Quelle behält die zweite; „—“ löst beide
+        options = tuple((label, with_first(driver, d)) for label, d in options if not same_source(d, second))
+        if second is not None:
+            combine_options = tuple((word, with_second(driver, second, rule)) for rule, word in COMBINE_WORDS.items())
+            combination = app.morph_combination_text(app.morph_current_target)
     return MorphPanelState(
         object_name=app.morph_document_object.name,
         rows=rows,
         view_open=view_open,
         object_mode=app.selection.mode.name == "OBJECT",
-        follow_options=options,
+        follow_options=(("—", None),) + options,
         current_follow=current,
+        second_options=second_options,
+        current_second=second_label,
+        combine_options=combine_options,
+        current_combine="" if driver is None or driver.second is None else COMBINE_WORDS[driver.combine],
+        combination=combination,
+        follow_refusal=app.morph_link_refusal(),
     )
+
+
+def _label(options, source) -> str:
+    return next((label for label, d in options if same_source(d, source)), None) or "tot"

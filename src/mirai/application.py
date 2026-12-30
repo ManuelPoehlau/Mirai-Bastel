@@ -788,7 +788,8 @@ class Application:
             shown_surface=self._query_cage, close=lambda: self.close_face_map(),
             capture_binding=lambda head, bound: self._capture.binding_command(head, bound),
             capture_changed=self._animation.after_history, live_profile=lambda: self._performer.profile,
-            solve_settings=lambda: self._performer.settings(), show_controls=self._face_map_controls))
+            solve_settings=lambda: self._performer.settings(), show_controls=self._face_map_controls,
+            show_weights=self._face_map_weights))
         self._face_map_own_controls: tuple | None = None  # the lids and gaze under the room's preview (view state)
         self._morph.rename_companion = self._face_map.rename_command
         # The Brush Mode (Manu 2026-11-29, M1): its session in the slot, the per-brush settings and the button-free stroke.
@@ -2815,6 +2816,7 @@ class Application:
     def _face_map_restore_view(self, saved: dict) -> None:
         skeleton = self._skeleton
         self._morph.driven_filter = None
+        self._morph.previewed_weights = {}
         skeleton.jaw_values = jaw_controls.ZERO
         skeleton.lid_values = saved.get("lids", lid_controls.ZERO)
         provider = self.morph.provider
@@ -2837,6 +2839,10 @@ class Application:
         if values != skeleton.jaw_values:
             skeleton.jaw_values = values
             skeleton.show_pose()
+
+    def _face_map_weights(self, head_id, weights: dict | None) -> None:
+        """The preview's expressions as sources of combination correctives (AD-053 §5.5; shown by the refresh after)."""
+        self._morph.previewed_weights = {} if weights is None else {head_id: weights}
 
     def _face_map_controls(self, lids: dict | None, gaze: tuple | None) -> None:
         """The preview's lids and gaze (AD-053 P-12; view state, bypasses the manual paths): the values of the shown take
@@ -2888,7 +2894,7 @@ class Application:
         out = set()
         for lid in mesh.point_layer_ids():
             driver = getattr(mesh.point_layer_info(lid), "driver", None)
-            if driver is not None and driver.kind == morph_drivers.JAW_OPEN:
+            if driver is not None and morph_drivers.has_kind(driver, (morph_drivers.JAW_OPEN,)):
                 out.add(lid)
         return out
 
@@ -7538,8 +7544,23 @@ class Application:
 
     def morph_driver_options(self) -> list:
         """AD-045 §6: the „Folgt:“ combo's sources now - `[(label, core.MorphDriver)]` (jaw controls, then upper / lower
-        lid per lid control, then the gaze kinds per eye bone, AD-048 §13); „—“ (unlink) is `set_morph_driver(None)`."""
-        return morph_drivers.source_options(self.scene.rig, self._objects.gaze_source(with_angles=False))
+        lid per lid control, then the gaze kinds per eye bone, AD-048 §13, then the other targets that follow nothing
+        themselves, AD-053 §5.5); „—“ (unlink) is `set_morph_driver(None)`. A second source is one of the same
+        (`morph_drivers.with_second`)."""
+        out = morph_drivers.source_options(self.scene.rig, self._objects.gaze_source(with_angles=False))
+        current = self._morph.current_target
+        if current is not None:
+            out += morph_drivers.morph_source_options(self._morph.document_object.mesh, current)
+        return out
+
+    def morph_link_refusal(self) -> Optional[str]:
+        """Why the current target may follow nothing (another target reads it, AD-053 §5.5), None = it may."""
+        current = self._morph.current_target
+        return None if current is None else self._morph.source_refusal(current)
+
+    def morph_combination_text(self, lid) -> Optional[str]:
+        """„100 % × 60 % = 60 %“ for a target with two live sources."""
+        return self._morph.combination_text(lid)
 
     def morph_driver(self, lid=None):
         """The `core.MorphDriver` a target of the document edit object follows (default: the current one), None = none."""
@@ -7567,7 +7588,7 @@ class Application:
             mesh = obj.mesh
             for lid in morph_target_ids(mesh):
                 driver = mesh.point_layer_info(lid).driver
-                if driver is not None and driver.kind in kinds:
+                if driver is not None and morph_drivers.has_kind(driver, kinds):
                     count += 1
         return count
 

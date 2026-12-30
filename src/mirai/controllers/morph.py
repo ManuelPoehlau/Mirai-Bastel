@@ -143,6 +143,14 @@ class MorphController:
         self.rename_companion = lambda object_id, layer_id, new: None
         # what the open view's pose context was last computed from (rig, shown pose, base placement, weights, target)
         self._follow_key: tuple | None = None
+        #: AD-053 §5.5: a target of the scene reads another target's weight (known since the last `update_driven`, which
+        #: every link change ends in) - then a weight change re-derives the driven weights
+        self._reads_weights = False
+        self._updating_driven = False
+        #: AD-053 P-12: `{ObjectId: {LayerId: percent}}` the Face Mapping preview shows without storing a weight - what
+        #: a target that follows another one reads instead of the stored weights; {} = no preview
+        self.previewed_weights: dict = {}
+        self.display.before_refresh = self._weights_changed
         self.display.after_refresh = self.follow_pose
 
     # -- reads (the public `morph_*` API of `Application`) ---------------------------------------------
@@ -233,22 +241,57 @@ class MorphController:
         return obj.mesh.point_layer_info(lid).driver
 
     def follows_text(self, lid, obj=None) -> str | None:
-        """„‚Lid zu L‘ folgt Oberlid L (72 %)“ - or with a dead source „… (tot: Knochen fehlt)“; None = not driven."""
+        """„‚Lid zu L‘ folgt Oberlid L (72 %)“, with two sources „… folgt Kiefer Öffnen und ‚Lächeln‘ (60 %, Produkt)“ -
+        or with a dead source „… (tot: Knochen fehlt)“; None = not driven."""
         obj = self.document_object if obj is None else obj
         driver = self.driver_of(lid, obj)
         if driver is None:
             return None
         provider = self.display.provider
         rig = self.services.scene.rig
-        source = morph_drivers.source_label(driver, rig)
+        source = morph_drivers.link_label(driver, rig, obj.mesh)
         dead = provider.driven_dead.get(obj.id, {}).get(lid)
         name = obj.mesh.point_layer_info(lid).name
         state = f"tot: {dead}" if dead else f"{provider.weight(obj.id, lid)} %"
         inputs = self.driver_inputs()
-        if not dead and inputs is not None and driver.kind in morph_drivers.GAZE_DRIVER_KINDS:
+        if driver.second is not None:
+            if not dead:
+                state += f", {morph_drivers.COMBINE_WORDS[driver.combine]}"
+        elif not dead and inputs is not None and driver.kind in morph_drivers.GAZE_DRIVER_KINDS:
             # AD-048 §13: the angle beside the percent („38,5° von 45°“)
             state += ", " + morph_drivers.gaze_angle_text(driver, inputs.gaze)
         return f"‚{name}‘ folgt {source} ({state})"
+
+    def combination_text(self, lid) -> str | None:
+        """„100 % × 60 % = 60 %“ / „kleinster von 100 % und 60 % = 60 %“: how the two sources of a target of the document
+        edit object make its weight now; None = not two live sources."""
+        obj = self.document_object
+        driver, inputs = self.driver_of(lid, obj), self.driver_inputs()
+        if driver is None or driver.second is None or inputs is None:
+            return None
+        provider = self.display.provider
+        shares = [morph_drivers.source_fraction(source, inputs, obj.mesh, self._source_weights(obj.id))
+                  for source in driver.sources]
+        if any(f is None for f in shares):
+            return None
+        a, b = (f"{morph_drivers.driven_weight(source, f)} %" for source, f in zip(driver.sources, shares))
+        result = f"{provider.weight(obj.id, lid)} %"
+        if driver.combine == morph_drivers.LOWEST:
+            return f"kleinster von {a} und {b} = {result}"
+        return f"{a} × {b} = {result}"
+
+    def _source_weights(self, object_id):
+        """LayerId -> the weight in percent a target of `object_id` that follows another one reads."""
+        previewed = self.previewed_weights.get(object_id)
+        if previewed is not None:
+            return lambda lid: previewed.get(lid, MORPH_REST_WEIGHT)
+        return lambda lid: self.display.provider.manual_weight(object_id, lid)
+
+    def _weights_changed(self) -> None:
+        """AD-053 §5.5 (SO-2.2): a stored weight changed (a slider, solo, „Alle 0 %“, the timeline, the bake's Undo, a
+        loaded view): the targets that follow another target are re-derived before the mix is shown."""
+        if self._reads_weights and not self._updating_driven:
+            self.update_driven()
 
     def driven_refused(self, lid, label: str = "Morph weight") -> bool:
         """K4: a driven target's weight follows only - a manual change is refused (status set)."""
@@ -266,7 +309,16 @@ class MorphController:
         if self.gaze_gate_stale():
             self.reshow_pose()
             return True
+        self._updating_driven = True
+        try:
+            return self._update_driven()
+        finally:
+            self._updating_driven = False
+
+    def _update_driven(self) -> bool:
         inputs = self.driver_inputs()
+        provider = self.display.provider
+        reads_weights = False
         driven: dict = {}
         dead: dict = {}
         gaze_held = set()
@@ -276,19 +328,23 @@ class MorphController:
             for oid, obj in self.services.scene.objects.items():
                 if oid == view_id:
                     continue
-                found = morph_drivers.driven_targets(obj.mesh, inputs)
+                found = morph_drivers.driven_targets(obj.mesh, inputs, self._source_weights(oid))
                 if found:
+                    links = {lid: obj.mesh.point_layer_info(lid).driver for lid in found}
+                    reads_weights = reads_weights or any(
+                        morph_drivers.has_kind(link, (morph_drivers.MORPH,)) for link in links.values())
                     driven[oid] = {lid: d.weight for lid, d in found.items()}
                     reasons = {lid: d.dead for lid, d in found.items() if d.dead is not None}
                     if reasons:
                         dead[oid] = reasons
-                    if gazing and any(d.dead is None and obj.mesh.point_layer_info(lid).driver.kind
-                                      in morph_drivers.GAZE_DRIVER_KINDS for lid, d in found.items()):
+                    if gazing and any(d.dead is None and morph_drivers.has_kind(links[lid], morph_drivers.GAZE_DRIVER_KINDS)
+                                      for lid, d in found.items()):
                         gaze_held.add(oid)
         if self.driven_filter is not None:
             driven = self.driven_filter(driven)  # AD-051 §6.2 (A-6 OFF): the preview holds the jaw corrective at 0 %
-        self.display.provider.set_gaze_hold(gaze_held)
-        changed = self.display.provider.set_driven(driven, dead)
+        self._reads_weights = reads_weights
+        provider.set_gaze_hold(gaze_held)
+        changed = provider.set_driven(driven, dead)
         if changed:
             self.display.refresh()
         return changed
@@ -296,7 +352,9 @@ class MorphController:
     def set_driver(self, driver, lid=None) -> bool:
         """§6: „Folgt:“ - link a target of the edit object (default: the current one) to a source (`core.MorphDriver`),
         or unlink it (`None`). One Undo step (`set_point_layer_info`, the `layer_meta` journal record); on the base
-        only, outside every interaction. The new link keeps the old one's `a` / `b` (K5: 0 / 1 today)."""
+        only, outside every interaction. The new link keeps the old one's `a` / `b` (K5: 0 / 1 today). AD-053 §5.5: a
+        link may read another target and have a second source (`morph_drivers.with_second`); refused with a reason: a
+        chain in either direction, twice the same source."""
         services = self.services
         label = "Morph: Folgt"
         if self._lifecycle_refuses(label):
@@ -308,12 +366,19 @@ class MorphController:
             return False
         info = mesh.point_layer_info(lid)
         old = info.driver
-        if morph_drivers.same_source(old, driver):
+        if morph_drivers.same_link(old, driver):
+            return False
+        refusal = None if driver is None else self.link_refusal(driver, lid)
+        if refusal is not None:
+            services.status(f"{label}: {refusal}")
             return False
         if driver is not None and old is not None:
             driver = dataclasses.replace(driver, a=old.a, b=old.b)
+            if driver.second is not None and old.second is not None:
+                driver = dataclasses.replace(
+                    driver, second=dataclasses.replace(driver.second, a=old.second.a, b=old.second.b))
         rig = services.scene.rig
-        what = "—" if driver is None else morph_drivers.source_label(driver, rig)
+        what = "—" if driver is None else morph_drivers.link_label(driver, rig, mesh)
         services.mesh_transaction(
             f"Morph target {info.name!r} folgt {what}",
             lambda m: m.set_point_layer_info(lid, dataclasses.replace(info, driver=driver)),
@@ -327,6 +392,36 @@ class MorphController:
         else:
             services.status(f"Morph: {self.follows_text(lid)} - der Regler folgt nur (Strg+Z nimmt es zurück)")
         return True
+
+    def link_refusal(self, driver, lid) -> str | None:
+        """Why target `lid` of the document edit object cannot take the link `driver` (AD-053 §5.5: no chains), None =
+        it can."""
+        mesh = self.document_object.mesh
+        blocked = self.source_refusal(lid)
+        if blocked is not None:
+            return blocked
+        sources = driver.sources
+        if len(sources) > 1 and morph_drivers.same_source(*sources):
+            return "zweimal dieselbe Quelle"
+        targets = morph_target_ids(mesh)
+        for source in sources:
+            if source.kind != morph_drivers.MORPH or source.layer not in targets:
+                continue
+            name = mesh.point_layer_info(source.layer).name
+            if source.layer == lid:
+                return f"‚{name}‘ kann nicht sich selbst folgen"
+            if mesh.point_layer_info(source.layer).driver is not None:
+                return f"‚{name}‘ folgt selbst einer Quelle"
+        return None
+
+    def source_refusal(self, lid) -> str | None:
+        """Why target `lid` of the document edit object may follow nothing: another one reads it (no chains)."""
+        mesh = self.document_object.mesh
+        followers = morph_drivers.followers_of(mesh, lid)
+        if not followers:
+            return None
+        names = ", ".join(f"‚{mesh.point_layer_info(x).name}‘" for x in followers)
+        return f"‚{mesh.point_layer_info(lid).name}‘ ist selbst Quelle von {names} und kann nichts folgen"
 
     @property
     def solo_target(self):
@@ -540,13 +635,16 @@ class MorphController:
         name = mesh.point_layer_info(lid).name
         oid = services.scene.edit_object_id
         provider = self.display.provider
+        readers = [mesh.point_layer_info(x).name for x in morph_drivers.followers_of(mesh, lid)]
         provider.set_weight(oid, MORPH_REST_WEIGHT, lid)
         self.ab.pop((oid, lid), None)
         services.mesh_transaction(f"Delete morph target {name!r}", lambda m: m.remove_point_layer(lid), moved_of=lambda _: set())
         if neighbour is not None:
             provider.set_current(oid, neighbour)
+        self.update_driven()  # AD-053 §5.5: a target that followed it has a dead source now
         self.display.refresh()
-        services.status(f"Morph target {name!r} deleted (Ctrl+Z brings it back)")
+        lost = f"; {', '.join(f'‚{n}‘' for n in readers)} folgte ihm und steht jetzt auf 0 %" if readers else ""
+        services.status(f"Morph target {name!r} deleted (Ctrl+Z brings it back){lost}")
         return True
 
     def step_target(self, step: int) -> bool:
@@ -693,7 +791,9 @@ class MorphController:
         # AD-045 §4: a driven weight cannot go to 0 % - the baked correction would show twice
         driven = [lid for lid in ids if lid in weights and provider.is_driven(obj.id, lid)]
         if driven:
-            services.status(f"{label}: {self.follows_text(driven[0])} - erst die Quelle auf 0 (6 = Ruhe)")
+            two = self.driver_of(driven[0], obj).second is not None
+            services.status(f"{label}: {self.follows_text(driven[0])} - erst "
+                            f"{'eine der Quellen' if two else 'die Quelle'} auf 0 (6 = Ruhe)")
             return False
         positions = bake_positions(mesh, weights)
         names = ", ".join(f"{mesh.point_layer_info(lid).name} {weights[lid]} %" for lid in ids if lid in weights)

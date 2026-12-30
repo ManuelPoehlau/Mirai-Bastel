@@ -164,6 +164,10 @@ Further sources (gaze angle for the cornea bulge, AD-043 §8.2; lateral jaw, AD-
 included), 0 while the gaze drives no bone; dead without a drawn eye on the bone („kein Auge am Knochen“) or, for
 Schläfe / Nase, without a known side („zweites Auge fehlt“ until 2026-12-17, now „Seite unbekannt“: AD-048 §25); „Folgt:“ lists them per linked eye bone.
 
+**Amended 2026-12-30 (AD-053 slice 4):** a link may read another target of the same mesh (kind `morph`) and may have a second
+source, combined as „Produkt“ or „Kleinster Wert“ (format 25,
+[AD-053](AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md) §5.5 / §22); no chains.
+
 ### 4.2 Rule
 
 Driven weight `w_T = round(100 · clamp((f − a) / (b − a), 0, 1))` with `a = 0`, `b = 1` (K5: linear; `a` / `b` stored now
@@ -228,7 +232,7 @@ Slice 1 is useful on its own (K1 „nur A“).
 Topology in the pose (MODELING_ON_DEFORMED_SURFACES stage 3, its own decision R-2); position edits of the **base** in
 the pose (S5 stays); combination correctives (two sources at once), in-between targets, gaze-angle sources, animation
 keys; DQ skinning.
-Combination correctives are proposed in [AD-053 §5.5](AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md#55-core-combination-drivers-format-25-so-2) (2026-12-25, PROPOSED).
+Combination correctives are proposed in [AD-053 §5.5](AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md#55-core-combination-drivers-format-25-so-2) (accepted 2026-12-26, built 2026-12-30, §22 there).
 
 ## 10. Cost
 

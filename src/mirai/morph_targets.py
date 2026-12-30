@@ -846,6 +846,9 @@ class MorphDisplay:
         #: called at the end of every `refresh` (AD-045 §3.3: the posed editing view follows a weight change; the
         #: app's frame refresh retries what had to wait)
         self.after_refresh: Optional[Callable[[], object]] = None
+        #: called first in every `refresh` (AD-053 §5.5, SO-2.2: a weight changed, so a target that follows another
+        #: target is re-derived before the mix is asked for)
+        self.before_refresh: Optional[Callable[[], object]] = None
 
     def attach(self, viewport) -> None:
         self.viewport = viewport
@@ -860,6 +863,8 @@ class MorphDisplay:
         return self.viewport.surface_provider is self.provider
 
     def refresh(self) -> None:
+        if self.before_refresh is not None:
+            self.before_refresh()
         vp = self.viewport
         if vp is None:
             return

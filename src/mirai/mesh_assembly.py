@@ -58,6 +58,7 @@ from core import FaceId, FaceRegion, FaceRegions, LayerId, Mesh, ObjectId, Scene
 from core.mesh import LayerKind, PointLayerInfo
 
 from . import object_space
+from .morph_drivers import copy_layers
 from .morph_targets import MAX_TARGETS
 from .regions import new_group_name
 from .symmetry import CorrespondenceState, SymmetryState, mirror_position, symmetry_state, vertex_correspondence
@@ -280,7 +281,8 @@ def _plan_layers(mesh: Mesh, sources: list[SceneObject]) -> _LayerPlan:
                 name = _free(f"{src.name}{NAME_SEPARATOR}{info.name}", taken)
                 taken.add(name)
                 vectors += 1
-                # the driver travels with the target (AD-045 §14.5 R5); the bones are the scene's one rig
+                # the driver travels with the target (AD-045 §14.5 R5); the bones are the scene's one rig, a morph
+                # source is remapped when the new LayerIds are known (AD-053 §5.5, `copy_layers`)
                 plan.append((lid, replace(info, name=name)))
             else:  # a kind this kernel has no rule for: refuse rather than drop it
                 raise AssemblyRefused(f"{src.name!r}: layer {info.name!r} has an unsupported kind {info.kind!r}")
@@ -361,9 +363,9 @@ def _append(
     skin = layers.skin if layers.new_skin is None else mesh.add_point_layer(layers.new_skin)
     layer_maps: dict[ObjectId, dict[LayerId, LayerId]] = {}
     for src in sources:
-        layer_maps[src.id] = {
-            lid: (skin if info is None else mesh.add_point_layer(info)) for lid, info in layers.per_source[src.id]
-        }
+        plan = layers.per_source[src.id]
+        copied = copy_layers(((lid, info) for lid, info in plan if info is not None), mesh)
+        layer_maps[src.id] = {lid: (skin if info is None else copied[lid]) for lid, info in plan}
     origin = () if mesh.has_point_layers() else None  # every new point starts at the layers' defaults
     vertex_maps: dict[ObjectId, dict[VertexId, VertexId]] = {}
     face_maps: dict[ObjectId, dict[FaceId, FaceId]] = {}
@@ -420,7 +422,7 @@ def extract_faces(mesh: Mesh, faces: Iterable[FaceId]) -> ExtractResult:
     if unknown:
         raise AssemblyRefused(f"{len(unknown)} unknown face(s)")
     out = Mesh()
-    layers = [(lid, out.add_point_layer(mesh.point_layer_info(lid))) for lid in mesh.point_layer_ids()]
+    layers = list(copy_layers(((lid, mesh.point_layer_info(lid)) for lid in mesh.point_layer_ids()), out).items())
     origin = () if layers else None
     used = sorted({v for f in chosen for v in mesh.face_vertices(f)}, key=int)
     vmap = {v: out.add_vertex(mesh.vertex_position(v), origin=origin) for v in used}

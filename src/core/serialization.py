@@ -194,6 +194,17 @@ abgelehnt): ein `"layers"` / `"next_layer_id"` in einer Datei unter 24, nur eine
 `"next_layer_id"` unter 2 und jede ungültige Ebene (Keys und Werte zugleich, eine doppelte oder nicht vergebene ID, ein
 Kanal doppelt in einer Ebene, ein Gewicht außerhalb von [0, 1], ein `"source"` über 4 KiB).
 
+Version 25 (Kombinations-Korrekturen, AD-053 §5.5 / §13 Slice 4, Manu 2026-12-26 „P1-P12 wie empfohlen“ - P-8 gibt Kern
+und Format frei - und 2026-12-30 „Würde jetzt mit Slice 2 starten“, CORE_V1_FREEZE §7.1) ist additiv: ein Driver darf
+einem anderen Morph-Target desselben Meshes folgen (`{"kind": "morph", "layer": id, "a", "b"}` statt `"bone"`; `null` =
+eine Quelle, die es nicht mehr gibt) und trägt mit einer zweiten Quelle `"second"` (dieselben vier Schlüssel) und
+`"combine"` (`"product"` oder `"lowest"`), immer beide zusammen. Nur geschrieben, wenn ein Driver davon etwas nutzt; sonst
+4-24 wie bisher, jeder andere Driver Zeichen für Zeichen gleich. Damit lehnt ein älterer Build die Datei ab, statt die
+Kombination still zu verlieren. Gelesen werden 2-25. Ungültig (die Datei wird abgelehnt): eine Morph-Quelle, ein
+`"second"` oder ein `"combine"` in einer Datei unter 25, nur einer der beiden Schlüssel, eine unbekannte Verknüpfung, eine
+Kette (die Quelle folgt selbst etwas, auch sich selbst), ein Gewichts-Layer als Quelle und eine nie vergebene Layer-ID.
+Eine Quelle, die gelöscht wurde, lädt (eine tote Quelle, AD-045 §4.3).
+
 Selection und History werden bewusst NICHT mitgespeichert - beides ist
 transienter UI-/Session-Zustand, kein persistenter Scene-Inhalt. Das
 Edit-Objekt dagegen ist Scene-Zustand und wird gespeichert (AD-021 §2).
@@ -205,7 +216,7 @@ import json
 
 from .animation import Animation
 from .ids import BoneId, ObjectId
-from .mesh import GAZE_DRIVER_KINDS, LayerKind, Mesh
+from .mesh import GAZE_DRIVER_KINDS, MORPH_DRIVER_KIND, LayerKind, Mesh
 from .rig import NO_FOLLOW, Rig
 from .scene import (EyeSpec, LookMaterial, MirrorPair, RegionLook, ObjectMaterial, ObjectState, ObjectTransform, PaintStack, Scene,
                     SceneObject)
@@ -251,6 +262,8 @@ DRIVER_FORMAT_VERSION = 22
 GAZE_FORMAT_VERSION = 23
 #: Written when the animation has layers (`Animation.layers` / `next_layer_id`, AD-053 §5.4; name PROVISIONAL).
 ANIMATION_LAYER_FORMAT_VERSION = 24
+#: Written when a driver has a second source or follows another morph target (AD-053 §5.5; name PROVISIONAL).
+DRIVER_COMBINATION_FORMAT_VERSION = 25
 
 
 def scene_to_dict(scene: Scene) -> dict:
@@ -262,7 +275,9 @@ def scene_to_dict(scene: Scene) -> dict:
         obj.state is ObjectState.GROUP or obj.hidden or obj.parent is not None for obj in scene.objects.values()
     ) or (scene.rig is not None and bool(scene.rig.hidden_ids()))
     looks = [obj.eye.look for obj in objects if obj.eye is not None and obj.eye.look is not None]
-    if scene.animation is not None and scene.animation.has_layers:
+    if any(_has_combination_driver(obj.mesh) for obj in objects):
+        version = DRIVER_COMBINATION_FORMAT_VERSION
+    elif scene.animation is not None and scene.animation.has_layers:
         version = ANIMATION_LAYER_FORMAT_VERSION
     elif any(_has_gaze_driver(obj.mesh) for obj in objects) or _has_lid_follow(scene.rig):
         version = GAZE_FORMAT_VERSION
@@ -319,16 +334,21 @@ def _has_weights(mesh: Mesh) -> bool:
     return any(mesh.point_layer_info(lid).kind is LayerKind.WEIGHTS for lid in mesh.point_layer_ids())
 
 
+def _drivers(mesh: Mesh) -> list:
+    infos = (mesh.point_layer_info(lid) for lid in mesh.point_layer_ids())
+    return [info.driver for info in infos if info.driver is not None]
+
+
 def _has_driver(mesh: Mesh) -> bool:
-    return any(mesh.point_layer_info(lid).driver is not None for lid in mesh.point_layer_ids())
+    return bool(_drivers(mesh))
 
 
 def _has_gaze_driver(mesh: Mesh) -> bool:
-    for lid in mesh.point_layer_ids():
-        driver = mesh.point_layer_info(lid).driver
-        if driver is not None and driver.kind in GAZE_DRIVER_KINDS:
-            return True
-    return False
+    return any(source.kind in GAZE_DRIVER_KINDS for driver in _drivers(mesh) for source in driver.sources)
+
+
+def _has_combination_driver(mesh: Mesh) -> bool:
+    return any(driver.second is not None or driver.kind == MORPH_DRIVER_KIND for driver in _drivers(mesh))
 
 
 def _has_lid_follow(rig: Rig | None) -> bool:
@@ -339,8 +359,8 @@ def _has_lid_follow(rig: Rig | None) -> bool:
 def _check_drivers_allowed(data: dict, version: int) -> None:
     """AD-045 §14.1.3: a `"driver"` in a layer entry of a file below 22 refuses the file (an older reader
     would otherwise drop the link silently, as it does for the rig controls); AD-048 §19.5 R3: so does a driver with a
-    gaze kind in a file below 23."""
-    if version >= GAZE_FORMAT_VERSION:
+    gaze kind in a file below 23, and AD-053 §5.5: one with a morph source or a second source in a file below 25."""
+    if version >= DRIVER_COMBINATION_FORMAT_VERSION:
         return
     if version >= 2:
         states = [(raw.get("id"), raw.get("mesh")) for raw in data.get("objects") or () if isinstance(raw, dict)]
@@ -356,7 +376,10 @@ def _check_drivers_allowed(data: dict, version: int) -> None:
                 raise ValueError(f"Objekt {oid!r}: \"driver\" erst ab Version {DRIVER_FORMAT_VERSION}, Datei {version}")
             driver = entry["driver"]
             kind = driver.get("kind") if isinstance(driver, dict) else None
-            if isinstance(kind, str) and kind in GAZE_DRIVER_KINDS:
+            if isinstance(driver, dict) and (kind == MORPH_DRIVER_KIND or "second" in driver or "combine" in driver):
+                raise ValueError(f"Objekt {oid!r}: Kombinations-Driver erst ab Version "
+                                 f"{DRIVER_COMBINATION_FORMAT_VERSION}, Datei {version}")
+            if version < GAZE_FORMAT_VERSION and isinstance(kind, str) and kind in GAZE_DRIVER_KINDS:
                 raise ValueError(f"Objekt {oid!r}: Blick-Quelle {kind!r} erst ab Version {GAZE_FORMAT_VERSION}, "
                                  f"Datei {version}")
 
@@ -368,7 +391,7 @@ def scene_from_dict(data: dict) -> Scene:
                    BONE_LINK_FORMAT_VERSION, PAINT_FORMAT_VERSION, LOOK_FORMAT_VERSION, LOOK_MAPS_FORMAT_VERSION,
                    LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION,
                    ANIMATION_FORMAT_VERSION, PAINT_CHANNEL_FORMAT_VERSION, DRIVER_FORMAT_VERSION, GAZE_FORMAT_VERSION,
-                   ANIMATION_LAYER_FORMAT_VERSION):
+                   ANIMATION_LAYER_FORMAT_VERSION, DRIVER_COMBINATION_FORMAT_VERSION):
         _check_drivers_allowed(data, version)
         scene = Scene.from_objects(
             (_object_from_dict(raw, version) for raw in data["objects"]),

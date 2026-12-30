@@ -15,6 +15,7 @@ from __future__ import annotations
 from core import Mesh, MirrorPair, ObjectTransform, SceneObject
 from core.mesh import LayerKind
 
+from .morph_drivers import copy_layers
 from .scene_factory import mesh_from_positions_and_faces
 
 Vec3 = tuple[float, float, float]
@@ -116,8 +117,8 @@ def mirror_mesh(mesh: Mesh, normal: Vec3) -> Mesh:
         if not mesh.edge_faces(eid):
             a, b = mesh.edge_vertices(eid)
             mirrored.add_edge(new_ids[index[a]], new_ids[index[b]])
-    for lid in mesh.point_layer_ids():
-        new_lid = mirrored.add_point_layer(mesh.point_layer_info(lid))
+    layers = copy_layers(((lid, mesh.point_layer_info(lid)) for lid in mesh.point_layer_ids()), mirrored)
+    for lid, new_lid in layers.items():
         for vid, value in mesh.layer_items(lid):
             mirrored.set_layer_value(new_lid, new_ids[index[vid]], _apply(h, value))
     return mirrored

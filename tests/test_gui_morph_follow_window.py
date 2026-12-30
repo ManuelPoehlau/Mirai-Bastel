@@ -96,3 +96,37 @@ def test_folgt_offers_the_gaze_and_the_eye_panel_draws_the_gaze_rule(env):
     assert app.set_eye_gaze(mode="camera")
     _frame(window, 2)
     assert not app.gaze_posed
+
+
+def _pick(window, layer, kind: str, lid, label: str) -> None:
+    _click(window, _center(layer.item_rects[(f"morph_{kind}", lid)]))
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[(f"morph_{kind}_option", label)]))
+    _frame(window, 2)
+
+
+def test_und_links_a_second_source_and_the_rule_is_switched_with_the_mouse(env):
+    """AD-053 §5.5: „Folgt:“ lid, „und:“ another target, „Kleinster Wert“ - one Undo step each; the source target itself
+    cannot follow anything."""
+    window, app, layer, eye = env
+    smile = app.create_morph_target("Lächeln")
+    fix = app.create_morph_target("Lächeln zu")
+    app.set_lid_value((eye, "blink"), 50)
+    app.set_morph_weight(60, smile)
+    _frame(window, 3)
+    assert ("morph_second", fix) not in layer.item_rects
+    depth = len(app.history._undo_stack)
+    _pick(window, layer, "follow", fix, "Oberlid L")
+    _pick(window, layer, "second", fix, "‚Lächeln‘")
+    head, provider = app.scene.edit_object.id, app.morph.provider
+    assert app.morph_driver(fix).second.layer == smile and app.morph_driver(fix).combine == "product", app.status_message
+    assert provider.weight(head, fix) == 30
+    _click(window, _center(layer.item_rects[("morph_combine", "Kleinster Wert")]))
+    _frame(window, 2)
+    assert app.morph_driver(fix).combine == "lowest" and provider.weight(head, fix) == 50
+    assert len(app.history._undo_stack) == depth + 3
+    app.select_morph_target(smile)
+    _frame(window, 2)
+    _click(window, _center(layer.item_rects[("morph_follow", smile)]))
+    _frame(window, 2)
+    assert app.morph_driver(smile) is None and len(app.history._undo_stack) == depth + 3

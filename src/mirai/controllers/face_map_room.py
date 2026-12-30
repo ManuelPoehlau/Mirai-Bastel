@@ -168,6 +168,9 @@ class FaceMapHost:
     capture_binding: Callable[[object, dict], object] = lambda head, bound: None
     #: after such a command ran: the animation shows the converted curves
     capture_changed: Callable[[], None] = lambda: None
+    #: AD-053 §5.5: (head ObjectId, {LayerId: percent}) of the shown take frame, so a combination corrective takes part in
+    #: the preview; None, None = no preview
+    show_weights: Callable[[object, object], None] = lambda head, weights: None
     #: the performer room's profile as it is now (None = none): what the character set compares and proposes with
     live_profile: Callable[[], object] = lambda: None
     #: the performer room's solve settings (`performer.solver.Settings`) for the preview, None = the defaults
@@ -1262,10 +1265,12 @@ class FaceMapRoom(CharacterSetRoom):
 
             host.preview.show(self.head.id, [VertexId(v) for v in self.target.vids], shown.offsets)
             self.preview_jaw_percent = shown.jaw_percent
+            host.show_weights(self.head.id, shown.weights)
             host.show_controls(shown.lids, shown.gaze)
             host.set_jaw_percent(self.preview_jaw_percent)
             host.refresh_preview()
             return
+        host.show_weights(None, None)
         host.show_controls(None, None)
         result = None if self.compare else self.preview_result()
         if result is None:

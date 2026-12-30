@@ -5,7 +5,7 @@ Pinned here: every value rule of `SampledTrack` / `AnimationLayer` / `Animation.
 sampled layer takes no keys, ids never reused, a channel weight of 1 is never stored), `remapped` on the base, the
 layers' tracks, samples **and** channel weights with the dead-object rule - including two deleted objects meeting on one
 dead channel -, the file shape (no keys without layers, both keys together), and format 24: written only with layer
-data, byte-identical without, 2-24 read, layers below 24 and every malformed layer refused with the input unchanged.
+data, byte-identical without, 2-25 read, layers below 24 and every malformed layer refused with the input unchanged.
 """
 
 from __future__ import annotations
@@ -255,10 +255,10 @@ def test_existing_fixtures_are_written_unchanged(path):
     assert json.dumps(json.loads(scene_to_json(scene_from_json(text))), indent=2) == text
 
 
-def test_versions_2_to_24_read_and_layers_below_24_are_refused():
+def test_versions_2_to_25_read_and_layers_below_24_are_refused():
     layered = json.loads(scene_to_json(_scene(_anim())))
     plain = json.loads(scene_to_json(_scene(Animation().with_key(JAW, Key(1, 0)))))
-    for version in range(ANIMATION_FORMAT_VERSION, 25):
+    for version in range(ANIMATION_FORMAT_VERSION, 26):
         data = copy.deepcopy(plain)
         data["version"] = version
         assert scene_from_dict(data).animation.tracks
@@ -270,7 +270,7 @@ def test_versions_2_to_24_read_and_layers_below_24_are_refused():
             scene_from_dict(data)
         assert data == before
     assert GAZE_FORMAT_VERSION + 1 == ANIMATION_LAYER_FORMAT_VERSION
-    layered["version"] = 25
+    layered["version"] = 26
     with pytest.raises(ValueError):
         scene_from_dict(layered)
 

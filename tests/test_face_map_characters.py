@@ -18,11 +18,12 @@ from pathlib import Path
 import pytest
 
 import tests._bootstrap  # noqa: F401
-from core import LayerKind, PointLayerInfo
+from core import LayerKind, MorphDriver, PointLayerInfo
 from core.ids import LayerId, VertexId
 from gui import face_map_model as fmm
 from mirai import character_propose as cp
 from mirai import face_mapping as fm
+from mirai import morph_drivers as md
 from mirai import face_mapping_files as fmf
 from mirai.application import Application
 from mirai.controllers import face_map_characters as fmc
@@ -480,4 +481,36 @@ def test_topology_only_group_is_confirmed_as_one_action(built, profile_path):
     confirmed = room.mapping.character_set.entry("mouthSmileLeft")
     assert int(new_vid) in confirmed.proposal_vertex_ids
     assert cp.classify(mesh, lid, confirmed) == cp.UNTOUCHED
+    app.shutdown()
+
+
+# -- a combination corrective in the preview (AD-053 §5.5) ---------------------------------------------------------------
+
+
+def test_a_combination_corrective_takes_part_in_the_preview(built, profile_path, tmp_path):
+    """The previewed smile is stored nowhere, so a target that follows it reads the preview's own weight."""
+    face, _T = ps.canon()
+    smiling = face + ps.fields()[INDEX["mouthSmileLeft"]]
+    take = ps.write_take(tmp_path / "laecheln.facemesh.npz", [face, ps.jaw_open(smiling, 12.0)])
+    app = _opened(built, profile_path)
+    room, head, mesh = app.face_map, _head(app), app.scene.mesh
+    assert room.propose_character_set(("mouthSmileLeft",))
+    smile = LayerId(room.mapping.character_set.entry("mouthSmileLeft").layer_id)
+    jaw = MorphDriver(md.JAW_OPEN, app.scene.rig.jaw_controls[0].bone)
+    link = md.with_second(jaw, MorphDriver(md.MORPH, layer=smile))
+    fix = mesh.add_point_layer(PointLayerInfo("Lächeln offen", driver=link))  # test setup only: no Undo step
+    app._morph.update_driven()
+    provider = app.morph.provider
+    assert app.load_face_mesh(take), app.status_message
+    app.face_mesh.index = 1
+    assert room.set_character_preview(True)
+    shown = room.character_preview_result().weights[smile]
+    assert shown > 50 and room.preview_jaw_percent > 10
+    assert provider.weight(head.id, fix) == round(min(shown, 100) * room.preview_jaw_percent / 100)
+    assert provider.manual_weight(head.id, smile) == 0
+    assert room.set_character_preview(False)
+    assert provider.weight(head.id, fix) == 0
+    assert room.set_character_preview(True) and provider.weight(head.id, fix) > 0
+    app.close_face_map()
+    assert provider.weight(head.id, fix) == 0
     app.shutdown()

@@ -117,8 +117,12 @@ _ORIGIN_SUM_TOLERANCE = 1e-9
 #: temple / to the nose over 45°, up / down over 35°, each clamped to 0...1; temporal = away from the eyes' mid point.
 #: That meaning is the file's (a change would be new kinds, AD-048 E3); computing it is `src/mirai`'s.
 GAZE_DRIVER_KINDS = ("gaze_temporal", "gaze_nasal", "gaze_up", "gaze_down")
-DRIVER_KINDS = ("jaw_open", "lid_upper", "lid_lower") + GAZE_DRIVER_KINDS
-_DRIVER_KEYS = ("kind", "bone", "a", "b")
+#: AD-053 §5.5 (format 25): another morph target of the same mesh, keyed by its LayerId; value = its weight / 100, below
+#: 0 counts as 0, above 1 as 1 (computing it is `src/mirai`'s).
+MORPH_DRIVER_KIND = "morph"
+DRIVER_KINDS = ("jaw_open", "lid_upper", "lid_lower") + GAZE_DRIVER_KINDS + (MORPH_DRIVER_KIND,)
+#: AD-053 §5.5: how two sources give one value - each mapped by its own `a` / `b` first, then multiplied or the lower one.
+DRIVER_COMBINE_RULES = ("product", "lowest")
 
 
 def _driver_range_value(value, what: str) -> float:
@@ -131,26 +135,37 @@ def _driver_range_value(value, what: str) -> float:
 
 
 @dataclass(frozen=True)
-class MorphDriver:
-    """AD-045 §4 / §14 (slice 2, data only): a morph target follows a source. `kind` names the source
-    (`DRIVER_KINDS`), `bone` the bone that keys it (the jaw bone or the eye bone; an opaque id here - the
-    mesh does not check the rig, a bone the rig lacks is a dead source, §4.3), `a` / `b` the range of the
-    source value mapped to 0...100 % (K5: linear, `0 <= a < b <= 1`). What the value is and how it drives
-    the weight is `src/mirai`'s (slice 3). A gaze kind (AD-048) is keyed by the eye bone; the record carries no
-    format version - which file may hold which kind is the serializer's gate (AD-048 §19.5 R3)."""
+class DriverSource:
+    """One source of a driven morph target (AD-045 §4, AD-053 §5.5). `kind` names it (`DRIVER_KINDS`). A bone kind is
+    keyed by `bone` (the jaw bone or the eye bone; an opaque id here - the mesh does not check the rig, a bone the rig
+    lacks is a dead source, AD-045 §4.3). The kind `"morph"` is keyed by `layer`, another target of the same mesh; a
+    layer the mesh lacks is a dead source too, and None is one that never comes back (a copy that left the source target
+    behind: LayerIds are per mesh). `a` / `b` is the range of the source value mapped to 0...100 % (K5: linear,
+    `0 <= a < b <= 1`)."""
 
     kind: str
-    bone: BoneId
+    bone: BoneId | None = None
     a: float = 0.0
     b: float = 1.0
+    layer: LayerId | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in DRIVER_KINDS:
             raise MeshError(f"Unbekannte Driver-Quelle: {self.kind!r}")
-        if not isinstance(self.bone, BoneId):
-            raise MeshError(f"MorphDriver.bone: erwartet eine BoneId, nicht {self.bone!r}")
-        if int(self.bone) < 0:
-            raise MeshError(f"MorphDriver.bone: BoneId negativ: {int(self.bone)}")
+        if self.kind == MORPH_DRIVER_KIND:
+            if self.bone is not None:
+                raise MeshError("Eine Morph-Quelle hat keinen Knochen.")
+            if self.layer is not None and not isinstance(self.layer, LayerId):
+                raise MeshError(f"MorphDriver.layer: erwartet eine LayerId, nicht {self.layer!r}")
+            if self.layer is not None and int(self.layer) < 0:
+                raise MeshError(f"MorphDriver.layer: LayerId negativ: {int(self.layer)}")
+        else:
+            if self.layer is not None:
+                raise MeshError(f"Die Quelle {self.kind!r} hat keinen Layer.")
+            if not isinstance(self.bone, BoneId):
+                raise MeshError(f"MorphDriver.bone: erwartet eine BoneId, nicht {self.bone!r}")
+            if int(self.bone) < 0:
+                raise MeshError(f"MorphDriver.bone: BoneId negativ: {int(self.bone)}")
         a = _driver_range_value(self.a, "a")
         b = _driver_range_value(self.b, "b")
         if not 0.0 <= a < b <= 1.0:
@@ -158,18 +173,105 @@ class MorphDriver:
         object.__setattr__(self, "a", a)
         object.__setattr__(self, "b", b)
 
+    def _source_dict(self) -> dict:
+        if self.kind == MORPH_DRIVER_KIND:
+            key = {"layer": None if self.layer is None else int(self.layer)}
+        else:
+            key = {"bone": int(self.bone)}
+        return {"kind": self.kind, **key, "a": self.a, "b": self.b}
+
     def to_dict(self) -> dict:
-        return {"kind": self.kind, "bone": int(self.bone), "a": self.a, "b": self.b}
+        return self._source_dict()
+
+    @staticmethod
+    def _source_args(raw) -> tuple:
+        """The constructor arguments of a source's file form, strict: exactly its four keys (all are always written),
+        the id a non-negative int (a `"layer"` may be null)."""
+        key = "layer" if isinstance(raw, dict) and raw.get("kind") == MORPH_DRIVER_KIND else "bone"
+        keys = ["kind", key, "a", "b"]
+        if not isinstance(raw, dict) or set(raw) != set(keys):
+            raise MeshError(f"Ungültiger Driver (erwartet genau {keys}): {raw!r}")
+        number = raw[key]
+        if number is None and key == "layer":
+            return raw["kind"], None, raw["a"], raw["b"], None
+        if isinstance(number, bool) or not isinstance(number, int):
+            what = "Knochen-ID" if key == "bone" else "Layer-ID"
+            raise MeshError(f"Driver: {what} muss eine ganze Zahl sein: {number!r}")
+        if key == "bone":
+            return raw["kind"], BoneId(number), raw["a"], raw["b"], None
+        return raw["kind"], None, raw["a"], raw["b"], LayerId(number)
+
+    @classmethod
+    def from_dict(cls, raw) -> "DriverSource":
+        return cls(*cls._source_args(raw))
+
+
+@dataclass(frozen=True)
+class MorphDriver(DriverSource):
+    """AD-045 §4 / §14 (data only): a morph target follows a source - this record's own fields. AD-053 §5.5 (format 25):
+    with `second` it follows two at once (a combination corrective), `combine` (`DRIVER_COMBINE_RULES`) says how; both or
+    neither. How the values drive the weight is `src/mirai`'s. The record carries no format version - which file may hold
+    which kind is the serializer's gate (AD-048 §19.5 R3). That a driven target is never itself a source is the mesh's
+    check (`_check_driver_chains`)."""
+
+    second: DriverSource | None = None
+    combine: str | None = None
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.second is None:
+            if self.combine is not None:
+                raise MeshError("MorphDriver.combine braucht eine zweite Quelle.")
+            return
+        if type(self.second) is not DriverSource:
+            raise MeshError(f"MorphDriver.second erwartet DriverSource oder None: {self.second!r}")
+        if self.combine not in DRIVER_COMBINE_RULES:
+            raise MeshError(f"Unbekannte Driver-Verknüpfung: {self.combine!r}")
+
+    @property
+    def sources(self) -> tuple[DriverSource, ...]:
+        """The one or two sources, each as a plain `DriverSource`."""
+        first = DriverSource(self.kind, self.bone, self.a, self.b, self.layer)
+        return (first,) if self.second is None else (first, self.second)
+
+    def to_dict(self) -> dict:
+        out = self._source_dict()
+        if self.second is not None:
+            out["second"] = self.second.to_dict()
+            out["combine"] = self.combine
+        return out
 
     @classmethod
     def from_dict(cls, raw) -> "MorphDriver":
-        """The file form, strict: exactly the four keys (all are always written), the bone a non-negative int."""
-        if not isinstance(raw, dict) or set(raw) != set(_DRIVER_KEYS):
-            raise MeshError(f"Ungültiger Driver (erwartet genau {list(_DRIVER_KEYS)}): {raw!r}")
-        bone = raw["bone"]
-        if isinstance(bone, bool) or not isinstance(bone, int):
-            raise MeshError(f"Driver: Knochen-ID muss eine ganze Zahl sein: {bone!r}")
-        return cls(raw["kind"], BoneId(bone), raw["a"], raw["b"])
+        """The file form, strict: the source's four keys, plus `"second"` and `"combine"` together or not at all."""
+        if not isinstance(raw, dict) or not ({"second", "combine"} & set(raw)):
+            return cls(*cls._source_args(raw))
+        if not {"second", "combine"} <= set(raw):
+            raise MeshError(f"Ungültiger Driver (\"second\" und \"combine\" nur zusammen): {raw!r}")
+        first = {key: value for key, value in raw.items() if key not in ("second", "combine")}
+        return cls(*cls._source_args(first), DriverSource.from_dict(raw["second"]), raw["combine"])
+
+
+def _check_driver_chains(meta, counter: int) -> None:
+    """AD-053 §5.5: no chains, both directions - a target that follows something is no morph source, and no target
+    follows itself. A source layer the mesh lacks is a dead source, not an error; its id must have been given out
+    (`counter` = the next free LayerId), or a later layer would silently become the source."""
+    infos = dict(meta)
+    for lid, info in meta:
+        for source in () if info.driver is None else info.driver.sources:
+            if source.layer is None:
+                continue
+            if int(source.layer) >= counter:
+                raise MeshError(f"Morph-Quelle: LayerId {int(source.layer)} wurde nie vergeben.")
+            if source.layer == lid:
+                raise MeshError(f"Morph-Target {info.name!r} kann nicht sich selbst folgen.")
+            other = infos.get(source.layer)
+            if other is None:
+                continue
+            if other.kind is not LayerKind.VECTOR:
+                raise MeshError(f"Morph-Quelle {other.name!r} ist kein Morph-Target.")
+            if other.driver is not None:
+                raise MeshError(f"Morph-Quelle {other.name!r} folgt selbst einer Quelle (keine Ketten).")
 
 
 @dataclass(frozen=True)
@@ -836,6 +938,9 @@ class Mesh:
             raise MeshError("add_point_layer erwartet PointLayerInfo.")
         if any(other.name == info.name for _, other in self._layer_meta):
             raise MeshError(f"Punkt-Layer-Name schon vergeben: {info.name!r}")
+        if info.driver is not None:  # before the id is taken
+            coming = self._layer_alloc.peek_next()
+            _check_driver_chains(self._layer_meta + ((LayerId(coming), info),), coming)
         lid = self._layer_alloc.allocate()
         self._set_layer_meta(self._layer_meta + ((lid, info),))
         self._bulk_set(lid, {}, shared=False)
@@ -857,9 +962,10 @@ class Mesh:
         if any(lid != layer_id and other.name == info.name for lid, other in self._layer_meta):
             raise MeshError(f"Punkt-Layer-Name schon vergeben: {info.name!r}")
         if info != old:
-            self._set_layer_meta(
-                tuple((lid, info if lid == layer_id else other) for lid, other in self._layer_meta)
-            )
+            meta = tuple((lid, info if lid == layer_id else other) for lid, other in self._layer_meta)
+            if info.driver != old.driver:
+                _check_driver_chains(meta, self._layer_alloc.peek_next())
+            self._set_layer_meta(meta)
 
     def set_point_layer_order(self, layer_ids: Sequence[LayerId]) -> None:
         """Sets the display order; `layer_ids` is a permutation of `point_layer_ids()`."""
@@ -2375,6 +2481,8 @@ class Mesh:
         }
         # Validated whole before the first write: an invalid file leaves the mesh unchanged.
         layer_meta, layer_values = _parse_point_layers(state.get("point_layers"), vertex_records)
+        layer_counter = max([int(state.get("layer_id_counter", 1))] + [int(lid) + 1 for lid, _ in layer_meta])
+        _check_driver_chains(layer_meta, layer_counter)
         edge_records = {
             EdgeId(int(eid_raw)): (
                 VertexId(edata["v0"]), VertexId(edata["v1"]), tuple(FaceId(f) for f in edata["faces"])
@@ -2414,8 +2522,7 @@ class Mesh:
         self._vertex_alloc.restore_counter(state["vertex_id_counter"])
         self._edge_alloc.restore_counter(state["edge_id_counter"])
         self._face_alloc.restore_counter(state["face_id_counter"])
-        self._layer_alloc.restore_counter(int(state.get("layer_id_counter", 1)))
-        self._layer_alloc.restore_counter(max((int(lid) + 1 for lid, _ in layer_meta), default=1))
+        self._layer_alloc.restore_counter(layer_counter)
         self._load_point_layers(layer_meta, layer_values)
         if self._logs:
             self._apply_uv_records(

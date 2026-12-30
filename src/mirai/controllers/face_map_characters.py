@@ -58,6 +58,7 @@ class CharacterFrame:
     jaw_percent: int
     lids: dict  # {lid slot: percent}
     gaze: Optional[tuple]  # (yaw, pitch) in degrees, None = the take has none
+    weights: dict  # {LayerId: percent} of the mixed targets (what a combination corrective reads)
 
 
 def _ausdruecke(n: int) -> str:
@@ -542,7 +543,8 @@ class CharacterSetRoom:
                 rows, values = self._target_offsets(lid)
                 D[rows] += weight * values
         lids, gaze = self._frame_controls(asset, row)
-        return CharacterFrame(D, self._jaw_percent(jaw_deg), lids, gaze)
+        percents = {lid: int(round(100.0 * weight)) for lid, weight in strongest.items()}
+        return CharacterFrame(D, self._jaw_percent(jaw_deg), lids, gaze, percents)
 
     def _target_offsets(self, lid) -> tuple:
         """(rows, offsets) of one target as arrays, read from the mesh once per change (the preview plays)."""

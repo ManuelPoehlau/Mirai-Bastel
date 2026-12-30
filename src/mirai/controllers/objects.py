@@ -565,11 +565,11 @@ class ObjectController:
             mesh = obj.mesh
             for lid in morph_target_ids(mesh):
                 driver = mesh.point_layer_info(lid).driver
-                if driver is None or driver.kind not in morph_drivers.GAZE_DRIVER_KINDS:
+                if driver is None or not morph_drivers.has_kind(driver, morph_drivers.GAZE_DRIVER_KINDS):
                     continue
                 if source is None:
                     source = self.gaze_source(with_angles=False)
-                if morph_drivers.dead_reason(driver, rig, source) is None:
+                if morph_drivers.dead_reason(driver, rig, source, mesh) is None:
                     count += 1
         return count
 

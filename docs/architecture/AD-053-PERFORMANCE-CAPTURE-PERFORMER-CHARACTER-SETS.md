@@ -4,7 +4,8 @@
 built 2026-12-26** (implementation note §18); its Praxistest §14.1 is open. **Slice 2 built 2026-12-28** (§19), Praxistest
 §14.2 open. **Slice 3 built 2026-12-28** (§20: Core layers, format 24, import, video sync), Praxistest §14.3 open.
 **Repairs to slices 1-3 built 2026-12-29** (§21: wrong frames, out-of-date targets, protected targets), Praxistest
-§14.3b open; slices 4-5 not built. Proposed 2026-12-25. Second opinion
+§14.3b open. **Slice 4 built 2026-12-30** (§22: combination correctives, format 25), Praxistest §14.4 open; slice 5
+not built. Proposed 2026-12-25. Second opinion
 [DEVCHAT-001](../archive/performance_capture/reviews/AD-053_REVIEW_DEVCHAT_001.md) (planning project "Mirai Bastel",
 2026-12-25): ACCEPT WITH CHANGES; every required change is accepted and worked in (disposition §15).
 **Baseline:** `main` @ `f77a3148`. **Type:** C, Architecture Gate, docs only (M5: Discovery → Production after Manu).
@@ -23,7 +24,7 @@ Manu. Every agent choice is `PROVISIONAL` until Manu decides; names in `code` ar
 **Worum es geht.** Du willst aus deinen Gesichtsaufnahmen Gollum-Animation bekommen, die du von Hand weiter bearbeiten
 kannst: in der Form (die Morph-Ziele) und in der Bewegung (die Keys). Du hast am 2026-12-25 gesagt: die empfohlene
 Langzeitlösung, auch wenn sie groß ist, keine Zwischenlösung. Dieses Dokument beschreibt diese Lösung und schneidet
-sie in fünf Stücke. Gebaut ist noch nichts.
+sie in fünf Stücke.
 
 **Die Idee in drei Sätzen.**
 1. Es gibt zwei Sätze von Ausdrücken mit denselben Namen (z. B. „Lächeln links“, „Brauen innen hoch“): einen
@@ -60,7 +61,8 @@ Ein reiner Punkt-Cache (der Rest-Weg allein) hätte keine Regler, an denen du dr
 5. Lückenansicht auf Gollum und die optionale Rest-Ebene.
 
 **Entschieden (2026-12-26):** „P1-P12 wie empfohlen“ – alle zwölf Punkte in §16 wie empfohlen.
-**Stück 1 ist gebaut (2026-12-26, §18).** Nächster Schritt: dein Praxistest §14.1.
+**Gebaut:** Stück 1 bis 3 (2026-12-26 bis 2026-12-28) und Stück 4, die Kombinations-Korrekturen (2026-12-30, §22,
+Praxistest §14.4). Stück 5 ist nicht gebaut.
 
 **Was ich von dir brauchte:** die Entscheidungstabelle in §16 (zwölf Punkte, je eine Frage, je eine Empfehlung). Die
 Zweitmeinung aus „Mirai Bastel“ ist da: Grundidee bestätigt, die Technik an mehreren Stellen genauer gemacht; alles
@@ -419,6 +421,8 @@ Animation.next_layer_id: int = 1
   `live_morph_objects`, `key_state`, `track_rows`, `manual_edit`.
 
 ### 5.5 Core: combination drivers (format 25, SO-2)
+
+*Built 2026-12-30; what differs from this text is in §22.2.*
 
 `MorphDriver` today: `kind`, `bone` (mandatory), `a`, `b`; `from_dict` accepts exactly these four keys [V
 `core/mesh.py:134`]. Additive extension as **one nested optional value** instead of six flat fields, so impossible
@@ -888,10 +892,31 @@ Aufnahme berechtigt, oder hast du die Bewegung gemacht und Mirai sieht sie nicht
 jetzt von Anfang an an: Fehlen dir kurze Spitzen (Blinzeln der Wangen, schnelle Lippen)? Dann „Glätten“ aus und „Neu
 rechnen“.
 
-### 14.4 Slice 4 (Umriss): Kombinations-Korrektur
+### 14.4 Slice 4: „Kann ich reparieren, was nur im Zusammenspiel kaputtgeht?“ (ca. 25 Minuten, 2026-12-30)
 
-„Lächeln bei offenem Kiefer“ in der Pose formen; sie wirkt nur, wenn beides da ist; „Produkt“ und „Kleinster Wert“
-vergleichen.
+**Vorher:** Branch `claude/project-thread-dkyhsw` holen, Mirai starten, eine **Kopie** deiner Szene laden (Head_14 oder
+`Gollum_Head_09_angry_test`). Eine Szene mit einer Kombination hat Dateiformat 25, ältere Mirai-Stände öffnen sie nicht.
+
+1. **Stelle finden (5 min).** Zwei Ziele nehmen, die einzeln gut aussehen und zusammen nicht, zum Beispiel Nase rümpfen
+   und Brauen runter, oder in Head_09 „Target 2“ und „Target 5“. Beide auf 100 %. „Stauchung und Dehnung“ einschalten: Wo
+   ist das Paar deutlich blauer oder oranger als jedes Ziel allein?
+2. **Verknüpfen (3 min).** Bereich Modelling, „+ Neues Ziel“, Name zum Beispiel „Wut mit Zähnen“. Bereich **Rigging**, Abschnitt
+   **„Korrekturen: Ziel folgt“**, oben das neue Ziel wählen. Bei **„Folgt:“** das erste Ziel wählen, danach erscheint
+   **„und:“** für das zweite. Darunter steht die Rechnung, zum Beispiel „100 % × 100 % = 100 %“.
+3. **Formen (7 min).** Zurück nach **Modelling**, Modus 1, 2 oder 3. Beide Ausgangs-Ziele auf 100 % lassen, bei deinem
+   neuen Ziel „Bearbeiten“ (Tab) und die Stelle mit deinen normalen Werkzeugen reparieren. Zurück mit Tab.
+4. **Prüfen (3 min).** Einen der beiden Regler auf 0 schieben: Die Korrektur muss ganz verschwinden. Beide wieder hoch:
+   Sie kommt zurück. Dein neuer Regler ist grau, er folgt nur.
+5. **Regel vergleichen (3 min).** Beide Regler auf 50 %. „Produkt“ gibt 25 % Korrektur, „Kleinster Wert“ gibt 50 %.
+   Umschalten und hinsehen, welche Regel auf halbem Weg besser aussieht.
+6. **Mit dem Kiefer (2 min, wenn du magst).** Statt eines Ziels „Kiefer Öffnen“ wählen, dazu ein Lächeln. An der Wange
+   zieht heute schon der Kiefer zu wenig mit. Das ist ein Fehler der Gewichte, den eine Korrektur nur verdecken würde.
+7. **Abspielen (2 min).** Eine Animation oder Aufnahme mit beiden Bewegungen laufen lassen, danach speichern, neu laden,
+   noch einmal ansehen.
+
+**Was ich wissen möchte:** Bleibt das Reparierte beim Abspielen glaubwürdig, oder springt etwas hinein? Welche Regel
+nimmst du lieber? Läuft es auf deinem PC noch flüssig? Und die wichtigste Frage für den Fahrplan: Reichen ungefähr
+**zehn** solche Korrekturen für eine überzeugende Wut, oder verlierst du dich in Kombinationen?
 
 ### 14.5 Slice 5 (Umriss): Lücken auf Gollum, Rest-Ebene
 
@@ -1469,6 +1494,80 @@ a scene change; fixed.
 Head_14, the reference PC.
 
 **Open:** Manu's Praxistest §14.3b.
+
+---
+
+## 22. Slice 4 implementation note (2026-12-30)
+
+Built on branch `claude/project-thread-dkyhsw` (from `main` @ `6a6f55e` plus the docs commit `090c079`) after Manu's start
+signal „Würde jetzt mit Slice 2 starten“ (2026-12-30; slice 2 of the
+[anatomy roadmap](../research/ANATOMICAL_FACE_ANIMATION_2026-12-30.md) = this slice, its E-3). P-8 releases the Core part.
+No Artist verdict on §14.1–§14.3b is recorded; those slices are not treated as validated here.
+
+### 22.1 What was built
+
+- **Core (format 25)** as §5.5: `DriverSource`, `MorphDriver.second` / `combine` / `sources`, kind `morph`,
+  `DRIVER_COMBINE_RULES`. The freeze record is in [CORE_V1_FREEZE §7.1](CORE_V1_FREEZE.md). The Core refuses chains in both
+  directions and a target that follows itself; the app refuses them earlier with a German reason.
+- **Evaluation** (`mirai.morph_drivers`): `source_fraction` per source, `combined_weight` for the rule. A dead source gives
+  0 % and is named.
+- **Refresh:** `MorphDisplay.before_refresh` → `MorphController._weights_changed`. The flag `_reads_weights` keeps scenes
+  without a `morph` source at their old cost.
+- **Panel** („Folgt:“, „und:“, „Produkt“ / „Kleinster Wert“, the calculation now): Rigging → „Korrekturen: Ziel folgt“, and
+  the old single panel. Every choice is one Undo step.
+- **Preview (P-12):** the Face Mapping preview shows combination correctives with the previewed weights
+  (`previewed_weights`), still without storing anything.
+
+### 22.2 Differences from §5.5
+
+- **Refresh point.** Not one call at the end of `evaluate`, but before every refresh of the mix. That covers the slider,
+  solo, „Alle 0 %“, the timeline, load and the bake's Undo with one hook. A played frame re-derives up to three times
+  (jaw, targets, gaze); measured below.
+- **The C1 hold** needed no code: a `morph` source is a target of the same object, which the hold already keeps while a
+  morph track is live. Pinned by a test (no render mesh rebuilt during playback).
+- **LayerId remap also in Detach and the object mirror**, not only Attach: the same error class (`copy_layers`).
+- **Both sources may be targets**, so „nose wrinkle + brows down“ needs no jaw or lid.
+- `a` / `b` stay 0 / 1 in the app (stored, no control), as in AD-045 K5.
+- Found on the way: the panel font has no „‚ ‘ —“ and drew „?“; the follow combos now go through `latin1`.
+
+### 22.3 Measured [M] (container, headless, Head_09, 3001 vertices, 48 frames with jaw and five targets keyed)
+
+| Combination correctives | Re-deriving the driven weights (incl. the mix refresh) | Whole frame, median |
+|---|---|---|
+| 0 | 0.13 ms | 17.8 ms |
+| 1 | 0.39 ms | 18.8 ms |
+| 10 | 0.71 ms | 21.5 ms |
+| 30 | 1.37 ms | 22.0 ms |
+
+The first version rose faster than the number of correctives (7 to 14 ms at 30, under test load), because every source listed all targets
+of the mesh; it now asks for the one target. The whole frame is the app's frame without GL drawing; most of it is the wireframe's edge
+segments, as before this slice.
+
+**Not measured:** the reference PC.
+
+### 22.4 Tests
+
+`test_driver_combination_format` (40: round trip, unchanged text without the new parts, every malformed link, chains,
+Attach / Detach / mirror), `test_morph_combination` (11: both rules, every way a weight changes, shaped in the pose, timeline
+with the frame's own weights, dead source, copies, panel model), one preview test in `test_face_map_characters`, one mouse
+test in `test_gui_morph_follow_window` (real window). The „first unknown version“ pins moved 25 → 26. **Mutation checks, run
+by hand, all caught:** no refresh after a weight change, LayerIds not remapped, wrong rule, chains allowed, version not
+raised.
+**Whole suite** (`tests/` in parts, GL in its own process, `experiments/morph_lab/tests`): one failure, known on `main`
+before this slice (`test_interaction_structure::test_i_application_init_sets_only_non_modal_fields`, fields `_face_refresh`,
+`_face_map_own_controls`). Two parts ran before the last two small changes (panel font, the target lookup); the affected
+tests ran again afterwards.
+
+### 22.5 Limits
+
+- The corrective's shape is the artist's work; nothing is proposed or computed for it.
+- Two sources at most, no in-betweens, no chains.
+- The weight is linear in each source; „Produkt“ starts softly, „Kleinster Wert“ earlier, with a kink where the two cross.
+- A corrective can hide a weighting fault (the mid cheek does not follow the jaw, research §17.5); weights come first.
+- Correctives count against the 64 targets per object.
+- **Not tested:** Head_14 (not in Git), Manu's own take, the reference PC.
+
+**Open:** Manu's Praxistest §14.4.
 
 ## References
 

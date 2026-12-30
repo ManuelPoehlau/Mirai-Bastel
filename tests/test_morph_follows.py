@@ -177,7 +177,9 @@ def test_the_link_is_refused_on_the_view_and_the_options_name_every_source(d):
     jaw = _jaw_setup(app)
     labels = [label for label, _ in app.morph_driver_options()]
     # AD-048 §13: then the gaze kinds per linked eye bone
-    assert labels == ["Kiefer Öffnen", "Oberlid L", "Unterlid L"] + [f"{w} {side}" for side in "LR" for w in ("Blick Schläfe", "Blick Nase", "Blick hoch", "Blick runter")]
+    gaze = [f"{w} {side}" for side in "LR" for w in ("Blick Schläfe", "Blick Nase", "Blick hoch", "Blick runter")]
+    others = [f"‚{name}‘" for x, name, _, _ in app.morph_target_rows() if x != lid]  # AD-053 §5.5: then the other targets
+    assert others and labels == ["Kiefer Öffnen", "Oberlid L", "Unterlid L"] + gaze + others
     app._morph.select_target(lid)
     app.scene.selection.mode = V
     assert app.key_press(TAB)
@@ -285,7 +287,8 @@ def test_the_panel_models_show_the_link(d):
     row = next(r for r in st.rows if r.lid == lid)
     assert row.driven and row.follows == "‚Lid zu L‘ folgt Oberlid L (100 %)"
     assert st.follow_options[0] == ("—", None)
-    assert [label for label, _ in st.follow_options[1:]] == ["Oberlid L", "Unterlid L"] + [f"{w} {side}" for side in "LR" for w in ("Blick Schläfe", "Blick Nase", "Blick hoch", "Blick runter")]
+    others = [f"‚{r.name}‘" for r in st.rows if r.lid != lid]
+    assert [label for label, _ in st.follow_options[1:]] == ["Oberlid L", "Unterlid L"] + [f"{w} {side}" for side in "LR" for w in ("Blick Schläfe", "Blick Nase", "Blick hoch", "Blick runter")] + others
     app._morph.select_target(lid)
     assert mm.state(app).current_follow == "Oberlid L"
     assert bm.lid_panel_state(app).followers == "1 Korrektur-Target folgt"

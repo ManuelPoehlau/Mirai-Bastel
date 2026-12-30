@@ -14,11 +14,16 @@ from mirai.morph_targets import MAX_WEIGHT, MIN_WEIGHT
 from . import key_diamond
 from . import morph_model as mm
 from . import timeline_model as tm
+from .capture_model import latin1
 from .file_browser_model import ALL_FILTER, OBJ_FILTER
 
 _CURRENT = (1.0, 0.8, 0.43, 1.0)  # wie das Edit-Objekt im Outliner
 _PLAIN = (0.88, 0.9, 0.94, 1.0)
 _SLIDER_WIDTH = 130.0
+_SOURCE_WIDTH = 190.0  # a target's name must be readable in „Folgt:“ / „und:“
+#: in der Reihenfolge von `morph_drivers.COMBINE_WORDS`
+_COMBINE_HINTS = ("Beide Stärken malgenommen: 50 % und 50 % ergeben 25 % (setzt sanft ein)",
+                  "Die schwächere der beiden zählt: 50 % und 50 % ergeben 50 % (setzt früher ein)")
 
 
 class MorphPanel:
@@ -107,26 +112,60 @@ class MorphPanel:
             imgui.end_table()
 
     def _follow(self, st: mm.MorphPanelState, current: mm.MorphRow) -> None:
-        """AD-045 §6: „Folgt:“ des aktuellen Ziels - „—“ oder eine Quelle (Kiefer Öffnen, Ober- / Unterlid); jede Wahl ist
-        ein Undo-Schritt, nur an der Basis."""
-        imgui, app = self.imgui, self.app
-        imgui.text("Folgt:")
-        imgui.same_line()
-        imgui.set_next_item_width(_SLIDER_WIDTH)
-        imgui.begin_disabled(not st.can_lifecycle)
-        if imgui.begin_combo("##follow", st.current_follow):
-            for label, driver in st.follow_options:
-                picked = imgui.selectable(label, label == st.current_follow)[0]
-                self.layer._remember("morph_follow_option", label)
-                if picked and label != st.current_follow:
-                    app.set_morph_driver(driver, current.lid)
-                    self.layer.last_note = app.status_message
+        """AD-045 §6: „Folgt:“ des aktuellen Ziels - „—“ oder eine Quelle (Kiefer Öffnen, Ober- / Unterlid, Blick, ein
+        anderes Ziel). AD-053 §5.5: darunter „und:“ für eine zweite Quelle, dann die Regel und die Rechnung jetzt. Jede
+        Wahl ist ein Undo-Schritt, nur an der Basis."""
+        imgui = self.imgui
+        if st.follow_refusal is not None:
+            why = st.follow_refusal
+        else:
+            why = None if st.can_lifecycle else "nur an der Basis (Tab)"
+        self._source_combo("Folgt:", "follow", st.follow_options, st.current_follow, current, why,
+                           current.follows or "Das Gewicht folgt einem Lid, dem Kiefer, dem Blick oder einem anderen Ziel "
+                           "(Korrektur-Target; Strg+Z)")
+        if not st.second_options:
+            return
+        self._source_combo("und:", "second", st.second_options, st.current_second, current, why,
+                           "Zweite Quelle: die Korrektur wirkt nur, wenn beide Bewegungen da sind (Strg+Z)")
+        if not st.combine_options:
+            return
+        imgui.begin_disabled(why is not None)
+        for i, (word, link) in enumerate(st.combine_options):
+            if i:
+                imgui.same_line()
+            if imgui.radio_button(word, word == st.current_combine) and word != st.current_combine:
+                self._link(link, current.lid)
+            self.layer._remember("morph_combine", word)
+            if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+                imgui.set_tooltip(latin1(why or _COMBINE_HINTS[i]))
+        imgui.end_disabled()
+        if st.combination is not None:
+            imgui.text_disabled(st.combination)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("Zum Formen beide Quellen auf 100 % stellen: die Ansicht (Tab) zeigt das Ziel immer voll")
+
+    def _source_combo(self, text: str, kind: str, options, shown: str, current: mm.MorphRow, why, hint: str) -> None:
+        imgui = self.imgui
+        imgui.align_text_to_frame_padding()
+        imgui.text(text)
+        imgui.same_line(imgui.calc_text_size("Folgt:").x + 2 * imgui.get_style().item_spacing.x)
+        imgui.set_next_item_width(_SOURCE_WIDTH)
+        imgui.begin_disabled(why is not None)
+        if imgui.begin_combo(f"##{kind}", latin1(shown), imgui.ComboFlags_.height_large):
+            for i, (label, link) in enumerate(options):
+                picked = imgui.selectable(f"{latin1(label)}##{i}", label == shown)[0]
+                self.layer._remember(f"morph_{kind}_option", label)
+                if picked and label != shown:
+                    self._link(link, current.lid)
             imgui.end_combo()
         imgui.end_disabled()
-        self.layer._remember("morph_follow", current.lid)
+        self.layer._remember(f"morph_{kind}", current.lid)
         if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
-            imgui.set_tooltip("nur an der Basis (Tab)" if not st.can_lifecycle else
-                              current.follows or "Das Gewicht folgt einem Lid oder dem Kiefer (Korrektur-Target; Strg+Z)")
+            imgui.set_tooltip(latin1(why or hint))
+
+    def _link(self, link, lid) -> None:
+        self.app.set_morph_driver(link, lid)
+        self.layer.last_note = self.app.status_message
 
     def browse_obj(self) -> None:
         """„Aus OBJ ...“: der Datei-Browser (`gui.file_browser`); die Wahl wird ein Ziel (ein Undo-Schritt)."""
@@ -174,7 +213,7 @@ class MorphPanel:
         imgui.end_disabled()
         layer._remember("morph_weight", row.lid)
         if row.follows and imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
-            imgui.set_tooltip(f"{row.follows} - der Regler folgt nur („Folgt: —“ löst)")
+            imgui.set_tooltip(latin1(f"{row.follows} - der Regler folgt nur („Folgt: —“ löst)"))
         if row.driven:
             changed = False
         if changed and value != row.weight:

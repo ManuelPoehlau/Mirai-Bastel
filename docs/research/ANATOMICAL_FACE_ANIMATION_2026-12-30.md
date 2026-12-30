@@ -4,8 +4,10 @@
 **Status:** Untersuchung mit Empfehlung, **keine Entscheidung, kein Code geändert**. Offen sind E-1 bis E-7 (Abschnitt E),
 für den Start zählt nur E-1.
 **Nachtrag 2026-12-30:** Manu hat E-1 und E-2 freigegeben, nur für den ersten Slice. Er ist gebaut, siehe
-[§17](#17-umsetzungsstand-slice-1-stauchung-und-dehnung). E-3 bis E-7 und die Slices 2 bis 5 sind weiter offen. Der Text
-der Untersuchung ist unverändert.
+[§17](#17-umsetzungsstand-slice-1-stauchung-und-dehnung). Der Text der Untersuchung ist
+unverändert.
+**Zweiter Nachtrag 2026-12-30:** E-3 ist entschieden (Manu: „Würde jetzt mit Slice 2 starten“) und Slice 2 gebaut, siehe
+[§18](#18-umsetzungsstand-slice-2-kombinationskorrekturen). E-4 bis E-7 und die Slices 3 bis 5 sind weiter offen.
 **Auftrag:** Manu, 2026-12-30: Wie kann Mirai von Morph-Targets zu einer anatomisch geführten, auf andere Charaktere
 übertragbaren Gesichtsanimation kommen, ohne neu anzufangen?
 **Basis:** `main` @ `4d4e3f9` (2026-12-29).
@@ -518,3 +520,18 @@ wir zB auch später Textur Maps steuern, zusätzlicher Mehrwert“
 - **Idee für später, kein Bauauftrag:** Stauchung und Dehnung steuern Textur-Maps. Prozedurale Falten und
   LookDev-Änderungen gehörten ausdrücklich nicht zu Slice 1. Der Satz gibt keinen weiteren Slice frei, E-3 bis E-7 bleiben
   offen.
+
+## §18 Umsetzungsstand Slice 2: Kombinationskorrekturen
+
+**Gebaut 2026-12-30**, nach Manus Startsignal (E-3): „Ja, das kommt später. Würde jetzt mit Slice 2 starten“. „Das kommt
+später“ ist hier als Antwort auf die Idee mit den Textur-Maps (§17.9) gelesen.
+
+- **Was es ist:** Ein Korrektur-Ziel folgt zwei Bewegungen zugleich und wirkt nur, wenn beide da sind. Jede Quelle kann
+  Kiefer, Lid, Blick oder ein anderes Morph-Ziel sein. Verrechnet wird als „Produkt“ oder „Kleinster Wert“.
+- **Was es nicht ist:** Mirai formt keine Korrektur selbst, und es gibt keine Mitzieh-Regeln oder Grenzen (E-6, Slice 4).
+- **Technik, Messwerte, Grenzen:** [AD-053 §22](../architecture/AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md#22-slice-4-implementation-note-2026-12-30)
+  (dort heißt dieser Slice 4).
+- **Praxistest:** [AD-053 §14.4](../architecture/AD-053-PERFORMANCE-CAPTURE-PERFORMER-CHARACTER-SETS.md#144-slice-4-kann-ich-reparieren-was-nur-im-zusammenspiel-kaputtgeht-ca-25-minuten-2026-12-30),
+  etwa 25 Minuten. Die Frage aus dem Fahrplan steht dort am Ende: Reichen etwa zehn Kombinationen für überzeugende Wut?
+- **Reihenfolge an Mund und Wange:** Zuerst die Kiefer-Gewichte der Wange (§17.5), dann Korrekturen. Sonst verdeckt eine
+  Korrektur einen Fehler der Gewichte.
