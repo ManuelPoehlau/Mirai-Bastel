@@ -99,11 +99,15 @@ def calibrate(points: np.ndarray, matrices: np.ndarray, resolution, neutral_rows
     return k, _align(neutral, base)
 
 
+def aligned(points_norm: np.ndarray, matrix: np.ndarray, resolution, k: float, neutral: np.ndarray) -> np.ndarray:
+    """(468, 3) one frame in the neutral's space: head motion out, the jaw's opening kept."""
+    return _align(_unproject(points_norm, matrix, tuple(int(v) for v in resolution), k), neutral)
+
+
 def frame(points_norm: np.ndarray, matrix: np.ndarray, resolution, k: float, neutral: np.ndarray) -> Frame:
     """One frame against the stored calibration."""
     _C, T, mandible = _canon()
-    res = tuple(int(v) for v in resolution)
-    S = _align(_unproject(points_norm, matrix, res, k), neutral)
+    S = aligned(points_norm, matrix, resolution, k, neutral)
     angle, R, t = jaw_split.estimate(neutral, S, mandible)
     residual = S
     if angle > 0.0:

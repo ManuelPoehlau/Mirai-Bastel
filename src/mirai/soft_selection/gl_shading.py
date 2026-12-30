@@ -227,17 +227,18 @@ class GLSoftShadingOverlay(GLTriangleOverlay):
             pending["indices"] = True
             pending["colors"] = None
             moved = True
-        rows = heat.take_color_rows()
-        if rows is None:
-            pending["colors"] = None
-        elif rows and pending["colors"] is not None:
-            pending["colors"].extend(rows)
         if cage is None and heat.position_revision != self._heat_position_revision:
             moved = True
         if moved or self._heat_positions is None:
             self._heat_position_revision = heat.position_revision
             self._heat_positions = np.ascontiguousarray(heat.positions(cage), dtype=np.float32)
             pending["positions"] = True
+        # after the positions: a heat may colour by the form it was just placed on (`strain.StrainHeat`)
+        rows = heat.take_color_rows()
+        if rows is None:
+            pending["colors"] = None
+        elif rows and pending["colors"] is not None:
+            pending["colors"].extend(rows)
 
     def _cage_moved(self) -> bool:
         cage = self._cage_source() if self._cage_source is not None else None
@@ -404,8 +405,14 @@ class GLSoftShadingOverlay(GLTriangleOverlay):
         gl.glEnable(gl.GL_BLEND)
         gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA)
         gl.glDepthMask(gl.GL_FALSE)
+        # at rest the surface is placed through its own model matrix, this through the camera's: equal to a rounding,
+        # which flickers through without a step towards the eye (2026-12-30; posed surfaces are pushed back anyway)
+        gl.glEnable(gl.GL_POLYGON_OFFSET_FILL)
+        gl.glPolygonOffset(-1.0, -1.0)
         gl.glBindVertexArray(self._heat_gl[0])
         gl.glDrawElements(gl.GL_TRIANGLES, self._heat_gl_size[1], gl.GL_UNSIGNED_INT, 0)
+        gl.glPolygonOffset(0.0, 0.0)
+        gl.glDisable(gl.GL_POLYGON_OFFSET_FILL)
         gl.glBindVertexArray(was.value)
         gl.glDepthMask(gl.GL_TRUE)
         if not blend_was_enabled:

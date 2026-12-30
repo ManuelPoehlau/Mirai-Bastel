@@ -268,6 +268,9 @@ class AreaPanel:
         else:
             self.layer.capture.draw()  # AD-053 slice 3: no room, always drawn
 
+    def _strain(self) -> None:
+        self.layer.strain.draw()
+
     def _video(self) -> None:
         panel = self.layer.likeness
         if lm.state(self.app).has_camera:

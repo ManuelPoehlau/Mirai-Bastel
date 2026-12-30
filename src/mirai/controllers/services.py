@@ -460,12 +460,12 @@ class AppServices:
             self._app._animation.manual_edit(channel)
 
     def set_weight_heat(self, heat) -> None:
-        """Give the shading overlay the Weight Room's heatmap (None clears it). Reason for the member (Application
-        split step 2, 2026-12-09): the Weight Room sets and clears it when it opens and closes; the overlay sink
-        stays in `Application` (AD-027 §3.4)."""
-        overlay = self._app._soft_shading_overlay
-        if overlay is not None and hasattr(overlay, "set_heat"):
-            overlay.set_heat(heat)
+        """Give the shading overlay a room's heatmap (None clears it). Reason for the member (Application split step 2,
+        2026-12-09): the Weight Room sets and clears it when it opens and closes; the overlay sink stays in
+        `Application` (AD-027 §3.4), which shows the strain colours in its place while they are on
+        (`StrainController.heat_for`)."""
+        self._app._strain.room_heat = heat
+        self._app._push_heat()
 
     def likeness_changed(self, index: int, *, distance: float | None = None) -> None:
         """A Likeness Room setter changed camera `index` (lens, clip or photo; `distance` additionally for a dolly

@@ -22,17 +22,18 @@ class Section:
 
 
 _CAMERAS = Section("cameras", "Kameras", False)
+_STRAIN = Section("strain", "Stauchung und Dehnung", False)  # deformation diagnostics: where the surface is changed
 SECTIONS: dict[str, tuple[Section, ...]] = {
-    MODELLING: (Section("brush", "Brush Mode"), Section("morph_shape", "Morph-Ziele formen"), _CAMERAS,
+    MODELLING: (Section("brush", "Brush Mode"), Section("morph_shape", "Morph-Ziele formen"), _STRAIN, _CAMERAS,
                 Section("photo", "Fotoreferenz", False), Section("mesh", "Mesh und UV-Prüfung", False),
                 Section("goz", "GoZ", False)),
     RIGGING: (Section("chain", "Knochen-Kette"), Section("bone", "Aktueller Knochen"),
               Section("lid_setup", "Lider einrichten", False), Section("jaw_setup", "Kiefer einrichten", False),
               Section("follow", "Korrekturen: Ziel folgt", False), _CAMERAS),
-    SKINNING: (Section("weight", "Gewichte malen"), Section("skin", "Gewichte aus der Auswahl"), _CAMERAS),
+    SKINNING: (Section("weight", "Gewichte malen"), Section("skin", "Gewichte aus der Auswahl"), _STRAIN, _CAMERAS),
     ANIMATION: (Section("jaw", "Kiefer"), Section("lids", "Lider"), Section("gaze", "Blick"),
                 Section("morph_weights", "Morph-Gewichte"), Section("face_map", "Gesicht zuordnen", False),
-                Section("performer", "Darsteller", False), Section("capture", "Aufnahme", False), _CAMERAS,
+                Section("performer", "Darsteller", False), Section("capture", "Aufnahme", False), _STRAIN, _CAMERAS,
                 Section("video", "Video und Face Mesh", False)),
     LOOKDEV: (Section("lookdev", "Studio, Licht, Material"), Section("eye_look", "Augen-Look", False),
               Section("paint", "Bemalen", False), _CAMERAS, Section("lens", "Objektiv", False)),

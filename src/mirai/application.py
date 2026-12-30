@@ -170,6 +170,8 @@ from .controllers.likeness import LikenessSession, mm_text as _mm_text, sensor_s
 from .controllers import likeness as likeness_ctl
 from .controllers.likeness_room import LikenessRoom
 from .controllers.performer_room import PerformerHost, PerformerRoom
+from .controllers.strain import StrainController, StrainHost
+from .capture.source import capture_layers
 from .controllers import likeness_marks_tool
 from . import likeness_points
 from .controllers.lookdev_room import LookdevRoom
@@ -525,6 +527,11 @@ def _hand_over_eye_tier(closing: dict, other: dict) -> None:
     closing["tier"] = "full"
 
 
+#: the performer's face beside the head: a quiet grey, the coloured lines carry the statement (`PROVISIONAL`)
+STRAIN_WIRE_RGBA = (0.62, 0.64, 0.68, 0.55)
+STRAIN_WIRE_HIDDEN_RGBA = (0.62, 0.64, 0.68, 0.12)
+
+
 class Application:
     """Window-unabhängiger Produktions-Orchestrator."""
 
@@ -806,6 +813,15 @@ class Application:
             face_mesh=lambda: self._face_mesh, seek_seconds=self._performer_seek,
             video_range_seconds=self._performer_lane_range))
         self._performer_overlays = None  # (tracked wire, rebuilt wire, gap points) while the room is open
+        # Deformation diagnostics (docs/research/ANATOMICAL_FACE_ANIMATION_2026-12-30.md §17): the stretch / compression
+        # colours and the face lines; view state only
+        self._strain = StrainController(self._services, StrainHost(
+            shown_cage=lambda: self._shown_cage(), morph_view=lambda: self._morph.view, mapped=self._strain_mapped,
+            face_mesh=lambda: self._face_mesh, profile=self._face_map.current_profile, capture_of=self._strain_capture_of,
+            frame=lambda: self._animation.frame, settings=lambda: self._animation.settings(),
+            show_frame=self._strain_show_frame, pause=lambda: self.pause_animation(), blocked=self._strain_blocked,
+            push_heat=lambda: self._push_heat()))
+        self._strain_overlays = None  # (the performer's wire, the lines) while the lines are on
         # AD-053 slice 3: the capture import (the performer room's whole-take solve on a worker of its own; one
         # AnimationCommand through the animation controller) and the video ↔ timeline sync (§5.8)
         self._capture = CaptureController(self._services, CaptureHost(
@@ -968,6 +984,8 @@ class Application:
         self._likeness_room.release_video(status=False)  # AD-047 §6; §16: a file names its own
         self.remove_face_mesh(status=False)  # AD-050 §5: likewise
         self._performer_detach()  # AD-053: the room stays open (not scene data); its overlays move to the new viewport
+        self._strain_detach()
+        self._strain.reset()
         self._likeness_room.session.reset()  # Q-LC-3: the cameras belong to the scene; a file brings its own (`view.likeness`)
         self._lookdev.clear()  # its session materials belong to the objects that go
         self.paint.clear()  # AD-037: every object is new
@@ -2082,6 +2100,94 @@ class Application:
             rebuilt.set_positions(view.rebuilt)
         if room.gaps_on:
             points.set_bins(view.rebuilt, view.point_bins)
+
+    # -- deformation diagnostics (docs/research/ANATOMICAL_FACE_ANIMATION_2026-12-30.md §17) -------------------------------
+
+    @property
+    def strain(self) -> StrainController:
+        """The stretch / compression colours and the face lines (read and switched by the panel and the graph)."""
+        return self._strain
+
+    def _push_heat(self) -> None:
+        overlay = self._soft_shading_overlay
+        if overlay is not None and hasattr(overlay, "set_heat"):
+            overlay.set_heat(self._strain.heat_for(self._strain.room_heat))
+
+    def _strain_mapped(self):
+        """(derived, target, object id) of the Face Mapping's last build; None before one."""
+        room = self._face_map
+        derived, target, mapping = room.derived, room.target, room.mapping
+        if derived is None or target is None or mapping is None or len(derived.outer) != len(target.vids):
+            return None
+        return derived, target, mapping.object_id
+
+    def _strain_capture_of(self, asset):
+        for _layer, source in reversed(capture_layers(self.scene.animation)):
+            if source.take_name == asset.path.name and source.take_sha256 == self._capture.take_sha256(asset):
+                return source
+        return None
+
+    def _strain_blocked(self) -> str | None:
+        if self._morph.view is not None:
+            return "Verlauf messen: nicht, während ein Morph-Ziel bearbeitet wird"
+        if self._face_map.open:
+            return "Verlauf messen: erst \"Gesicht zuordnen\" schließen (der Raum zeigt eine Vorschau)"
+        if self._services.weight_stroking:
+            return "Verlauf messen: nicht während eines Pinselstrichs"
+        return None
+
+    def _strain_show_frame(self, frame: int) -> None:
+        """A timeline frame evaluated up to the shown cage, without drawing it and without moving a synced video."""
+        self._animation.follow(frame)
+        self._objects.sync_gaze()
+        self.skin.refresh()
+        self.morph.refresh()
+        self.viewport.sync_cage()
+
+    def strain_under_pointer(self) -> tuple[float, float] | None:
+        """(strongest, weakest) change of length at the hovered vertex, edge or face; None = nothing hovered."""
+        strain, hovered, mesh = self._strain, self._hovered_of_mode(), self.scene.mesh
+        if not strain.on or hovered is None:
+            return None
+        if isinstance(hovered, EdgeId):
+            return strain.heat.at(mesh.edge_vertices(hovered))
+        return strain.heat.at(mesh.face_vertices(hovered) if isinstance(hovered, FaceId) else (hovered,))
+
+    def _strain_draw(self) -> None:
+        strain = self._strain
+        if not strain.lines_on:
+            self._strain_detach()
+            return
+        if self._strain_overlays is None:
+            if self._face_mesh_overlay_type is None:
+                return
+            from viewport.gl_strain_lines import GLStrainLines
+
+            from .controllers.performer_room import face_edges
+
+            wire = self._face_mesh_overlay_type()  # no source of its own: it stands in the head's object space
+            wire.set_topology(face_edges(), 468)
+            wire.visible_rgba, wire.hidden_rgba = STRAIN_WIRE_RGBA, STRAIN_WIRE_HIDDEN_RGBA
+            overlays = [wire, GLStrainLines()]
+            for overlay in overlays:
+                self.viewport.add_overlay(overlay)
+            self._strain_overlays = (*overlays, None)
+        wire, lines, seen = self._strain_overlays
+        if seen == strain.revision:
+            return
+        drawn, face = strain.drawn()
+        lines.set_lines(*drawn)
+        wire.visible = face is not None
+        if face is not None:
+            wire.set_positions(face)
+        self._strain_overlays = (wire, lines, strain.revision)
+
+    def _strain_detach(self) -> None:
+        overlays, self._strain_overlays = self._strain_overlays, None
+        for overlay in (overlays or ())[:2]:
+            if self.viewport is not None:
+                self.viewport.remove_overlay(overlay)
+            overlay.release()
 
     # -- AD-047 §16: the video, the face mesh and the performer room in the scene file -------------------------------
 
@@ -8650,11 +8756,14 @@ class Application:
             self._animation.tick(delta_t)  # AD-046 §12.2: playback (one bool check when idle), before the gaze
             self._objects.sync_gaze()
             self._push_region_tints()
+            self._strain.before_sync()
             # skin first: the morph stage keeps its surface while a later stage (skin, SubD) reads it
             self.surface_chain.want(self.face_map_preview, self.face_map_preview.wants_surface())
             self.skin.refresh()
             self.morph.refresh()
             self.viewport.sync()
+            self._strain.after_sync()
+            self._strain_draw()
             if self._lookdev.open and self.viewport.shading == "lookdev":
                 self._lookdev.quality_step(delta_t, self._quality_held())  # AD-040 §3.2: after the refreshes, so the signature sees this tick
 
@@ -8676,6 +8785,8 @@ class Application:
         self._likeness_room.release_video(status=False)
         self.remove_face_mesh(status=False)
         self._performer_detach()
+        self._strain_detach()
+        self._strain.shutdown()
         self._performer.shutdown()
         self._capture.shutdown()
         chain = self._skeleton.chain

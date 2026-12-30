@@ -20,6 +20,7 @@ from typing import Callable
 from . import area_model as am
 from . import outliner_model as om
 from . import theme
+from . import strain_model as sm
 from . import timeline_model as tm
 from . import video_lane_model as vlm
 from . import zone_layout as zl
@@ -205,6 +206,7 @@ class ImguiLayer:
         self.window, self.app = window, app
         self.areas = am.AreaState(areas)  # AD-030 §16: Arbeitsbereiche statt Knopfreihe und Reiter (`main.make_gui`: an)
         self.area_panel = None
+        self.strain = None  # der Abschnitt „Stauchung und Dehnung“ und das Fenster „Verlauf“
         self.services = services
         self.menus = None
         self.goz = None
@@ -316,6 +318,9 @@ class ImguiLayer:
         from .video_lane_panel import VideoLanePanel
 
         self.video_lane = VideoLanePanel(imgui, self.app, self)
+        from .strain_panel import StrainPanel
+
+        self.strain = StrainPanel(imgui, self.app, self)
         from .area_panel import AreaPanel
 
         self.area_panel = AreaPanel(imgui, self.app, self)
@@ -573,15 +578,16 @@ class ImguiLayer:
         video_lane = self.video_lane is not None and vlm.visible(self.app)
         # AD-046 §16: the track list above the strip (and the video lane); the zones end above it
         tracks_h = self.timeline.tracks_height(h) if timeline else 0.0
-        self.lane_inset = tm.zone_bottom_inset(0.0, timeline, video_lane, tracks_h)
-        left, right = zl.zone_rects(w, h, max(row_bottom, float(inset_top)) + 4.0,
-                                    tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane, tracks_h),
+        # the face lines' course stands on top of them, on the scrub slider's axis
+        course = timeline and areas and self.app.strain.lines_on
+        self.lane_inset = sm.graph_inset(tm.zone_bottom_inset(0.0, timeline, video_lane, tracks_h), course)
+        bottom = tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane, tracks_h)
+        zones_bottom = sm.graph_inset(bottom, course)
+        left, right = zl.zone_rects(w, h, max(row_bottom, float(inset_top)) + 4.0, zones_bottom,
                                     self.open_panel, (areas or bool(listed)) and self.zone.open)
         self.zone_rect_now = {"left": left, "right": right}
         if self.app.face_map_open:  # AD-051 §5: the inset sits in the free corner, right of the Outliner
-            self.app.set_face_map_inset_offset(0.0 if left is None else left[0] + left[2],
-                                               tm.zone_bottom_inset(float(inset_bottom), timeline, video_lane,
-                                                                    tracks_h))
+            self.app.set_face_map_inset_offset(0.0 if left is None else left[0] + left[2], zones_bottom)
         self._drawn = set()
         if left is not None:
             rects.append(self._zone_window("Outliner", left, self._left_zone))
@@ -595,6 +601,8 @@ class ImguiLayer:
         if tracks_h:
             rects.append(self._zone_window("Spuren", tm.tracks_rect(w, h, float(inset_bottom), video_lane, tracks_h),
                                            self.timeline.draw_tracks))
+        if course:
+            rects.append(self._zone_window("Verlauf", sm.graph_rect(w, h, bottom), self.strain.draw_graph))
         if self.paint is not None and self.app.paint_room_open:
             rects.extend(self.paint.extra_rects)  # AD-037 §14: the import card (a floating window)
         # AD-037 §14: the picker's thumbnails live while the room is open. They are freed after the render: the frame that

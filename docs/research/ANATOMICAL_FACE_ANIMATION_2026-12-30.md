@@ -3,6 +3,9 @@
 **Datum:** 2026-12-30
 **Status:** Untersuchung mit Empfehlung, **keine Entscheidung, kein Code geändert**. Offen sind E-1 bis E-7 (Abschnitt E),
 für den Start zählt nur E-1.
+**Nachtrag 2026-12-30:** Manu hat E-1 und E-2 freigegeben, nur für den ersten Slice. Er ist gebaut, siehe
+[§17](#17-umsetzungsstand-slice-1-stauchung-und-dehnung). E-3 bis E-7 und die Slices 2 bis 5 sind weiter offen. Der Text
+der Untersuchung ist unverändert.
 **Auftrag:** Manu, 2026-12-30: Wie kann Mirai von Morph-Targets zu einer anatomisch geführten, auf andere Charaktere
 übertragbaren Gesichtsanimation kommen, ohne neu anzufangen?
 **Basis:** `main` @ `4d4e3f9` (2026-12-29).
@@ -349,3 +352,157 @@ Das größte Risiko ist nicht die Technik, sondern zu viel davon.
 - [Blender Studio: Procedural Wrinkles](https://studio.blender.org/blog/procedural-wrinkles/)
 - [Disney Research 2022: Local Anatomically-Constrained Retargeting](https://studios.disneyresearch.com/2022/07/24/local-anatomically-constrained-facial-performance-retargeting), nur die Kurzfassung gelesen: Übertragung von Mensch zu Mensch
 - Testaufnahme: [Multiface](https://github.com/facebookresearch/multiface), Meta Platforms (Wuu u. a. 2022), CC BY-NC 4.0
+
+## §17 Umsetzungsstand Slice 1: Stauchung und Dehnung
+
+**Stand 2026-12-30.** Gebaut auf `claude/project-thread-b6zluy` (Basis `main` @ `496df2b`). Freigabe durch Manu am selben
+Tag: E-1 (Ansicht zuerst) und E-2 (Morph-Targets bleiben die Grundlage), „ONLY to the first implementation slice“.
+**Offen: Manus Praxistest (§17.8).** Danach entscheidet Manu, ob und wie es weitergeht.
+
+### 17.1 Was gebaut wurde
+
+Ein zugeklappter Abschnitt „Stauchung und Dehnung“ in Modelling, Skinning und Animation:
+
+- **Farben zeigen:** färbt das gerade bearbeitete Objekt. Blau ist gestaucht, Hellgrau unverändert, Orange gedehnt.
+  Dazu ein Regler „Volle Farbe ab“ (5 bis 100 %, Start 30 %), der Vergleich „Ruheform“ oder „Diese Form“, die Fläche
+  über der Schwelle, das stärkste Hundertstel und der Wert unter dem Mauszeiger.
+- **Gesichtslinien:** 14 Linien (Mundring oben und unten; Mundwinkel-Kiefer, Wange-Kiefer, Lächeln, Nasenfalte und Stirn
+  je rechts und links; Brauen zusammen; Kinn) auf Gollum und auf dem Darstellergesicht daneben, in derselben Farbskala.
+  Eine Tabelle nennt die Längenänderung beider Gesichter.
+- **Verlauf:** Kurve der gewählten Linie über der Zeitleiste, Darsteller violett, Gollum grün. Klicken oder Ziehen setzt
+  das Bild. „Verlauf messen“ rechnet Gollums Kurve einmal über die ganze Zeitleiste. Nach einer Änderung an Gewichten,
+  Form oder Keys bleibt die alte Kurve gestrichelt als „vorher“ stehen.
+
+Nichts davon ändert Geometrie, Morph-Gewichte, Rig, Undo-Verlauf oder Szenendatei. Es gibt keine automatische Korrektur,
+kein neues Format und keine Änderung am Core. Beim Laden einer Szene ist alles aus.
+
+### 17.2 Was wiederverwendet wurde
+
+| Vorhanden | Wofür |
+| --- | --- |
+| Farbanzeige der Gewichte (`WeightHeat`, `gl_shading`) | Farben auf Netz und SubD-Fläche. `StrainHeat` ist eine Unterklasse. |
+| `SurfacePositions` (die Fläche nach Morph, Kiefer, Lidern und Skelett) | die gemessene Form |
+| Gesicht zuordnen (`derived.fit`) | Lage der Linien auf Gollum |
+| Darsteller und Aufnahme-Ebene (AD-053) | Punkte und Zeitbezug des Darstellergesichts |
+| Bereiche, Zeitleiste und Panel-Bausteine (AD-030 §16) | Bedienung |
+
+Neu: `src/mirai/strain.py` (Messung), `strain_lines.py` (Linien), `controllers/strain.py` (Ablauf),
+`src/viewport/gl_strain_lines.py` (Linien zeichnen), `src/gui/strain_model.py` und `strain_panel.py`.
+
+Nebenbei behoben: Die Farbanzeige flackerte in Ruheform, weil sie mit der Haut darunter auf gleicher Tiefe lag. Das betraf
+auch den Gewichte-Raum.
+
+### 17.3 Wie gerechnet wird
+
+Jedes Dreieck der Ruheform wird mit demselben Dreieck in der aktuellen Pose verglichen. Daraus folgen die stärkste und die
+schwächste Längenänderung in der Fläche, egal in welche Richtung die Kanten laufen (die Hauptdehnungen des
+Deformationsgradienten). Je Punkt gilt das flächengewichtete Mittel der angrenzenden Dreiecke. Gefärbt wird die stärkere
+der beiden Änderungen: +100 % heißt doppelt so lang, −50 % halb so lang.
+
+- Verschieben und Drehen ergibt 0, die Kamera spielt keine Rolle.
+- Gleichmäßiges Vergrößern zählt als Dehnung, das ist gewollt.
+- Entartete Dreiecke zählen nicht mit. Ein Punkt ganz ohne Wert wird dunkel gefärbt, nicht neutral.
+- Passt die gemerkte Vergleichsform nicht mehr zum Netz, wird sie verworfen und wieder gegen die Ruheform verglichen.
+
+Eine Gesichtslinie ist ein Zug aus Strecken zwischen festen Punkten auf der Haut. Ihr Wert ist Länge jetzt durch Länge in
+Ruhe, für jedes Gesicht gegen die eigene Ruheform.
+
+### 17.4 Gemessen und abgeleitet
+
+| Aussage | Art |
+| --- | --- |
+| Längen- und Flächenänderung der Haut gegen die Ruheform | gemessen, geometrisch |
+| Wo eine Linie auf Gollum liegt | abgeleitet aus der Gesichtszuordnung. Linien, deren Punkte zu weit weg oder auf der falschen Lippe landen, melden das und bekommen keinen Wert. |
+| Welcher Muskel eine Änderung verursacht | **nicht gemessen.** Gleiche Dehnung heißt nicht gleicher Muskel, und die Namen der Linien beschreiben nur ihre Lage. |
+| Ob eine kräftige Farbe ein Fehler ist | **nicht gemessen.** Das beurteilt Manu. |
+
+### 17.5 Prüfstein Kiefer und Wange
+
+`Gollum_Head_09`, Morph-Gewichte auf 0, volle Farbe ab 30 %. Anteile beziehen sich auf die ganze Kopfoberfläche:
+
+| Pose | über 30 % gedehnt | über 30 % gestaucht | stärkstes Hundertstel |
+| --- | --- | --- | --- |
+| neutral | 0 % | 0 % | 0 / 0 |
+| Kiefer 50 | 0,5 % | 0,0 % | +23 % / −21 % |
+| Kiefer 100 | 4,0 % | 3,4 % | +58 % / −50 % |
+| Kiefer 100 und „Target 1“ 100 | 5,9 % | 4,2 % | +60 % / −52 % |
+
+![Oben Gollum ohne, unten mit Ansicht: neutral, Kiefer 50, Kiefer 100, Kiefer 100 mit Target 1](anatomical_face_assets_2026-12-30/kiefer_wange.jpg)
+
+Bei offenem Kiefer liegt ein geschlossenes orangefarbenes Feld auf der Wange, vom Mundwinkel bis zur Kieferkante. Blau sitzt
+unter dem Kiefer am Hals. Im normalen Bild darüber ist dieses Feld kaum zu erkennen.
+
+Mit der Multiface-Testaufnahme (1689 Bilder, 564 davon gemessen) bestätigt der Weg durch die App die Untersuchung:
+
+| Linie | Gleichlauf Darsteller und Gollum (Korrelation) | übliche Spanne (ohne die äußersten 2 % der Bilder je Seite) |
+| --- | --- | --- |
+| Mundring oben / unten | 0,95 / 0,93 | |
+| Lächeln, Nasenfalte, Brauen, Stirn, Kinn | 0,63 bis 0,87 | |
+| Wange-Kiefer rechts / links | 0,36 / 0,23 | Mensch −5 bis +6 %, Gollum −1 bis +26 % |
+| Mundwinkel-Kiefer rechts / links | 0,10 / 0,08 | Mensch −9 bis +20 %, Gollum −3 bis +38 %, Spitze +50 % |
+
+Beim Öffnen bleibt die Länge der Wange beim Darsteller fast gleich, bei Gollum wird sie deutlich gezogen. Wegen der Lizenz liegen die
+Bilder dieser Aufnahme nicht im Git.
+
+### 17.6 Leistung
+
+Container mit Software-Grafik, `Gollum_Head_09`, Median. Zeichenzeiten sind dort nur untereinander vergleichbar.
+
+| Zustand | Aktualisieren | Zeichnen |
+| --- | --- | --- |
+| Bildwechsel, alles aus | 9,9 ms | 65 ms |
+| Bildwechsel, Farben | 11,6 ms | 65 ms |
+| Bildwechsel, Farben und Linien | 13,0 ms | 77 ms |
+| Bildwechsel, dazu Verlauf mit zwei Kurven | 11,3 ms | 67 ms |
+| Stillstand, alles aus / alles an | 0,5 / 0,9 ms | 44 / 54 ms |
+
+- Die Streuung zwischen zwei Läufen liegt bei etwa 2 ms beim Aktualisieren und 10 ms beim Zeichnen.
+- Die Farbrechnung kostet 0,9 bis 1,1 ms je Bild. Die 0,35 ms der Untersuchung galten nur für die Dehnungsrechnung. Dieser
+  Teil allein braucht jetzt 0,44 ms, dazu kommen Mitteln auf die Punkte und Einfärben.
+- Die Ruheform wird einmal vorbereitet. Gerechnet wird nur, wenn sich Form, Vergleich oder Regler ändern.
+- „Verlauf messen“ brauchte 8 bis 10 s für 564 Bilder, in kleinen Stücken, das Fenster bleibt bedienbar.
+- **Referenz-PC (Q9550, GeForce 9800 GTX): nicht gemessen.** Der Abschnitt zeigt „Rechenzeit je Bild“, damit Manu den Wert
+  dort ablesen kann.
+
+### 17.7 Grenzen
+
+- `Gollum_Head_14` liegt nicht im Repo und ist ungetestet.
+- Die Linien brauchen die Gesichtszuordnung. Sie wird nicht gespeichert, deshalb muss „Gesicht zuordnen“ einmal je Sitzung
+  geöffnet werden (11 bis 17 s im Container, 59 s auf dem Referenz-PC laut AD-051).
+- Der Vergleich mit dem Darsteller braucht eine importierte Aufnahme (AD-053 Slice 3) und den geladenen Take.
+- Linien lassen sich nicht frei zeichnen. Liegt eine falsch, wird die Zuordnung korrigiert.
+- Bei SubD gehören die Farben zum Grundnetz und werden auf die glatte Fläche übertragen.
+- Umgestülpte Dreiecke werden nicht eigens erkannt, gemessen werden nur Längen.
+- Eine Linie misst Strecken zwischen Punkten, keine Falten dazwischen.
+- Regler ohne Keys gehen in „Verlauf messen“ mit ihrem jetzigen Wert ein.
+- „Diese Form“ gilt nur für die Sitzung und wird beim Wechsel des Objekts oder der Morph-Ansicht verworfen.
+- Die Tönung der Gesichtsregionen scheint leicht durch die Farben. In „Alte Anordnung“ gibt es den Abschnitt nicht.
+- Andere Figuren als Gollum sind für die Linien nicht vorgesehen. Die Farben laufen auf jedem Netz.
+
+### Tests
+
+Neu: `test_strain.py` (künstliche Stauchung, Dehnung, Ruhe, Drehung, entartete Dreiecke, Farbklassen, Wechsel der
+Vergleichsform), `test_strain_lines.py`, `test_strain_app.py`, `test_gui_strain_model.py` und `test_gui_strain_window.py`
+(echtes Fenster, Bedienung mit der Maus, Farben im Bild, kein Flackern, kein Undo-Schritt). Ganze Testreihe am 2026-12-30 im
+Container: ein Fehler, `test_interaction_structure.py::test_i_application_init_sets_only_non_modal_fields`. Er besteht
+ohne diese Änderung genauso (`_face_refresh`, `_face_map_own_controls`) und wurde nicht angefasst.
+
+### 17.8 Praxistest für Manu (etwa 25 Minuten)
+
+Arbeite mit einer **Kopie** deiner Szene, am besten von `Gollum_Head_14`.
+
+1. **Farben (5 min).** Bereich Skinning, Abschnitt „Stauchung und Dehnung“ aufklappen, „Farben zeigen“ an. In Ruhe muss der
+   Kopf hellgrau sein. Dann den Kiefer langsam bis 100 öffnen und am Schluss einen Ausdruck dazunehmen. Frage: Zeigen dir
+   die Farben eine Stelle, die dir vorher nicht aufgefallen ist?
+2. **Rechenzeit (1 min).** Unten im Abschnitt „Rechenzeit je Bild“ ablesen und mir die Zahl schreiben. Ruckelt der
+   Kieferregler mit Farben mehr als ohne?
+3. **Damit arbeiten (10 min).** Kiefer offen lassen, „Gewichte malen“ öffnen und die Kiefer-Gewichte an der Wange weicher
+   auslaufen lassen. Die Farben bleiben dabei an und ändern sich mit jedem Strich. Willst du die Gewichte selbst sehen,
+   schalte „Farben zeigen“ kurz aus. Frage: Wird das orange Feld gleichmäßiger, und sieht die Wange dann auch ohne Farben besser aus?
+4. **Linien (5 min).** „Gesicht zuordnen“ einmal öffnen, warten, schließen. Dann „Gesichtslinien“ an. Liegen die Linien auf
+   Gollum an sinnvollen Stellen? Mit einer importierten Aufnahme steht dein Gesicht daneben.
+5. **Verlauf (4 min).** Zeile „Mundwinkel-Kiefer rechts“ anklicken, „Verlauf messen“, dann in der Kurve auf eine Spitze
+   klicken. Frage: Findest du so schneller das Bild, an dem Gollum anders zieht als du?
+
+**Die entscheidende Frage:** Hilft dir die Ansicht, Verformungsfehler zu finden und zu beheben, die du sonst schwer sehen
+oder verstehen würdest? Wenn nein, bleibt sie ein kleiner Schalter, und wir bauen darauf nicht weiter.
