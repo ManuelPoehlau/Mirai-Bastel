@@ -711,7 +711,10 @@ asked for and none is written. No Core or format change, nothing saved, no Undo 
   (`meshes_only`: no wire, selection, gizmo or backdrop photo in the picture). Afterwards the frame, the SubD view, the
   backdrop and the room's quality are as before. Values changed by hand without a key are lost, as after any scrub (D2).
 - **LookDev quality** (`LookdevRoom.offline`): the tier Hoch for every picture, since Auto could change the tier in the
-  middle; „Fein“ = the room's idle frame with all its samples (AD-040 §15.3 / §15.4).
+  middle; „Fein“ = the room's idle frame with all its samples (AD-040 §15.3 / §15.4), without the idle ceiling's drops.
+  Fill and rim are occluded only there (AD-040 §15.17, „Nur in Ruhe“), not in the normal playblast. **Fixed 2026-12-31**
+  (Manu: „das rimlight bei verfeinertem Playbast flackert extrem“): when two ticks ran before one draw, the samples of
+  the picture before counted as this one's, and the picture was captured without samples, so without the occlusion.
 - **Memory:** uncompressed RGB in RAM (`mirai/playblast.py`, 1.5 GB at most), so playback is one texture upload per
   picture whatever the scene costs. A range that does not fit is stored at 1/2, 1/3 or 1/4 size, then refused. At
   1200 × 1920: about 217 pictures at full size, 868 at half.

@@ -159,3 +159,38 @@ def test_space_and_save_stay_out_and_a_new_scene_drops_the_pictures(env):
     app.load_scene("cube", **production.GL_TYPES)
     assert not app.playblast.active and app.playblast.film is None
     run.render_frame(window)
+
+
+def test_a_fine_picture_waits_for_its_own_samples_when_ticks_outrun_the_draws(env, monkeypatch):
+    """Manu, 2026-12-31: the rim light flickered. Two ticks before one draw took the last picture's finished samples for
+    this one's; the capture then fell back to a plain render, without the samples' fill / rim occlusion."""
+    window, app, layer = env
+    assert app.set_animation_settings(end=4)
+    assert app.open_lookdev(), app.status_message
+    assert app.set_lookdev_studio_preset("Dramatic")
+    assert app.set_lookdev_quality(refine=True, idle_tier="maximal")
+    for _ in range(10):
+        _step(window, app)
+    app.lookdev.ceiling.drops = ("key_samples",)  # what a slow GPU's room has dropped: not in a playblast
+    app.playblast.fine = True
+    refined = []
+    take = app.playblast._take
+    monkeypatch.setattr(app.playblast, "_take", lambda rgba: (refined.append(app.viewport.capture_refined), take(rgba)))
+
+    def record(ticks):
+        refined.clear()
+        assert app.playblast.start(), app.status_message
+        while app.playblast.recording:
+            for _ in range(ticks):
+                app.update_viewport(0.0)
+            run.render_frame(window)
+        pictures = app.playblast.film.pictures
+        app.playblast.close()
+        return pictures
+
+    even = record(1)
+    assert len(refined) == 4 and None not in refined, refined
+    outrun = record(3)
+    assert len(refined) == 4 and None not in refined, refined
+    assert app.lookdev.studio.rim.intensity > 0 and refined[0][1] >= 16  # the jittered key: fill and rim are occluded
+    assert max(_mean_difference(a, b) for a, b in zip(even, outrun)) == 0.0

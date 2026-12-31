@@ -726,6 +726,12 @@ class Viewport:
             return None
         return accum.n
 
+    def lookdev_refined(self, signature, config) -> bool:
+        """The refinement's mean holds all of `config`'s samples of the frame `signature` - not merely that many: ticks can
+        outrun the draws, and the mean is then still the frame before's (AD-046 §17)."""
+        accum = self._lookdev_pass.accum if self._lookdev_pass is not None else None
+        return accum is not None and accum.key == (signature, config) and accum.n >= config.samples
+
     def lookdev_timer_available(self) -> bool | None:
         """AD-040 §4.1: this context has `timer_query` (None = not probed yet)."""
         features = self.lookdev_features()
