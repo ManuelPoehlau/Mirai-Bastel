@@ -693,3 +693,49 @@ from the UI at all. No Core or format change. Layout, texts and names `PROVISION
 3. „Alle Keys bei Bild n löschen“ → alle Spuren verlieren ihren Key bei diesem Bild. `Strg+Z` holt sie zusammen zurück.
 4. „Spur löschen“ in einer Zeile, danach „Alle löschen“ bei einer Ebene; jeweils `Strg+Z`.
 5. Antwort: „Löschen passt“ oder was stört (Platz, Höhe der Liste, fehlt ein Bereich von Bild bis Bild?).
+
+## 17. Implementation note — the playblast (built 2026-12-31)
+
+Manu, 2026-12-31: „Playblast für flüssige Animationsvorschau mit SubD an im Viewport und Lookdev“. Read as (agent's
+assumption): the range is drawn once, picture by picture, and played back in real time inside Mirai; no video file was
+asked for and none is written. No Core or format change, nothing saved, no Undo step. Layout, texts, names and defaults
+`PROVISIONAL`; no key binding (D9).
+
+- **UI:** „Playblast“ in the timeline strip records start…end of what the window shows (Viewport or LookDev). Meanwhile and
+  while it plays, its bar stands alone in the strip's place: progress and „Abbrechen“, then transport, slider, „Loop“ (on),
+  „SubD“ (on: recorded with SubD even if the view has it off, at the level set), in LookDev „Fein“ (off), „Neu aufnehmen“,
+  „Schließen“. Esc cancels / closes.
+- **One exclusive session** (`controllers/playblast.py`, owner "playblast") takes every key and pointer event: nothing
+  changes the scene under a recording. Pose values set by the timeline pass (`SkeletonController._busy_reason`).
+- **One picture per draw**, no frame skipped: the frame is set on the tick, captured by the next `Viewport.render()`
+  (`meshes_only`: no wire, selection, gizmo or backdrop photo in the picture). Afterwards the frame, the SubD view, the
+  backdrop and the room's quality are as before. Values changed by hand without a key are lost, as after any scrub (D2).
+- **LookDev quality** (`LookdevRoom.offline`): the tier Hoch for every picture, since Auto could change the tier in the
+  middle; „Fein“ = the room's idle frame with all its samples (AD-040 §15.3 / §15.4).
+- **Memory:** uncompressed RGB in RAM (`mirai/playblast.py`, 1.5 GB at most), so playback is one texture upload per
+  picture whatever the scene costs. A range that does not fit is stored at 1/2, 1/3 or 1/4 size, then refused. At
+  1200 × 1920: about 217 pictures at full size, 868 at half.
+- **Measured** in the container (software GL, `Gollum_Head_09_rigging_02`, 1024 × 768, per picture): live with SubD 90 ms
+  in the Viewport and 141 ms in LookDev; recording 87 / 134 ms, „Fein“ 544 ms; playback 5 ms. Reference PC: open.
+- Tests: `test_playblast` (every frame's surface, lids, gaze and weights equal the timeline's), `test_gui_playblast_window`
+  (`xvfb-run`: a recorded picture equals a still of that frame).
+
+### Praxistest für Manu (Deutsch, ca. 10 Minuten)
+
+1. Szene mit Animation laden, Zeitleiste offen, Ansicht einstellen, SubD aus. **„Playblast“** in der Zeitleiste klicken →
+   die Bilder werden der Reihe nach gezeichnet, unten läuft der Fortschritt mit Restzeit.
+2. Danach läuft die Animation von selbst in einer Schleife, mit glatter SubD-Fläche und ohne Linien. **Läuft sie flüssig?**
+3. In der Leiste: Pause, `<` und `>`, den Regler ziehen. **Esc** → die Szene ist wieder da, am selben Bild, SubD wieder aus.
+4. LookDev öffnen und wieder „Playblast“ klicken → dasselbe mit Licht und Haut.
+5. In der Leiste **„Fein“** anhaken, „Neu aufnehmen“ → deutlich langsamer, dafür jedes Bild wie LookDev in Ruhe. Lohnt
+   sich der Unterschied für dich?
+6. Eine lange Aufnahme (mehr als 10 Sekunden) → meldet die Statuszeile eine kleinere Auflösung, ist das Bild noch scharf
+   genug?
+
+| Punkt | Urteil |
+|---|---|
+| Flüssig im Viewport | |
+| Flüssig in LookDev | |
+| Dauer der Aufnahme erträglich | |
+| „Fein“ | |
+| Leiste und Knopf | |

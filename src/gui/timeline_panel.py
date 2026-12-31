@@ -1,7 +1,7 @@
 """Die Zeitleiste als Streifen über dem HUD (AD-046 §12.3, AD-030). Liest `timeline_model.timeline_state` und ruft
 `Application`; hält nur Eingabepuffer der Zahlenfelder. Keine Taste (D9).
 
-|< < Play > >|  Bild [n]  [Spuren]  [Scrub-Regler Start…Ende mit Key-Marken]  FPS [24]  Start [1]  Ende [48]  [x] Loop  (tote Spuren)
+|< < Play > >|  Bild [n]  [Spuren]  [Playblast]  [Scrub-Regler Start…Ende mit Key-Marken]  FPS [24]  Start [1]  Ende [48]  [x] Loop  (tote Spuren)
 
 „Spuren“ klappt darüber die Spurenliste auf (§16), je Ebene:  Name | [Leiste mit Key-Marken] | n Keys | Key löschen | Spur löschen
 """
@@ -39,6 +39,15 @@ class TimelinePanel:
         self.layer._remember("tl_tracks", 0)
         if imgui.is_item_hovered():
             imgui.set_tooltip(tm.TRACKS_HINT)
+        imgui.same_line()
+        imgui.begin_disabled(st.busy is not None)
+        if imgui.button("Playblast##tl_playblast"):
+            app.playblast.start()
+            self.layer.last_note = app.status_message
+        imgui.end_disabled()
+        self.layer._remember("tl_playblast", 0)
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip(st.busy or tm.PLAYBLAST_HINT)
         imgui.same_line()
         self._scrub(st)
         imgui.same_line()

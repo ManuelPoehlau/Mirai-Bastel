@@ -1068,6 +1068,8 @@ class SkeletonController:
         owner = services.interaction_owner
         if beside_room and owner == "weight":
             return "nicht während eines Strichs" if services.weight_stroking else None
+        if beside_room and owner == "playblast":
+            return None  # AD-046 §17: the recording steps the timeline; its session keeps every other input out
         if beside_room and owner == "face_map":
             if jaw:
                 return "im Raum „Gesicht zuordnen“ stellt die Vorschau den Kiefer"

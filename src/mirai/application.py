@@ -169,6 +169,7 @@ from .controllers.knife import KnifeController
 from .controllers.likeness import LikenessSession, mm_text as _mm_text, sensor_short as _sensor_short
 from .controllers import likeness as likeness_ctl
 from .controllers.likeness_room import LikenessRoom
+from .controllers.playblast import PlayblastController, PlayblastHost
 from .controllers.performer_room import PerformerHost, PerformerRoom
 from .controllers.strain import StrainController, StrainHost
 from .capture.source import capture_layers
@@ -836,6 +837,13 @@ class Application:
             resume_clock=self._animation.play,
             blocked=lambda: TEXT_MORPH_VIEW if self._morph.view is not None else None,
             load_take=self._capture_load_take))
+        # AD-046 §17: the playblast (the range recorded as pictures and played back; its session runs in the slot)
+        self._playblast = PlayblastController(self._services, PlayblastHost(
+            settings=self._animation.settings, has_animation=self._has_animation,
+            frame=lambda: self._animation.frame,
+            set_frame=lambda frame, force: self._animation.set_frame(frame, force=force),
+            pause=self._playblast_pause, blocked=lambda: TEXT_MORPH_VIEW if self._morph.view is not None else None,
+            push_backdrop=self._push_backdrop))
         # AD-053 §21.2: „Alles auffrischen“ - out-of-date Gollum targets, then the capture layers solved with them
         self._face_refresh = FaceRefresh(self._services, self._face_map, self._capture, self.open_face_map,
                                          self.close_face_map)
@@ -973,6 +981,7 @@ class Application:
         self._morph.drop_view()  # the reset replaces every object, the view included
         if self._paint_room.session is not None:  # AD-037: the room ends with its object
             self.close_paint_room()
+        self._playblast.close(status=None)  # AD-046 §17: its pictures show the old scene
         if self._weight_room.session is not None:  # AD-041: the room ends with its object
             self.close_weight_room()
         self._face_map.release()  # AD-051 §8.2: the document, its build and its derived data go with the scene
@@ -3653,6 +3662,19 @@ class Application:
     def animation_playing(self) -> bool:
         """The timeline plays: on its own clock, or the video drives it (AD-053 §5.8)."""
         return self._animation.playing or self._capture.driving
+
+    @property
+    def playblast(self) -> PlayblastController:
+        """The playblast (AD-046 §17): start / close, its pictures and playback - read and driven by its bar."""
+        return self._playblast
+
+    def _has_animation(self) -> bool:
+        animation = self.scene.animation
+        return animation is not None and bool(animation.tracks or animation.layers)
+
+    def _playblast_pause(self) -> None:
+        self.pause_animation()
+        self._likeness_room.pause_video()
 
     def animation_settings(self):
         """FPS, start, end and loop (`core.animation.Animation`; the defaults while the scene has no animation)."""
@@ -7758,7 +7780,7 @@ class Application:
         Live radius (AD-020, `PROVISIONAL`): während einer begonnenen Soft-Geste (Move/Rotate/Scale,
         auch per Gizmo/Tweak) ist das Zoom-Rad die Radius-Stufe dieser Geste und zoomt nicht."""
         command = self.bindings.command_for(input)
-        if self.interaction.owner in ("paint", "weight", "brush", "face_map"):
+        if self.interaction.owner in ("paint", "weight", "brush", "face_map", "playblast"):
             grabbed = self.interaction.grab(Wheel(input, command))  # AD-037 / AD-041 / Brush Mode: radius / opacity-strength wheel
             if grabbed is not PASS:
                 return grabbed
@@ -8774,6 +8796,9 @@ class Application:
                 self._lookdev.prepare_step()
             self._objects.sync_highlight()
             self.paint_display.update()  # AD-037: the changed tiles of every painted object to its live texture
+            self._playblast.before_sync(delta_t)  # AD-046 §17: the next frame to record, or the shown picture
+            if self._playblast.showing:
+                return  # the window draws a stored picture: nothing of the scene is brought up to date for it
             self._animation.tick(delta_t)  # AD-046 §12.2: playback (one bool check when idle), before the gaze
             self._objects.sync_gaze()
             self._push_region_tints()
@@ -8787,10 +8812,12 @@ class Application:
             self._strain_draw()
             if self._lookdev.open and self.viewport.shading == "lookdev":
                 self._lookdev.quality_step(delta_t, self._quality_held())  # AD-040 §3.2: after the refreshes, so the signature sees this tick
+            self._playblast.after_sync()
 
     def shutdown(self) -> None:
         """Sauberes Herunterfahren: aktives Tool deaktivieren (kein stale State);
         eine laufende Knife-Session wird verworfen (wie Esc)."""
+        self._playblast.close(status=None)
         self._knife.shutdown()
         if self._paint_room.session is not None:
             self.close_paint_room()

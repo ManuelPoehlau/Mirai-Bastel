@@ -46,7 +46,7 @@ def modifiers_from_pyglet(bits: int) -> frozenset[str]:
 #: Brush Mode M1 (Manu 2026-11-29): the same for the mode's session ("brush"); a press on a panel starts no stroke, a drag that
 #: began in the viewport stays with the viewport (the gate's rule).
 #: AD-042 §20.3: the photo marks tool likewise (its names are chosen in the panel while it runs).
-PANEL_USABLE_OWNERS = frozenset({"bonechain", "paint", "weight", "brush", "likeness_marks", "face_map"})
+PANEL_USABLE_OWNERS = frozenset({"bonechain", "paint", "weight", "brush", "likeness_marks", "face_map", "playblast"})
 
 GL_STATE_NAMES = (
     "depth_test", "blend", "cull_face", "scissor_test", "blend_src", "blend_dst", "program", "vao", "array_buffer",
@@ -222,6 +222,7 @@ class ImguiLayer:
         self.timeline = None  # AD-046 §12.3: die Zeitleiste über dem HUD (Knopf „Zeit“, Standard zu)
         self.timeline_open = False
         self.video_lane = None  # AD-047 §15: die Videoleiste über der Zeitleiste (sichtbar, solange ein Video geladen ist)
+        self.playblast = None  # AD-046 §17: die Playblast-Leiste, allein im Bild, solange `app.playblast.active`
         self.lane_inset = 0.0  # Höhe von Zeitleiste + Videoleiste über dem HUD (letzter Frame): das Achsenkreuz weicht aus
         self.eye_lab = None  # Eye LookDev Phase 2 (I-1): das Eye-Lab-Fenster, offen solange `app.eye_lab_open`
         self._release_paint = False
@@ -315,6 +316,9 @@ class ImguiLayer:
         from .timeline_panel import TimelinePanel
 
         self.timeline = TimelinePanel(imgui, self.app, self)
+        from .playblast_panel import PlayblastPanel
+
+        self.playblast = PlayblastPanel(imgui, self.app, self)
         from .video_lane_panel import VideoLanePanel
 
         self.video_lane = VideoLanePanel(imgui, self.app, self)
@@ -544,6 +548,15 @@ class ImguiLayer:
 
     def _build(self) -> None:
         imgui = self._imgui
+        if self.app.playblast.active:  # AD-046 §17: nothing of the scene can be changed under it - only its bar
+            w, h = self.window.get_size()
+            self.lane_inset = tm.zone_bottom_inset(0.0, True)
+            self.zone_rect_now = {"left": None, "right": None}
+            self._drawn = set()
+            self.popup_open = False
+            self.panel_rects = [self._zone_window("Playblast", tm.strip_rect(w, h, float(self.hud_insets[1])),
+                                                  self.playblast.draw)]
+            return
         rects: list[tuple] = []
         bar_h = 0.0
         if self.menus is not None:

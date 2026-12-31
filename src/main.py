@@ -570,6 +570,10 @@ def install_handlers(
             if command in (commands.CANCEL, commands.OPEN_SCENE_MENU):
                 gui.popup_key()
             return pyglet.event.EVENT_HANDLED
+        if app.playblast.active:  # AD-046 §17: no menu, save or window variant over a playblast; its session takes the key
+            if inp is not None:
+                app.key_press(inp)
+            return pyglet.event.EVENT_HANDLED
         shown = open_menu()
         if shown is not None:
             # Modal: the menu swallows every key; the scene menu key (SPACE) or Cancel (Esc) closes it.
@@ -721,9 +725,13 @@ def install_handlers(
 
         gl.glClearColor(0.1, 0.1, 0.11, 1.0)
         window.clear()
-        app.viewport.sync()
-        app.viewport.render()
-        gizmo = app.gizmo_items() + app.pivot_marker_items() + app.bone_items()
+        playblast = app.playblast.active  # AD-046 §17: the picture alone - no gizmo, marks or triad over it
+        if app.playblast.showing:
+            app.playblast.draw(window.width, window.height)
+        else:
+            app.viewport.sync()
+            app.viewport.render()
+        gizmo = [] if playblast else app.gizmo_items() + app.pivot_marker_items() + app.bone_items()
         if gizmo:
             draw_gizmo(gizmo, app.gizmo_camera_uniforms())
         box = app.selection_box
@@ -732,10 +740,10 @@ def install_handlers(
         lasso = app.selection_lasso
         if lasso is not None:
             draw_selection_lasso(lasso, through=app.selection_through)
-        face_map = app.face_map_draw_items()  # AD-051: anchors, the correspondence line and the inset
+        face_map = None if playblast else app.face_map_draw_items()  # AD-051: anchors, the correspondence line and the inset
         if face_map is not None or _FACE_MAP_DRAW["batch"] is not None:
             draw_face_map(face_map)
-        marks = app.likeness_mark_items()  # AD-042 §20.5: the photo marks over the frame (camera view only)
+        marks = [] if playblast else app.likeness_mark_items()  # AD-042 §20.5: the photo marks over the frame (camera view only)
         if marks or _MARKS_DRAW["marks"]:
             draw_likeness_marks(marks)
         inset_top = inset_bottom = 0
@@ -743,7 +751,7 @@ def install_handlers(
             hud.update(app, window.width, window.height)
             hud.draw()
             inset_top, inset_bottom = hud.inset_top, hud.inset_bottom
-        if triad is not None:  # always: also during gestures, in pose mode and in snapped ortho views
+        if triad is not None and not playblast:  # always: also during gestures, in pose mode and in snapped ortho views
             # AD-047 §15: in a bottom corner it sits above the timeline strip and the video lane (last frame's stack)
             lanes = int(getattr(gui, "lane_inset", 0.0)) if gui is not None else 0
             triad.draw(app.camera, window.width, window.height, inset_top, inset_bottom + lanes)

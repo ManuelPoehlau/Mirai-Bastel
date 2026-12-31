@@ -251,6 +251,7 @@ class Viewport:
         # today's code plus one string comparison.
         self.shading = "worklight"
         self._capture_request = None  # AD-038 §18: the next render()'s capture callback ("Bild speichern")
+        self.meshes_only = False  # AD-046 §17: no overlays, and a capture's picture is the frame shown (the playblast records)
         self._capture_backdrop = False  # AD-042 §7.4: whether that capture draws the backdrop photo
         self._capturing = False
         # AD-042 §7: the likeness camera's photo, gate and passepartout (None = nothing of it is drawn; the frames are
@@ -1812,9 +1813,12 @@ class Viewport:
                 self._capturing = False
                 self._capture_backdrop = False
             rgba = read_back_buffer()
+            if self.meshes_only:  # the playblast (AD-046 §17): this picture is the frame the window shows
+                capture(rgba)
+                return None
             gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
             capture(rgba)
-        if self._render_meshes() is None:
+        if self._render_meshes() is None or self.meshes_only:
             return None
         self._render_overlays()
 
@@ -1825,6 +1829,11 @@ class Viewport:
         capture too (the gate never: it is an overlay); "Bild speichern" leaves it off."""
         self._capture_request = callback
         self._capture_backdrop = bool(backdrop)
+
+    def cancel_capture(self) -> None:
+        """Forgets a requested capture that no `render()` has made yet."""
+        self._capture_request = None
+        self._capture_backdrop = False
 
     @property
     def capture_pending(self) -> bool:

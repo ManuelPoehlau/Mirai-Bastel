@@ -47,6 +47,7 @@ NON_MODAL_FIELDS = {
     "_face_mesh_overlay_type",  # AD-050: the GL sink from `GL_TYPES` (like the other `*_overlay_type` wiring)
     "_performer",  # AD-053 slice 1: the performer room controller (no interaction session: it takes no viewport input)
     "_performer_overlays",  # AD-053 slice 1: its three host overlays while open (view only, like `_face_mesh_overlay`)
+    "_playblast",  # AD-046 §17: the playblast controller (its session runs in the slot)
     "_strain",  # deformation diagnostics 2026-12-30: stretch / compression colours, face lines (view state, no session)
     "_strain_overlays",  # their two host overlays while the lines are on (view only)
     "_capture",  # AD-053 slice 3: the capture import and the video sync (no interaction session; edits are History)
