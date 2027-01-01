@@ -86,7 +86,6 @@ class LookdevRoom:
         # AD-046 §17: None, or how the playblast wants its pictures drawn (`_offline_step`)
         self.offline: str | None = None
         self.offline_ready = False
-        self._offline_signature = None
         # AD-040 §15.3 (LD-3b Stage 2): when the next refinement sample is due, the seconds since the refinement began
         # (the crossfade, the status line's „Fertig – 8 Samples, 0.6 s“) and the seconds it took to converge.
         self.scheduler = RefineScheduler()
@@ -612,18 +611,17 @@ class LookdevRoom:
 
     def _offline_step(self, tier: str, features, signature) -> None:
         """AD-046 §17: the playblast's pictures instead of the room's activity states. "fast" = the tier Hoch in every
-        picture, never a stored one; "fine" = the idle frame, one sample per tick without the scheduler's pauses, until
-        `offline_ready`: the last draw completed the samples of this very signature."""
+        picture, never a stored one; "fine" = the idle frame, one sample per draw without the scheduler's pauses, until
+        `offline_ready`: the mean holds all samples of this very signature. The idle ceiling's drops are left out (nobody
+        waits for a frame here, and without the jittered key fill and rim are not occluded, AD-040 §15.17)."""
         from viewport.lookdev_quality import REFINE, SETTLING, resolve
 
         viewport, q = self.services.viewport, self.quality
         key_size = self.studio.key.size
         if self.offline == "fine":
-            config = resolve(tier, self.studio.effects, features, True, REFINE, q.idle_tier, self.ceiling.drops,
+            config = resolve(tier, self.studio.effects, features, True, REFINE, q.idle_tier, (),
                              q.drag_updates, key_size)
-            same = signature == self._offline_signature
-            self.offline_ready = config.samples <= 1 or (same and (viewport.lookdev_samples() or 0) >= config.samples)
-            self._offline_signature = signature
+            self.offline_ready = config.samples <= 1 or viewport.lookdev_refined(signature, config)
             viewport.set_lookdev_config(config, key=signature, sample=True)
         else:
             config = resolve("hoch", self.studio.effects, features, False, SETTLING, q.idle_tier, (), q.drag_updates,
