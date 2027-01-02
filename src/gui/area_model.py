@@ -19,8 +19,11 @@ class Section:
     key: str
     title: str
     open: bool = True  # unfolded the first time it is shown
+    step: int = 0  # the face workflow's number in front of the title (`gui.face_steps`), 0 = none
+    group: str = ""  # a heading above the first section of the group
 
 
+_REFINE = "5  Nacharbeiten und animieren"
 _CAMERAS = Section("cameras", "Kameras", False)
 _STRAIN = Section("strain", "Stauchung und Dehnung", False)  # deformation diagnostics: where the surface is changed
 SECTIONS: dict[str, tuple[Section, ...]] = {
@@ -31,10 +34,12 @@ SECTIONS: dict[str, tuple[Section, ...]] = {
               Section("lid_setup", "Lider einrichten", False), Section("jaw_setup", "Kiefer einrichten", False),
               Section("follow", "Korrekturen: Ziel folgt", False), _CAMERAS),
     SKINNING: (Section("weight", "Gewichte malen"), Section("skin", "Gewichte aus der Auswahl"), _STRAIN, _CAMERAS),
-    ANIMATION: (Section("jaw", "Kiefer"), Section("lids", "Lider"), Section("gaze", "Blick"),
-                Section("morph_weights", "Morph-Gewichte"), Section("face_map", "Gesicht zuordnen", False),
-                Section("performer", "Darsteller", False), Section("capture", "Aufnahme", False), _STRAIN, _CAMERAS,
-                Section("video", "Video und Face Mesh", False)),
+    # the order of work (face system review 2026-12-29, package 2): the four steps, then what refines them
+    ANIMATION: (Section("video", "Video und Face Mesh", False, 1), Section("performer", "Darsteller", False, 2),
+                Section("face_map", "Gesicht zuordnen", False, 3), Section("capture", "Aufnahme", False, 4),
+                Section("jaw", "Kiefer", group=_REFINE), Section("lids", "Lider", group=_REFINE),
+                Section("gaze", "Blick", group=_REFINE), Section("morph_weights", "Morph-Gewichte", group=_REFINE),
+                _STRAIN, _CAMERAS),
     LOOKDEV: (Section("lookdev", "Studio, Licht, Material"), Section("eye_look", "Augen-Look", False),
               Section("paint", "Bemalen", False), _CAMERAS, Section("lens", "Objektiv", False)),
 }
@@ -66,6 +71,7 @@ class AreaState:
         self.pinned: list[str] = []
         self.timeline_open = True  # one switch for all areas (Manu 2026-12-25); open at the start
         self.unfold: set[str] = set()  # sections to unfold in the next frame (their room just opened)
+        self.scroll_to: str | None = None  # the section „Öffnen“ of the workflow line brings into sight
         self._rooms: frozenset[str] = frozenset()
 
     def toggle_pin(self, key: str) -> None:
@@ -75,6 +81,11 @@ class AreaState:
             self.pinned.remove(key)
         else:
             self.pinned = [k for k in PINNABLE if k in self.pinned or k == key]  # fixed order
+
+    def show(self, key: str) -> None:
+        """Unfold a section and bring it into sight."""
+        self.unfold.add(key)
+        self.scroll_to = key
 
     def toggle_timeline(self) -> None:
         self.timeline_open = not self.timeline_open

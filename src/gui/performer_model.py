@@ -18,6 +18,8 @@ TITLE = "Darsteller"
 OPEN = "Darsteller öffnen"
 HINT_TAKE = ('Video und .facemesh.npz oben unter "Video und Face Mesh" laden; '
              "dann hier als Bewegungs-Aufnahme übernehmen")
+#: two neutral inputs, two purposes: each says what it is for (`face_map_model.NEUTRAL_HINT` is the other one)
+NEUTRAL_HINT = "Dein ruhiges Gesicht in der Bewegungs-Aufnahme. Von hier aus wird jeder Ausdruck gemessen."
 
 BIN_RGBA = {gap.GREEN: (0.35, 0.85, 0.4, 1.0), gap.YELLOW: (1.0, 0.85, 0.2, 1.0), gap.RED: (1.0, 0.3, 0.25, 1.0)}
 SUGGESTED_RGBA = (0.45, 0.82, 1.0, 1.0)
@@ -75,6 +77,11 @@ class MovementRow:
     selected: bool
     cells: tuple[PickCell, ...]
     candidates: int = 0  # frames the measured motion offers („Kandidat“)
+
+    @property
+    def still_open(self) -> bool:
+        """Missing, or a suggestion nobody confirmed."""
+        return any(c.frame is None or c.origin == pf.SUGGESTED for c in self.cells)
 
 
 @dataclass(frozen=True)

@@ -19,6 +19,7 @@ from . import face_refresh
 
 _PLAIN = (0.88, 0.9, 0.94, 1.0)
 _WARN = (1.0, 0.62, 0.35, 1.0)
+_DIM = (0.6, 0.62, 0.68, 1.0)
 _WIDTH = 230.0
 _TARGET_WIDTH = 132.0  # the character rows' target list: „Behalten“ and „Neu holen“ fit beside it
 
@@ -35,6 +36,11 @@ class FaceMapPanel:
         imgui, app = self.imgui, self.app
         st = fmm.state(app)
         imgui.text(st.head)
+        # on top: below it stand the 33 rows of the character set
+        if imgui.button("Raum schließen##fm_close"):
+            app.close_face_map()
+            self._note()
+        self.layer._remember("fm_close", 0)
         self._build(st)
         imgui.separator()
         self._mode(st)
@@ -47,11 +53,6 @@ class FaceMapPanel:
             self._list(st)
         imgui.separator()
         self._character(st)
-        imgui.separator()
-        if imgui.button("Raum schließen##fm_close"):
-            app.close_face_map()
-            self._note()
-        self.layer._remember("fm_close", 0)
 
     def _wrap(self, text: str, rgba=_WARN) -> None:
         imgui = self.imgui
@@ -124,6 +125,7 @@ class FaceMapPanel:
     def _frames(self, st: fmm.FaceMapPanelState) -> None:
         imgui, app = self.imgui, self.app
         lo, hi = st.frames.get("neutral", (0, 0))
+        self._wrap(fmm.NEUTRAL_HINT, _DIM)
         imgui.text("Neutral von")
         imgui.same_line()
         a = self._int("n_lo", lo)
@@ -275,7 +277,10 @@ class FaceMapPanel:
 
     def _character(self, st: fmm.FaceMapPanelState) -> None:
         imgui, app, layer = self.imgui, self.app, self.layer
-        if not imgui.collapsing_header("Charakter-Satz (Gollum)##fm_char"):
+        imgui.set_next_item_open(True, imgui.Cond_.once)  # step 3 is done here (face system review, package 2)
+        opened = imgui.collapsing_header("Charakter-Satz (Gollum)##fm_char")
+        layer._remember("fm_char", 0)
+        if not opened:
             return
         cst = st.character
         if cst is None:

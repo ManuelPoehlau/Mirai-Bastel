@@ -178,3 +178,32 @@ def test_the_timeline_switch_holds_in_every_area_and_beside_weight_painting(env)
         assert ("tl_play", 0) not in layer.item_rects
     _press(window, layer, "toggle", "timeline")
     assert ("tl_play", 0) in layer.item_rects
+
+
+def test_no_face_section_needs_sideways_scrolling(env):
+    """Manu 2026-12-29: every name readable, no sideways scrolling in the Animation area (every step unfolded)."""
+    window, app, layer = env
+    layer.area_panel.go(am.ANIMATION)
+    for name in ("mouthSmileLeft", "Ein_sehr_langer_Name_fuer_ein_Morph_Ziel_0123456789"):
+        app.create_morph_target()
+        app.rename_morph_target(name, app.morph_current_target)
+    assert app.open_performer(), app.status_message
+    layer.areas.unfold |= {s.key for s in am.SECTIONS[am.ANIMATION]}
+    _frame(window, 4)
+    layer.item_rects.clear()
+    _frame(window, 2)
+    left = min(x for (kind, _k), (x, _y, _w, _h) in layer.item_rects.items() if kind == "area_section")
+    right = max(x + w for (kind, _k), (x, _y, w, _h) in layer.item_rects.items() if kind == "area_section")
+    wide = {item: x + w - right for item, (x, y, w, _h) in layer.item_rects.items()
+            if x >= left and y > 60 and not item[0].startswith("tl_") and x + w > right + 1.0}
+    wide.pop(("zone_fold", "right"), None)
+    assert wide == {}
+
+
+def test_the_workflow_line_brings_the_next_step_into_sight(env):
+    window, app, layer = env
+    layer.area_panel.go(am.ANIMATION)
+    _frame(window, 3)
+    assert ("face_mesh_load", 0) not in layer.item_rects
+    _press(window, layer, "step_go", "video")
+    assert ("face_mesh_load", 0) in layer.item_rects

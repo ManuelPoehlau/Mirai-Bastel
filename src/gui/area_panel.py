@@ -7,7 +7,7 @@ holds no document state and adds no command. The logic is `gui.area_model`. No k
 from __future__ import annotations
 
 from . import area_model as am
-from . import bone_model, brush_model, eye_model, face_map_model, lookdev_model, paint_model, theme, weight_model
+from . import bone_model, brush_model, eye_model, face_map_model, face_steps, lookdev_model, paint_model, theme, weight_model
 from . import likeness_model as lm
 from . import morph_model as mm
 from .eye_panel import draw_gaze
@@ -107,12 +107,42 @@ class AreaPanel:
             imgui.end_child()
             imgui.separator()
         area = st.area
-        if imgui.begin_child(f"##area_{area}", imgui.ImVec2(0, 0), 0, layer._CHILD_FLAGS):
+        # the face workflow never scrolls sideways (Manu 2026-12-29): its texts wrap, `tests/test_gui_areas_window.py`
+        # checks that its rows fit
+        fits = area == am.ANIMATION
+        flags = layer._CHILD_FLAGS & ~imgui.WindowFlags_.horizontal_scrollbar if fits else layer._CHILD_FLAGS
+        if imgui.begin_child(f"##area_{area}", imgui.ImVec2(0, 0), 0, flags):
+            if fits:
+                imgui.push_text_wrap_pos(0.0)
+            steps = face_steps.steps(self.app) if area == am.ANIMATION else {}
+            if steps:
+                self._next_step(steps)
+            group = ""
             for section in st.sections():
-                self._section(section)
+                if section.group and section.group != group:
+                    imgui.separator_text(section.group)
+                elif group and not section.group:
+                    imgui.separator()
+                group = section.group
+                self._section(section, steps.get(section.key))
+            if fits:
+                imgui.pop_text_wrap_pos()
         imgui.end_child()
 
-    def _section(self, section: am.Section) -> None:
+    def _next_step(self, steps: dict) -> None:
+        """One line on top of the face workflow: what to do next, and the button that shows where."""
+        imgui, st, layer = self.imgui, self.state, self.layer
+        key, text = face_steps.next_step(steps)
+        imgui.text_wrapped(f"Als Nächstes: {text}")
+        if key is None:
+            return
+        if imgui.small_button("Dorthin##step"):
+            st.show(key)
+        layer._remember("step_go", key)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("Klappt den Schritt auf, in dem es weitergeht")
+
+    def _section(self, section: am.Section, step=None) -> None:
         imgui, st, layer = self.imgui, self.state, self.layer
         imgui.push_id(f"area_{section.key}")
         if section.key in st.unfold:
@@ -122,8 +152,18 @@ class AreaPanel:
             imgui.set_next_item_open(section.open, imgui.Cond_.once)
         pinnable = section.key in am.PINNABLE
         flags = imgui.TreeNodeFlags_.allow_overlap if pinnable else 0
-        opened = imgui.collapsing_header(section.title, flags)
+        title = f"{section.step}  {section.title}" if section.step else section.title
+        right = imgui.get_cursor_pos_x() + imgui.get_content_region_avail().x
+        opened = imgui.collapsing_header(title, flags)
         layer._remember("area_section", section.key)
+        if st.scroll_to == section.key:
+            st.scroll_to = None
+            imgui.set_scroll_here_y(0.0)
+        if step is not None:
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(step.tip)
+            imgui.same_line(right - imgui.calc_text_size(step.text).x - 8.0)
+            imgui.text_colored(imgui.ImVec4(*step.rgba), step.text)
         if pinnable:
             label = "Lösen" if section.key in st.pinned else "Anheften"
             imgui.same_line(imgui.get_window_width() - 90.0)

@@ -38,6 +38,8 @@ LOOK_WORDS = {
     fr.LOOK_AUTO: "Vorschlag", fr.LOOK_ARTIST: "gesetzt", fr.LOOK_DISABLED: "aus", fr.LOOK_WARN: "(!) Gruppe",
     fr.LOOK_TRACKED: "? nachgeführt", fr.LOOK_CONFIRMED: "bestätigt", "missing": "fehlt",
 }
+NEUTRAL_HINT = ("Nur für die Vorschau hier: das ruhige Gesicht der geladenen Aufnahme. Der neutrale Bereich für die "
+                "Ausdrücke steht im Darsteller.")
 PREVIEW_ROWS = tuple(fr.PREVIEW_LABELS.items())
 
 

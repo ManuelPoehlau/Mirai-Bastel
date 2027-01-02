@@ -10,12 +10,16 @@ from __future__ import annotations
 
 from . import face_refresh
 from . import performer_model as pm
+from .morph_panel import fit
+
+_SPLIT_WIDTH = 56.0  # „L/R“ at the end of a pair's row
 
 
 class PerformerPanel:
     def __init__(self, imgui, app, layer) -> None:
         self.imgui, self.app, self.layer = imgui, app, layer
         self.name_buf: str | None = None
+        self.only_open = False  # „Nur offene zeigen“ (view state of the panel)
 
     def _act(self, name: str, *args) -> bool:
         done = self.app.performer_action(name, *args)
@@ -65,6 +69,7 @@ class PerformerPanel:
         layer._remember("performer_adopt", 0)
         self._tip("Das geladene Face Mesh (Video und Face Mesh) wird die Bewegungs-Aufnahme")
         imgui.text(f"Neutral: {pm.neutral_text(st.neutral)}")
+        imgui.text_wrapped(pm.NEUTRAL_HINT)
         imgui.begin_disabled(not st.rom_loaded)
         for i, (label, args, kind, tip) in enumerate((
                 ("Von hier", ("neutral", "start"), "performer_neutral_start", "Neutral von = das gezeigte Bild"),
@@ -101,19 +106,26 @@ class PerformerPanel:
         imgui.text_colored(imgui.ImVec4(*pm.ARTIST_RGBA), "orange: gewählt")
         imgui.same_line()
         imgui.text_colored(imgui.ImVec4(*pm.WARN_RGBA), "rot: prüfen")
-        for row in st.rows:
-            if not row.in_set:
-                continue
+        in_set = [row for row in st.rows if row.in_set]
+        still_open = [row for row in in_set if row.still_open]
+        _changed, self.only_open = imgui.checkbox(f"Nur offene zeigen ({len(still_open)} von {len(in_set)})##performer",
+                                                  self.only_open)
+        layer._remember("performer_only_open", 0)
+        self._tip("Zeigt nur, was noch fehlt, geprüft oder bestätigt werden muss")
+        if self.only_open and not still_open:
+            imgui.text_disabled("alles gewählt")
+        for row in still_open if self.only_open else in_set:
             imgui.push_id(f"perf_{row.key}")
-            clicked = imgui.selectable(row.label, row.selected)[0]
+            width = imgui.get_content_region_avail().x - (_SPLIT_WIDTH if row.paired else 0.0)
+            clicked = imgui.selectable(fit(imgui, row.label, width), row.selected, 0, imgui.ImVec2(width, 0.0))[0]
             layer._remember("performer_row", row.key)
             if clicked:
                 self._act("select", row.key)
             if row.paired:
                 imgui.same_line()
-                changed, on = imgui.checkbox("L/R geteilt", row.split)
+                changed, on = imgui.checkbox("L/R", row.split)
                 layer._remember("performer_split", row.key)
-                self._tip("An: einmal beidseitig vorgemacht, Mirai teilt in links und rechts.\n"
+                self._tip("L/R geteilt. An: einmal beidseitig vorgemacht, Mirai teilt in links und rechts.\n"
                           "Aus: jede Seite mit eigenem Bild")
                 if changed:
                     self._act("split", row.key, on)
@@ -180,14 +192,16 @@ class PerformerPanel:
 
     def _solve(self, st: pm.PanelState) -> None:
         imgui = self.imgui
-        imgui.separator_text("Rechnung")
+        opened = imgui.collapsing_header("Rechnung##performer_solve")
+        self.layer._remember("performer_fold", "solve")
+        if not opened:
+            return
         self._check("Begrenzt", st.bounded, "bounded", "An: jedes Gewicht zwischen 0 und 120 %. Aus: unbegrenzt")
         imgui.same_line()
         self._check("Glätten", st.smooth, "smooth", "One-Euro-Filter auf den Punkten der ganzen Aufnahme "
                     "(vorwärts und rückwärts, ohne Verzögerung). An: weniger Zittern, sehr kurze Spitzen werden "
                     "etwas kleiner")
         if st.smooth and not st.smooth_ready:
-            imgui.same_line()
             imgui.text_disabled(f"(glättet ... {int(100 * st.smooth_progress)} %)")
         imgui.same_line()
         self._check("MediaPipe-Hilfe", st.prior, "prior", "Zieht die Gewichte leicht zu MediaPipes eigenen Werten "
@@ -200,7 +214,10 @@ class PerformerPanel:
 
     def _view(self, st: pm.PanelState) -> None:
         imgui, layer = self.imgui, self.layer
-        imgui.separator_text("Ansicht")
+        opened = imgui.collapsing_header("Ansicht##performer_view")
+        layer._remember("performer_fold", "view")
+        if not opened:
+            return
         self._check("Nebeneinander", st.side_by_side, "side_by_side", "Links dein getracktes Gesicht (orange), "
                     "rechts das aus deinen Ausdrücken nachgebaute (violett)")
         imgui.same_line()
@@ -225,7 +242,7 @@ class PerformerPanel:
         imgui.separator_text("Gezeigtes Bild")
         imgui.text_wrapped(st.frame_line)
         if st.weights:
-            imgui.text_disabled("  ".join(pm.weight_text(n, w) for n, w in st.weights))
+            imgui.text_wrapped(", ".join(pm.weight_text(n, w) for n, w in st.weights))
 
     # -- the profile and the footer -------------------------------------------------------------------------------------
     def _profile(self, st: pm.PanelState) -> None:
@@ -239,7 +256,6 @@ class PerformerPanel:
         imgui.set_next_item_width(160.0)
         _changed, self.name_buf = imgui.input_text("Name##performer_name", self.name_buf)
         layer._remember("performer_name", 0)
-        imgui.same_line()
         if imgui.button("Profil speichern"):
             self._act("save", self.name_buf)
         layer._remember("performer_save", 0)

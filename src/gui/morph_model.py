@@ -14,8 +14,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from mirai.capture.regions import REGIONS, of_expression
 from mirai.morph_drivers import COMBINE_WORDS, same_source, with_first, with_second
 from mirai.morph_targets import MAX_TARGETS, REST_WEIGHT
+from mirai.performer.vocabulary import german
+
+from .capture_model import latin1
+
+
+OWN = "eigene"
+SEARCH_FROM = 9  # ab so vielen Zielen gibt es das Suchfeld (`PROVISIONAL`)
 
 
 @dataclass(frozen=True)
@@ -32,6 +40,9 @@ class MorphRow:
     #: („‚Lid zu L‘ folgt Oberlid L (72 %)“ oder „… (tot: Knochen fehlt)“)
     driven: bool = False
     follows: str | None = None
+    #: der Ausdruck der Aufnahme, der dieses Ziel bewegt („Lächeln links“), und die Gesichtsregion der Liste
+    expression: str | None = None
+    region: str = OWN
 
 
 @dataclass(frozen=True)
@@ -114,6 +125,7 @@ def state(app) -> MorphPanelState:
     view_open = app.morph_view_open
     editing = app.morph_editing_target_name
     solo = app.morph_solo_target
+    bound = _expressions(app)
     rows = tuple(
         MorphRow(
             lid=lid,
@@ -125,6 +137,8 @@ def state(app) -> MorphPanelState:
             key_state=app.animation_key_state(app.morph_channel(lid)),
             driven=app.morph_driven(lid),
             follows=app.morph_follows_text(lid),
+            expression=None if int(lid) not in bound else latin1(german(bound[int(lid)])),
+            region=region_of(name, bound.get(int(lid))),
         )
         for lid, name, weight, current in app.morph_target_rows()
     )
@@ -159,6 +173,32 @@ def state(app) -> MorphPanelState:
         combination=combination,
         follow_refusal=app.morph_link_refusal(),
     )
+
+
+def _expressions(app) -> dict:
+    """{LayerId als Zahl: Ausdruck} - was „Gesicht zuordnen“ mit den Zielen dieses Objekts verbunden hat."""
+    head, bound = app.face_map.capture_bindings()
+    if head is None or head != app.morph_document_object.id:
+        return {}
+    return {int(lid): name for name, lid in bound.items()}
+
+
+def region_of(name: str, expression: str | None) -> str:
+    """Die Region eines Ziels: sein Ausdruck, sonst der Anfang seines Namens („Brows_Up“), sonst „Eigene Ziele“."""
+    return of_expression(expression or name[:1].lower() + name[1:]) or OWN
+
+
+def groups(rows, search: str = "") -> tuple:
+    """((Schlüssel, Titel, Zeilen), ...) in der Reihenfolge der Regionen; `search` passt auf Name, Ausdruck, Region."""
+    want = search.strip().lower()
+    out = []
+    for key, title in (*REGIONS, (OWN, "Eigene Ziele")):
+        found = tuple(r for r in rows if r.region == key and
+                      (not want or want in r.name.lower() or want in (r.expression or "").lower()
+                       or want in title.lower()))
+        if found:
+            out.append((key, title, found))
+    return tuple(out)
 
 
 def _label(options, source) -> str:

@@ -1,6 +1,6 @@
 """Das Morph-Panel (AD-030 §13, Manu 2026-11-07): die Morph-Ziele des Edit-Objekts mit einem Regler pro Ziel.
 
-Zeile: Name (Klick = aktuell wie Shift+N; Doppelklick = Umbenennen im Textfeld des Layers), Regler -100..200 % (Ziehen =
+Zwei Zeilen je Ziel, nach Gesichtsregion gruppiert, mit Suchfeld (AD-030 §16): Name (Klick = aktuell wie Shift+N; Doppelklick = Umbenennen im Textfeld des Layers), Regler -100..200 % (Ziehen =
 Gewicht live, Strg+Klick = Zahl tippen, geklemmt), `S` = Solo, „Bearbeiten“ = Tab für dieses Ziel („Zurück“ in der Ansicht). Oben
 „+ Neues Ziel“, „Aus OBJ ...“ (Datei-Browser; die Datei ist dieses Mesh verformt), „Alle 0 %“ und „In Basis backen“ (Mischung wird Ruheform, Regler auf 0; Manu 2026-11-16), darunter „Auswahl auf Basis“ (nur in
 der Bearbeitungsansicht) und „Auswahl abspalten“ (Teil des aktuellen Ziels in ein neues Ziel; Manu 2026-12-03), unten „Löschen“ für das aktuelle Ziel. Ohne Ziele nur „+ Neues Ziel“. Jeder Knopf ruft
@@ -20,6 +20,7 @@ from .file_browser_model import ALL_FILTER, OBJ_FILTER
 _CURRENT = (1.0, 0.8, 0.43, 1.0)  # wie das Edit-Objekt im Outliner
 _PLAIN = (0.88, 0.9, 0.94, 1.0)
 _SLIDER_WIDTH = 130.0
+_INDENT = 14.0  # die zweite Zeile eines Ziels: Diamant, Regler, Ausdruck
 _SOURCE_WIDTH = 190.0  # a target's name must be readable in „Folgt:“ / „und:“
 #: in der Reihenfolge von `morph_drivers.COMBINE_WORDS`
 _COMBINE_HINTS = ("Beide Stärken malgenommen: 50 % und 50 % ergeben 25 % (setzt sanft ein)",
@@ -31,6 +32,7 @@ class MorphPanel:
         """`layer` (`ImguiLayer`): sein Textfeld zum Umbenennen (`_name_cell`, ein aktives Feld für alle Panels) und
         `_remember` (Rechtecke für Tests)."""
         self.imgui, self.app, self.layer = imgui, app, layer
+        self.search = ""
 
     def draw_weights(self) -> None:
         """Nur Regler, Diamanten und „Alle 0 %“ (Abschnitt „Morph-Gewichte“ der Bereiche, AD-030 §16)."""
@@ -102,14 +104,32 @@ class MorphPanel:
         imgui.text_disabled(st.count_text)
 
     def _table(self, st: mm.MorphPanelState) -> None:
+        """Die Ziele nach Gesichtsregion, ab `SEARCH_FROM` Zielen mit Suchfeld."""
         imgui = self.imgui
-        flags = imgui.TableFlags_.sizing_fixed_fit | imgui.TableFlags_.no_saved_settings
-        if imgui.begin_table("##targets", 4, flags):
-            imgui.table_setup_column("name", imgui.TableColumnFlags_.width_stretch)
-            imgui.table_setup_column("weight", imgui.TableColumnFlags_.width_fixed, _SLIDER_WIDTH)
-            for row in st.rows:
-                self._row(row, st)
-            imgui.end_table()
+        if len(st.rows) >= mm.SEARCH_FROM:
+            imgui.set_next_item_width(_SLIDER_WIDTH + 40.0)
+            _changed, self.search = imgui.input_text_with_hint("##morph_search", "Suchen ...", self.search)
+            self.layer._remember("morph_search", 0)
+            if self.search:
+                imgui.same_line()
+                if imgui.small_button("x##morph_search"):
+                    self.search = ""
+        else:
+            self.search = ""
+        found = mm.groups(st.rows, self.search)
+        if not found:
+            imgui.text_disabled("Kein Ziel passt zur Suche")
+        for key, title, rows in found:
+            if len(found) == 1 and key == mm.OWN:  # nur eigene Ziele: keine Überschrift nötig
+                opened = True
+            else:
+                imgui.set_next_item_open(True, imgui.Cond_.once)
+                flags = imgui.TreeNodeFlags_.no_tree_push_on_open | imgui.TreeNodeFlags_.span_avail_width
+                opened = imgui.tree_node_ex(f"{title} ({len(rows)})###region_{key}", flags)
+                self.layer._remember("morph_region", key)
+            if opened:
+                for row in rows:
+                    self._row(row, st)
 
     def _follow(self, st: mm.MorphPanelState, current: mm.MorphRow) -> None:
         """AD-045 §6: „Folgt:“ des aktuellen Ziels - „—“ oder eine Quelle (Kiefer Öffnen, Ober- / Unterlid, Blick, ein
@@ -182,15 +202,18 @@ class MorphPanel:
     def _row(self, row: mm.MorphRow, st: mm.MorphPanelState) -> None:
         imgui, app, layer = self.imgui, self.app, self.layer
         imgui.push_id(f"m{row.lid}")
-        imgui.table_next_row()
-        imgui.table_next_column()
+        edit_label = "Zurück" if row.editing else "Bearbeiten"
+        gap, pad = imgui.get_style().item_spacing.x, 2 * imgui.get_style().frame_padding.x
+        buttons = imgui.calc_text_size("S").x + imgui.calc_text_size("Bearbeiten").x + 2 * pad + 2 * gap
+        name_width = max(60.0, imgui.get_content_region_avail().x - buttons)
         color = imgui.ImVec4(*(_CURRENT if row.current else _PLAIN))
-        label = ("> " if row.current else "  ") + row.name
+        label = ("> " if row.current else "  ") + latin1(row.name)
         if st.can_lifecycle:
-            action = layer._name_cell(("m", row.lid), label, row.name, row.current, color)
+            action = layer._name_cell(("m", row.lid), label, row.name, row.current, color, name_width)
         else:  # in der Ansicht kein Umbenennen (Basis only): nur Klick
             imgui.push_style_color(imgui.Col_.text, color)
-            clicked, _ = imgui.selectable(label, row.current, imgui.SelectableFlags_.allow_overlap)
+            clicked, _ = imgui.selectable(label, row.current, imgui.SelectableFlags_.allow_overlap,
+                                          imgui.ImVec2(name_width, 0))
             imgui.pop_style_color()
             action = "click" if clicked else None
         layer._remember("morph_name", row.lid)
@@ -198,7 +221,31 @@ class MorphPanel:
             app.select_morph_target(row.lid)
         elif isinstance(action, tuple):
             app.rename_morph_target(action[1], row.lid)
-        imgui.table_next_column()
+        imgui.same_line()
+        if row.solo:
+            imgui.push_style_color(imgui.Col_.button, imgui.ImVec4(0.75, 0.55, 0.15, 1.0))
+        if imgui.small_button("S"):
+            app.solo_morph_target(row.lid)
+        if row.solo:
+            imgui.pop_style_color()
+        layer._remember("morph_solo", row.lid)
+        imgui.set_item_tooltip("Solo: nur dieses Ziel zeigen (nochmal: Gewichte wie vorher)")
+        imgui.same_line()
+        if row.editing:
+            self._button(edit_label, True, "edit", row.lid, "zurück zur Basis (Tab)", app.leave_morph_target, small=True)
+        else:
+            def edit() -> None:
+                app.select_morph_target(row.lid)
+                app.edit_morph_target()
+
+            if st.view_open:
+                hint = "in der Ansicht wechselt ein Klick auf den Namen das Ziel"
+            elif not st.can_edit:
+                hint = "aus 1/2/3 (Punkte/Kanten/Flächen)"
+            else:
+                hint = "daneben bearbeiten (Tab)"
+            self._button(edit_label, st.can_edit and not st.view_open, "edit", row.lid, hint, edit, small=True)
+        imgui.indent(_INDENT)
         # AD-045 §6 (K4): ein gesteuertes Gewicht folgt nur - Diamant und Regler ausgegraut, der Tooltip nennt die Quelle
         imgui.begin_disabled(row.driven)
         if key_diamond.draw(imgui, "wkey", row.key_state):  # AD-046 §14.2: Gewicht der Basis keyen
@@ -206,8 +253,7 @@ class MorphPanel:
             layer.last_note = app.status_message
         layer._remember("morph_key", row.lid)
         imgui.same_line()
-        # the diamond shares the weight column (the name column keeps its width): the slider is narrower by it
-        imgui.set_next_item_width(_SLIDER_WIDTH - imgui.get_frame_height() - imgui.get_style().item_spacing.x)
+        imgui.set_next_item_width(_SLIDER_WIDTH)
         changed, value = imgui.slider_int("##w", row.weight, MIN_WEIGHT, MAX_WEIGHT,
                                           "folgt %d %%" if row.driven else "%d %%", imgui.SliderFlags_.always_clamp)
         imgui.end_disabled()
@@ -220,30 +266,11 @@ class MorphPanel:
             app.set_morph_weight(value, row.lid, quiet=True)
         if not row.driven and imgui.is_item_deactivated_after_edit():
             app.set_morph_weight(app_weight(app, row.lid), row.lid)  # eine Statuszeile beim Loslassen
-        imgui.table_next_column()
-        if row.solo:
-            imgui.push_style_color(imgui.Col_.button, imgui.ImVec4(0.75, 0.55, 0.15, 1.0))
-        if imgui.small_button("S"):
-            app.solo_morph_target(row.lid)
-        if row.solo:
-            imgui.pop_style_color()
-        layer._remember("morph_solo", row.lid)
-        imgui.set_item_tooltip("Solo: nur dieses Ziel zeigen (nochmal: Gewichte wie vorher)")
-        imgui.table_next_column()
-        if row.editing:
-            self._button("Zurück", True, "edit", row.lid, "zurück zur Basis (Tab)", app.leave_morph_target, small=True)
-        else:
-            def edit() -> None:
-                app.select_morph_target(row.lid)
-                app.edit_morph_target()
-
-            if st.view_open:
-                hint = "in der Ansicht wechselt ein Klick auf den Namen das Ziel"
-            elif not st.can_edit:
-                hint = "aus 1/2/3 (Punkte/Kanten/Flächen)"
-            else:
-                hint = "daneben bearbeiten (Tab)"
-            self._button("Bearbeiten", st.can_edit and not st.view_open, "edit", row.lid, hint, edit, small=True)
+        if row.expression is not None:
+            imgui.same_line()
+            imgui.text_disabled(fit(imgui, row.expression, imgui.get_content_region_avail().x))
+            imgui.set_item_tooltip(f"Ausdruck der Aufnahme: {row.expression}")
+        imgui.unindent(_INDENT)
         imgui.pop_id()
 
     def _button(self, label: str, enabled: bool, kind: str, key, hint, action, small: bool = False) -> None:
@@ -257,6 +284,15 @@ class MorphPanel:
         if pressed and enabled:
             action()
             self.layer.last_note = self.app.status_message
+
+
+def fit(imgui, text: str, width: float) -> str:
+    """`text`, mit „...“ gekürzt, wenn es breiter als `width` ist (sonst bekäme die Zone einen Querbalken)."""
+    if imgui.calc_text_size(text).x <= width:
+        return text
+    while text and imgui.calc_text_size(text + "...").x > width:
+        text = text[:-1]
+    return text + "..." if text else ""
 
 
 def app_weight(app, lid) -> int:

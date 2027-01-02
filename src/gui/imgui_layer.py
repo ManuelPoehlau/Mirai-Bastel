@@ -921,7 +921,7 @@ class ImguiLayer:
             self.last_note = self.app.status_message
         imgui.pop_id()
 
-    def _name_cell(self, ekey, label: str, current_name: str, selected: bool, color):
+    def _name_cell(self, ekey, label: str, current_name: str, selected: bool, color, width: float = 0.0):
         """Der Name einer Zeile: Klick, Doppelklick = Umbenennen im Textfeld (Enter oder Klick daneben übernimmt, Esc
         verwirft). Rückgabe: "click", ("rename", Text) oder None."""
         imgui = self._imgui
@@ -932,7 +932,7 @@ class ImguiLayer:
                 first = True
             else:
                 first = False
-            imgui.set_next_item_width(-1)
+            imgui.set_next_item_width(width or -1)
             flags = imgui.InputTextFlags_.enter_returns_true | imgui.InputTextFlags_.auto_select_all
             entered, self.edit_buf = imgui.input_text("##rename", self.edit_buf, flags)
             self._remember("rename", ekey[1])
@@ -944,7 +944,7 @@ class ImguiLayer:
                 return ("rename", self.edit_buf) if self.edit_buf != current_name else None
             return None
         imgui.push_style_color(imgui.Col_.text, color)
-        clicked, _ = imgui.selectable(label, selected, imgui.SelectableFlags_.allow_overlap)
+        clicked, _ = imgui.selectable(label, selected, imgui.SelectableFlags_.allow_overlap, imgui.ImVec2(width, 0))
         imgui.pop_style_color()
         if imgui.is_item_hovered() and imgui.is_mouse_double_clicked(0):
             self.editing, self.edit_buf, self._edit_focus = ekey, current_name, True
