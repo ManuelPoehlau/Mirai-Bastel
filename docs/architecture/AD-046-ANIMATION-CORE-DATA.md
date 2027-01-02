@@ -701,10 +701,13 @@ assumption): the range is drawn once, picture by picture, and played back in rea
 asked for and none is written. No Core or format change, nothing saved, no Undo step. Layout, texts, names and defaults
 `PROVISIONAL`; no key binding (D9).
 
-- **UI:** „Playblast“ in the timeline strip records start…end of what the window shows (Viewport or LookDev). Meanwhile and
-  while it plays, its bar stands alone in the strip's place: progress and „Abbrechen“, then transport, slider, „Loop“ (on),
-  „SubD“ (on: recorded with SubD even if the view has it off, at the level set), in LookDev „Fein“ (off), „Neu aufnehmen“,
-  „Schließen“. Esc cancels / closes.
+- **UI:** „Playblast“ in the timeline strip opens the options in the strip's place: start, end, the number of pictures (and
+  the smaller size a long range gets), „SubD“ (on: recorded with SubD even if the view has it off, at the level set),
+  „Fein“ (off, only in LookDev), „Loop“ (on). The scene stays usable there, so the view can still be set. „Aufnehmen“
+  records start…end of what the window shows (Viewport or LookDev), „Abbrechen“ goes back. While it records and plays, its
+  bar stands alone: progress and „Abbrechen“, then transport, slider, the same options with „Neu aufnehmen“, „Schließen“.
+  Esc cancels / closes. **Changed 2027-01-02** (Manu: „Es würde allerdings mehr Sinn machen, wenn man die vorher
+  einstellen kann anstatt erst bei einer neuberechnung“): the button used to record at once.
 - **One exclusive session** (`controllers/playblast.py`, owner "playblast") takes every key and pointer event: nothing
   changes the scene under a recording. Pose values set by the timeline pass (`SkeletonController._busy_reason`).
 - **One picture per draw**, no frame skipped: the frame is set on the tick, captured by the next `Viewport.render()`
@@ -726,11 +729,11 @@ asked for and none is written. No Core or format change, nothing saved, no Undo 
 ### Praxistest für Manu (Deutsch, ca. 10 Minuten)
 
 1. Szene mit Animation laden, Zeitleiste offen, Ansicht einstellen, SubD aus. **„Playblast“** in der Zeitleiste klicken →
-   die Bilder werden der Reihe nach gezeichnet, unten läuft der Fortschritt mit Restzeit.
+   die Optionen erscheinen (Start, Ende, SubD, Loop). Einstellen, dann **„Aufnehmen“** → die Bilder werden der Reihe nach gezeichnet, unten läuft der Fortschritt mit Restzeit.
 2. Danach läuft die Animation von selbst in einer Schleife, mit glatter SubD-Fläche und ohne Linien. **Läuft sie flüssig?**
 3. In der Leiste: Pause, `<` und `>`, den Regler ziehen. **Esc** → die Szene ist wieder da, am selben Bild, SubD wieder aus.
-4. LookDev öffnen und wieder „Playblast“ klicken → dasselbe mit Licht und Haut.
-5. In der Leiste **„Fein“** anhaken, „Neu aufnehmen“ → deutlich langsamer, dafür jedes Bild wie LookDev in Ruhe. Lohnt
+4. LookDev öffnen und wieder „Playblast“, „Aufnehmen“ → dasselbe mit Licht und Haut.
+5. „Playblast“ klicken, vor der Aufnahme **„Fein“** anhaken, „Aufnehmen“ → deutlich langsamer, dafür jedes Bild wie LookDev in Ruhe. Lohnt
    sich der Unterschied für dich?
 6. Eine lange Aufnahme (mehr als 10 Sekunden) → meldet die Statuszeile eine kleinere Auflösung, ist das Bild noch scharf
    genug?

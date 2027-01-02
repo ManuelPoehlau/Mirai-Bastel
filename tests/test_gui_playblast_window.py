@@ -91,6 +91,9 @@ def test_the_button_records_and_the_bar_plays_the_viewport(env):
     app.set_animation_frame(5)
     _step(window, app)
     _click(window, _center(layer.item_rects[("tl_playblast", 0)]))
+    _frame(window, 2)
+    assert not app.playblast.active
+    _click(window, _center(layer.item_rects[("pb_record", 0)]))
     assert app.playblast.recording, app.status_message
     _record(window, app)
     film = app.playblast.film
@@ -194,3 +197,40 @@ def test_a_fine_picture_waits_for_its_own_samples_when_ticks_outrun_the_draws(en
     assert len(refined) == 4 and None not in refined, refined
     assert app.lookdev.studio.rim.intensity > 0 and refined[0][1] >= 16  # the jittered key: fill and rim are occluded
     assert max(_mean_difference(a, b) for a, b in zip(even, outrun)) == 0.0
+
+
+def test_the_options_come_before_the_recording(env):
+    """Manu, 2027-01-02: they could only be set for a second recording."""
+    window, app, layer = env
+    pb = app.playblast
+
+    def click(name):
+        _click(window, _center(layer.item_rects[(name, 0)]))
+        _frame(window, 2)
+
+    click("tl_playblast")
+    assert not pb.active and layer.timeline.playblast_setup
+    right = max(x + w for x, _, w, _ in (layer.item_rects[("pb_cancel_setup", 0)],))
+    assert right <= window.width  # every option fits the smallest window
+    click("pb_fine")
+    assert not pb.fine  # LookDev only
+    click("pb_subd")
+    click("pb_loop")
+    assert not pb.subd and not pb.loop
+    click("pb_cancel_setup")
+    assert not pb.active and not layer.timeline.playblast_setup
+    assert app.set_animation_settings(end=2)
+    assert app.open_lookdev()
+    for _ in range(10):
+        _step(window, app)
+    click("tl_playblast")
+    assert not pb.subd  # kept for the session
+    click("pb_fine")
+    assert pb.fine
+    _click(window, _center(layer.item_rects[("pb_record", 0)]))
+    assert pb.recording and app.subdivision.view == VIEW_OFF and app.lookdev.offline == "fine"
+    _record(window, app)
+    assert len(pb.film.pictures) == 2 and not pb.film.loop
+    pb.close()
+    _frame(window, 2)
+    assert ("tl_play", 0) in layer.item_rects and not layer.timeline.playblast_setup

@@ -79,6 +79,7 @@ class PlayblastController:
         #: the options of the next recording (session state)
         self.subd = True
         self.fine = False
+        self.loop = True
         self.count = 0  # the pictures the running recording will have
         self._saved: Optional[dict] = None  # what a recording changed in the view
         self._wanted: Optional[int] = None  # the frame being drawn
@@ -107,6 +108,15 @@ class PlayblastController:
         done = len(self.film.pictures) if self.film is not None else 0
         left = (time.perf_counter() - self._began) / done * (self.count - done) if done else None
         return done, self.count, left
+
+    def size_text(self) -> str:
+        """What the next recording will be: the pictures, and a smaller size when the memory asks for it."""
+        settings = self.host.settings()
+        count = settings.end - settings.start + 1
+        factor = choose_factor(*self.services.viewport_size, count)
+        if factor is None:
+            return f"{count} Bilder: zu viele"
+        return f"{count} Bilder" + ("" if factor == 1 else f" (1/{factor} Größe)")
 
     def refusal(self) -> Optional[str]:
         services = self.services
@@ -143,6 +153,7 @@ class PlayblastController:
         subd = services.subdivision
         self._saved = {"frame": host.frame(), "subd": subd.view}
         self.film = Film(settings.start, settings.fps)
+        self.film.loop = self.loop
         self.count = settings.end - settings.start + 1
         self._wanted, self._requested, self._error = None, False, None
         self._began = time.perf_counter()

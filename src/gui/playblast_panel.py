@@ -1,5 +1,7 @@
 """Die Playblast-Leiste (AD-046 §17): steht allein an der Stelle der Zeitleiste, solange ein Playblast aufnimmt oder läuft.
 
+Vorher:    Playblast  Start [1]  Ende [48]  n Bilder  [x] SubD  [ ] Fein  [x] Loop  [Aufnehmen]  [Abbrechen]
+           (im Streifen der Zeitleiste, `timeline_panel`; die Szene bleibt bedienbar)
 Aufnahme:  Playblast  [Fortschritt n / N, noch ca. s]  [Abbrechen]
 Ansicht:   |< < Play > >|  Bild n  [Regler]  FPS  [x] Loop   [x] SubD  [ ] Fein  [Neu aufnehmen]  [Schließen]
 
@@ -10,7 +12,9 @@ from __future__ import annotations
 
 SUBD_TIP = "Mit SubD aufnehmen, auch wenn es gerade aus ist (Stufe wie eingestellt); gilt für die nächste Aufnahme"
 FINE_TIP = ("Jedes Bild so aufnehmen, wie LookDev es in Ruhe zeigt (alle Verfeinerungen); dauert deutlich länger, "
-            "gilt für die nächste Aufnahme")
+            "gilt für die nächste Aufnahme. Fill und Rim sind nur hier verdeckt, mit \"In Ruhe\" auf Maximal")
+FINE_LOOKDEV_ONLY = "Nur in LookDev: LookDev öffnen, dann aufnehmen"
+LOOP_TIP = "Der Playblast wiederholt sich"
 #: Platz rechts vom Regler für Loop, SubD, Fein und die Knöpfe
 RIGHT_WIDTH = 440.0
 
@@ -42,9 +46,36 @@ class PlayblastPanel:
         imgui = self.imgui
         _, value = imgui.checkbox(f"{label}##{key}", value)
         self.layer._remember(key, 0)
-        if imgui.is_item_hovered():
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
             imgui.set_tooltip(tip)
         return value
+
+    def _subd_and_fine(self) -> None:
+        imgui, pb = self.imgui, self.app.playblast
+        pb.subd = self._check("pb_subd", "SubD", pb.subd, SUBD_TIP)
+        imgui.same_line()
+        if pb.lookdev:
+            pb.fine = self._check("pb_fine", "Fein", pb.fine, FINE_TIP)
+        else:
+            imgui.begin_disabled(True)
+            self._check("pb_fine", "Fein", False, FINE_LOOKDEV_ONLY)
+            imgui.end_disabled()
+
+    def options(self) -> bool | None:
+        """Die Optionen vor der Aufnahme: True = aufnehmen, False = abbrechen, None = weiter offen."""
+        imgui, pb = self.imgui, self.app.playblast
+        imgui.text(pb.size_text())
+        imgui.same_line()
+        self._subd_and_fine()
+        imgui.same_line()
+        pb.loop = self._check("pb_loop", "Loop", pb.loop, LOOP_TIP)
+        imgui.same_line()
+        record = self._button("pb_record", "Aufnehmen", "Start bis Ende aufnehmen, wie das Fenster es jetzt zeigt, "
+                                                        "dann abspielen")
+        imgui.same_line()
+        if self._button("pb_cancel_setup", "Abbrechen", "Zurück zur Zeitleiste"):
+            return False
+        return True if record else None
 
     def _recording(self) -> None:
         imgui, pb = self.imgui, self.app.playblast
@@ -79,12 +110,9 @@ class PlayblastPanel:
         imgui.same_line()
         imgui.text(f"{film.fps:g} FPS")
         imgui.same_line()
-        film.loop = self._check("pb_loop", "Loop", film.loop, "Der Playblast wiederholt sich")
+        pb.loop = film.loop = self._check("pb_loop", "Loop", film.loop, LOOP_TIP)
         imgui.same_line()
-        pb.subd = self._check("pb_subd", "SubD", pb.subd, SUBD_TIP)
-        if pb.lookdev:
-            imgui.same_line()
-            pb.fine = self._check("pb_fine", "Fein", pb.fine, FINE_TIP)
+        self._subd_and_fine()
         imgui.same_line()
         again = self._button("pb_again", "Neu aufnehmen", "Dieselbe Ansicht noch einmal aufnehmen")
         imgui.same_line()

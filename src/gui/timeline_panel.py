@@ -20,11 +20,15 @@ class TimelinePanel:
         self.tracks_open = False  # die Spurenliste (Ansicht, Standard zu)
         self.curve = CurvePanel(imgui, app, layer)
         self._groups: tuple = ()  # was sie in diesem Bild zeigt (`tracks_height` liest es, `draw_tracks` zeichnet es)
+        self.playblast_setup = False  # statt des Streifens stehen die Playblast-Optionen (Ansicht)
         self.buf: dict = {}  # Eingabepuffer FPS / Start / Ende, nur während der Eingabe
 
     def draw(self) -> None:
         imgui, app = self.imgui, self.app
         st = tm.timeline_state(app)
+        if self.playblast_setup and st.busy is None:
+            self._playblast_options(st)
+            return
         self._transport(st)
         imgui.same_line()
         imgui.text("Bild")
@@ -45,8 +49,7 @@ class TimelinePanel:
         imgui.same_line()
         imgui.begin_disabled(st.busy is not None)
         if imgui.button("Playblast##tl_playblast"):
-            app.playblast.start()
-            self.layer.last_note = app.status_message
+            self.playblast_setup = True
         imgui.end_disabled()
         self.layer._remember("tl_playblast", 0)
         if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
@@ -78,6 +81,23 @@ class TimelinePanel:
             if imgui.is_item_hovered():
                 imgui.set_tooltip("Tote Spuren (ihr Regler fehlt; nicht ausgewertet, Keys erhalten):\n"
                                   + "\n".join(label for _, label in st.dead))
+
+    def _playblast_options(self, st: tm.TimelineState) -> None:
+        """Die Optionen vor der Aufnahme, an der Stelle des Streifens (§17): die Szene bleibt dabei bedienbar, so lässt
+        sich der Ausschnitt noch einstellen."""
+        imgui = self.imgui
+        imgui.text("Playblast")
+        imgui.same_line()
+        self._setting(st, "start", "Start", st.start, 48.0, "Erstes Bild (das der Zeitleiste); ein Undo-Schritt")
+        imgui.same_line()
+        self._setting(st, "end", "Ende", st.end, 48.0, "Letztes Bild (das der Zeitleiste); ein Undo-Schritt")
+        imgui.same_line()
+        choice = self.layer.playblast.options()
+        if choice is not None:
+            self.playblast_setup = False
+        if choice:
+            self.app.playblast.start()
+            self.layer.last_note = self.app.status_message
 
     def _transport(self, st: tm.TimelineState) -> None:
         imgui, app = self.imgui, self.app

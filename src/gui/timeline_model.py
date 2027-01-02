@@ -139,7 +139,7 @@ def gaze_click(app, shift: bool) -> bool:
 # -- die Spurenliste (AD-046 §16) ---------------------------------------------------------------------------------------
 
 TRACKS_BUTTON = "Spuren"
-PLAYBLAST_HINT = ("Start bis Ende einmal Bild für Bild aufnehmen (SubD an, ohne Linien und Gizmo) und dann flüssig in "
+PLAYBLAST_HINT = ("Optionen öffnen, dann Start bis Ende einmal Bild für Bild aufnehmen (SubD an, ohne Linien und Gizmo) und dann flüssig in "
                   "Echtzeit abspielen; im Viewport oder in LookDev, was gerade zu sehen ist. Esc bricht ab / schließt")
 TRACKS_HINT = "Alle Spuren zeigen: Kurven ansehen und glätten, Bildbereiche, Keys oder ganze Spuren löschen"
 NO_TRACKS = "Noch keine Spuren: ein Klick auf eine Raute neben einem Regler setzt den ersten Key"
