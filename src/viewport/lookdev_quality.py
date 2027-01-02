@@ -93,6 +93,11 @@ REFINE_DUTY = 0.25
 REFINE_MAX_INTERVAL_S = 0.3
 REFINE_TICK_S = 1.0 / 60.0
 REFINE_WINDOW = 5
+#: AD-040 §15.19: a jittered-key sample longer than the tier's ceiling is drawn in horizontal bands, one per due tick, of
+#: about `BAND_MS` each, at most `MAX_BANDS`; the pace per sample stays, up to `BAND_DUTY` of the GPU.
+BAND_MS = 100.0
+MAX_BANDS = 8
+BAND_DUTY = 0.8
 CROSSFADE_S = 0.2
 #: LD-3b Stage 3 (AD-040 §15.3 / §15.4, `PROVISIONAL`): the samples of Maximal's whole jittered key - 16 up to key size
 #: `KEY_SAMPLES_SIZE`, 32 above (the 16-sample steps at size 1 are visible, reassessment §13).
@@ -310,11 +315,15 @@ class RefineScheduler:
         self.duty, self.tick, self.longest = float(duty), float(tick), float(longest)
         self._times: deque = deque(maxlen=REFINE_WINDOW)
         self._last = None
+        #: AD-040 §15.19: the bands a sample is drawn in (the room, from `band_count`), and the times of the sample whose
+        #: bands are arriving.
+        self.bands = 1
+        self._partial: list[float] = []
 
     def reset(self) -> None:
         """A room entry: no measurement, the next sample due at once."""
         self._times.clear()
-        self._last = None
+        self._last, self.bands, self._partial = None, 1, []
 
     def restart(self) -> None:
         """A new refinement: its first sample is due at once (the measurements stay)."""
@@ -323,16 +332,35 @@ class RefineScheduler:
     def feed(self, ms: float) -> None:
         self._times.append(float(ms))
 
+    def feed_band(self, ms: float, band: int, bands: int) -> float | None:
+        """AD-040 §15.19: the GPU time of band `band` of `bands`. Returns the whole sample's time with its last band;
+        None before, and for a sample with an unmeasured band."""
+        if band == 0:
+            self._partial = []
+        self._partial.append(float(ms))
+        if band != bands - 1:
+            return None
+        whole, self._partial = self._partial, []
+        return sum(whole) if len(whole) == bands else None
+
+    @property
+    def last_ms(self) -> float | None:
+        """The newest sample's time: what the next one's bands follow (a move to a close-up shows at once)."""
+        return self._times[-1] if self._times else None
+
     @property
     def sample_ms(self) -> float | None:
         return statistics.median(self._times) if self._times else None
 
     def interval(self) -> float:
-        """Seconds between two samples."""
+        """Seconds between two samples - with bands between two bands: a sample takes as long as in one piece."""
         ms = self.sample_ms
         if ms is None:
             return self.tick
-        return max(self.tick, min(self.longest, ms / 1000.0 / self.duty))
+        whole = max(self.tick, min(self.longest, ms / 1000.0 / self.duty))
+        if self.bands <= 1:
+            return whole
+        return max(self.tick, whole / self.bands, ms / 1000.0 / self.bands / BAND_DUTY)
 
     def due(self, now: float) -> bool:
         """A sample is due at `now` (seconds); True also marks it as taken."""
@@ -340,6 +368,19 @@ class RefineScheduler:
             return False
         self._last = now
         return True
+
+
+def band_count(sample_ms: float | None, limit_ms: float) -> int:
+    """AD-040 §15.19: the bands a sample that took `sample_ms` is drawn in - one up to `limit_ms` (or unmeasured)."""
+    if sample_ms is None or sample_ms <= limit_ms:
+        return 1
+    return min(MAX_BANDS, int(-(-sample_ms // BAND_MS)))
+
+
+def band_rows(height: int, band: int, bands: int) -> tuple[int, int]:
+    """(first row, rows) of band `band` of `bands` in `height` rows: together every row once."""
+    first = height * band // bands
+    return first, height * (band + 1) // bands - first
 
 
 def halton(index: int, base: int) -> float:

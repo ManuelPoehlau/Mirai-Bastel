@@ -2616,7 +2616,7 @@ No GL error was left by imgui's own render. Open (not blocking): which buffer is
 |---|---|---|
 | E29-1 | the wrap's tint is fixed (1.0, 0.65, 0.5), the skin's family | one slider; a colour control belongs to the eye-material step |
 | E29-2 | the occlusion belongs to „Augen-Schatten“; off = unoccluded; `MIRAI_LD_NO_OCCLUSION=1` switches it off too | no further switch |
-| E29-3 | it rides on the jittered key: dropped by the idle ceiling, the lids shade only the key again (O-6) | as the skin's |
+| E29-3 | it rides on the jittered key: dropped by the idle ceiling, the lids shade only the key again (O-6); since AD-040 §15.19 that needs a sample above 1.6 s | as the skin's |
 | E29-4 | the environment's **reflection** is not occluded (the look's „Lid-Band“ remains its control) | one visibility per pixel is no answer for a mirror direction; the lid rim is therefore slightly brighter than in the image Manu chose from |
 | E29-5 | eyes facing apart share the hemisphere of the first eye's gaze | one atlas for all eyes |
 | E29-6 | the look's `lid_shadow` still multiplies on top | it is 0 in both heads; set by hand before, it now darkens twice in the idle image |

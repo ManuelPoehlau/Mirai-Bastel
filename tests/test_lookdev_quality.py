@@ -615,3 +615,30 @@ def test_the_crossfade_and_the_progress_in_the_status_line():
     assert lq.status_line(CONVERGED, "hoch", None, False, "hoch", progress=(8, 8, 0.6), accumulation=False) == \
         "Ruhe – Hoch"  # refinement off: nothing about it
     assert lq.status_line(INTERACTIVE, "hoch", None, True, "hoch", progress=(3, 8, 0.2)) == "Interaktiv – Hoch"
+
+
+# -- AD-040 §15.19: a sample in bands -----------------------------------------------------------------------------------
+
+def test_a_sample_over_the_ceiling_is_split_into_bands_of_about_a_tenth_of_a_second():
+    assert [lq.band_count(ms, 200.0) for ms in (None, 10.0, 200.0, 201.0, 243.0, 401.0, 5000.0)] == \
+        [1, 1, 1, 3, 3, 5, lq.MAX_BANDS]
+    for height, bands in ((1080, 3), (1079, 7), (5, 8)):
+        rows = [lq.band_rows(height, i, bands) for i in range(bands)]
+        covered = [r for first, count in rows for r in range(first, first + count)]
+        assert covered == list(range(height))  # every row once
+
+
+def test_bands_keep_the_pace_of_a_sample_and_their_times_add_up():
+    scheduler = lq.RefineScheduler()
+    scheduler.feed(243.0)
+    whole = scheduler.interval()
+    scheduler.bands = 3
+    assert whole == lq.REFINE_MAX_INTERVAL_S
+    assert scheduler.interval() == pytest.approx(max(whole / 3, 0.081 / lq.BAND_DUTY))
+    assert scheduler.feed_band(80.0, 0, 3) is None and scheduler.feed_band(90.0, 1, 3) is None
+    assert scheduler.feed_band(73.0, 2, 3) == 243.0
+    # a sample started again (an input) or with an unmeasured band gives no time
+    scheduler.feed_band(80.0, 0, 3)
+    assert scheduler.feed_band(70.0, 0, 3) is None and scheduler.feed_band(73.0, 2, 3) is None
+    scheduler.reset()
+    assert scheduler.bands == 1 and scheduler.last_ms is None

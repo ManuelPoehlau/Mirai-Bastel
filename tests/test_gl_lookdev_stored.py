@@ -277,11 +277,13 @@ def test_a_still_frame_draws_no_skin_eye_or_depth(gl_window):
 
 
 @pytest.mark.parametrize("refine", [False, True], ids=["refine-off", "refine-maximal"])
-def test_settling_and_converged_composite_in_the_room(gl_window, head_app, refine):
+def test_settling_and_converged_composite_in_the_room(gl_window, head_app, monkeypatch, refine):
     """S1-2 through the app: after a change, Settling (the interactive configuration) and Converged composite; with
     „In Ruhe verfeinern“ (Maximal) Refine renders the refinement's `REFINE_SAMPLES` samples, at most one per frame,
     the frames between composite the mean so far (AD-040 §15.3), and Converged composites the mean."""
     app = head_app
+    # whole samples: llvmpipe's first one takes ~0.3 s (shader JIT) and would put the next in bands (§15.19, its own test)
+    monkeypatch.setattr(lq, "band_count", lambda sample_ms, limit_ms: 1)
     _open(gl_window, app, ALL, tier="hoch", refine=refine, idle_tier="maximal")
     viewport = app.viewport
     try:

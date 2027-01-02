@@ -1834,3 +1834,34 @@ silhouette; never darker anywhere; the occlusion alone still never brightens. Sh
 **Praxistest (Deutsch):** Kopf-Material mit „Durchscheinen“ > 0 (z. B. 0,15–0,4; in Manus Szenen steht es auf 0,0),
 nur Rim an, Rim von hinten auf das Ohr: nach „Fertig“ leuchten Ohrmuschel und Nasenflügel leicht in der
 Durchscheinen-Farbe; beim Bewegen nicht. Hals und Hinterkopf bleiben dunkel.
+
+### 15.19 A slow sample in bands instead of no jittered key (2027-01-02)
+
+**Report (Manu, 2027-01-02, maximised window, close up) [O]:** „In Close-Ups wird ohne wandernder Key gerendert.“ The
+status line read „Maximal 64 (ohne Wandernder Key: 243 ms …)“: the sample passed the 200 ms of §15.17.5, so the ceiling
+dropped the jittered key, and with it the occlusion of fill, rim and environment on skin and eyes (O-6, AD-039 §29 E29-3).
+How much of the 243 ms the eye's new maps (AD-039 §29) add is not measured.
+
+**Cause:** the ceiling guards how long one block of GPU work holds the app (Manu accepted up to 200 ms), but it measured
+a whole sample and answered by changing the image. The sample need not be one block.
+
+**Built (`PROVISIONAL` values):**
+- A jittered-key sample that took more than the ceiling (200 ms) is drawn in horizontal bands by scissor, one band per due
+  tick: about `BAND_MS` = 100 ms each, at most `MAX_BANDS` = 8 (243 ms → 3 bands of about 80 ms). Each band is added
+  to the mean with its sample's weight; the sample counts with its last band. The maps render once, with the first band.
+- The pace per sample stays (§15.3, one sample per at most 300 ms), up to `BAND_DUTY` = 80 % of the GPU.
+- While sample 0's bands arrive the last working frame stays (its depth is sample 0's). Without a stored frame of this very
+  view sample 0 is one piece.
+- The ceiling drops the jittered key only when eight bands would each exceed 200 ms (a sample above 1.6 s). Hoch, and
+  Maximal after the drop, keep their limits. Without a GPU timer nothing changes.
+
+**Known:** the first sample measured after entering a close-up is still one piece (its cost is not known before), so one or
+two pauses of about its length remain, as before. Assumption [H]: the time is fragment work, which the scissor divides;
+vertex work repeats per band.
+
+**Tests (llvmpipe):** `tests/test_gl_lookdev_bands.py` - the mean in 3 bands equals the mean in whole samples bit for bit,
+image and depth too, same number of map renders; the last frame stays during sample 0; an input in the middle starts again; a
+room whose samples cost 243 / 900 ms keeps the jittered key (3 / 8 bands), 2000 ms drops it. `tests/test_lookdev_quality.py`.
+
+**Practical test (Manu, reference PC) [O]:** dieselbe Nahansicht, Maximal 64: loslassen und warten. Erwartet: kein „ohne
+Wandernder Key“ mehr, „Verfeinern n/64“ läuft durch bis „Fertig“. Sind waagerechte Streifen zu sehen, während es verfeinert?

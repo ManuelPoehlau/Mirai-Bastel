@@ -559,21 +559,31 @@ class LookdevRoom:
         AD-040 §15.3 (LD-3b Stage 2): with refinement the tracker counts the samples the viewport accumulated, the
         scheduler says when the next one is due (the Refine times feed it), and the crossfade runs from the tick that
         entered Refine. `held` (`Application._quality_held`): something outside the room holds it Interactive."""
-        from viewport.lookdev_quality import CONVERGED, INTERACTIVE, REFINE, ceiling_ms, crossfade, resolve
+        from viewport.lookdev_quality import (CONVERGED, INTERACTIVE, MAX_BANDS, REFINE, accumulation_available,
+                                              band_count, ceiling_ms, crossfade, resolve)
 
         viewport, q = self.services.viewport, self.quality
         if self.activity is None:
             self.start_quality()
         self.quality_clock += max(0.0, float(dt))
         viewport.lookdev_timing = True
-        self.ceiling.limit_ms = ceiling_ms(q.idle_tier)  # AD-040 §15.14.6 / §15.17.5: 200 ms for the jittered-key tiers
+        # AD-040 §15.14.6 / §15.17.5: 200 ms for the jittered-key tiers - the longest block of GPU work; §15.19: a sample
+        # of the jittered key is drawn in up to MAX_BANDS such blocks before the ceiling drops it
+        block_ms = ceiling_ms(q.idle_tier)
+        banded = (q.idle_tier != "hoch" and "key_samples" not in self.ceiling.drops
+                  and accumulation_available(viewport.lookdev_features()))
+        self.ceiling.limit_ms = block_ms * (MAX_BANDS if banded else 1)
         for tag, ms in viewport.take_lookdev_gpu_times():
             if not isinstance(tag, tuple):
                 continue  # a frame drawn without the room's configuration
-            state, tier, refine = tag
+            state, tier, refine, *band = tag
             if state == INTERACTIVE and q.tier == "auto":
                 self.auto.feed(ms, tier, self.quality_clock)
             elif state in (REFINE, CONVERGED) and refine and q.refine:
+                if band:
+                    ms = self.scheduler.feed_band(ms, *band)
+                    if ms is None:
+                        continue
                 self.ceiling.feed(ms)
                 self.scheduler.feed(ms)
         if q.tier == "auto" and self.auto.available and viewport.lookdev_timer_available() is False:
@@ -602,12 +612,14 @@ class LookdevRoom:
             self.refine_took = self.refine_clock
         elif state == REFINE:
             self.refine_took = None
+        self.scheduler.bands = band_count(self.scheduler.last_ms, block_ms) if banded and config.key_samples else 1
         sample = state == REFINE and config.samples > 1 and self.scheduler.due(self.quality_clock)
         self.quality_frame = (state, tier)
         # AD-040 §15.2: the signature as the key turns the stored frame on (a still room composites it); §15.3: with
         # samples, the due flag and the crossfade
         viewport.set_lookdev_config(config, tag=(state, tier, q.refine), key=signature, sample=sample,
-                                    fade=crossfade(self.refine_clock) if self.activity.idle else 1.0)
+                                    fade=crossfade(self.refine_clock) if self.activity.idle else 1.0,
+                                    bands=self.scheduler.bands)
 
     def _offline_step(self, tier: str, features, signature) -> None:
         """AD-046 §17: the playblast's pictures instead of the room's activity states. "fast" = the tier Hoch in every

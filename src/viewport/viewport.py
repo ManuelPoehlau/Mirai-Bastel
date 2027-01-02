@@ -212,6 +212,29 @@ from .resource_store import ResourceStore, TraceStore
 from .wireframe import edge_segments
 
 
+@contextmanager
+def _banded(rect, band: int, bands: int):
+    """AD-040 §15.19: the scissor on band `band` of `bands` of the viewport rectangle; one band changes nothing. The
+    passes inside that render elsewhere (maps, cube, tables) switch the scissor off and back on themselves."""
+    if bands <= 1:
+        yield
+        return
+    from pyglet import gl
+
+    from .lookdev_quality import band_rows
+
+    first, rows = band_rows(rect[3], band, bands)
+    was, box = bool(gl.glIsEnabled(gl.GL_SCISSOR_TEST)), (gl.GLint * 4)()
+    gl.glGetIntegerv(gl.GL_SCISSOR_BOX, box)
+    gl.glEnable(gl.GL_SCISSOR_TEST)
+    gl.glScissor(rect[0], rect[1] + first, rect[2], rows)
+    try:
+        yield
+    finally:
+        gl.glScissor(*box)
+        (gl.glEnable if was else gl.glDisable)(gl.GL_SCISSOR_TEST)
+
+
 class Viewport:
     """Dünne Integrationsfassade für den Viewport v0.2."""
 
@@ -296,6 +319,7 @@ class Viewport:
         # one), the crossfade from the last frame (0 → 1), and what the last capture saved ((n, N) of the mean it read
         # back, None = a render).
         self._lookdev_sample_due = False
+        self._lookdev_bands = 1  # AD-040 §15.19
         self._lookdev_fade = 1.0
         self.capture_refined = None
         # Optional (None = headless/TraceStore: es entsteht kein GL-Objekt).
@@ -684,7 +708,7 @@ class Viewport:
         return masks
 
     def set_lookdev_config(self, config, reachable=None, tag=None, key=None, sample: bool = False,
-                           fade: float = 1.0) -> None:
+                           fade: float = 1.0, bands: int = 1) -> None:
         """AD-040 (LD-3a): the quality manager's `lookdev_quality.RenderConfig` for the next LookDev frame (None = the
         frame of AD-039), the configurations the room can reach for `prepare_lookdev`'s union (None = unchanged; ()
         = the effects in force only), and the tag the frame's GPU time is returned with (`take_lookdev_gpu_times`).
@@ -693,7 +717,8 @@ class Viewport:
         signature and `config` are the ones the stored frame was taken under, the LookDev step composites it instead of
         drawing the meshes. None (every caller without the quality manager) = never composite; the stored frame is
         dropped. AD-040 §15.3: with a key and `config.samples > 1` the step refines - `sample` = the room's scheduler
-        says a sample is due (kept until a draw renders one), `fade` = the crossfade from the last frame (0 → 1)."""
+        says a sample is due (kept until a draw renders one), `fade` = the crossfade from the last frame (0 → 1). §15.19: a
+        sample begun now is drawn in `bands` bands, one per due flag."""
         self._lookdev_config = config
         if reachable is not None:
             self._lookdev_reachable = tuple(reachable)
@@ -702,6 +727,7 @@ class Viewport:
         refining = key is not None and config is not None and config.samples > 1
         self._lookdev_sample_due = refining and (self._lookdev_sample_due or bool(sample))
         self._lookdev_fade = float(fade) if refining else 1.0
+        self._lookdev_bands = max(1, int(bands)) if refining else 1
         if key is None and self._lookdev_pass is not None:
             for resource in (self._lookdev_pass.stored, self._lookdev_pass.accum):
                 if resource is not None:
@@ -841,7 +867,9 @@ class Viewport:
         its depth replaces the stored frame's (whose colour, the last frame the room showed, starts the crossfade). A
         change of the stores' polygon offsets alone (the wire, an edge highlight: they move the depth, not the colour)
         takes the depth again with one unjittered render and keeps the mean. AD-040 §15.4 (Stage 3): with
-        `config.key_samples` sample k also moves the whole key to direction k of its disc (`_key_sample`)."""
+        `config.key_samples` sample k also moves the whole key to direction k of its disc (`_key_sample`). §15.19: a
+        sample in bands draws and adds one band per step; its maps render with the first one. Sample 0 in bands needs
+        the stored frame to be this very view's (its colour is shown and its depth kept meanwhile), else it is whole."""
         from .lookdev_quality import sample_offset
 
         config = self._lookdev_config
@@ -855,21 +883,36 @@ class Viewport:
             accum.composite(stored, self._lookdev_fade, untone)
             return
         if holds and (accum.n >= config.samples or not self._lookdev_sample_due):
-            accum.composite(stored, self._lookdev_fade, untone)
+            self._show_mean(stored, accum, untone)
             return
         if not holds:
             accum.start(mean_key, rect)
         index = accum.n
+        band, bands = accum.band
+        if band == 0:
+            bands = self._lookdev_bands
+            if index == 0 and not (stored.valid and stored.rect == tuple(rect) and stored.key[0] == key[0]
+                                   and stored.key[2] == offsets):
+                bands = 1
         key_sample = self._key_sample(index, config.samples) if config.key_samples else None
         occ_sample = self._occ_sample(index, config.samples) if key_sample is not None else None
-        with self._jittered(sample_offset(index) if config.jitter else (0.0, 0.0), rect):
-            self._timed_lookdev(drawn, light, key_sample, occ_sample)
+        with self._jittered(sample_offset(index) if config.jitter else (0.0, 0.0), rect), \
+                _banded(rect, band, bands):
+            self._timed_lookdev(drawn, light, key_sample, occ_sample, (band, bands))
         if index == 0:
-            self._take_depth(stored, key, rect)
+            if bands == 1:
+                self._take_depth(stored, key, rect)
             accum.depth_key = offsets
-        accum.add(untone)
+        accum.add(untone, (band, bands))
         self._lookdev_sample_due = False
-        accum.composite(stored, self._lookdev_fade, untone)
+        self._show_mean(stored, accum, untone)
+
+    def _show_mean(self, stored, accum, untone: bool) -> None:
+        """The mean - or, while the bands of sample 0 are still arriving (§15.19), the last frame the room showed."""
+        if accum.n > 0:
+            accum.composite(stored, self._lookdev_fade, untone)
+        else:
+            stored.composite()
 
     def _key_sample(self, index: int, count: int) -> tuple:
         """AD-040 §15.4 / §15.12 / §15.14: sample `index` of `count`'s key - (its direction on the key's disc, the
@@ -912,10 +955,12 @@ class Viewport:
         on = tuple(any(float(c) > 0.0 for c in colours[i]) for i in (1, 2))
         return (cache[1][0][index % count], cache[1][1][index % count]), on, (index % count, count)
 
-    def _timed_lookdev(self, drawn, light, key_sample=None, occ_sample=None) -> None:
-        """`_render_lookdev` inside the room's GPU timer (AD-040 §4.1), tagged with the room's state."""
+    def _timed_lookdev(self, drawn, light, key_sample=None, occ_sample=None, band=(0, 1)) -> None:
+        """`_render_lookdev` inside the room's GPU timer (AD-040 §4.1), tagged with the room's state; one band of a
+        sample (§15.19) with (band, bands) after it."""
         timer = self.lookdev_pass.timer() if self.lookdev_timing and not self._capturing else None
-        timed = timer is not None and timer.begin(self._lookdev_tag)
+        timed = timer is not None and timer.begin(
+            self._lookdev_tag + band if band[1] > 1 and isinstance(self._lookdev_tag, tuple) else self._lookdev_tag)
         try:
             self._render_lookdev(drawn, light, key_sample, occ_sample)
         finally:

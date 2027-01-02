@@ -124,6 +124,8 @@ class Accumulator:
         #: depth, so a change takes the depth again and keeps the mean.
         self.depth_key = None
         self.n = 0
+        #: AD-040 §15.19: the sample being added in bands - (bands drawn, bands); (0, 1) between samples.
+        self.band = (0, 1)
         self.target = 0
         self.frame = 0
         self._fbo = 0
@@ -140,11 +142,12 @@ class Accumulator:
         return None if self.rect is None else self.rect[2:]
 
     def holds(self, key, rect) -> bool:
-        """The mean holds at least one sample taken under `key` in the viewport rectangle `rect`."""
-        return self.n > 0 and self.rect == tuple(rect) and self.key == key
+        """The mean holds at least one sample - or the first bands of one (§15.19) - taken under `key` in the viewport
+        rectangle `rect`."""
+        return (self.n > 0 or self.band[0] > 0) and self.rect == tuple(rect) and self.key == key
 
     def invalidate(self) -> None:
-        self.n, self.key, self.depth_key = 0, None, None
+        self.n, self.key, self.depth_key, self.band = 0, None, None, (0, 1)
 
     def start(self, key, rect) -> None:
         """A new mean for `key` in `rect` (allocated for a new size); the next `add` is its sample 0."""
@@ -152,7 +155,7 @@ class Accumulator:
         if self.rect is None or self.rect[2:] != rect[2:] or not self.target:
             with _AccState():
                 self._allocate(*rect[2:])
-        self.rect, self.key, self.n, self.depth_key = rect, key, 0, None
+        self.rect, self.key, self.n, self.depth_key, self.band = rect, key, 0, None, (0, 1)
 
     def _allocate(self, width: int, height: int) -> None:
         from pyglet import gl
@@ -221,18 +224,23 @@ class Accumulator:
             self._program("show")
         return True
 
-    def add(self, untone: bool = True) -> None:
+    def add(self, untone: bool = True, band: tuple[int, int] = (0, 1)) -> None:
         """Copy the rectangle of the read framebuffer (the sample just drawn) and mix it into the mean with weight
-        1 / (n + 1); `untone` = undo the Reinhard tone curve (False with „clamp“)."""
+        1 / (n + 1); `untone` = undo the Reinhard tone curve (False with „clamp“). AD-040 §15.19: `band` = (i, bands)
+        takes only that band's rows; the sample counts with its last band."""
         from pyglet import gl
+
+        from .lookdev_quality import band_rows
 
         if self.rect is None or not self.target:
             raise RuntimeError("Accumulator.add: start() first")
         x, y, width, height = self.rect
+        index, bands = band
+        first, rows = band_rows(height, index, bands)
         with _AccState():
             gl.glActiveTexture(gl.GL_TEXTURE0 + ACC_UNIT)
             gl.glBindTexture(gl.GL_TEXTURE_2D, self.frame)
-            gl.glCopyTexSubImage2D(gl.GL_TEXTURE_2D, 0, 0, 0, x, y, width, height)
+            gl.glCopyTexSubImage2D(gl.GL_TEXTURE_2D, 0, 0, first, x, y + first, width, rows)
             gl.glBindFramebuffer(gl.GL_DRAW_FRAMEBUFFER, self._fbo)
             gl.glViewport(0, 0, width, height)
             for cap in (gl.GL_DEPTH_TEST, gl.GL_CULL_FACE, gl.GL_SCISSOR_TEST):
@@ -245,7 +253,19 @@ class Accumulator:
                 gl.glBlendFunc(gl.GL_CONSTANT_ALPHA, gl.GL_ONE_MINUS_CONSTANT_ALPHA)
             program = self._program("add")
             program["u_untone"] = 1 if untone else 0
-            self._quad()
+            if bands > 1:
+                box = (gl.GLint * 4)()
+                gl.glGetIntegerv(gl.GL_SCISSOR_BOX, box)
+                gl.glEnable(gl.GL_SCISSOR_TEST)  # `_AccState` restores the switch, not the box
+                gl.glScissor(0, first, width, rows)
+                self._quad()
+                gl.glScissor(*box)
+            else:
+                self._quad()
+        if index + 1 < bands:
+            self.band = (index + 1, bands)
+            return
+        self.band = (0, 1)
         self.n += 1
         self.adds += 1
 
