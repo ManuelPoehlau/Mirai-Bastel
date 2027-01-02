@@ -1,6 +1,6 @@
 """Das Morph-Panel (AD-030 §13, Manu 2026-11-07): die Morph-Ziele des Edit-Objekts mit einem Regler pro Ziel.
 
-Zwei Zeilen je Ziel, nach Gesichtsregion gruppiert, mit Suchfeld (AD-030 §16): Name (Klick = aktuell wie Shift+N; Doppelklick = Umbenennen im Textfeld des Layers), Regler -100..200 % (Ziehen =
+Zwei Zeilen je Ziel, nach Gesichtsregion gruppiert, mit Suchfeld (AD-030 §17): Name (Klick = aktuell wie Shift+N; Doppelklick = Umbenennen im Textfeld des Layers), Regler -100..200 % (Ziehen =
 Gewicht live, Strg+Klick = Zahl tippen, geklemmt), `S` = Solo, „Bearbeiten“ = Tab für dieses Ziel („Zurück“ in der Ansicht). Oben
 „+ Neues Ziel“, „Aus OBJ ...“ (Datei-Browser; die Datei ist dieses Mesh verformt), „Alle 0 %“ und „In Basis backen“ (Mischung wird Ruheform, Regler auf 0; Manu 2026-11-16), darunter „Auswahl auf Basis“ (nur in
 der Bearbeitungsansicht) und „Auswahl abspalten“ (Teil des aktuellen Ziels in ein neues Ziel; Manu 2026-12-03), unten „Löschen“ für das aktuelle Ziel. Ohne Ziele nur „+ Neues Ziel“. Jeder Knopf ruft

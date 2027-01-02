@@ -1,4 +1,4 @@
-"""The face workflow's steps in the Animation area (AD-030 §16, face system review 2026-12-29 package 2; `PROVISIONAL`): which
+"""The face workflow's steps in the Animation area (AD-030 §17, face system review 2026-12-29 package 2; `PROVISIONAL`): which
 step is done, missing or out of date, and what comes next. Pure reading of `Application`; the area panel draws it.
 Texts German, Latin-1 only.
 """

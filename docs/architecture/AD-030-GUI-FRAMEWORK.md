@@ -381,3 +381,16 @@ Engineering-Annahme (`PROVISIONAL`). „Alte Anordnung“ behält ihren eigenen 
 
 **Nachtest (ca. 5 Minuten):** Skinning → „Gewichte malen“, Kiefer über die Zeitleiste öffnen, malen, abspielen. Dann „Zeitleiste [-]“ klicken und durch die
 Bereiche gehen: sie bleibt zu. Stört dich, dass sie beim Start auch in Modelling offen ist? Fehlen dir Loop oder Keys beim Malen?
+
+## 17. Gesichtsarbeit in fünf Schritten (2027-01-02, Manu: „Gesichtssystem: Bedienung ordnen“; `PROVISIONAL`)
+
+Kein neuer Bereich und keine neue Taste; „Nur sortieren“ vom 2026-12-22 gilt weiter (Paket 2 der Prüfung vom 2026-12-29).
+
+- **Reihenfolge in Animation:** 1 Video, 2 Darsteller, 3 Gesicht zuordnen, 4 Aufnahme, 5 Nacharbeiten und animieren (Kopf,
+  Kiefer, Lider, Blick, Morph-Gewichte). `gui/area_model.py` hält Nummer und Gruppe je Abschnitt.
+- **Zustand** rechts im Kopf jedes Schritts („fertig“, „fehlt“, „veraltet“, „rechnet“), oben „Als Nächstes“ mit „Dorthin“.
+  `gui/face_steps.py` liest nur, was die App schon weiß.
+- **Morph-Gewichte:** zweizeilig (deutscher Name und Ziel), nach Gesichtsregion gruppiert, Suchfeld ab neun Zielen.
+- **Darsteller:** „nur offene“ Ausdrücke zeigen, Rechnung und Ansicht einklappbar. **Gesicht zuordnen:** „Raum schließen“ oben.
+- Die Animations-Spalte bricht Text um und scrollt nicht mehr seitlich.
+- Tests: `test_gui_face_steps`, `test_gui_areas_window`. Praxistest: AD-053 §14.6, Schritt 1.

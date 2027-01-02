@@ -742,3 +742,19 @@ asked for and none is written. No Core or format change, nothing saved, no Undo 
 | Dauer der Aufnahme erträglich | |
 | „Fein“ | |
 | Leiste und Knopf | |
+
+## 18. Implementation note — a track's curve and frame ranges (built 2027-01-02)
+
+Manu, 2027-01-02: „Kurvenwerkzeuge angehen“. §16 could delete a key or a whole track, not a range, and showed no values.
+No Core or format change, no key; layout, texts and constants `PROVISIONAL`.
+
+- **View:** a click on a track's name opens its curve above the list (`gui/curve_panel.py`): the layer's own values, not
+  mixed with other layers; keys as diamonds; for a corrected capture the recording in grey. Wheel zooms around the
+  mouse, a click goes to the frame, dragging picks a range (also as numbers). Each pixel column draws its lowest and
+  highest value, so a short blink in 2000 frames stays visible.
+- **Tools** (`controllers/curve_edit.py`, one Undo step each), on this track or on every track of its layer:
+  - keyed track: „Keys im Bereich löschen“; „Glätten“ moves each key in the range halfway to the line between its
+    neighbours, the curve's first and last key stay;
+  - capture: „Bereich überbrücken“, „Glätten“, „Bearbeitungen verwerfen“ (AD-053 §23.4).
+- Not built: moving keys by dragging, tangents, copying a range.
+- Tests: `test_curve_edits`, `test_gui_timeline_model`, `test_gui_timeline_window`. Praxistest: AD-053 §14.6, step 6.

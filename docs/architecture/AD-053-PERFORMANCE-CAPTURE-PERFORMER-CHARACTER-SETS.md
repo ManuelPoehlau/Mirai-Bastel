@@ -4,8 +4,8 @@
 built 2026-12-26** (implementation note §18); its Praxistest §14.1 is open. **Slice 2 built 2026-12-28** (§19), Praxistest
 §14.2 open. **Slice 3 built 2026-12-28** (§20: Core layers, format 24, import, video sync), Praxistest §14.3 open.
 **Repairs to slices 1-3 built 2026-12-29** (§21: wrong frames, out-of-date targets, protected targets), Praxistest
-§14.3b open. **Slice 4 built 2026-12-30** (§22: combination correctives, format 25), Praxistest §14.4 open; slice 5
-not built. Proposed 2026-12-25. Second opinion
+§14.3b open. **Slice 4 built 2026-12-30** (§22: combination correctives, format 25), Praxistest §14.4 open.
+**Transfer accuracy, head and curve tools built 2027-01-02** (§23), Praxistest §14.6 open; slice 5 not built. Proposed 2026-12-25. Second opinion
 [DEVCHAT-001](../archive/performance_capture/reviews/AD-053_REVIEW_DEVCHAT_001.md) (planning project "Mirai Bastel",
 2026-12-25): ACCEPT WITH CHANGES; every required change is accepted and worked in (disposition §15).
 **Baseline:** `main` @ `f77a3148`. **Type:** C, Architecture Gate, docs only (M5: Discovery → Production after Manu).
@@ -924,6 +924,39 @@ Lückenansicht auf Gollum; Rest-Ebene 0 → 100 % auf einer Stelle mit Lücke; e
 
 ---
 
+### 14.6 „Ist das Gesichtssystem jetzt geordnet, und sitzt die Übertragung besser?“ (ca. 35 Minuten, 2027-01-02)
+
+**Vorher:** Branch `claude/project-thread-6ydolw` holen, Mirai starten, eine **Kopie** deiner Szene laden, dazu deine
+Bewegungs-Aufnahme (ROM) und eine Sprech- oder Spielaufnahme.
+
+1. **Ablauf (5 min).** Bereich **Animation**. Die Abschnitte 1 bis 5 stehen in der Reihenfolge der Arbeit, rechts steht
+   jeweils „fertig“, „fehlt“ oder „veraltet“. Oben sagt „Als Nächstes“, was dran ist; **„Dorthin“** klappt es auf.
+   Findest du ohne Nachdenken zum nächsten Schritt? Sind die Namen bei den Morph-Gewichten jetzt ganz lesbar?
+2. **Eigener Lidbereich (5 min).** „Darsteller“ öffnen, deine ROM-Aufnahme laden und übernehmen, **Profil speichern**.
+   Danach im Abschnitt „Aufnahme“ bei einer alten Ebene **„Neu rechnen“** (sie steht auf „veraltet“). Spiel Stellen mit
+   Blinzeln und mit weit aufgerissenen Augen ab. Geht das Auge ganz zu? Reißt Gollum die Augen mit auf?
+3. **Stärke pro Ausdruck (4 min).** Im Abschnitt „Aufnahme“ vor einer Region auf das kleine **„+“**. Einen Ausdruck auf
+   150 % ziehen und abspielen. Ab wann werden Lippen oder Wangen unsauber?
+4. **Kopf vorbereiten (4 min).** Abschnitt **„Kopf“** aufklappen, **„Kopf vorbereiten“**. Dann „Drehen“, „Nicken“ und
+   „Neigen“ schieben, auch weit. Bleibt das Gesicht ganz? Wie sieht der Hals aus? Nachbessern kannst du unter Skinning.
+5. **Kopfdrehung aus dem Video (5 min).** Die Aufnahme ist jetzt „veraltet“, noch einmal **„Neu rechnen“**. Mit dem Video
+   daneben abspielen: Dreht Gollum zur selben Seite und im selben Moment?
+6. **Kurven (8 min).** Zeitleiste, **„Spuren [+]“**, auf einen **Namen** klicken. Mit dem Mausrad vergrößern, in der
+   Kurve einen Bereich ziehen. **„Bereich überbrücken“** bei einem Fehler, **„Glätten“** bei Zittern (nochmal drücken
+   glättet stärker). Die graue Linie ist das Aufgenommene. „Bearbeitungen verwerfen“ stellt sie wieder her.
+7. **Bleibt es erhalten? (4 min)** Nach einer Kurven-Bearbeitung „Neu rechnen“, dann speichern und neu laden.
+
+| Punkt | Urteil |
+|---|---|
+| Ablauf mit fünf Schritten | |
+| Blinzeln und weit offene Augen | |
+| Stärke über 100 % | |
+| Kopf und Hals beim Drehen | |
+| Kopfdrehung wie im Video | |
+| Kurve: überbrücken und glätten | |
+
+**Was ich wissen möchte:** Welcher Schritt hält dich noch am meisten auf? Ist das Glätten zu schwach oder zu stark?
+
 ## 15. Independent second opinion (record and disposition)
 
 **Request:** 2026-12-25, to the planning project "Mirai Bastel" (handoff stop point: every `src/core` change, format
@@ -1568,6 +1601,63 @@ tests ran again afterwards.
 - **Not tested:** Head_14 (not in Git), Manu's own take, the reference PC.
 
 **Open:** Manu's Praxistest §14.4.
+
+## 23. Transfer accuracy, head, curve tools (built 2027-01-02)
+
+Manu, 2027-01-02: „Ich würde Gesichtssystem: Bedienung ordnen, genauere Übertragung, Kopfdrehung, Kurvenwerkzeuge angehen“
+(packages 2, 3, 5, 6 of the face-system review of 2026-12-29). The panel order is AD-030 §17, the curve view AD-046 §18. No
+Core or file-format change; layer sources get optional entries that an older build ignores. Every constant, name and text
+is `PROVISIONAL`. Praxistest §14.6.
+
+### 23.1 The performer's own lid range
+
+`capture/lid_range.py`. The range-of-motion take gives three openings per eye (rest, shut, wide); they go into the
+profile's meta (`lids`, not part of its content hash). A frame's lid value is its place in that range, so the eyes shut
+fully and **wide-open eyes give negative values** (before: cut off at 0). The lids' own follow of a look up or down is
+taken out of the value, because the rig adds it again. Without a range (a profile saved before) the old rule applies; the
+range is added when the ROM take is adopted again. Layers solved without it are „veraltet“.
+
+Measured [M] on one person (Multiface ROM): wide eyes −25 to −76 %, before 0; frames with shut lids about as before
+(left 245 to 265); no false wide eyes in the speech take.
+
+### 23.2 Strength per expression
+
+`CaptureSource.gains`: a factor of 0 to 200 % per expression (or control region), beside the region strength, which the
+Core limits to 100 %. It scales the curve when it is read, the samples stay. „Neu rechnen“ keeps it. Above 100 % a target
+leaves the shape it was sculpted for: lips and cheeks can become unclean.
+
+### 23.3 The head
+
+- **Control** (`head_controls.py`): turn, nod and tilt in degrees on one bone, found by itself (the jaw's parent, the lids'
+  eyes' parent, else its name). Three channels (`head`), keyed like the jaw's. Composed first, so jaw, lids and eyes ride
+  along. Section „Kopf“ in Animation.
+- **From the take:** MediaPipe's head pose relative to the take's own middle, smoothed over 5 frames, as the region „Kopf“.
+- **„Kopf vorbereiten“**: in the Gollum scenes the skull had no weights, only jaw and lids, so a turn tore the face
+  (seen in the window). The button gives the head bone the share no other bone holds, faded out down the neck, and links
+  loose parts inside the head (the upper teeth) to it; one Undo step. **Without it no head curves are written** and the
+  status says why; afterwards captures without them are „veraltet“.
+- The Face Mapping preview keeps the head still: its anchors are measured at rest.
+
+Limits: one neck bone only, so the whole turn bends at one place; the neck's fade is a formula, not painted weights. The
+head's position (leaning forward) is not taken over.
+
+### 23.4 Corrections on a capture's curves
+
+`capture/edits.py`, `controllers/curve_edit.py`. „Überbrücken“ (a straight line across the range) and „Glätten“ (a Gaussian
+of 2 frames, wider with each press, no step at the range's ends) are short entries in the layer's source and are worked
+in when the curve is read. So the recording stays, „Neu rechnen“ of the same take keeps them, „Bearbeitungen verwerfen“
+is instant, and they follow an expression to another target. Another take drops them. One entry covers every curve of a
+layer. The source text is limited to 4096 bytes by the Core: roughly 60 corrections per layer, then the button says so.
+Smoothing flattens short blinks.
+
+### 23.5 Tests
+
+`test_capture_lid_range`, `test_application_head`, `test_curve_edits`, `test_gui_face_steps`, `test_gui_timeline_model`; in the
+window `test_gui_areas_window`, `test_gui_timeline_window`. Container, software GL.
+
+**Not tested:** Head_14 (not in Git), Manu's own takes, the reference PC. All tuning rests on one person.
+
+**Not built, a separate idea:** turning a whole capture into a few editable keys.
 
 ## References
 
