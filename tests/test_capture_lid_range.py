@@ -97,3 +97,8 @@ def test_the_source_reads_its_strengths_back_within_their_limits():
     src = csrc.CaptureSource("a", "b", 30.0, 1, gains={"mund": 7.0, "blick": 0.5})
     assert csrc.parse(src.to_text()).gains == {"mund": csrc.MAX_GAIN, "blick": 0.5}
     assert "gains" not in csrc.CaptureSource("a", "b", 30.0, 1).to_text()
+
+
+def test_a_neutral_range_inside_a_blink_falls_back_to_the_usual_opening():
+    raw = np.concatenate([np.full(10, 0.1), np.full(70, 0.3), np.zeros(10), np.full(10, 0.45)])
+    assert lid_range.measure({"L": raw, "R": raw}, np.ones(100), np.arange(10))["L"][0] == 0.3

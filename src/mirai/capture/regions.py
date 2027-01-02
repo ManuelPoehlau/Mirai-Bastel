@@ -14,7 +14,7 @@ from ..animation import channels as kinds
 REGIONS: tuple[tuple[str, str], ...] = (
     ("brauen", "Brauen"), ("lider", "Lider"), ("blick", "Blick seitlich"),
     ("blickhoehe", "Blick hoch/runter"), ("wangen", "Wangen"), ("nase", "Nase"),
-    ("mund", "Mund"), ("kiefer", "Kiefer"),
+    ("mund", "Mund"), ("kiefer", "Kiefer"), ("kopf", "Kopf"),
 )
 LABELS = dict(REGIONS)
 
@@ -31,6 +31,8 @@ def of_channel(channel, expressions: dict) -> str | None:
     kind = channel.kind
     if kind == kinds.JAW_OPEN:
         return "kiefer"
+    if kind == kinds.HEAD:
+        return "kopf"
     if kind == kinds.LID:
         return "lider"
     if kind == kinds.GAZE:

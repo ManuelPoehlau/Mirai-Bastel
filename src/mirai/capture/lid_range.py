@@ -19,6 +19,7 @@ SHUT_PERCENTILE, WIDE_PERCENTILE = 1.0, 99.5
 #: a take without a blink / without wide eyes: the range is assumed
 NO_BLINK, ASSUMED_CLOSED = 0.5, 0.05
 NO_WIDE, ASSUMED_WIDE = 1.15, 1.35
+USUAL = (0.75, 1.33)  # how far the neutral range may lie from the take's usual opening
 
 
 def measure(raw_open: dict | None, face: np.ndarray, neutral_rows: np.ndarray) -> dict | None:
@@ -35,6 +36,10 @@ def measure(raw_open: dict | None, face: np.ndarray, neutral_rows: np.ndarray) -
         if not len(rest) or not len(every):
             return None
         neutral = float(np.median(rest))
+        # a neutral range that caught a blink or a squint would shift every value: then the take's usual opening counts
+        usual = float(np.median(every[every > 0.5 * np.percentile(every, 75.0)])) if every.max() > 0.0 else 0.0
+        if not USUAL[0] * usual <= neutral <= USUAL[1] * usual:
+            neutral = usual
         if neutral <= 1e-3:
             return None
         closed, wide = (float(x) for x in np.percentile(every, (SHUT_PERCENTILE, WIDE_PERCENTILE)))

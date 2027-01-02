@@ -48,7 +48,7 @@ from core.operations import MeshDeltaCommand, record_mesh_change
 from core.operations.transform import SEAM_TOLERANCE
 from core.rig import Rig, rest_frame
 
-from .. import bone_links, bone_mirror, eye_gaze, jaw_controls, lid_controls, object_space, transform_space
+from .. import bone_links, bone_mirror, eye_gaze, head_controls, jaw_controls, lid_controls, object_space, transform_space
 from ..interaction import commands
 from ..interaction.dial import DialAngle
 from ..interaction.session import Refusal, RunContext
@@ -63,7 +63,7 @@ from ..mesh_geometry import mesh_center_and_radius
 from ..morph_targets import WEIGHT_COMMANDS as MORPH_WEIGHT_COMMANDS
 from ..scene_objects import CompositeCommand, group_leaves
 from ..skin_weights import WeightStroke, bone_share, delete_bone_weights, parent_function, soft_target
-from ..skinning import REST, BonePose, is_posed, skin_layer, skin_transforms
+from ..skinning import REST, BonePose, is_posed, placement_of, skin_layer, skin_transforms
 from ..soft_selection import RADIUS_STEPS_PERCENT, SoftSymmetryRefusal, compute_influence
 from ..subdivision import SUBD_COMMANDS
 from ..subdivision.preview import key_label
@@ -281,6 +281,16 @@ class ObjectLinkCommand:
             obj.bone = after
 
 
+def _placed(placement, p) -> tuple:
+    """An object-space point in the world (`skinning.placement_of`)."""
+    if placement is None:
+        return tuple(p)
+    transform, pivot = placement
+    q = [transform.scale * (p[i] - pivot[i]) for i in range(3)]
+    return tuple(sum(transform.rotation[i][k] * q[k] for k in range(3)) + pivot[i] + transform.translation[i]
+                 for i in range(3))
+
+
 def has_stored_weights(mesh) -> bool:
     lid = skin_layer(mesh)
     return lid is not None and bool(mesh.layer_items(lid))
@@ -313,8 +323,11 @@ class BoneGesture(_RigGesture):
         b = rig.bone(bone)
         # AD-044 §17 point 4: on an open jaw the shown channel is `L_jaw ∘ L_user`; the gesture works on the shown bone
         # (its head, its parent as shown) and reaches the user channel through the jaw rotation
-        jaw = skeleton.jaw_channels().get(bone)
-        transforms = skin_transforms(rig, skeleton.pose if jaw is None else skeleton.pose_filter(skeleton.pose))
+        # (AD-053 §23.3: the head bone's value composes the same way, and a turned head carries every bone on it)
+        head = skeleton.head_channels()
+        jaw = skeleton.jaw_channels().get(bone) or head.get(bone)
+        shown = jaw is not None or bool(head)
+        transforms = skin_transforms(rig, skeleton.pose_filter(skeleton.pose) if shown else skeleton.pose)
         parent = transforms.get(b.parent) if b.parent is not None else None
         pm = _I3 if parent is None else parent[0]
         self.parent_scale = _linear_scale(pm)
@@ -828,6 +841,11 @@ class SkeletonController:
         #: AD-044 §4.5: the panel's „Gleit-Verlauf“ while dragged, `(bone, k)` - view only, not saved, no Undo step
         self.jaw_preview: tuple | None = None
         self._jaw_cache: tuple | None = None  # (rig, values, preview, channels)
+        #: AD-053 §23.3: the head's turn / nod / tilt and the ones `6` brought to rest (view state, `head_controls`)
+        self.head_values: head_controls.HeadValues = head_controls.ZERO
+        self.last_head_values: head_controls.HeadValues = head_controls.ZERO
+        self._head_cache: tuple | None = None  # (rig, values, channels)
+        self._head_weights: dict = {}  # id(mesh) -> [mesh, watch, rig, placement, carried] (`head_ready`)
         self.current: Optional[BoneId] = None
         self.pose_mode = False
         #: the chain tool snaps to object pivots and bone ends (view state, not saved; the panel's checkbox)
@@ -891,7 +909,7 @@ class SkeletonController:
         fraction on a lid bone with a closed rotation, or a jaw control with an open pose has a non-zero value;
         AD-048 E6: or a „Fester Punkt“ gaze that a morph target follows."""
         return (is_posed(self.rig, self.pose) or bool(self.lid_channels()) or bool(self.jaw_channels())
-                or self.gaze_posed())
+                or bool(self.head_channels()) or self.gaze_posed())
 
     def pose_label(self) -> str:
         """AD-045 §3.3: the shown pose in a few words for the texts of a morph view in the pose - the jaw „Öffnen“
@@ -904,6 +922,8 @@ class SkeletonController:
             value = self.jaw_values.get(control.bone)
             if value and rig.has_bone(control.bone):
                 parts.append(f"{self.bone_name(control.bone)} Öffnen {value} %")
+        if self.head_channels():
+            parts.append("Kopf gedreht")
         values = self.lid_values
         for control in rig.lid_controls:
             if not rig.has_bone(control.eye):
@@ -928,6 +948,14 @@ class SkeletonController:
         if cache is None or cache[0] is not rig or cache[1] != values or cache[2] != preview:
             cache = self._jaw_cache = (rig, values, preview, jaw_controls.jaw_channels(rig, values, preview))
         return cache[3]
+
+    def head_channels(self) -> dict:
+        """`{head BoneId: BonePose}` of the head values (`head_controls.head_channels`), cached per (rig, values)."""
+        rig, values = self.rig, self.head_values
+        cache = self._head_cache
+        if cache is None or cache[0] is not rig or cache[1] != values:
+            cache = self._head_cache = (rig, values, head_controls.head_channels(rig, values))
+        return cache[2]
 
     def lid_channels(self) -> dict:
         """`{lid BoneId: slider rotation}` of the current rig and lid values (`lid_controls.lid_channels`), cached per
@@ -989,6 +1017,7 @@ class SkeletonController:
         self.pose, self.last_pose = {}, {}
         self.lid_values = self.last_lid_values = lid_controls.ZERO
         self.jaw_values = self.last_jaw_values = jaw_controls.ZERO
+        self.head_values = self.last_head_values = head_controls.ZERO
         self.jaw_preview = None
         self.lid_follow_preview = None
         self.last_gaze = None
@@ -998,6 +1027,7 @@ class SkeletonController:
             entry[1].close()
         self._bound.clear()
         self._close_eye_weights()
+        self._close_head_weights()
         if self._radius is not None:
             self._radius[1].close()
             self._radius = None
@@ -1022,6 +1052,8 @@ class SkeletonController:
         self.last_jaw_values = self.last_jaw_values.only_bones(jaws)
         if self.jaw_preview is not None and self.jaw_preview[0] not in jaws:
             self.jaw_preview = None
+        if not (self.head_values.is_zero and self.last_head_values.is_zero) and head_controls.head_bone(rig) is None:
+            self.head_values = self.last_head_values = head_controls.ZERO
         if self.current_bone is None:
             self.pose_mode = False
 
@@ -1072,7 +1104,7 @@ class SkeletonController:
             return None  # AD-046 §17: the recording steps the timeline; its session keeps every other input out
         if beside_room and owner == "face_map":
             if jaw:
-                return "im Raum „Gesicht zuordnen“ stellt die Vorschau den Kiefer"
+                return "im Raum „Gesicht zuordnen“ stellt die Vorschau Kopf und Kiefer"
             return "nicht während eines Ziehens im Raum „Gesicht zuordnen“" if services.face_map_dragging else None
         return None if owner is None else f"not while the {owner} interaction runs"
 
@@ -1387,6 +1419,8 @@ class SkeletonController:
             self.lid_values = lid_controls.ZERO
             self.last_jaw_values = self.jaw_values
             self.jaw_values = jaw_controls.ZERO
+            self.last_head_values = self.head_values
+            self.head_values = head_controls.ZERO
             self.set_pose({})
             parked = ", Blick in Ruhe" if self.last_gaze is not None else ""
             services.status(f"Rest pose{parked} ({self.key_text(commands.POSE_TOGGLE_REST)} = back to the pose)")
@@ -1395,9 +1429,10 @@ class SkeletonController:
         last = {b: p for b, p in self.last_pose.items() if rig is not None and rig.has_bone(b)}
         last_lids = self.last_lid_values
         last_jaws = self.last_jaw_values
+        last_head = self.last_head_values
         # the parked gaze comes back only while the gaze is still at rest (a mode chosen since wins)
         last_gaze = self.last_gaze if self.last_gaze is not None and display.eye_gaze.mode == "rest" else None
-        if not last and last_lids.is_zero and last_jaws.is_zero and last_gaze is None:
+        if not last and last_lids.is_zero and last_jaws.is_zero and last_head.is_zero and last_gaze is None:
             services.status(
                 f"Pose: no pose yet ({self.key_text(commands.POSE_MODE)}, click the bone,"
                 f" hold {self.key_text(commands.ROTATE)})"
@@ -1407,6 +1442,8 @@ class SkeletonController:
             self.lid_values = last_lids
         if not last_jaws.is_zero:
             self.jaw_values = last_jaws
+        if not last_head.is_zero:
+            self.head_values = last_head
         if last_gaze is not None:
             display.eye_gaze = dataclasses.replace(display.eye_gaze, mode=last_gaze.mode, target=last_gaze.target)
         self.set_pose(last)
@@ -1784,6 +1821,137 @@ class SkeletonController:
         self._lid_rig_step(after, f"Mirror lids {name!r} -> {other!r}")
         services.status(f"{label}: {name!r} → {other!r} (danach eigenständig; Strg+Z nimmt es zurück)")
         return True
+
+    # -- AD-053 §23.3: the head's turn, nod and tilt (no keys; names and texts PROVISIONAL) ---------------------------
+
+    def set_head_values(self, values: dict, quiet: bool = False) -> bool:
+        """`{axis: degrees}` (`head_controls.AXES`), clamped; view state, no History. Refused during an interaction and
+        without a head bone."""
+        services = self.services
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in values.values()):
+            services.status(f"Kopf: keine Gradzahl {values!r}")
+            return False
+        if self._busy("Kopf", beside_room=True, jaw=True):
+            return False
+        if head_controls.head_bone(self.rig) is None:
+            services.status(f"Kopf: {head_controls.TEXT_NO_BONE}")
+            return False
+        self.head_values = self.head_values.with_values(values)
+        self.show_pose()
+        if not quiet:
+            now = " · ".join(f"{head_controls.LABELS[a]} {self.head_values.get(a):.1f}°".replace(".", ",") for a in values)
+            services.status(f"Kopf: {now}")
+        return True
+
+    def head_ready(self) -> bool:
+        """The head bone carries the head: no visible weighted mesh leaves skull points without a bone
+        (`head_controls.carried`). Without that a turn tears the face (`head_controls`, „Weights“). Cached behind the
+        meshes' watches; while an interaction runs (a weight stroke) the last answer stands."""
+        rig = self.rig
+        bone = head_controls.head_bone(rig)
+        if bone is None:
+            return False
+        scene = self.services.scene
+        running = self.services.interaction_owner is not None
+        cache, weighted = self._head_weights, {}
+        for obj in scene.objects.values():
+            if self.bound(obj.mesh) and not scene.is_hidden(obj.id):
+                weighted.setdefault(id(obj.mesh), obj)
+        for key, obj in weighted.items():
+            mesh, place = obj.mesh, placement_of(obj)
+            entry = cache.get(key)
+            if entry is not None and entry[0] is mesh:
+                if running:
+                    continue
+                change = entry[1].peek()
+                dirty = change.layers_touched or change.edges or change.faces or change.vertices
+                if not dirty and entry[2] is rig and entry[3] == place:
+                    continue
+                if dirty:
+                    entry[1].take()
+                watch = entry[1]
+            else:
+                if entry is not None:
+                    entry[1].close()
+                watch = mesh.watch()
+            layer = skin_layer(mesh)
+            rows = ((_placed(place, mesh.vertex_position(v)), mesh.layer_value(layer, v)) for v in mesh.all_vertex_ids())
+            cache[key] = [mesh, watch, rig, place, layer is not None and head_controls.carried(rig, bone, rows)]
+        return all(cache[key][4] for key in weighted)
+
+    def _close_head_weights(self) -> None:
+        for entry in self._head_weights.values():
+            entry[1].close()
+        self._head_weights.clear()
+
+    def prepare_head(self) -> bool:
+        """„Kopf vorbereiten“ (`head_controls`, „Weights“): in every visible weighted mesh the head bone gets the share no
+        other bone holds, and a visible part without bone or weights inside such a mesh (the upper teeth) is linked to
+        it. Measured on the meshes at rest, so a pose may stand. One Undo step."""
+        services, rig = self.services, self.rig
+        label = "Kopf vorbereiten"
+        if self._busy(label):
+            return False
+        bone = head_controls.head_bone(rig)
+        if bone is None:
+            services.status(f"{label}: {head_controls.TEXT_NO_BONE}")
+            return False
+        parts, seen, boxes, points = [], set(), [], 0
+        for obj in services.scene.objects.values():
+            mesh = obj.mesh
+            if id(mesh) in seen or not self.bound(mesh) or services.scene.is_hidden(obj.id):
+                continue
+            seen.add(id(mesh))
+            layer, placement = skin_layer(mesh), placement_of(obj)
+            world = {v: _placed(placement, mesh.vertex_position(v)) for v in mesh.all_vertex_ids()}
+            boxes.append([(min(p[i] for p in world.values()), max(p[i] for p in world.values())) for i in range(3)])
+
+            def give(mesh=mesh, layer=layer, world=world) -> int:
+                count = 0
+                for v, p in world.items():
+                    old = mesh.layer_value(layer, v)
+                    new = head_controls.with_carry(old, bone, head_controls.carry(rig, bone, p))
+                    if new != tuple(old):
+                        mesh.set_layer_value(layer, v, new)
+                        count += 1
+                return count
+
+            delta, count = record_mesh_change(mesh, give)
+            if count:
+                points += count
+                parts.append(MeshDeltaCommand(mesh=mesh, delta=delta, description=f"Head weights {obj.name!r}"))
+        links = []
+        for obj in services.scene.objects.values():
+            if (obj.bone is not None or obj.eye is not None or obj.state is ObjectState.REFERENCE
+                    or self.bound(obj.mesh) or services.scene.is_hidden(obj.id)):
+                continue
+            placement = placement_of(obj)
+            at = [_placed(placement, obj.mesh.vertex_position(v)) for v in obj.mesh.all_vertex_ids()]
+            if not at:
+                continue
+            middle = tuple((min(p[i] for p in at) + max(p[i] for p in at)) / 2.0 for i in range(3))
+            inside = any(all(lo <= middle[i] <= hi for i, (lo, hi) in enumerate(box)) for box in boxes)
+            if inside and head_controls.carry(rig, bone, middle) > 0.5:
+                links.append((obj, None, bone))
+        for obj, _, after in links:
+            obj.bone = after
+        if links:
+            parts.append(ObjectLinkCommand(links, "Head links"))
+        if not parts:
+            services.status(f"{label}: nichts zu tun, {self.bone_name(bone)!r} trägt den Kopf schon")
+            return False
+        before = services.selection_snapshot()
+        services.history.push(CompositeCommand(parts, label))
+        services.record_selection_history(before, mesh_step=False)
+        self.show_pose()
+        names = f", {', '.join(repr(o.name) for o, _, _ in links)} hängt jetzt daran" if links else ""
+        services.status(f"{label}: {self.bone_name(bone)!r} trägt {points} Punkte{names} (Strg+Z nimmt es zurück)")
+        return True
+
+    def load_head_values(self, values: "head_controls.HeadValues") -> None:
+        """A loaded scene's saved head values (as the jaw's)."""
+        self.head_values = values if head_controls.head_bone(self.rig) is not None else head_controls.ZERO
+        self.show_pose()
 
     # -- AD-044 slice 2: jaw controls (no keys; names and texts PROVISIONAL) -----------------------------------------
 

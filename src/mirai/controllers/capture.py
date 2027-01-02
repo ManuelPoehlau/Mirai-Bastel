@@ -31,6 +31,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Optional
 
+from .. import head_controls
 from ..animation import channels as kinds
 from ..capture import compose, importer, lid_range, regions
 from ..capture import source as csrc
@@ -78,6 +79,11 @@ class CaptureHost:
     blocked: Callable[[], Optional[str]]  # why playback cannot run now (a morph view open, D12), None = it can
     #: reads a ``.facemesh.npz`` („Neu rechnen“ of a take that is not the loaded one), None = not possible here
     load_take: Callable[[Path], object] = lambda path: None
+    head_ready: Callable[[], bool] = lambda: False  # a turned head carries its whole skin (else no head curves)
+
+#: the source's settings say that the head's turn was part of the calculation
+HEAD_SETTING = "head"
+TEXT_HEAD = "ohne Kopfdrehung: erst im Abschnitt „Kopf“ auf „Kopf vorbereiten“"
 
 
 @dataclass(frozen=True)
@@ -251,7 +257,8 @@ class CaptureController:
         if animation is None or isinstance(solve, str):
             return {}
         head, bound = self.host.bindings()
-        key = (animation, solve.profile, solve.names, head, tuple(sorted((n, int(x)) for n, x in bound.items())))
+        key = (animation, solve.profile, solve.names, head, tuple(sorted((n, int(x)) for n, x in bound.items())),
+               self.host.head_ready())
         old = self._stale_key
         if old is not None and old[0] is key[0] and old[1] is key[1] and old[2:] == key[2:]:
             return dict(self._stale)
@@ -264,6 +271,9 @@ class CaptureController:
                 continue
             if lids is not None and src.settings.get(lid_range.META_KEY) != lids:
                 out[layer.id] = "noch ohne deinen eigenen Lidbereich gerechnet"
+                continue
+            if key[-1] and not src.settings.get(HEAD_SETTING):
+                out[layer.id] = "noch ohne die Kopfdrehung gerechnet"
                 continue
             waiting = {s.channel.ref[0] for s in layer.samples if s.channel.kind == kinds.EXPRESSION and s.channel.ref}
             if any(n in waiting or int(bound[n]) not in src.expressions for n in solve.names if n in bound):
@@ -396,11 +406,16 @@ class CaptureController:
         asset = pending.asset
         head, bound = host.bindings()
         lids = lid_range.of_profile(pending.solve.profile)
+        head_ready = host.head_ready()
         opts = importer.Options(fps=pending.fps, start=pending.start, offset_s=pending.offset_s, lids=lids)
         eyes = track_csv.read(asset.path, asset.frame)
         plan = importer.plan(t_ms=asset.t_ms, face=asset.face, rows=result.rows, weights=result.weights,
                              jaw_deg=result.jaw_deg, names=pending.solve.names, eyes=eyes, rig=host.rig(), head=head,
-                             bound=bound, opts=opts, has_eyes=host.has_eyes(), last_s=pending.last_s)
+                             bound=bound, opts=opts, has_eyes=host.has_eyes(), last_s=pending.last_s,
+                             head_turn=importer.head_angles(asset.matrix, asset.face) if head_ready else None)
+        settings = dict(pending.settings)
+        if head_ready:  # also for a take without a head pose: it has been asked for, so the layer is up to date
+            settings[HEAD_SETTING] = True
         if not plan.samples:
             services.status(f"{label}: nichts zu übernehmen" + (f" ({plan.notes[0]})" if plan.notes else ""))
             return False
@@ -409,7 +424,7 @@ class CaptureController:
         source = csrc.CaptureSource(
             take_name=asset.path.name, take_sha256=pending.take_sha256, fps=pending.fps, start=pending.start,
             frames=plan.frames, offset_s=pending.offset_s, profile_name=profile.display_name,
-            profile_sha256=profile.content_sha256, vocabulary=VOCABULARY_ID, settings=pending.settings,
+            profile_sha256=profile.content_sha256, vocabulary=VOCABULARY_ID, settings=settings,
             video_name=video_name, video_bytes=video_bytes, expressions=plan.expressions)
         animation = host.animation()
         try:
@@ -437,6 +452,8 @@ class CaptureController:
         if plan.unbound:
             parts.append(f"{len(plan.unbound)} Ausdrücke noch ohne Gollum-Ziel")
         parts.extend(plan.notes)
+        if not head_ready and head_controls.head_bone(host.rig()) is not None:
+            parts.append(TEXT_HEAD)
         services.status(" · ".join(parts) + " (Strg+Z nimmt es zurück)")
         return True
 

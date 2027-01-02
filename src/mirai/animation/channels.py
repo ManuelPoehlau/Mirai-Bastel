@@ -7,6 +7,7 @@ object was gone at load (`dead_object`) or whose control no longer exists is **d
 Kinds reach the app only through a `targets` object (wired by the `Application`, so no controller imports another):
 
 - `rig` (the scene's `Rig` or None); `jaw_value(bone) -> int`, `set_jaw_value(bone, percent, quiet) -> bool`;
+- `head_bone()` (the head's BoneId or None), `head_value(axis) -> float`, `set_head_values({axis: degrees}) -> bool`;
 - `lid_value(slot) -> int`, `set_lid_values({slot: percent}) -> bool` (all of one frame, one pose update);
 - `has_eyes() -> bool`, `gaze_angles() -> (yaw, pitch) | None` (None in gaze mode „Ruhe“),
   `set_gaze_angles(yaw, pitch) -> bool` (mode „Ziel“);
@@ -24,9 +25,10 @@ from __future__ import annotations
 from core import BoneId
 from core.animation import Channel
 
-from .. import jaw_controls, lid_controls
+from .. import head_controls, jaw_controls, lid_controls
 from ..morph_targets import MAX_WEIGHT, MIN_WEIGHT
 
+HEAD = "head"  # AD-053 §23.3: `(bone_id, "yaw" | "pitch" | "roll")`, degrees
 JAW_OPEN = "jaw.open"
 LID = "lid"
 GAZE = "gaze"
@@ -35,13 +37,18 @@ MORPH = "morph"
 #: head. No kind evaluates it (not live, kept, D7); binding a target converts the channel to `morph (layer_id,)`.
 EXPRESSION = "expression"
 
-#: Evaluation order of the kinds (§7: jaw → lids → morph → gaze); unknown kinds are never evaluated.
-ORDER = (JAW_OPEN, LID, MORPH, GAZE)
+#: Evaluation order of the kinds (§7: jaw → lids → morph → gaze; the head first, the gaze starts at its eyes); unknown kinds are never evaluated.
+ORDER = (HEAD, JAW_OPEN, LID, MORPH, GAZE)
 
 #: gaze angles within this many degrees count as the same (the pad's target → angles round trip is not bit-exact)
 GAZE_TOLERANCE = 1e-6
 YAW, PITCH = "yaw", "pitch"
 _LID_WORDS = {"blink": "Blinzeln", "upper": "Oberlid", "lower": "Unterlid"}
+
+
+def head_channel(bone, axis: str) -> Channel:
+    """One of the head's three values on its bone: `head` `(bone_id, axis)`, degrees."""
+    return Channel(HEAD, (int(bone), axis))
 
 
 def jaw_channel(bone) -> Channel:
@@ -92,6 +99,50 @@ class _Kind:
     def dead_label(self, channel: Channel, targets) -> str:
         ref = " ".join(str(item) for item in channel.ref)
         return f"{channel.kind} {ref}".strip()
+
+
+class HeadKind(_Kind):
+    """The head's turn, nod and tilt (AD-053 §23.3) in degrees, one decimal."""
+
+    kind = HEAD
+    rest = 0.0
+
+    @staticmethod
+    def axis(channel: Channel):
+        ref = channel.ref
+        if channel.object is None and len(ref) == 2 and isinstance(ref[0], int) and ref[1] in head_controls.AXES:
+            return ref[1]
+        return None
+
+    def live(self, channel: Channel, targets) -> bool:
+        return self.axis(channel) is not None and targets.head_bone() == channel.ref[0]
+
+    def posing(self, channel: Channel, targets) -> bool:
+        return True
+
+    def normalize(self, value: float) -> float:
+        return head_controls.clamp(value)
+
+    def read(self, channel: Channel, targets) -> float:
+        return targets.head_value(self.axis(channel))
+
+    def apply(self, channel: Channel, value: float, targets) -> bool:
+        return self.apply_all(((channel, value),), targets)
+
+    def apply_all(self, items, targets) -> bool:
+        """Every changed axis of this frame in one call (one pose update)."""
+        values = {}
+        for channel, value in items:
+            axis, target = self.axis(channel), self.normalize(value)
+            if targets.head_value(axis) != target:
+                values[axis] = target
+        return bool(values) and targets.set_head_values(values)
+
+    def label(self, channel: Channel, targets) -> str:
+        return f"Kopf {head_controls.LABELS.get(self.axis(channel), '?')}"
+
+    def dead_label(self, channel: Channel, targets) -> str:
+        return f"{self.label(channel, targets)} (Kopf-Knochen fehlt)"
 
 
 class JawOpenKind(_Kind):
@@ -320,7 +371,7 @@ class MorphKind(_Kind):
         return f"Morph Ziel {lid} ({targets.object_name(oid)}; Ziel fehlt)"
 
 
-KINDS = {JAW_OPEN: JawOpenKind(), LID: LidKind(), GAZE: GazeKind(), MORPH: MorphKind()}
+KINDS = {HEAD: HeadKind(), JAW_OPEN: JawOpenKind(), LID: LidKind(), GAZE: GazeKind(), MORPH: MorphKind()}
 
 
 def kind_of(channel: Channel):

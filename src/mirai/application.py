@@ -146,7 +146,7 @@ from .symmetry_axis import current_axis
 from .symmetry import mirrored_selection
 from .symmetry_display import SymmetryDisplay
 from .resymmetrize import ResymPlan
-from .animation.channels import gaze_channels, jaw_channel, lid_channel, morph_channel
+from .animation.channels import gaze_channels, head_channel, jaw_channel, lid_channel, morph_channel
 from .controllers.animation import BASE as ANIMATION_BASE, TEXT_MORPH_VIEW, AnimationController
 from .controllers.capture import CaptureController, CaptureHost, SolveSource
 from .controllers.services import AppServices
@@ -217,7 +217,7 @@ from .topology.loop_ring import LoopRingError, edge_loop, edge_ring, edges_betwe
 from .topology import selection_steps
 from .subdivision import SUBD_COMMANDS, SubdivisionPreview, install_subd_bindings
 from .morph_targets import MORPH_COMMANDS, MorphDisplay, TranslatingHistory, install_morph_bindings, morph_target_ids
-from . import jaw_controls, lid_controls, morph_drivers
+from . import head_controls, jaw_controls, lid_controls, morph_drivers
 from .morph_drivers import DriverInputs
 from .skinning import SkinDisplay, skin_layer
 from .surface_chain import SurfaceChain
@@ -455,6 +455,15 @@ class _AnimationTargets:
 
     def set_jaw_value(self, bone, percent, quiet: bool = True) -> bool:
         return self._app._skeleton.set_jaw_value(bone, percent, quiet)
+
+    def head_bone(self):
+        return head_controls.head_bone(self._app.scene.rig)
+
+    def head_value(self, axis) -> float:
+        return self._app._skeleton.head_values.get(axis)
+
+    def set_head_values(self, values) -> bool:
+        return self._app._skeleton.set_head_values(values, quiet=True)
 
     def lid_value(self, slot) -> int:
         return self._app._skeleton.lid_values.get(slot)
@@ -764,6 +773,7 @@ class Application:
         self._objects.lid_follow_controls = self._skeleton.lid_follow_controls
         # AD-044 §4.4: the jaw channels compose onto the jaw bones after the lids
         self._objects.jaw_channels = self._skeleton.jaw_channels
+        self._objects.head_channels = self._skeleton.head_channels
         # AD-046 §12.2: keys on control values - the current frame, playback and key edits (Undo); the C1 surface hold
         # keeps the skin stage's posed set while the timeline drives a posing track
         self._animation = AnimationController(self._services, _AnimationTargets(self))
@@ -836,7 +846,7 @@ class Application:
             frame=lambda: self._animation.frame, play_video=self._capture_play_video,
             resume_clock=self._animation.play,
             blocked=lambda: TEXT_MORPH_VIEW if self._morph.view is not None else None,
-            load_take=self._capture_load_take))
+            load_take=self._capture_load_take, head_ready=self._skeleton.head_ready))
         # AD-046 §17: the playblast (the range recorded as pictures and played back; its session runs in the slot)
         self._playblast = PlayblastController(self._services, PlayblastHost(
             settings=self._animation.settings, has_animation=self._has_animation,
@@ -2812,7 +2822,7 @@ class Application:
         """AD-051 §5 "Open": the pose to rest, the head's manual morph weights to 0 (their mix not shown), jaw and lids
         at rest. Returns what `_face_map_restore_view` puts back and the view sections a save writes meanwhile."""
         captured = view_state.capture(self)
-        patch = {key: captured[key] for key in ("jaw", "lids", "morph")}
+        patch = {key: captured[key] for key in ("jaw", "lids", "morph", "head") if key in captured}
         posed = self._skeleton.posed()
         if posed:
             self._skeleton.toggle_rest()
@@ -2829,6 +2839,7 @@ class Application:
         self._morph.driven_filter = None
         self._morph.previewed_weights = {}
         skeleton.jaw_values = jaw_controls.ZERO
+        skeleton.head_values = head_controls.ZERO
         skeleton.lid_values = saved.get("lids", lid_controls.ZERO)
         provider = self.morph.provider
         if saved["head"] in self.scene.objects:
@@ -3588,6 +3599,47 @@ class Application:
         share on the eye bone (AD-043 §10 / §11: lid points belong to their lid bone only; the panel warns with the count,
         it fixes nothing). Cached."""
         return self._skeleton.eye_weight_counts()
+
+    # -- AD-053 §23.3: the head's turn, nod and tilt ------------------------------------------------------------------
+
+    def head_bone(self):
+        """The bone the head turns on (`head_controls.head_bone`), None without one."""
+        return head_controls.head_bone(self.scene.rig)
+
+    def head_channel(self, axis: str):
+        """The timeline channel of one head value, None without a head bone."""
+        bone = self.head_bone()
+        return None if bone is None else head_channel(bone, axis)
+
+    @property
+    def head_values(self):
+        """`head_controls.HeadValues` (degrees, immutable)."""
+        return self._skeleton.head_values
+
+    def set_head_value(self, axis: str, degrees: float, quiet: bool = False) -> bool:
+        """One head value in degrees (clamped). View state, no Undo step, saved with the scene's view; refused during an
+        interaction. An animated one pauses playback (AD-046 D2)."""
+        channel = self.head_channel(axis)
+        if channel is not None:
+            self._animation.manual_edit(channel)
+        return self._skeleton.set_head_values({axis: degrees}, quiet)
+
+    def head_ready(self) -> bool:
+        """The head bone carries the whole head (else a turn would tear the face: `prepare_head`)."""
+        return self._skeleton.head_ready()
+
+    def prepare_head(self) -> bool:
+        """„Kopf vorbereiten“: weights for the head bone where no other bone holds the skin, loose parts inside linked
+        to it; one Undo step."""
+        return self._skeleton.prepare_head()
+
+    def reset_head(self) -> bool:
+        """„Kopf auf 0“."""
+        for axis in head_controls.AXES:
+            channel = self.head_channel(axis)
+            if channel is not None:
+                self._animation.manual_edit(channel)
+        return self._skeleton.set_head_values({axis: 0.0 for axis in head_controls.AXES})
 
     # -- AD-044 slice 2: jaw controls (no keys; the panel is slice 3) ------------------------------------------------
 

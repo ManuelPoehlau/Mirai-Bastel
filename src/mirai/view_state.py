@@ -36,6 +36,7 @@ from viewport.material import SurfaceFinish
 
 from core import LayerId
 
+from .head_controls import HeadValues
 from .jaw_controls import JawValues
 from .lid_controls import LidValues
 from .morph_targets import MAX_WEIGHT, MIN_WEIGHT, morph_target_ids
@@ -85,6 +86,7 @@ def capture(app) -> dict:
         "lookdev": _capture_lookdev(app._lookdev.studio),
         "lids": app._skeleton.lid_values.to_dict(),
         "jaw": app._skeleton.jaw_values.to_dict(),
+        **({} if app._skeleton.head_values.is_zero else {"head": app._skeleton.head_values.to_dict()}),
         "animation": {"frame": app.animation_frame},
     }
 
@@ -188,6 +190,7 @@ def apply(app, view: Any) -> list[str]:
         ("likeness", _apply_likeness),
         ("lids", _apply_lids),
         ("jaw", _apply_jaw),
+        ("head", _apply_head),
         ("animation", _apply_animation),  # the curves at the saved frame (AD-046 §12.2)
         ("references", _apply_references),  # last: looking through the video's camera keeps the free view set above
     ):
@@ -350,6 +353,11 @@ def _apply_jaw(app, raw: dict) -> None:
     """AD-044 §5: the saved „Öffnen“ values - the scene opens with the jaw as saved (it may open posed); an entry for a
     bone without a jaw control is left out, a malformed section is skipped (nothing set)."""
     app._skeleton.load_jaw_values(JawValues.from_dict(raw))
+
+
+def _apply_head(app, raw: dict) -> None:
+    """AD-053 §23.3: the saved head values (as the jaw's); a scene without the section has the head at rest."""
+    app._skeleton.load_head_values(HeadValues.from_dict(raw))
 
 
 def _apply_animation(app, raw: dict) -> None:

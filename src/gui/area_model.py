@@ -37,7 +37,7 @@ SECTIONS: dict[str, tuple[Section, ...]] = {
     # the order of work (face system review 2026-12-29, package 2): the four steps, then what refines them
     ANIMATION: (Section("video", "Video und Face Mesh", False, 1), Section("performer", "Darsteller", False, 2),
                 Section("face_map", "Gesicht zuordnen", False, 3), Section("capture", "Aufnahme", False, 4),
-                Section("jaw", "Kiefer", group=_REFINE), Section("lids", "Lider", group=_REFINE),
+                Section("head", "Kopf", False, group=_REFINE), Section("jaw", "Kiefer", group=_REFINE), Section("lids", "Lider", group=_REFINE),
                 Section("gaze", "Blick", group=_REFINE), Section("morph_weights", "Morph-Gewichte", group=_REFINE),
                 _STRAIN, _CAMERAS),
     LOOKDEV: (Section("lookdev", "Studio, Licht, Material"), Section("eye_look", "Augen-Look", False),
@@ -45,7 +45,7 @@ SECTIONS: dict[str, tuple[Section, ...]] = {
 }
 
 #: The face controls: they can be pinned on top of every area (posing while weighting or shaping).
-PINNABLE = ("jaw", "lids", "gaze", "morph_weights")
+PINNABLE = ("head", "jaw", "lids", "gaze", "morph_weights")
 _BY_KEY = {s.key: s for sections in SECTIONS.values() for s in sections}
 
 #: A room / mode -> the (area, section) that shows it.

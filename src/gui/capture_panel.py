@@ -41,7 +41,6 @@ class CapturePanel:
         else:
             imgui.text(f"Geladen: {st.take_name}")
             if st.take_layer is not None:
-                imgui.same_line()
                 imgui.text_disabled(f'(Ebene "{st.take_layer}")')
         (imgui.text if st.profile_ok else imgui.text_disabled)(st.profile_text)
         imgui.text_disabled(st.binding_text)
@@ -115,24 +114,15 @@ class CapturePanel:
             self.buf.pop(key, None)
 
     def _gains(self, row: cm.LayerRow, region: cm.RegionRow) -> None:
-        """„einzeln“: a strength per expression, also above 100 % (a control region has one)."""
-        imgui, layer = self.imgui, self.layer
-        key = (row.id, region.key)
-        changed = sum(1 for _k, _l, gain in region.gains if gain != 1.0)
-        imgui.same_line()
-        text = "einzeln" + (f" {changed}" if changed else "") + (" -" if key in self.unfolded else " +")
-        if imgui.small_button(f"{text}##gains_{region.key}"):
-            self.unfolded ^= {key}
-        layer._remember("capture_gains", f"{row.id}:{region.key}")
-        self._tip("Stärke pro Ausdruck, 0 bis 200 %. Über 100 % wird die Bewegung stärker als aufgenommen; Lippen und "
-                  "Wangen können dann unsauber werden")
+        """Unfolded: a strength per expression, also above 100 % (a control region has one)."""
+        imgui, key = self.imgui, (row.id, region.key)
         if key not in self.unfolded:
             return
         imgui.indent(16.0)
         for name, label, gain in region.gains:
             self._weight_slider(f"capture_g_{row.id}_{name}", gain, 110.0,
                                 lambda g, name=name: self._act("gain", row.id, name, g), 200.0)
-            layer._remember("capture_gain", f"{row.id}:{name}")
+            self.layer._remember("capture_gain", f"{row.id}:{name}")
             imgui.same_line()
             imgui.text_wrapped(label)
         imgui.unindent(16.0)
@@ -140,7 +130,6 @@ class CapturePanel:
     def _layer_row(self, st: cm.CaptureState, row: cm.LayerRow) -> None:
         imgui, layer = self.imgui, self.layer
         imgui.text(row.name)
-        imgui.same_line()
         imgui.text_disabled(f"({row.role_text}" + (f", {row.take})" if row.take else ")"))
         self._tip(row.tip)
         if row.fps_note is not None:
@@ -185,17 +174,25 @@ class CapturePanel:
         layer._remember("capture_layer_delete", row.id)
         self._tip("Die Ebene löschen (Strg+Z holt sie zurück)")
         for region in row.regions:
-            imgui.indent(16.0)
+            imgui.indent(4.0)
+            key = (row.id, region.key)
+            changed = sum(1 for _k, _l, gain in region.gains if gain != 1.0)
+            if imgui.small_button(f"{'-' if key in self.unfolded else '+'}##gains_{region.key}"):
+                self.unfolded ^= {key}
+            layer._remember("capture_gains", f"{row.id}:{region.key}")
+            self._tip("Stärke pro Ausdruck, 0 bis 200 %. Über 100 % wird die Bewegung stärker als aufgenommen; Lippen und "
+                      "Wangen können dann unsauber werden" + (f"\n{changed} geändert" if changed else ""))
+            imgui.same_line()
             changed, muted = imgui.checkbox(f"{region.label} stumm", region.muted)
             layer._remember("capture_region_mute", f"{row.id}:{region.key}")
             if changed:
                 self._act("region_muted", row.id, region.key, muted)
             self._tip("Aus: die Region bekommt ihre Stärke von vorher zurück")
             imgui.same_line()
-            self._weight_slider(f"capture_r_{row.id}_{region.key}", region.weight, 100.0,
+            self._weight_slider(f"capture_r_{row.id}_{region.key}", region.weight, 84.0,
                                 lambda w, key=region.key: self._act("region_weight", row.id, key, w))
             layer._remember("capture_region_weight", f"{row.id}:{region.key}")
             self._tip(f"Stärke der Region {region.label} in dieser Aufnahme (ein Undo-Schritt beim Loslassen)")
             self._gains(row, region)
-            imgui.unindent(16.0)
+            imgui.unindent(4.0)
         imgui.separator()

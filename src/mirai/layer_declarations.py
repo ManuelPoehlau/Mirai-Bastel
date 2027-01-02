@@ -346,6 +346,13 @@ METHOD_CLASSES: Mapping[str, str] = MappingProxyType(
         # AD-044 slice 2: jaw controls change the rig only (a `RigCommand`; the capture's companion writes view state), the
         # „Öffnen“ values and the curve preview are view state; the blocker and the state only read
         "set_jaw_value": "non-mesh",
+        # AD-053 §23.3: the head's turn, nod and tilt are view state
+        "set_head_value": "non-mesh",
+        "reset_head": "non-mesh",
+        "head_ready": "non-mesh",
+        "prepare_head": RIG,
+        "head_bone": "non-mesh",
+        "head_channel": "non-mesh",
         "jaw_value": "non-mesh",
         "jaw_state": "non-mesh",
         "assign_jaw_bone": "non-mesh",

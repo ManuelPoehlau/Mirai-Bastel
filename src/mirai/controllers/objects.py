@@ -367,6 +367,8 @@ class ObjectController:
         self.lid_follow: dict = {}
         #: AD-044 §4.4: the jaw channels (`{jaw BoneId: BonePose}`; wired to `SkeletonController.jaw_channels`)
         self.jaw_channels: Callable[[], dict] = dict
+        #: AD-053 §23.3: the head channel (wired to `SkeletonController.head_channels`)
+        self.head_channels: Callable[[], dict] = dict
         self._shown_key: tuple | None = None
         self._shown_transforms: dict = {}
         self._drawn_cache: dict = {}  # ObjectId -> (transform, pivot, skin, drawn): the last composition per object
@@ -447,7 +449,8 @@ class ObjectController:
         return eye_gaze.gaze_frame(self.head_carried_eyes(transforms))
 
     def shown_pose(self, pose: dict) -> dict:
-        """The pose the skin stage and the links show, in a fixed order (AD-043 §4.4): the user's `pose` -> the gaze
+        """The pose the skin stage and the links show, in a fixed order (AD-043 §4.4): the user's `pose` -> the head's
+        turn (AD-053 §23.3) -> the gaze
         replaces the eye bones' channels (AD-036 §5.2, E2 "ja": in a pose the channel of every eye bone a drawn eye is
         linked to comes from the gaze while the gaze is on) -> the lid sliders compose onto the lid bones ("add",
         `lid_controls.shown_pose`) -> the jaw channels compose onto the jaw bones ("add" with the slide,
@@ -456,6 +459,7 @@ class ObjectController:
         between the gaze and the sliders the lids follow the gaze up / down - `L_slider ∘ L_follow ∘ L_user`."""
         lids = self.lid_channels()
         jaw = self.jaw_channels()
+        pose = jaw_controls.shown_pose(pose, self.head_channels())  # first: the gaze starts at the carried eyes
         gazed = self._gaze_pose(pose, bool(lids) or bool(jaw))
         shown = lid_controls.shown_pose(lid_controls.shown_pose(gazed, self._follow_channels()), lids)
         return jaw_controls.shown_pose(shown, jaw)

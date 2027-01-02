@@ -33,7 +33,7 @@ import numpy as np
 
 from core.animation import Channel, SampledTrack
 
-from .. import jaw_controls
+from .. import head_controls, jaw_controls
 from ..animation import channels as kinds
 from ..face_retarget.jaw import gollum_fraction
 from ..lid_controls import angle_degrees as lid_degrees
@@ -65,6 +65,7 @@ class Options:
     lid_open: float = 0.10
     lid_closed: float = 0.85
     pad_degrees: tuple = (45.0, 35.0)
+    head_smooth: int = 5  # centred moving average over the head's angles, frames (`PROVISIONAL`)
     lids: dict | None = None  # the performer's own range per side (`lid_range`), None = `lid_open` / `lid_closed`
 
 
@@ -180,17 +181,38 @@ def _iris_lost(eyes, usable: np.ndarray) -> np.ndarray:
     return lost
 
 
+def head_angles(matrices: np.ndarray, face: np.ndarray) -> np.ndarray | None:
+    """(n, 3) degrees: the head's yaw, pitch and roll per take row (`head_controls` signs) from MediaPipe's head pose,
+    relative to the take's median pose, so a camera beside or below the face is no turn of its own. NaN without a
+    face, None when no row has one."""
+    m = np.asarray(matrices, dtype=np.float64)[:, :3, :3]
+    good = np.asarray(face, dtype=bool) & np.isfinite(m).all(axis=(1, 2)) & (np.abs(m).sum(axis=(1, 2)) > 1e-6)
+    if not good.any():
+        return None
+    rot = m[good] / np.linalg.norm(m[good], axis=1, keepdims=True)
+    rest = np.array(head_controls.matrix(*np.median(_angles(rot), axis=0)))
+    out = np.full((len(m), 3), np.nan)
+    out[good] = _angles(rot @ rest.T)
+    return out
+
+
+def _angles(rot: np.ndarray) -> np.ndarray:
+    """yaw, pitch, roll in degrees of rotations `Ry(yaw)·Rx(-pitch)·Rz(roll)`."""
+    return np.degrees(np.stack([np.arctan2(rot[:, 0, 2], rot[:, 2, 2]), np.arcsin(np.clip(rot[:, 1, 2], -1.0, 1.0)),
+                                np.arctan2(rot[:, 1, 0], rot[:, 1, 1])], axis=1))
+
+
 def _whole(values: np.ndarray) -> tuple:
     return tuple(float(x) for x in np.rint(values))
 
 
 def plan(*, t_ms: np.ndarray, face: np.ndarray, rows: np.ndarray, weights: np.ndarray, jaw_deg: np.ndarray,
          names: tuple, eyes, rig, head, bound: dict, opts: Options, has_eyes: bool = True,
-         last_s: float | None = None) -> Plan:
+         last_s: float | None = None, head_turn: np.ndarray | None = None) -> Plan:
     """The sampled tracks of one take (module docstring). `rows` / `weights` / `jaw_deg`: the solve's rows with a face
     and their values; `eyes`: `track_csv.EyeColumns` or None; `head`: the head's ObjectId (None: no expression
     channels); `bound`: expression name -> LayerId of its Gollum target; `last_s`: the last take time to cover (the
-    video lane's „Bis“; None = the take's end)."""
+    video lane's „Bis“; None = the take's end); `head_turn`: (n, 3) the head's yaw, pitch, roll (`head_angles`) or None."""
     times = np.asarray(t_ms, dtype=np.float64) / 1000.0
     n_rows = len(times)
     end_s = float(times[-1]) if last_s is None else min(float(times[-1]), float(last_s))
@@ -207,6 +229,16 @@ def plan(*, t_ms: np.ndarray, face: np.ndarray, rows: np.ndarray, weights: np.nd
         out[rows] = column
         return out
 
+    # the head (§23.3)
+    head_bone = None if head_turn is None else head_controls.head_bone(rig)
+    if head_bone is not None and np.isfinite(head_turn).any():
+        for k, axis in enumerate(head_controls.AXES):
+            v = np.clip(_moving_average(resample(times, head_turn[:, k], ts), opts.head_smooth),
+                        -head_controls.MAX_DEGREES, head_controls.MAX_DEGREES)
+            samples.append(SampledTrack(kinds.head_channel(head_bone, axis), start,
+                                        tuple(round(float(x), 2) for x in v)))
+    elif head_turn is not None and rig is not None:
+        notes.append("Kopf: kein Kopf-Knochen gefunden - keine Kopfdrehung")
     # the jaw (§6.3)
     jaws = [c for c in (rig.jaw_controls if rig is not None else ()) if c.open_rotation is not None]
     if rig is not None and rig.jaw_controls and not jaws:

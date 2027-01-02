@@ -94,9 +94,9 @@ class _Targets:
 EYE = BoneId(4)
 
 
-def test_order_is_jaw_lids_morph_gaze():
-    assert kinds.ORDER == ("jaw.open", "lid", "morph", "gaze")
-    assert [kinds.order_key(Channel(k, ("x",))) for k in ("jaw.open", "lid", "morph", "gaze", "tail")] == [0, 1, 2, 3, 4]
+def test_order_is_head_jaw_lids_morph_gaze():
+    assert kinds.ORDER == ("head", "jaw.open", "lid", "morph", "gaze")
+    assert [kinds.order_key(Channel(k, ("x",))) for k in (*kinds.ORDER, "tail")] == [0, 1, 2, 3, 4, 5]
 
 
 def test_lid_channels_live_dead_and_one_call_per_frame():

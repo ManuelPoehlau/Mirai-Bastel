@@ -55,7 +55,7 @@ TEXT_MORPH_VIEW = "Abspielen: nicht, während ein Morph-Ziel bearbeitet wird"
 #: kinds whose values pose the rig (the skin stage shows them): they decide the skin stage's C1 hold (§14.1: the gaze
 #: only while it drives eye bones, `GazeKind.posing`). Morph weights hold the morph stage instead (`hold_morph`): a
 #: 0 ↔ non-zero weight rebuilt the mix surface (§15).
-POSING_KINDS = (kinds.JAW_OPEN, kinds.LID, kinds.GAZE)
+POSING_KINDS = (kinds.HEAD, kinds.JAW_OPEN, kinds.LID, kinds.GAZE)
 
 
 @dataclass(frozen=True)

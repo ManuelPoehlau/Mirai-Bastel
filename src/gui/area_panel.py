@@ -6,14 +6,24 @@ holds no document state and adds no command. The logic is `gui.area_model`. No k
 
 from __future__ import annotations
 
+from mirai import head_controls
+
 from . import area_model as am
 from . import bone_model, brush_model, eye_model, face_map_model, face_steps, lookdev_model, paint_model, theme, weight_model
+from . import key_diamond
 from . import likeness_model as lm
 from . import morph_model as mm
+from . import timeline_model as tm
+from .capture_model import latin1
 from .eye_panel import draw_gaze
 from .menus import ATTACH_ENTRIES, UV_CHECK_ENTRY, WELD_ENTRY, BRIDGE_LABEL, DETACH_LABEL
 
 PIN_MAX_FRACTION = 0.5  # the pinned controls get at most this share of the zone; the rest scrolls inside
+_HEAD_TIPS = {
+    head_controls.YAW: "Nach links und rechts drehen (+ = im Bild nach rechts)",
+    head_controls.PITCH: "Nach oben und unten (+ = nach oben)",
+    head_controls.ROLL: "Zur Schulter neigen (+ = im Bild gegen den Uhrzeigersinn)",
+}
 
 
 class AreaPanel:
@@ -269,6 +279,54 @@ class AreaPanel:
         self.layer.bone._skin(self._bones, room_button=False)
 
     # -- Animation (and pinned) --------------------------------------------------------------------------------------
+    def _head(self) -> None:
+        """The head's turn, nod and tilt (AD-053 §23.3): a diamond and a slider each."""
+        imgui, app, layer = self.imgui, self.app, self.layer
+        if app.head_bone() is None:
+            imgui.text_disabled("Noch kein Kopf-Knochen: Rigging > Kiefer oder Lider einrichten")
+            return
+        if not app.head_ready():
+            imgui.text_wrapped("Der Schädel hängt noch an keinem Knochen: beim Drehen würde das Gesicht reißen.")
+            if imgui.button("Kopf vorbereiten"):
+                app.prepare_head()
+                layer.last_note = app.status_message
+            layer._remember("head_prepare", 0)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("Gibt dem Kopf-Knochen die Gewichte, die noch kein anderer Knochen hat, zum Hals hin\n"
+                                  "auslaufend, und hängt lose Teile wie die oberen Zähne an ihn. Danach unter Skinning\n"
+                                  "nachmalbar. Strg+Z nimmt es zurück")
+            return
+        values, busy = app.head_values, app.jaw_value_blocker
+        for axis in head_controls.AXES:
+            imgui.push_id(f"head_{axis}")
+            imgui.begin_disabled(busy is not None)
+            channel = app.head_channel(axis)
+            if key_diamond.draw(imgui, "hkey", app.animation_key_state(channel)):
+                tm.channel_click(app, channel, imgui.get_io().key_shift)
+                layer.last_note = app.status_message
+            layer._remember("head_key", axis)
+            imgui.same_line()
+            imgui.set_next_item_width(160.0)
+            limit = head_controls.MAX_DEGREES
+            changed, value = imgui.slider_float(head_controls.LABELS[axis], values.get(axis), -limit, limit, "%.1f°",
+                                                imgui.SliderFlags_.always_clamp)
+            layer._remember("head_slider", axis)
+            if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+                imgui.set_tooltip(latin1(busy) if busy else _HEAD_TIPS[axis])
+            if changed:
+                app.set_head_value(axis, value, quiet=True)
+            if imgui.is_item_deactivated_after_edit():
+                app.set_head_value(axis, app.head_values.get(axis))
+                layer.last_note = app.status_message
+            imgui.end_disabled()
+            imgui.pop_id()
+        imgui.begin_disabled(values.is_zero or busy is not None)
+        if imgui.button("Kopf auf 0"):
+            app.reset_head()
+            layer.last_note = app.status_message
+        imgui.end_disabled()
+        layer._remember("head_zero", 0)
+
     def _jaw(self) -> None:
         if self._bones.jaw is None or not self._bones.jaw.jaws:
             self.imgui.text_disabled("Noch kein Kiefer: Rigging > „Kiefer einrichten“")
