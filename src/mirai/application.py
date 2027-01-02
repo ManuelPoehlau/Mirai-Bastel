@@ -1973,7 +1973,7 @@ class Application:
         ``resolve`` (layer id: „Neu rechnen“), ``retake`` (layer id: „Aufnahme ersetzen“), ``cancel``, ``sync`` (bool),
         ``start_frame`` (frame or None) - those are view state or start a solve; one Undo step each: ``layer_weight``
         (id, 0…1), ``layer_muted`` (id, bool), ``delete_layer`` (id), ``region_weight`` (id, region, 0…1),
-        ``region_muted`` (id, region, bool); ``refresh_faces`` („Alles auffrischen“, `controllers.face_refresh`); and
+        ``region_muted`` (id, region, bool), ``gain`` (id, expression or control region, 0…2); ``refresh_faces`` („Alles auffrischen“, `controllers.face_refresh`); and
         ``key_layer`` (id, `ANIMATION_BASE` or None: where the diamond keys, view state)."""
         capture = self._capture
         if name == "import":
@@ -2000,6 +2000,8 @@ class Application:
             return capture.set_region_weight(args[0], args[1], args[2])
         if name == "region_muted":
             return capture.set_region_muted(args[0], args[1], args[2])
+        if name == "gain":
+            return capture.set_gain(args[0], args[1], args[2])
         if name == "refresh_faces":
             return self._face_refresh.start()
         if name == "key_layer":

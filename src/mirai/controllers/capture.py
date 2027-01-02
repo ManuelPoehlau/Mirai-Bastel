@@ -32,10 +32,11 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..animation import channels as kinds
-from ..capture import compose, importer, regions
+from ..capture import compose, importer, lid_range, regions
 from ..capture import source as csrc
 from ..capture import sync, track_csv
 from ..performer import analysis as an
+from ..performer.vocabulary import MOVEMENT_OF, NAMES, german
 
 IMPORT, RESOLVE, RETAKE = "import", "resolve", "retake"
 LABELS = {IMPORT: "Aufnahme importieren", RESOLVE: "Neu rechnen", RETAKE: "Aufnahme ersetzen"}
@@ -92,6 +93,11 @@ class _Pending:
     last_s: Optional[float]
     solve: SolveSource
     settings: dict
+
+
+def _plain(lids) -> Optional[dict]:
+    """A lid range as the source's JSON gives it back."""
+    return None if lids is None else {side: list(values) for side, values in lids.items()}
 
 
 class CaptureController:
@@ -251,9 +257,13 @@ class CaptureController:
             return dict(self._stale)
         out = {}
         profile_sha = solve.profile.content_sha256
+        lids = _plain(lid_range.of_profile(solve.profile))
         for layer, src in csrc.capture_layers(animation):
             if src.profile_sha256 and src.profile_sha256 != profile_sha:
                 out[layer.id] = "mit einem anderen Stand des Darsteller-Profils gerechnet"
+                continue
+            if lids is not None and src.settings.get(lid_range.META_KEY) != lids:
+                out[layer.id] = "noch ohne deinen eigenen Lidbereich gerechnet"
                 continue
             waiting = {s.channel.ref[0] for s in layer.samples if s.channel.kind == kinds.EXPRESSION and s.channel.ref}
             if any(n in waiting or int(bound[n]) not in src.expressions for n in solve.names if n in bound):
@@ -341,6 +351,9 @@ class CaptureController:
                solve.names, start, fps, offset_s, last_s, tuple(sorted(settings.items())))
         job = solve.job(key, asset)
         settings.update(job.settings.as_dict())
+        lids = _plain(lid_range.of_profile(solve.profile))
+        if lids is not None:
+            settings[lid_range.META_KEY] = lids
         self._pending = _Pending(key, mode, layer_id, asset, take_sha, start, fps, offset_s, last_s, solve, settings)
         self.worker.request(job)
         services.status(f"{label}: ›{asset.path.name}‹ wird gerechnet ({len(solve.names)} Ausdrücke) …")
@@ -382,7 +395,8 @@ class CaptureController:
         label = LABELS[pending.mode]
         asset = pending.asset
         head, bound = host.bindings()
-        opts = importer.Options(fps=pending.fps, start=pending.start, offset_s=pending.offset_s)
+        lids = lid_range.of_profile(pending.solve.profile)
+        opts = importer.Options(fps=pending.fps, start=pending.start, offset_s=pending.offset_s, lids=lids)
         eyes = track_csv.read(asset.path, asset.frame)
         plan = importer.plan(t_ms=asset.t_ms, face=asset.face, rows=result.rows, weights=result.weights,
                              jaw_deg=result.jaw_deg, names=pending.solve.names, eyes=eyes, rig=host.rig(), head=head,
@@ -502,6 +516,36 @@ class CaptureController:
         for c in channels:
             changed = changed.with_channel_weight(c, w)
         return self.host.commit(animation.with_layer(changed), f"Region „{label}“ in „{layer.name}“: {what}")
+
+    def gain_rows(self, layer_id: int, region: str) -> tuple:
+        """`(key, label, gain)` of every channel group of `region` with a strength of its own (§23.2): each expression;
+        a control region has one."""
+        animation = self.host.animation()
+        layer = None if animation is None else animation.layer(int(layer_id))
+        src = None if layer is None else csrc.of(layer)
+        if not isinstance(src, csrc.CaptureSource):
+            return ()
+        keys = {regions.gain_key(c, src.expressions) for c in regions.channels_of(layer, src.expressions, region)}
+        order = {m: i for i, m in enumerate(NAMES)}
+        return tuple((k, regions.LABELS.get(k) or german(k), src.gains.get(k, 1.0))
+                     for k in sorted(keys - {None}, key=lambda k: order.get(k, -1)))
+
+    def set_gain(self, layer_id: int, key: str, gain: float) -> bool:
+        """The strength of one expression in a capture layer (1 = as recorded, up to `csrc.MAX_GAIN`), one Undo step."""
+        animation = self.host.animation()
+        layer = None if animation is None else animation.layer(int(layer_id))
+        src = None if layer is None else csrc.of(layer)
+        if not isinstance(src, csrc.CaptureSource):
+            return False
+        g = round(min(max(float(gain), 0.0), csrc.MAX_GAIN), 3)
+        if g == src.gains.get(key, 1.0):
+            return False
+        gains = {k: v for k, v in src.gains.items() if k != key}
+        if g != 1.0:
+            gains[key] = g
+        label = regions.LABELS.get(key) or (german(key) if key in MOVEMENT_OF else key)
+        changed = replace(layer, source=replace(src, gains=gains).to_text())
+        return self.host.commit(animation.with_layer(changed), f"Stärke „{label}“ in „{layer.name}“: {g:.0%}")
 
     def set_region_muted(self, layer_id: int, region: str, on: bool) -> bool:
         """„stumm“ of a region: 0 %, and off again the strength it had before (kept in the layer's source, so also

@@ -15,6 +15,7 @@ from . import face_refresh
 class CapturePanel:
     def __init__(self, imgui, app, layer) -> None:
         self.imgui, self.app, self.layer = imgui, app, layer
+        self.unfolded: set = set()  # „(layer id, region)“ whose strengths per expression are shown
         self.buf: dict = {}  # slider values while dragged, the start field while typed
 
     def _act(self, name: str, *args) -> bool:
@@ -102,16 +103,39 @@ class CapturePanel:
         if text is not None:
             imgui.text_wrapped(text)
 
-    def _weight_slider(self, key: str, value: float, width: float, commit) -> None:
+    def _weight_slider(self, key: str, value: float, width: float, commit, highest: float = 100.0) -> None:
         imgui = self.imgui
         imgui.set_next_item_width(width)
-        changed, typed = imgui.slider_float(f"##{key}", self.buf.get(key, value * 100.0), 0.0, 100.0, "%.0f %%")
+        changed, typed = imgui.slider_float(f"##{key}", self.buf.get(key, value * 100.0), 0.0, highest, "%.0f %%")
         if changed:
             self.buf[key] = typed
         if imgui.is_item_deactivated_after_edit():
             commit(self.buf.pop(key, typed) / 100.0)  # one Undo step on release
         elif not imgui.is_item_active():
             self.buf.pop(key, None)
+
+    def _gains(self, row: cm.LayerRow, region: cm.RegionRow) -> None:
+        """„einzeln“: a strength per expression, also above 100 % (a control region has one)."""
+        imgui, layer = self.imgui, self.layer
+        key = (row.id, region.key)
+        changed = sum(1 for _k, _l, gain in region.gains if gain != 1.0)
+        imgui.same_line()
+        text = "einzeln" + (f" {changed}" if changed else "") + (" -" if key in self.unfolded else " +")
+        if imgui.small_button(f"{text}##gains_{region.key}"):
+            self.unfolded ^= {key}
+        layer._remember("capture_gains", f"{row.id}:{region.key}")
+        self._tip("Stärke pro Ausdruck, 0 bis 200 %. Über 100 % wird die Bewegung stärker als aufgenommen; Lippen und "
+                  "Wangen können dann unsauber werden")
+        if key not in self.unfolded:
+            return
+        imgui.indent(16.0)
+        for name, label, gain in region.gains:
+            self._weight_slider(f"capture_g_{row.id}_{name}", gain, 110.0,
+                                lambda g, name=name: self._act("gain", row.id, name, g), 200.0)
+            layer._remember("capture_gain", f"{row.id}:{name}")
+            imgui.same_line()
+            imgui.text_wrapped(label)
+        imgui.unindent(16.0)
 
     def _layer_row(self, st: cm.CaptureState, row: cm.LayerRow) -> None:
         imgui, layer = self.imgui, self.layer
@@ -172,5 +196,6 @@ class CapturePanel:
                                 lambda w, key=region.key: self._act("region_weight", row.id, key, w))
             layer._remember("capture_region_weight", f"{row.id}:{region.key}")
             self._tip(f"Stärke der Region {region.label} in dieser Aufnahme (ein Undo-Schritt beim Loslassen)")
+            self._gains(row, region)
             imgui.unindent(16.0)
         imgui.separator()

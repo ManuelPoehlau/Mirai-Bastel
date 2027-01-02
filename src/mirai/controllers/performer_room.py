@@ -29,6 +29,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from ..capture import lid_range, track_csv
 from ..performer import analysis as an
 from ..performer import gap, motion, prep
 from ..performer import profile as pf
@@ -114,6 +115,7 @@ class PerformerRoom:
         self.selected: Optional[str] = None  # movement key
         # the profile (built from the draft, or loaded)
         self.profile: Optional[pf.PerformerProfile] = None
+        self._lids_of: Optional[tuple] = None  # (what it was measured on, the lid range or None)
         self.profile_error: Optional[str] = None
         self.loaded_profile: Optional[pf.PerformerProfile] = None  # what „Profil laden“ read (meta kept on save)
         self.display_name = ""
@@ -524,9 +526,22 @@ class PerformerRoom:
             self.profile = pf.build(self.draft, self.rom, rom_sha256=self.rom_sha256, cache=self._build_cache,
                                     base_meta=None if self.loaded_profile is None else self.loaded_profile.meta,
                                     display_name=self.display_name, settings=self.settings().as_dict())
+            lids = self._lid_range()
+            if lids is not None:
+                self.profile = replace(self.profile, meta={**self.profile.meta, lid_range.META_KEY: lids})
             self.profile_error = None
         except (pf.ProfileError, prep.PrepError) as exc:
             self.profile, self.profile_error = None, str(exc).replace("Darsteller: ", "")
+
+    def _lid_range(self) -> Optional[dict]:
+        """The performer's own lid range (AD-053 §23.1) from the ROM take's CSV and the neutral range, None without."""
+        key = (str(self.rom.path), self.rom_sha256, self.draft.neutral)
+        if self._lids_of is None or self._lids_of[0] != key:
+            eyes = track_csv.read(self.rom.path, self.rom.frame)
+            rows = pf._rows_for(self.rom, *self.draft.neutral)
+            found = None if eyes is None else lid_range.measure(eyes.raw_open, self.rom.face, rows)
+            self._lids_of = (key, found)
+        return self._lids_of[1]
 
     def settings(self) -> Settings:
         return Settings(bounded=self.bounded, prior=self.prior, pose=self.pose, carry=self.carry)

@@ -62,7 +62,7 @@ def replace_capture(animation: Animation, layer_id: int, plan, source: csrc.Capt
         raise ValueError(f"keine Ebene {layer_id}")
     old = csrc.of(layer)
     if isinstance(old, csrc.CaptureSource):
-        source = replace(source, muted_regions=dict(old.muted_regions))
+        source = replace(source, muted_regions=dict(old.muted_regions), gains=dict(old.gains))
     after = replace(layer, samples=plan.samples, source=source.to_text())
     if isinstance(old, csrc.CaptureSource):
         before = set(layer.channels())

@@ -43,6 +43,15 @@ def of_channel(channel, expressions: dict) -> str | None:
     return None
 
 
+def gain_key(channel, expressions: dict) -> str | None:
+    """What a strength of its own belongs to (§23.2): the expression's name, for a control its region."""
+    if channel.kind == kinds.EXPRESSION and channel.ref and isinstance(channel.ref[0], str):
+        return channel.ref[0]
+    if channel.kind == kinds.MORPH and channel.ref:
+        return expressions.get(int(channel.ref[0])) if isinstance(channel.ref[0], int) else None
+    return of_channel(channel, expressions)
+
+
 def channels_of(layer, expressions: dict, region: str) -> tuple:
     """The layer's channels in `region`."""
     return tuple(c for c in layer.channels() if of_channel(c, expressions) == region)

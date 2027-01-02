@@ -32,6 +32,7 @@ class EyeColumns:
     closure: dict  # "L" / "R" -> (N,)
     eye_width_px: np.ndarray
     openness: np.ndarray | None = None  # mean lid gap / eye width of both eyes; None = the CSV does not carry it
+    raw_open: dict | None = None  # "L" / "R" -> (N,) lid gap / eye width per eye (`lid_range`)
     score_y: np.ndarray | None = None  # MediaPipe's look-up minus look-down score, + = up
 
     @property
@@ -79,4 +80,5 @@ def read(face_mesh_path, frames: np.ndarray) -> EyeColumns | None:
     return EyeColumns(face=out[:, 0], gaze_x=out[:, 1], gaze_y=out[:, 2],
                       closure={"L": out[:, 3], "R": out[:, 4]}, eye_width_px=out[:, 5],
                       openness=openness if np.isfinite(openness).any() else None,
+                      raw_open={"L": out[:, 6], "R": out[:, 7]} if np.isfinite(out[:, 6:8]).any() else None,
                       score_y=out[:, 8] if np.isfinite(out[:, 8]).any() else None)

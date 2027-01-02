@@ -81,7 +81,7 @@ class CharacterSetRoom:
         self._frame_fit: Optional[tuple] = None  # (weights, jaw angle)
         self._offsets_version: Optional[int] = None  # `_offsets` {target: (rows, offsets)} read at this version
         self._offsets: dict = {}
-        self._controls_of: Optional[tuple] = None  # (asset, rig) `_controls` was planned for
+        self._controls_of: Optional[tuple] = None  # (asset, rig, lid range) `_controls` was planned for
         self._controls: Optional[tuple] = None  # (fps, `importer.Plan`)
         #: `character_rows()` classifies every entry by hashing its layer's values - too costly to redo on every
         #: GUI frame (`gui.face_map_model.state` polls it for drawing). Bumped by `_changed()` / `enter()` (mesh or
@@ -591,20 +591,21 @@ class CharacterSetRoom:
         from core.ids import BoneId
 
         from ..animation import channels as kinds
-        from ..capture import importer, track_csv
+        from ..capture import importer, lid_range, track_csv
         from .face_map_room import eye_objects
 
         scene = self.services.scene
         of = self._controls_of
-        if of is None or of[0] is not asset or of[1] is not scene.rig:
+        lids_range = lid_range.of_profile(self.current_profile())
+        if of is None or of[0] is not asset or of[1] is not scene.rig or of[2] != lids_range:
             dt = float(asset.median_dt_ms)
             fps = 1000.0 / dt if dt > 0 else 24.0
             none = np.zeros(0)
             plan = importer.plan(
                 t_ms=asset.t_ms, face=asset.face, rows=none, weights=none, jaw_deg=none, names=(),
                 eyes=track_csv.read(asset.path, asset.frame), rig=scene.rig, head=None, bound={},
-                opts=importer.Options(fps=fps, start=0), has_eyes=bool(eye_objects(scene)))
-            self._controls_of, self._controls = (asset, scene.rig), (fps, plan)
+                opts=importer.Options(fps=fps, start=0, lids=lids_range), has_eyes=bool(eye_objects(scene)))
+            self._controls_of, self._controls = (asset, scene.rig, lids_range), (fps, plan)
         fps, plan = self._controls
         i = min(max(int(round(float(asset.t_ms[row]) / 1000.0 * fps)), 0), plan.frames - 1)
         lids: dict = {}

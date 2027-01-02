@@ -13,7 +13,8 @@ CSV, on the animation's frame grid:
 - **Jaw** (§6.3): the angle of the existing jaw split as a fraction of each jaw control's captured „Offen“ angle
   (`face_retarget.jaw.gollum_fraction`: the same angle as the performer), 0…100 %.
 - **Lids and gaze** (§6.3, P-10, the mappings of ``experiments/face_tracking_mediapipe/track_to_keys.py`` promoted):
-  per eye `blink % = 100 · clamp((closure − open) / (closed − open))` from the landmark closure, the viewer's left eye
+  per eye, inside the performer's own range when the profile holds one (`lid_range`, §23.1: also wider than at rest), else
+  `blink % = 100 · clamp((closure − open) / (closed − open))` from the landmark closure, the viewer's left eye
   on the eye bone with the left side token (Manu 2026-12-17), 0 % on a frame without a face; the gaze `yaw = gain ·
   gaze_x` and `pitch = gain_y · gaze_height(…)`, held while a lid is closed, the eye is narrower than
   `min_eye_px` or no face was found (widened by `hold_pad` frames), then a centred moving average over `gaze_smooth`
@@ -35,8 +36,10 @@ from core.animation import Channel, SampledTrack
 from .. import jaw_controls
 from ..animation import channels as kinds
 from ..face_retarget.jaw import gollum_fraction
+from ..lid_controls import angle_degrees as lid_degrees
 from ..lid_controls import name_side_sign
 from ..performer.vocabulary import german
+from . import lid_range
 
 
 #: Closure up to which an eye counts as open when the neutral look is searched (`PROVISIONAL`).
@@ -62,6 +65,7 @@ class Options:
     lid_open: float = 0.10
     lid_closed: float = 0.85
     pad_degrees: tuple = (45.0, 35.0)
+    lids: dict | None = None  # the performer's own range per side (`lid_range`), None = `lid_open` / `lid_closed`
 
 
 @dataclass(frozen=True)
@@ -213,23 +217,9 @@ def plan(*, t_ms: np.ndarray, face: np.ndarray, rows: np.ndarray, weights: np.nd
             open_deg = jaw_controls.angle_degrees(control.open_rotation)
             pct = np.clip(100.0 * np.array([gollum_fraction(a, open_deg) for a in angle]), 0.0, 100.0)
             samples.append(SampledTrack(kinds.jaw_channel(control.bone), start, _whole(pct)))
-    # the lids (P-10)
-    face_on_grid = resample(times, np.asarray(face, dtype=np.float64), ts) > 0.5
-    if eyes is not None and rig is not None:
-        for control in rig.lid_controls:
-            sign = name_side_sign(rig, control.eye)
-            if sign == 0:
-                notes.append(f"Lid-Regler an {rig.bone(control.eye).name!r}: kein Seiten-Token - ohne Lid-Werte")
-                continue
-            side = "L" if sign < 0 else "R"
-            if not eyes.has_lid(side):
-                continue
-            closure = resample(times, eyes.closure[side], ts)
-            span = opts.lid_closed - opts.lid_open
-            pct = np.clip((closure - opts.lid_open) / span, 0.0, 1.0) * 100.0
-            pct[~face_on_grid] = 0.0
-            samples.append(SampledTrack(kinds.lid_channel((control.eye, "blink")), start, _whole(pct)))
-    # the gaze (P-10)
+    # the gaze (P-10); before the lids, which take off what they follow of it anyway
+    gaze_samples: list[SampledTrack] = []
+    pitch = None
     if opts.gaze and eyes is not None and eyes.has_gaze and has_eyes:
         no_face = ~(np.nan_to_num(eyes.face, nan=0.0) >= 0.5) | ~np.isfinite(eyes.gaze_x)
         closed = np.maximum(np.nan_to_num(eyes.closure["L"]), np.nan_to_num(eyes.closure["R"])) > opts.hold_closure
@@ -252,7 +242,31 @@ def plan(*, t_ms: np.ndarray, face: np.ndarray, rows: np.ndarray, weights: np.nd
             v = _hold_where(v, bad)
             v = _moving_average(v, opts.gaze_smooth)
             deg = np.clip(gain * v, -limit, limit)
-            samples.append(SampledTrack(Channel(kinds.GAZE, (axis,)), start, tuple(round(float(x), 3) for x in deg)))
+            if axis == kinds.PITCH:
+                pitch = deg
+            gaze_samples.append(SampledTrack(Channel(kinds.GAZE, (axis,)), start, tuple(round(float(x), 3) for x in deg)))
+    # the lids (P-10)
+    face_on_grid = resample(times, np.asarray(face, dtype=np.float64), ts) > 0.5
+    if eyes is not None and rig is not None:
+        for control in rig.lid_controls:
+            sign = name_side_sign(rig, control.eye)
+            if sign == 0:
+                notes.append(f"Lid-Regler an {rig.bone(control.eye).name!r}: kein Seiten-Token - ohne Lid-Werte")
+                continue
+            side = "L" if sign < 0 else "R"
+            if not eyes.has_lid(side):
+                continue
+            if opts.lids is not None and eyes.raw_open is not None and np.isfinite(eyes.raw_open[side]).any():
+                value = lid_range.closing(resample(times, eyes.raw_open[side], ts), opts.lids[side])
+            else:
+                closure = resample(times, eyes.closure[side], ts)
+                value = np.clip((closure - opts.lid_open) / (opts.lid_closed - opts.lid_open), 0.0, 1.0)
+            if pitch is not None and control.upper_closed is not None:
+                value = lid_range.without_follow(value, pitch, control.upper_follow, lid_degrees(control.upper_closed))
+            pct = 100.0 * np.clip(value, -1.0, 1.0)
+            pct[~face_on_grid] = 0.0
+            samples.append(SampledTrack(kinds.lid_channel((control.eye, "blink")), start, _whole(pct)))
+    samples.extend(gaze_samples)
     # the expressions (§6.2)
     if rows.size and names and head is None:
         notes.append("Ausdrücke: ohne „Gesicht zuordnen“ kein Kopf - nur Kiefer, Lider und Blick")

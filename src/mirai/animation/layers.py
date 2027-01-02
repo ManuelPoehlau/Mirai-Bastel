@@ -35,7 +35,22 @@ class _Index:
             held = {t.channel: t for t in layer.tracks}
             held.update({s.channel: s for s in layer.samples})
             weights = dict(layer.channel_weights)
-            self.layers.append((layer, held, weights))
+            self.layers.append((layer, held, weights, gains_of(layer)))
+
+
+def gains_of(layer: AnimationLayer) -> dict:
+    """{channel: factor} of a capture layer's strengths per expression (AD-053 §23.2), {} without any. The Core limits
+    weights to 0...1, so more than 100 % is the app's own: it scales the samples, which stay as recorded."""
+    if not layer.samples:
+        return {}
+    from ..capture import regions
+    from ..capture import source as csrc
+
+    src = csrc.of(layer)
+    if not isinstance(src, csrc.CaptureSource) or not src.gains:
+        return {}
+    keyed = ((s.channel, src.gains.get(regions.gain_key(s.channel, src.expressions))) for s in layer.samples)
+    return {channel: gain for channel, gain in keyed if gain is not None}
 
 
 _last: list = [None, None]  # (animation, its index): a playing scene evaluates the same value every frame
@@ -97,7 +112,8 @@ def layer_value(layer: AnimationLayer, channel: Channel, frame: float) -> float 
         return curves.evaluate(track.keys, frame)
     sample = layer.sample(channel)
     if sample is not None:
-        return sample_at(sample, frame, layer.outside)
+        value = sample_at(sample, frame, layer.outside)
+        return None if value is None else value * gains_of(layer).get(channel, 1.0)
     return None
 
 
@@ -112,7 +128,7 @@ def value_at(animation: Animation, channel: Channel, frame: float, rest: float, 
     index = _index(animation)
     track = index.base.get(channel)
     v = curves.evaluate(track.keys, frame) if track is not None else float(rest)
-    for layer, held, weights in index.layers:
+    for layer, held, weights, gains in index.layers:
         if below is not None and layer.id == below:
             break
         if layer.muted:
@@ -127,6 +143,8 @@ def value_at(animation: Animation, channel: Channel, frame: float, rest: float, 
             s = sample_at(item, frame, layer.outside)
             if s is None:
                 continue
+            if gains:
+                s *= gains.get(channel, 1.0)
         else:
             s = curves.evaluate(item.keys, frame)
         v = v + w * (s - v) if layer.mode == REPLACE else v + w * s

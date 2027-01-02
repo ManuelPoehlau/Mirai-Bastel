@@ -39,6 +39,7 @@ class RegionRow:
     key: str
     label: str
     weight: float
+    gains: tuple = ()  # (key, label, factor) per expression, one for a control region (AD-053 §23.2)
 
     @property
     def muted(self) -> bool:
@@ -157,7 +158,7 @@ def state(app) -> CaptureState:
             take = src.take_name
             loaded = held is not None and held[0].id == layer.id
             can_resolve = loaded or capture.finds_take(src)
-            region_rows = tuple(RegionRow(k, lbl, w) for k, lbl, w in capture.region_rows(layer.id))
+            region_rows = tuple(RegionRow(k, lbl, w, capture.gain_rows(layer.id, k)) for k, lbl, w in capture.region_rows(layer.id))
             fps_note = _fps_note(src.fps, animation.fps)
         elif src is not None and hasattr(src, "take_name"):
             take = src.take_name or None
