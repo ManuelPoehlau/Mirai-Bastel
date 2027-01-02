@@ -16,7 +16,7 @@ from dataclasses import replace
 
 from core import EyeIris, EyeLook, EyeSpec, Mesh, ObjectMaterial, ObjectTransform
 
-from viewport.eye_optics import EyeGeometry
+from viewport.eye_optics import EYE_WRAP_START, EyeGeometry
 
 #: Q-E6: 1 unit = 1 cm; a real eye is ~24 mm across, so the sclera radius is 1.2 units.
 EYE_SCALE_CM = 1.2
@@ -175,7 +175,8 @@ def look_value(spec: EyeSpec, name: str):
     look = spec.look or DEFAULT_LOOK
     if name.startswith("iris."):
         return getattr(look.iris or DEFAULT_IRIS, name[len("iris."):])
-    return getattr(look, name)
+    value = getattr(look, name)
+    return EYE_WRAP_START if name == "wrap" and value is None else value
 
 
 def keep_relief_source(before: EyeSpec, after: EyeSpec) -> EyeSpec:

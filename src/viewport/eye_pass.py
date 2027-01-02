@@ -31,6 +31,7 @@ import numpy as np
 
 from . import eye_optics as eo
 from . import eye_shaders as es
+from .lookdev_shaders import EYE_ENV_UNIT, OCC_UNIT
 from .lookdev_shaders import SHADOW_UNIT as SKIN_SHADOW_UNIT
 from .material import SurfaceFinish
 
@@ -232,22 +233,26 @@ class EyePass:
 
     def program_key(self, display: EyeDisplay, level: int, fit: bool, look: bool = False, iris: bool = False,
                     sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False,
-                    area_diffuse: bool = False, soft_centre: bool = False) -> tuple:
+                    area_diffuse: bool = False, soft_centre: bool = False, wrap: bool = False,
+                    occlusion: bool = False) -> tuple:
         """The program cache key. AD-038 §5.1: 9 values; `lookdev` sits before `sclera`, which stays the last.
         AD-039 §5: an `LD_SHADOW` program's key has 10, `True` inserted before `sclera`; without it the key is the one
         before S2 (as its sources are). AD-039 §26: an `AREA_DIFFUSE` program's key has the marker `"AREA_DIFFUSE"`
         inserted before `sclera` as well (after the shadow's `True`); without it the key is the one before. AD-040
         §15.12.4: a `SOFT_CENTRE` program (a Stage-3 sample's, with `lookdev` and `look`) has the marker
-        `"SOFT_CENTRE"` after those; without it the key is the one before."""
+        `"SOFT_CENTRE"` after those; without it the key is the one before. AD-039 §29: the markers `"EYE_WRAP"` and
+        `"EYE_OCC"` after those, likewise."""
         shadow = (True,) if ld_shadow and lookdev else ()
         area = ("AREA_DIFFUSE",) if area_diffuse and lookdev else ()
         centre = ("SOFT_CENTRE",) if soft_centre and lookdev and look else ()
+        centre += ("EYE_WRAP",) if wrap and lookdev else ()
+        centre += ("EYE_OCC",) if occlusion and ld_shadow and lookdev else ()
         return (display.refraction, int(level), display.reflection, bool(fit), self.debug_kind, bool(look),
                 bool(iris and look), bool(lookdev)) + shadow + area + centre + (bool(sclera),)
 
     def program(self, display: EyeDisplay, level: int, fit: bool, look: bool = False, iris: bool = False,
                 sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False, area_diffuse: bool = False,
-                soft_centre: bool = False):
+                soft_centre: bool = False, wrap: bool = False, occlusion: bool = False):
         from pyglet.graphics.shader import Shader, ShaderProgram
 
         from .gl_render_store import GLRenderStore
@@ -256,8 +261,10 @@ class EyePass:
         ld_shadow = bool(ld_shadow and lookdev)
         area_diffuse = bool(area_diffuse and lookdev)
         soft_centre = bool(soft_centre and lookdev and look)
+        wrap = bool(wrap and lookdev)
+        occlusion = bool(occlusion and ld_shadow)
         key = self.program_key(display, level, fit, look, iris, sclera, lookdev, ld_shadow, area_diffuse,
-                               soft_centre)
+                               soft_centre, wrap, occlusion)
         program = self.programs.get(key)
         if program is None:
             if ld_shadow:
@@ -267,7 +274,8 @@ class EyePass:
             attributes = GLRenderStore.program().attributes
             locations = {"position": attributes["position"]["location"], "normal": attributes["normal"]["location"]}
             sources = es.shell_sources(locations, display.refraction, level, display.reflection, fit, self.debug_kind,
-                                       look, iris, sclera, lookdev, ld_shadow, area_diffuse, soft_centre)
+                                       look, iris, sclera, lookdev, ld_shadow, area_diffuse, soft_centre, wrap,
+                                       occlusion)
             program = ShaderProgram(*(Shader(src, kind) for src, kind in sources))
             self.programs[key] = program
         return program
@@ -523,7 +531,7 @@ class EyePass:
         return (draw.spec.limbus_level, fit, look, iris, sclera is not None)
 
     def draw(self, render_mesh, draw: EyeDraw, light: dict, display: EyeDisplay, lighting: dict | None = None,
-             shadow=None, area_diffuse: bool = False, soft_centre=None) -> bool:
+             shadow=None, area_diffuse: bool = False, soft_centre=None, occlusion=None) -> bool:
         """Draw one eye entry. False = nothing drawn (no VertexList / camera yet): the caller draws it as usual.
         AD-038 §5.1: `lighting` = a LookDev frame dict (`lookdev_optics.frame_uniforms`) draws the LOOKDEV variant with
         its values - the 7 Worklight names then carry the LookDev key and fill (D2); None is today's call.
@@ -534,7 +542,10 @@ class EyePass:
         AD-040 §15.12.4 (Q-LD3B-6): `soft_centre` = (direction, up, right, radiance scale) of the central key, with
         `lighting` a Stage-3 sample's frame: an eye with a look draws the SOFT_CENTRE variant - its soft highlight on
         that key, `u_soft_radiance` x the scale (1 / the sample's intensity scale); every other key term follows
-        `lighting`."""
+        `lighting`.
+        AD-039 §29: with `lighting` the eye's own wrap (`eye_optics.eye_wrap`) softens its terminator. `occlusion` (with
+        `shadow`) = (the sample's `FillRimMaps` or None, its `EyeEnvMaps` or None) draws the EYE_OCC variant: fill, rim
+        and environment reach the eye only past the lids (None: that part is unoccluded, its light is off)."""
         from pyglet import gl
 
         from .gl_render_store import GLRenderStore
@@ -559,8 +570,12 @@ class EyePass:
         lookdev = lighting is not None
         shadow = shadow if lookdev and shadow is not None and shadow.ready else None
         centred = soft_centre is not None and lookdev and look
+        wrap = eo.eye_wrap(draw.spec.look) if lookdev else (0.0, 0.0, 0.0)
+        occlusion = occlusion if shadow is not None else None
+        fill_rim, environment = occlusion if occlusion is not None else (None, None)
         program = self.program(display, draw.spec.limbus_level, "u_fit_lab" in values, look, iris, sclera is not None,
-                               lookdev, shadow is not None, area_diffuse, centred)
+                               lookdev, shadow is not None, area_diffuse, centred, wrap[0] > 0.0,
+                               occlusion is not None)
         model = store.uniform_data("model_uniforms")
         model = list(model) if len(model) == 16 else [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
         if lookdev:
@@ -597,6 +612,14 @@ class EyePass:
         if shadow is not None:
             values.update(shadow.uniforms())
             values["u_ld_shadow"] = SHADOW_UNIT
+        values["u_eye_wrap"] = wrap
+        if occlusion is not None:
+            # a sampler keeps its own unit also without a map (two sampler types on one unit refuse the draw)
+            values.update({"u_ld_occ": OCC_UNIT, "u_ld_occ_on": (0.0, 0.0), "u_ld_eye_env": EYE_ENV_UNIT,
+                           "u_ld_eye_env_on": 0.0})
+            for maps in (fill_rim, environment):
+                if maps is not None:
+                    values.update(maps.uniforms())
         program.use()
         active = program.uniforms  # pyglet builds this dict on every access: once per draw, not once per value
         for name, value in values.items():
@@ -616,6 +639,10 @@ class EyePass:
             gl.glBindSampler(SCLERA_UNIT, sampler)
         if shadow is not None:
             shadow.bind(SHADOW_UNIT)
+        if fill_rim is not None:
+            fill_rim.bind(OCC_UNIT)
+        if environment is not None:
+            environment.bind(EYE_ENV_UNIT)
         gl.glActiveTexture(gl.GL_TEXTURE0)
         gl.glEnable(gl.GL_DEPTH_TEST)
         gl.glDepthMask(gl.GL_TRUE)
@@ -646,6 +673,10 @@ class EyePass:
         if shadow is not None:
             gl.glBindSampler(SHADOW_UNIT, 0)
             shadow.unbind(SHADOW_UNIT)
+        if fill_rim is not None:
+            fill_rim.unbind(OCC_UNIT)
+        if environment is not None:
+            environment.unbind(EYE_ENV_UNIT)
         gl.glActiveTexture(gl.GL_TEXTURE0)
         program.stop()
         self.draws += 1

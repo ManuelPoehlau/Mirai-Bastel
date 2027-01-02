@@ -247,15 +247,15 @@ def test_the_gollum_scene_loads_and_saves_byte_identical():
     assert json.dumps(json.loads(scene_to_json(scene)), indent=2) == text
 
 
-def test_versions_2_to_25_read_and_26_is_refused():
+def test_versions_2_to_26_read_and_27_is_refused():
     data = scene_to_dict(_gaze_scene(None))
     data["rig"].pop("lid_controls", None)
-    for version in range(2, 26):
+    for version in range(2, 27):
         data["version"] = version
         scene_from_dict(json.loads(json.dumps(data)))
     gaze = json.loads(scene_to_json(_gaze_scene(TEMPLE_L, FOLLOWING)))
     assert scene_from_dict(copy.deepcopy(gaze)).rig.lid_control(EYE_L) == FOLLOWING
-    gaze["version"] = 26  # 25: combination drivers (AD-053); 24: animation layers (AD-053)
+    gaze["version"] = 27  # 26: eye wrap (AD-039 §29); 25: combination drivers (AD-053); 24: animation layers (AD-053)
     with pytest.raises(ValueError, match="Version"):
         scene_from_dict(gaze)
 

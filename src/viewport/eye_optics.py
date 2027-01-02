@@ -414,6 +414,11 @@ STUDIO_LIGHTS = ((35.0, 25.0, 18.0, 13.0, (8.0, 8.0, 8.0)), (-115.0, 10.0, 4.0, 
 #: The cornea's direct key highlight (the lab's key irradiance) and its roughness / F0 (IOR 1.376).
 KEY_IRRADIANCE = 3.0
 CORNEA_ROUGHNESS = 0.04
+#: AD-039 §29 (Manu 2027-01-02, „Lidschatten und weicher Übergang“, start 0.2): the eye's diffuse wrap in the LookDev
+#: room while `EyeLook.wrap` is not set.
+EYE_WRAP_START = 0.2
+#: The wrap's per-channel share (`PROVISIONAL`): Creature Skin's tint, so the eyeball's terminator warms as the lid's.
+EYE_WRAP_TINT = (1.0, 0.65, 0.5)
 CORNEA_F0 = f0_between(N_AIR, N_CORNEA)
 
 
@@ -571,6 +576,13 @@ def look_values(look, variation: int = 0) -> dict:
         "lid": (look.lid_upper, look.lid_lower, look.lid_shadow_mm * MM),
         "soft_half": half, "soft_radiance": KEY_IRRADIANCE / (4.0 * half[0] * half[1]) if soft > 0.0 else 0.0,
     }
+
+
+def eye_wrap(look) -> tuple[float, float, float]:
+    """AD-039 §29: the eye's per-channel diffuse wrap in the LookDev room (`look` may be None)."""
+    value = getattr(look, "wrap", None)
+    value = EYE_WRAP_START if value is None else float(value)
+    return tuple(value * t for t in EYE_WRAP_TINT)
 
 
 def film_uv(p, scale: float, offset) -> np.ndarray:

@@ -232,6 +232,8 @@ class LookdevPass:
         self.occlusion = occlusion_default()
         #: AD-040 §15.17: the samples' fill / rim atlas (`lookdev_occlusion.FillRimMaps`), created on entry / first use.
         self.occ_maps = None
+        #: AD-039 §29: the samples' environment maps for the eyes (`lookdev_occlusion.EyeEnvMaps`), as above.
+        self.eye_env = None
 
     def ltc_texture(self) -> int:
         """AD-049 E4: the LTC table as one 64 x 128 RGBA32F texture (linear, clamped; `ltc_texture_data`), created on
@@ -307,6 +309,14 @@ class LookdevPass:
 
             self.occ_maps = FillRimMaps()
         return self.occ_maps
+
+    def eye_env_maps(self):
+        """AD-039 §29: the Stage-3 samples' environment maps for the eyes, created on first use."""
+        if self.eye_env is None:
+            from .lookdev_occlusion import EyeEnvMaps
+
+            self.eye_env = EyeEnvMaps()
+        return self.eye_env
 
     def env_cube(self, samples: int | None = None):
         """S5's cube (AD-039 §8), created on first use. AD-040 §5: `samples` above the P3 cube's (Maximal's 256) is a
@@ -622,7 +632,8 @@ class LookdevPass:
             self.cube.release()
             self.cube = None
         # AD-040 §5 / §4.1 / §15.2 / §15.3 / §15.4
-        for name in ("shadow_max", "cube_max", "gpu_timer", "stored", "accum", "sample_map", "occ_maps"):
+        for name in ("shadow_max", "cube_max", "gpu_timer", "stored", "accum", "sample_map", "occ_maps",
+                     "eye_env"):
             resource = getattr(self, name)
             if resource is not None:
                 resource.release()

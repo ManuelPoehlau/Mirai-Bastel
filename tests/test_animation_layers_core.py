@@ -258,7 +258,7 @@ def test_existing_fixtures_are_written_unchanged(path):
 def test_versions_2_to_25_read_and_layers_below_24_are_refused():
     layered = json.loads(scene_to_json(_scene(_anim())))
     plain = json.loads(scene_to_json(_scene(Animation().with_key(JAW, Key(1, 0)))))
-    for version in range(ANIMATION_FORMAT_VERSION, 26):
+    for version in range(ANIMATION_FORMAT_VERSION, 27):
         data = copy.deepcopy(plain)
         data["version"] = version
         assert scene_from_dict(data).animation.tracks
@@ -270,7 +270,7 @@ def test_versions_2_to_25_read_and_layers_below_24_are_refused():
             scene_from_dict(data)
         assert data == before
     assert GAZE_FORMAT_VERSION + 1 == ANIMATION_LAYER_FORMAT_VERSION
-    layered["version"] = 26
+    layered["version"] = 27
     with pytest.raises(ValueError):
         scene_from_dict(layered)
 

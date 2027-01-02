@@ -1318,6 +1318,20 @@ def key_spec_sets(key_dir, size: float, count: int, per_sample: int | None = Non
     return out
 
 
+def eye_env_directions(axis, index: int, count: int, views: int) -> np.ndarray:
+    """AD-039 §29: (views, 3) world directions of Stage-3 sample `index` of `count` toward the environment - every
+    `count`-th point of one golden-angle spiral of count x views points, uniform over the hemisphere around `axis`; so
+    each sample spans all heights and the samples together are the whole spiral."""
+    a = np.asarray(axis, dtype=np.float64)
+    a = a / np.linalg.norm(a)
+    up, right = key_frame(a)
+    i = int(index) % int(count) + int(count) * np.arange(int(views))
+    z = 1.0 - (i + 0.5) / float(count * views)
+    phi = i * math.pi * (3.0 - math.sqrt(5.0))
+    r = np.sqrt(1.0 - z * z)
+    return (r * np.cos(phi))[:, None] * right + (r * np.sin(phi))[:, None] * up + z[:, None] * a
+
+
 def key_cap_directions(key_dir, size: float, count: int) -> np.ndarray:
     """AD-040 §15.4: (count, 3) world directions on the key's disc (half angle asin(size x `AREA_SIN_MAX`)) - the Vogel
     spiral of the E-5 reference (`eye_optics.cap_directions`, the twin of `area_math.cap_directions`); size 0 = the key

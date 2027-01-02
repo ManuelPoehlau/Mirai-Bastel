@@ -67,6 +67,11 @@ def _scene(spec=DEFAULT_EYE, yaw=0.0, distance=6.0, pitch=0.0, model=None, rest=
     return viewport, camera
 
 
+def _eye_keys(viewport) -> list:
+    """The eye's program keys without the wrap marker (AD-039 §29: LookDev's eye has a wrap of its own by default)."""
+    return [tuple(v for v in key if v != "EYE_WRAP") for key in viewport.eye_pass.programs]
+
+
 def _render(gl_window, viewport) -> np.ndarray:
     from pyglet import gl
 
@@ -1535,7 +1540,7 @@ def test_lookdev_programs_draw_and_leave_the_gl_state_clean(gl_window, level, re
     img = _render(gl_window, viewport)
     assert snapshot_gl_state() == before and gl.glGetError() == gl.GL_NO_ERROR
     assert np.sum(img.max(-1) > 0) > 3000 and np.any(img != worklight)
-    keys = list(viewport.eye_pass.programs)
+    keys = _eye_keys(viewport)
     assert all(len(k) == 9 for k in keys) and {k[7] for k in keys} == {False, True}  # one Worklight, one LOOKDEV
     assert any(k[7] and k[5] == look and k[6] == look for k in keys)
 
@@ -1698,10 +1703,10 @@ def test_a_blocker_between_key_and_eye_darkens_every_key_term(gl_window, look):
     viewport, _ = _s2_scene(spec, off, None)
     s1 = _render(gl_window, viewport)
     assert np.array_equal(lit, s1)  # no blocker: pixel for pixel the S1 eye
-    assert not any(len(k) == 10 for k in viewport.eye_pass.programs)  # eye shadow off: the S1 program
+    assert not any(len(k) == 10 for k in _eye_keys(viewport))  # eye shadow off: the S1 program
     viewport, _ = _s2_scene(spec, on, "full")
     shadowed = _render(gl_window, viewport)
-    keys = [k for k in viewport.eye_pass.programs if len(k) == 10]
+    keys = [k for k in _eye_keys(viewport) if len(k) == 10]
     assert keys and all(k[7] and k[8] for k in keys)  # the LOOKDEV + LD_SHADOW program drew
     dark = _render(gl_window, _s2_scene(spec, _s2_state(intensity=0.0), "full")[0])
     eye = mask & ~_plate_mask(gl_window, spec, state, "full")
@@ -1727,7 +1732,7 @@ def test_the_twin_lights_the_plain_sclera_in_full_light_and_full_shadow(gl_windo
     from viewport import lookdev_optics as lo
     from viewport.eye_pass import LOOKDEV_SCLERA_ROUGHNESS
 
-    spec = dataclasses.replace(DEFAULT_EYE, limbus_level=0)
+    spec = dataclasses.replace(DEFAULT_EYE, limbus_level=0, look=dataclasses.replace(DEFAULT_LOOK, wrap=0.0))  # the twin: no wrap
     state = _s2_state(fill=lo.StudioLight(False), rim=lo.StudioLight(False))
     sclera = None
     for blocker, vis in ((None, 1.0), ("full", 0.0)):
@@ -1812,7 +1817,7 @@ def test_eye_shadow_or_shadow_off_is_the_s1_eye(gl_window):
         viewport.eye_pass.draw = spy
         frames[name] = _render(gl_window, viewport)
         assert drawn and all((s is not None) == (name == "on") for s in drawn)
-        assert all(len(k) == 9 for k in viewport.eye_pass.programs) == (name != "on")
+        assert all(len(k) == 9 for k in _eye_keys(viewport)) == (name != "on")
     # the eye with no blocker in the S1 build: the LOOKDEV program, which does not read the map
     viewport, _ = _s2_scene(spec, _s2_state(effects=lo.LookdevEffects(shadow=True, eye_shadow=False)), None)
     s1 = _render(gl_window, viewport)
@@ -1859,7 +1864,7 @@ def test_ld_shadow_programs_draw_and_leave_the_gl_state_clean(gl_window, look):
         img = _render(gl_window, viewport)
         assert _units_state() == before and gl.glGetError() == gl.GL_NO_ERROR
     assert np.sum(img.max(-1) > 0) > 3000
-    assert any(len(k) == 10 and k[8] for k in viewport.eye_pass.programs)
+    assert any(len(k) == 10 and k[8] for k in _eye_keys(viewport))
 
 
 def test_prepare_lookdev_compiles_the_eye_variant_the_effects_need(gl_window):
@@ -1870,16 +1875,16 @@ def test_prepare_lookdev_compiles_the_eye_variant_the_effects_need(gl_window):
     spec = _s2_eye("plain")
     viewport, _ = _s2_scene(spec, _s2_state(), None)
     assert viewport.lookdev_prepare_needed() and viewport.prepare_lookdev() >= 2  # the floor's skin, the eye
-    keys = list(viewport.eye_pass.programs)
+    keys = _eye_keys(viewport)
     assert len(keys) == 1 and len(keys[0]) == 10 and keys[0][8] and not viewport.lookdev_prepare_needed()
     _render(gl_window, viewport)
-    assert list(viewport.eye_pass.programs) == keys  # the frame compiled nothing
+    assert _eye_keys(viewport) == keys  # the frame compiled nothing
     viewport.set_lookdev_effects(lo.LookdevEffects(shadow=True, eye_shadow=False))
     assert viewport.lookdev_prepare_needed() and viewport.prepare_lookdev() == 1
-    assert sorted(len(k) for k in viewport.eye_pass.programs) == [9, 10]
+    assert sorted(len(k) for k in _eye_keys(viewport)) == [9, 10]
     lonely, _ = _s2_scene(spec, _s2_state(), None, floor=False)
     lonely.prepare_lookdev()
-    assert [len(k) for k in lonely.eye_pass.programs] == [9]  # nothing casts: no shadow program for the eye
+    assert [len(k) for k in _eye_keys(lonely)] == [9]  # nothing casts: no shadow program for the eye
 
 
 # -- AD-039 §26: „Weiches Licht“ on the eye (only added; every test above runs unchanged) ------------------------------
@@ -1983,14 +1988,14 @@ def test_the_soft_light_lights_the_sclera_as_the_twin_and_softens_only_its_termi
     from viewport.eye_pass import LOOKDEV_SCLERA_ROUGHNESS
     from viewport.lookdev_shaders import AREA_SIN_MAX
 
-    spec = dataclasses.replace(DEFAULT_EYE, limbus_level=0)
+    spec = dataclasses.replace(DEFAULT_EYE, limbus_level=0, look=dataclasses.replace(DEFAULT_LOOK, wrap=0.0))  # the twin: no wrap
     frames = {}
     for area in (False, True):
         state = _a1_state(A1_KEYS[key], size, lo.LookdevEffects(shadow=False, area_diffuse=area))
         viewport, camera = _s2_scene(spec, state, None, floor=False)
         frames[area] = _render(gl_window, viewport)
         if area:
-            assert any("AREA_DIFFUSE" in k for k in viewport.eye_pass.programs)
+            assert any("AREA_DIFFUSE" in k for k in _eye_keys(viewport))
     frame = viewport.lookdev_frame()
     sclera, n, d = _sclera_pixels(gl_window, camera, spec, state)
     assert sclera.sum() > 2000
@@ -2046,7 +2051,7 @@ def test_the_soft_lights_band_lies_under_the_keys_shadow_on_the_eye(gl_window, s
     mask = _eye_mask(gl_window, spec, state)
     viewport, _ = _s2_scene(spec, state, "full")
     shadowed = _render(gl_window, viewport)
-    assert any(len(k) == 11 and k[8] is True and k[9] == "AREA_DIFFUSE" for k in viewport.eye_pass.programs)
+    assert any(len(k) == 11 and k[8] is True and k[9] == "AREA_DIFFUSE" for k in _eye_keys(viewport))
     dark = _render(gl_window, _s2_scene(spec, _a1_state(key[0], size, on, intensity=0.0, fill=True, rim=True),
                                         "full")[0])
     eye = mask & ~_plate_mask(gl_window, spec, state, "full")
@@ -2124,16 +2129,16 @@ def test_prepare_lookdev_compiles_the_soft_light_eye_and_a_frame_compiles_nothin
     viewport, _ = _s2_scene(spec, _a1_state(A1_KEYS["diagonal"], 0.5, lo.LookdevEffects(area_diffuse=True)), None)
     assert viewport.lookdev_prepare_needed()
     viewport.prepare_lookdev()
-    keys = list(viewport.eye_pass.programs)
+    keys = _eye_keys(viewport)
     assert len(keys) == 1 and "AREA_DIFFUSE" in keys[0] and keys[0][-1] is False and not viewport.lookdev_prepare_needed()
     area_bake = viewport.eye_pass._table_area_program
     assert area_bake is not None  # the iris's bake, compiled before the frame
     _render(gl_window, viewport)
-    assert list(viewport.eye_pass.programs) == keys  # the frame compiled nothing
+    assert _eye_keys(viewport) == keys  # the frame compiled nothing
     assert viewport.eye_pass._table_area_program is area_bake
     viewport.set_lookdev_effects(lo.LookdevEffects(area_diffuse=False))
     assert viewport.lookdev_prepare_needed() and viewport.prepare_lookdev() >= 1
-    assert sum("AREA_DIFFUSE" in k for k in viewport.eye_pass.programs) == 1 and len(viewport.eye_pass.programs) == 2
+    assert sum("AREA_DIFFUSE" in k for k in _eye_keys(viewport)) == 1 and len(viewport.eye_pass.programs) == 2
 
 
 # -- AD-039 §27: the iris's key looked up where it enters the cornea (§26.6 point 3; every test above runs unchanged) ---
@@ -2158,7 +2163,7 @@ def test_the_eyes_own_shadow_leaves_the_iris_crescent_lit(gl_window, azimuth, ar
     off = _a1_state(azimuth, size, lo.LookdevEffects(shadow=True, eye_shadow=False, area_diffuse=area))
     viewport, camera = _s2_scene(spec, on, None)
     with_shadow = _render(gl_window, viewport)
-    assert any(len(k) >= 10 and k[8] is True for k in viewport.eye_pass.programs)  # the LD_SHADOW program drew
+    assert any(len(k) >= 10 and k[8] is True for k in _eye_keys(viewport))  # the LD_SHADOW program drew
     light = viewport.lookdev_frame()
     without = _render(gl_window, _s2_scene(spec, off, None)[0])
     mask = _eye_mask(gl_window, spec, on)

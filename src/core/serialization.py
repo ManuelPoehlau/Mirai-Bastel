@@ -264,6 +264,8 @@ GAZE_FORMAT_VERSION = 23
 ANIMATION_LAYER_FORMAT_VERSION = 24
 #: Written when a driver has a second source or follows another morph target (AD-053 §5.5; name PROVISIONAL).
 DRIVER_COMBINATION_FORMAT_VERSION = 25
+#: Written when an eye's look has its own wrap (`EyeLook.wrap`, AD-039 §29; name PROVISIONAL).
+EYE_WRAP_FORMAT_VERSION = 26
 
 
 def scene_to_dict(scene: Scene) -> dict:
@@ -275,7 +277,9 @@ def scene_to_dict(scene: Scene) -> dict:
         obj.state is ObjectState.GROUP or obj.hidden or obj.parent is not None for obj in scene.objects.values()
     ) or (scene.rig is not None and bool(scene.rig.hidden_ids()))
     looks = [obj.eye.look for obj in objects if obj.eye is not None and obj.eye.look is not None]
-    if any(_has_combination_driver(obj.mesh) for obj in objects):
+    if any(look.wrap is not None for look in looks):
+        version = EYE_WRAP_FORMAT_VERSION
+    elif any(_has_combination_driver(obj.mesh) for obj in objects):
         version = DRIVER_COMBINATION_FORMAT_VERSION
     elif scene.animation is not None and scene.animation.has_layers:
         version = ANIMATION_LAYER_FORMAT_VERSION
@@ -391,7 +395,7 @@ def scene_from_dict(data: dict) -> Scene:
                    BONE_LINK_FORMAT_VERSION, PAINT_FORMAT_VERSION, LOOK_FORMAT_VERSION, LOOK_MAPS_FORMAT_VERSION,
                    LOOK_REGIONS_FORMAT_VERSION, LID_CONTROL_FORMAT_VERSION, JAW_CONTROL_FORMAT_VERSION,
                    ANIMATION_FORMAT_VERSION, PAINT_CHANNEL_FORMAT_VERSION, DRIVER_FORMAT_VERSION, GAZE_FORMAT_VERSION,
-                   ANIMATION_LAYER_FORMAT_VERSION, DRIVER_COMBINATION_FORMAT_VERSION):
+                   ANIMATION_LAYER_FORMAT_VERSION, DRIVER_COMBINATION_FORMAT_VERSION, EYE_WRAP_FORMAT_VERSION):
         _check_drivers_allowed(data, version)
         scene = Scene.from_objects(
             (_object_from_dict(raw, version) for raw in data["objects"]),
@@ -530,6 +534,17 @@ def _bone_from(raw: dict, version: int) -> BoneId | None:
     return BoneId(value)
 
 
+def _eye_from(raw: dict, version: int) -> EyeSpec | None:
+    value = raw.get("eye")
+    if value is None:
+        return None
+    look = value.get("look") if isinstance(value, dict) else None
+    if isinstance(look, dict) and "wrap" in look and version < EYE_WRAP_FORMAT_VERSION:
+        raise ValueError(f"Objekt {raw.get('id')!r}: \"eye.look.wrap\" erst ab Version {EYE_WRAP_FORMAT_VERSION}, "
+                         f"Datei {version}")
+    return EyeSpec.from_dict(value)
+
+
 def _object_from_dict(raw: dict, version: int) -> SceneObject:
     transform = raw["transform"]
     return SceneObject(
@@ -547,7 +562,7 @@ def _object_from_dict(raw: dict, version: int) -> SceneObject:
         texture=raw.get("texture"),
         hidden=bool(raw.get("hidden", False)),
         parent=None if raw.get("parent") is None else ObjectId(raw["parent"]),
-        eye=None if raw.get("eye") is None else EyeSpec.from_dict(raw["eye"]),
+        eye=_eye_from(raw, version),
         bone=_bone_from(raw, version),
         paint=_paint_from(raw, version),
         look=_look_from(raw, version),

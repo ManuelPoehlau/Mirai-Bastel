@@ -142,7 +142,7 @@ def test_region_materials_below_version_17_refuse_the_file_and_20_is_unknown():
         data["version"] = version
         with pytest.raises(ValueError):
             scene_from_dict(data)
-    data["version"] = 26  # 25: combination drivers (AD-053); 24: animation layers (AD-053); 23: gaze correctives / lid follow (AD-048); 22: morph drivers (AD-045); 18: lid controls (AD-043), 19: jaw controls (AD-044)
+    data["version"] = 27  # 26: eye wrap (AD-039 §29); 25: combination drivers (AD-053); 24: animation layers (AD-053); 23: gaze correctives / lid follow (AD-048); 22: morph drivers (AD-045); 18: lid controls (AD-043), 19: jaw controls (AD-044)
     with pytest.raises(ValueError):
         scene_from_dict(data)
     plain = json.loads(scene_to_json(_scene(_look(maps=LookMaps(normal="n.png")))))

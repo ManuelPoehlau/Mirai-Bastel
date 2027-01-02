@@ -592,13 +592,15 @@ class Viewport:
     def _lookdev_programs(self) -> tuple[list, list]:
         """The programs the next LookDev frame draws: ([skin program keys (albedo map, env spec, shadow, dual lobe,
         thickness[, roughness map, normal map, translucency map[, cube env[, regions]]])], [eye program arguments +
-        (ld_shadow, area_diffuse, soft_centre)]). AD-040 §15.12.4: a reachable configuration with the whole jittered
-        key (`key_samples`) adds the SOFT_CENTRE variant of every eye with a look (its samples' program), and §15.14
+        (ld_shadow, area_diffuse, soft_centre, wrap, occlusion)]). AD-040 §15.12.4: a reachable configuration with the
+        whole jittered key (`key_samples`) adds the SOFT_CENTRE variant of every eye with a look (its samples'
+        program), and §15.14
         the skin's KEY_SPEC_SET variant (AD-049: only with the pass's `area_spec` off - with it every skin key is its
         AREA_SPEC variant, which the samples draw too).
         AD-039 §5:
         the eyes receive the key's shadow when `shadow` and `eye_shadow` are in force and something casts it. AD-039
         §10: a LookDraw's maps with `maps` in force on a mesh with UVs."""
+        from .eye_optics import eye_wrap
         from .lookdev_pass import LookdevPass, occ_thickness_available
 
         skin, eyes, eye_keys = [], [], []
@@ -615,7 +617,7 @@ class Viewport:
         for key in self._entry_draw_order():
             eye = self._eye_entries.get(key) if self.eye_display.preview else None
             if eye is not None and key not in self.entry_surface_render_meshes:
-                eyes.append(self.eye_pass.variant(eye, self.eye_display))
+                eyes.append((self.eye_pass.variant(eye, self.eye_display), eye_wrap(eye.spec.look)[0] > 0.0))
                 continue
             drawn.append((self.entry_surface_render_meshes.get(key, self.object_entries[key]),
                           self._entry_looks.get(key)))
@@ -653,9 +655,10 @@ class Viewport:
                                                             not area_spec, area_spec, True,
                                                             effects.thickness and occ_thickness_available()))
             eye_shadow = shadow and effects.eye_shadow and casts
-            eye_keys.extend(e + (eye_shadow, effects.area_diffuse, False) for e in eyes)
-            if effects in sampled:
-                eye_keys.extend(e + (eye_shadow, effects.area_diffuse, True) for e in eyes if e[2])
+            eye_keys.extend(e + (eye_shadow, effects.area_diffuse, False, wrap, False) for e, wrap in eyes)
+            if effects in sampled:  # AD-040 §15.12.4 the soft highlight's centre (a look), AD-039 §29 the occlusion
+                eye_keys.extend(e + (eye_shadow, effects.area_diffuse, e[2], wrap, eye_shadow and occlusion)
+                                for e, wrap in eyes)
         return sorted(set(skin)), sorted(set(eye_keys))
 
     def _lookdev_key_sample_masks(self) -> list:
@@ -891,7 +894,8 @@ class Viewport:
     def _occ_sample(self, index: int, count: int):
         """AD-040 §15.17: sample `index` of `count`'s fill and rim directions - direction k of each light's disc (the
         key's Vogel spiral, `key_cap_directions`, around the frame's fill / rim) - and which of the two are lit; None
-        when the pass does not occlude (`LookdevPass.occlusion`). Cached per lights, sizes and count."""
+        when the pass does not occlude (`LookdevPass.occlusion`). Cached per lights, sizes and count. AD-039 §29: third
+        (index, count), from which the eyes' environment directions follow."""
         if not self.lookdev_pass.occlusion:
             return None
         from .lookdev_optics import key_cap_directions
@@ -906,7 +910,7 @@ class Viewport:
             cache = self._occ_sample_cache = (signature, [key_cap_directions(dirs[i], float(sizes[i]), count)
                                                           for i in (1, 2)])
         on = tuple(any(float(c) > 0.0 for c in colours[i]) for i in (1, 2))
-        return (cache[1][0][index % count], cache[1][1][index % count]), on
+        return (cache[1][0][index % count], cache[1][1][index % count]), on, (index % count, count)
 
     def _timed_lookdev(self, drawn, light, key_sample=None, occ_sample=None) -> None:
         """`_render_lookdev` inside the room's GPU timer (AD-040 §4.1), tagged with the room's state."""
@@ -961,7 +965,7 @@ class Viewport:
         display = self.eye_display
         return (any(k not in cached for k in skin)
                 or any(self.eye_pass.program_key(display, *e[:5], lookdev=True, ld_shadow=e[5], area_diffuse=e[6],
-                                                 soft_centre=e[7])
+                                                 soft_centre=e[7], wrap=e[8], occlusion=e[9])
                        not in eye_cache
                        for e in eyes)
                 or (any(e[3] and e[6] for e in eyes)  # AD-039 §26: the iris's disc-mean bake
@@ -1001,7 +1005,11 @@ class Viewport:
         passes = self._lookdev_pass
         if passes is not None and not passes.occlusion:
             return False
-        return passes is None or passes.occ_maps is None or not passes.occ_maps.prepared
+        if passes is None or passes.occ_maps is None or not passes.occ_maps.prepared:
+            return True
+        eyes = self.eye_display.preview and any(key not in self.entry_surface_render_meshes
+                                                for key in self._eye_entries)
+        return eyes and (passes.eye_env is None or not passes.eye_env.prepared)
 
     def lookdev_cube_needed(self) -> bool:
         """AD-039 §8: the next LookDev frame would prefilter the environment cube first (a GL viewport only)."""
@@ -1033,9 +1041,9 @@ class Viewport:
             passes.env_cube().update(studio)
         for key in skin:
             passes.program(*key)
-        for level, fit, look, iris, sclera, ld_shadow, area_diffuse, soft_centre in eyes:
+        for level, fit, look, iris, sclera, ld_shadow, area_diffuse, soft_centre, wrap, occlusion in eyes:
             self.eye_pass.program(self.eye_display, level, fit, look, iris, sclera, lookdev=True, ld_shadow=ld_shadow,
-                                  area_diffuse=area_diffuse, soft_centre=soft_centre)
+                                  area_diffuse=area_diffuse, soft_centre=soft_centre, wrap=wrap, occlusion=occlusion)
             if iris and area_diffuse:  # AD-039 §26: the iris's disc-mean bake, before the frame
                 self.eye_pass.table_program(area=True)
             if iris and soft_centre:  # AD-040 §15.4: a point sample (size 0) bakes the plain table
@@ -1045,6 +1053,8 @@ class Viewport:
             compiled += 1 if passes.sample_shadow().prepare() else 0
         if self._lookdev_occ_maps_unprepared():  # AD-040 §15.17: the fill / rim atlas and its depth program
             compiled += 1 if passes.occlusion_maps().prepare() else 0
+            if eyes:  # AD-039 §29
+                compiled += 1 if passes.eye_env_maps().prepare() else 0
         accum_due = self._lookdev_accum_unprepared()
         # AD-040 §15.3, never with a cube rebuild in the same call (AD-039 §28 addendum, 2026-12-07): a studio preset's
         # first rebuild and the accumulator's first compile landed in one call once the two conditions could both be
@@ -1994,8 +2004,9 @@ class Viewport:
         `area_spec`) the skin draws its `AREA_SPEC` variant - the frame's whole key highlight from `u_ld_key_area_*`
         (which `key_sample_frame` keeps) times this sample's visibility. AD-040 §15.17: `occ_sample` = ((fill direction,
         rim direction), (fill lit, rim lit)) of the sample (`_occ_sample`): the pass's fill / rim atlas is brought up to
-        date from those directions with the key's casters and every skin draws its `OCCLUSION` variant (the eyes are
-        unchanged)."""
+        date from those directions with the key's casters and every skin draws its `OCCLUSION` variant. AD-039 §29: the
+        eyes read the same atlas and, for the environment, their own maps (`EyeEnvMaps`) from the sample's third
+        element (index, count) - with `eye_shadow` in force, like the key's shadow on them."""
         camera = self.render_mesh.camera
         central = frame = self.lookdev_frame()
         soft_centre = None
@@ -2020,7 +2031,7 @@ class Viewport:
                 continue
             skins.append((self.entry_surface_render_meshes.get(key, self.object_entries[key]),
                           self._entry_looks.get(key), None))
-        shadow = eye_shadow = occlusion = None
+        shadow = eye_shadow = occlusion = eye_occlusion = None
         effects = self.lookdev_effects(wanted=False)
         config = self._lookdev_config
         if config is not None:  # AD-040 §2: the quality manager's configuration, within the effects in force (Q2)
@@ -2040,6 +2051,13 @@ class Viewport:
                 if occ_sample is not None and casters and any(occ_sample[1]):  # AD-040 §15.17
                     occlusion = passes.occlusion_maps()
                     occlusion.update_lights(casters, occ_sample[0], occ_sample[1], eyes=eyes)
+                if occ_sample is not None and effects.eye_shadow and eyes:  # AD-039 §29
+                    environment = None
+                    if float(frame["u_ld_env_intensity"]) > 0.0:
+                        environment = passes.eye_env_maps()
+                        environment.update_environment(casters, eyes, *occ_sample[2])
+                    eye_occlusion = tuple(maps if maps is not None and maps.ready else None
+                                          for maps in (occlusion, environment))
             else:
                 shadow = passes.key_shadow(config.shadow_size if config is not None else None)
                 # AD-039 §24: the soft shadow keeps the map at full resolution (its penumbra comes from the blocker
@@ -2063,7 +2081,8 @@ class Viewport:
         for rm, look, eye_key in skins:
             if eye_key is not None:
                 if self.eye_pass.draw(self.object_entries[eye_key], look, light, self.eye_display, lighting=frame,
-                                      shadow=eye_shadow, area_diffuse=effects.area_diffuse, soft_centre=soft_centre):
+                                      shadow=eye_shadow, area_diffuse=effects.area_diffuse, soft_centre=soft_centre,
+                                      occlusion=eye_occlusion):
                     continue
                 rm = self.entry_surface_render_meshes.get(eye_key, self.object_entries[eye_key])
                 look = self._entry_looks.get(eye_key)

@@ -2580,3 +2580,71 @@ The one report line named the cause: `[gl] stale bindings not restored: array_bu
 the frame's end named a buffer that no longer existed, and imgui's unchecked re-bind of it was the GL_INVALID_OPERATION.
 No GL error was left by imgui's own render. Open (not blocking): which buffer is deleted while still bound on that driver
 (likely a pyglet vertex list / buffer freed after the frame's last draw bound it); the guard covers it either way.
+
+## 29. The eye in the skin's light: its own wrap, fill / rim / environment behind the lids (2027-01-02)
+
+**Report (Manu, 2027-01-02) [O]:** „das augen shading passt noch nicht so richtig zum skin shading/beleuchtung.
+überprüfe das mal“. **Decision (card, same day) [O]:** „Lidschatten und weicher Übergang“, with the wrap's start value at
+0.2 (replaces the start 0.0 of Q-A1-2; the own setting decided there is built here).
+
+### 29.1 Cause [V] [M-C] (two Gollum heads, saved studio and presets, main 3559e54)
+
+1. Only the key was kept off the eye by the lids. Fill and rim lit it through them (locally up to 116 / 255 on the eye,
+   Dramatic - so AD-040 §15.17 O-3's „≤ 2.3 / 255“ does not hold for the eye itself), and the environment was drawn at
+   full strength where the sclera at the lid rim sees about half of it (mean openness within 4 px of the rim 0.62 on
+   `Gollum_Head_08`, 0.49 on `Gollum_Head_09`).
+2. The eye's diffuse light ended hard (wrap 0) beside a head skin of wrap 0.43 with a warm tint.
+3. Not a cause: working frame against idle image on the eye (mean difference ≤ 3 / 255).
+4. Found beside it, **not changed**: the cornea's and the film's key highlight carries `KEY_IRRADIANCE` 3.0 (about pi),
+   the skin's and the plain sclera's highlight a factor 1. Aligning them changes the skin gloss Manu accepted.
+
+### 29.2 What is built
+
+- `EyeLook.wrap: float | None` (0..1; `None` = the room's start value `EYE_WRAP_START` 0.2), Eye Lab slider
+  „Schattenübergang weich (LookDev)“, undoable. Scene format **26** only when it is set; refused below. It acts on the
+  sclera, in the working frame and the idle image; the iris keeps its own key terms; the Worklight is unchanged.
+- In a sample of „Maximal“ (and 64 / 128): fill and rim by the existing atlas (AD-040 §15.17), the diffuse environment
+  by `EyeEnvMaps` - four depth maps of 512² per sample (one atlas, unit 9, about 4 MiB) fitted to the eyeballs, from
+  `eye_env_directions`; 16 samples = 64 directions over the hemisphere around the gaze, cosine-weighted per pixel.
+  The eyeballs themselves cast shrunk as for the key (§25).
+- Eye shader defines `EYE_LIT` (wrap and / or occlusion) and `EYE_OCC`; without them every source is the one before (all
+  pins unchanged). Programs and maps are prepared on entry.
+
+### 29.3 Choices made here (`PROVISIONAL`)
+
+| # | Choice | Why |
+|---|---|---|
+| E29-1 | the wrap's tint is fixed (1.0, 0.65, 0.5), the skin's family | one slider; a colour control belongs to the eye-material step |
+| E29-2 | the occlusion belongs to „Augen-Schatten“; off = unoccluded; `MIRAI_LD_NO_OCCLUSION=1` switches it off too | no further switch |
+| E29-3 | it rides on the jittered key: dropped by the idle ceiling, the lids shade only the key again (O-6) | as the skin's |
+| E29-4 | the environment's **reflection** is not occluded (the look's „Lid-Band“ remains its control) | one visibility per pixel is no answer for a mirror direction; the lid rim is therefore slightly brighter than in the image Manu chose from |
+| E29-5 | eyes facing apart share the hemisphere of the first eye's gaze | one atlas for all eyes |
+| E29-6 | the look's `lid_shadow` still multiplies on top | it is 0 in both heads; set by hand before, it now darkens twice in the idle image |
+
+### 29.4 Checks (container, llvmpipe)
+
+- Against a brute-force reference, wrap 0, the eye's pixels (mean signed / 99 % of the differences, / 255): Head_08 own
+  studio 0.2 / 3.2, Head_08 Soft Studio 1.3 / 6.5, Head_09 own studio 1.9 / 22, Head_09 Dramatic 0.1 / 3.3. The
+  reference also occluded the reflection (E29-4), the likely main part of the rest.
+- Head_08, own studio, occlusion off and wrap 0: pixel-identical to before.
+- `tests/test_gl_eye_light.py` (new), `tests/test_eye_object.py` (format 26). Changed tests: the twin tests of the
+  sclera set wrap 0 (the twin has none), program-key tests ignore the wrap marker, „first unknown version“ is 27.
+
+### 29.5 Cost and practical test [O]
+
+**Not measured on the reference PC.** Each sample adds four small depth passes of the casters. About 2 minutes, NVIDIA
+„Maximale Leistung bevorzugen“:
+
+```
+python experiments\lookdev_progressive\probe.py --rows s2 | Tee-Object -FilePath lookdev_eye_s2.txt
+```
+
+Praxistest (`scenes/Gollum_Head_08.mirai.json`, dann `Gollum_Head_09_angry_test`, etwa 10 Minuten; LookDev, Augen
+sichtbar, „Augen-Schatten“ an, „In Ruhe verfeinern“ an, Ruhe-Qualität Maximal):
+1. **Ruhebild:** Kamera loslassen und „Fertig“ abwarten. Das Augenweiß wird unter dem Oberlid und in den Augenwinkeln
+   dunkler und sitzt in der Höhle, statt zu leuchten. Beim Bewegen ist es wie bisher heller: stört der Wechsel?
+2. **Preset Dramatic:** Fill und Rim scheinen in Ruhe nicht mehr durch die Lider.
+3. **Eye Lab → „Schattenübergang weich (LookDev)“:** 0 = harte Kante wie bisher, Start 0.20. Welcher Wert passt zur Haut?
+   Strg+Z nimmt ihn zurück, Speichern und Laden behält ihn.
+4. **Statuszeile:** Steht dort „ohne Wandernder Key“, ist der Lidschatten von Fill, Rim und Umgebung aus. Dann bitte die
+   Zahl in Klammern melden.

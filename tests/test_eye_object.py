@@ -219,3 +219,33 @@ def test_fit_sidecar_reader(tmp_path, content, expected, reason):
         assert fit is None and reason in note
     else:
         assert note == "" and (fit["fit_pupil"], fit["fit_limbus"], fit["hold_outer_color"]) == expected
+
+
+# -- the eye's own wrap (AD-039 §29, Manu 2027-01-02, format v26) -----------------------------------------------------
+
+def test_v26_only_with_a_set_wrap_and_an_unset_one_stays_unwritten():
+    from viewport.eye_optics import EYE_WRAP_START, eye_wrap
+
+    scene, eye = _scene_with_eye()
+    eye.eye = dataclasses.replace(eye.eye, look=LOOK)
+    before = scene_to_dict(scene)
+    assert before["version"] == EYE_LOOK_FORMAT_VERSION and "wrap" not in _raw_look(before)
+    assert look_value(eye.eye, "wrap") == EYE_WRAP_START == eye_wrap(None)[0]  # unset: the app's start value
+    eye.eye = with_changes(eye.eye, **{"look.wrap": 0.0})  # a set 0 is a decision, not "unset"
+    data = scene_to_dict(scene)
+    assert data["version"] == 26 and _raw_look(data)["wrap"] == 0.0 and eye_wrap(eye.eye.look) == (0.0, 0.0, 0.0)
+    back = next(o for o in scene_from_dict(data).objects.values() if o.eye is not None)
+    assert back.eye == eye.eye
+    data["version"] = 25
+    with pytest.raises(ValueError, match="26"):
+        scene_from_dict(data)
+
+
+@pytest.mark.parametrize("value", [-0.1, 1.1, float("nan"), "soft"])
+def test_an_invalid_wrap_is_refused(value):
+    with pytest.raises(ValueError):
+        dataclasses.replace(LOOK, wrap=value)
+
+
+def _raw_look(data: dict) -> dict:
+    return next(o for o in data["objects"] if "eye" in o)["eye"]["look"]

@@ -117,6 +117,11 @@ OCC_UNIT = 15
 #: AD-040 §15.18: the same atlas as raw depth (a compare-off sampler object) for fill / rim through thin parts
 #: (`OCC_THICKNESS`); drawn only where `GL_MAX_TEXTURE_IMAGE_UNITS` > 16 (the reference PC: 32).
 OCC_RAW_UNIT = 16
+#: AD-039 §29: the eyes' environment-occlusion atlas of a Stage-3 sample; only the eye pass reads it, and frees it after
+#: its draw (the skin's roughness map uses the unit in its own draws).
+EYE_ENV_UNIT = 9
+#: AD-039 §29 (`PROVISIONAL`): environment directions (= maps in the atlas) per Stage-3 sample.
+EYE_ENV_VIEWS = 4
 #: AD-039 §2.4 / §9: the triangles' material slots (an R32F buffer texture), S6.
 REGION_UNIT = 12
 #: Flat shading (`FLAT`): the store's face normals and triangle -> face rows (the Worklight's own units, free in this
@@ -1315,7 +1320,39 @@ def shadow_depth_sources(locations: dict[str, int]) -> list[tuple[str, str]]:
     return [(SHADOW_DEPTH_VERTEX_SRC.format(**locations), "vertex"), (SHADOW_DEPTH_FRAGMENT_SRC, "fragment")]
 
 
-LD_OCCLUSION_SRC = """
+#: AD-039 §29: the eye's `EYE_OCC` variant - how much of the environment reaches the eyeball past the lids, from this
+#: sample's `EYE_ENV_VIEWS` directions (`lookdev_optics.eye_env_directions`, uniform over the hemisphere around
+#: `u_ld_eye_env_axis`). The occluded share of the cosine-weighted hemisphere at n, normalised by the share of it the
+#: directions cover, (1 + n.axis) / 2.
+LD_EYE_ENV_SRC = f"""
+const int LD_EYE_ENV_VIEWS = {EYE_ENV_VIEWS};
+uniform sampler2DShadow u_ld_eye_env;
+uniform mat4 u_ld_eye_env_vp[LD_EYE_ENV_VIEWS];
+uniform vec3 u_ld_eye_env_dir[LD_EYE_ENV_VIEWS];
+uniform vec3 u_ld_eye_env_axis;
+uniform float u_ld_eye_env_on;      // 0 = no atlas this sample (the environment is off): open
+uniform float u_ld_eye_env_offset;  // the normal offset, world units
+// call in uniform control flow (the receiver-plane slope takes screen derivatives)
+float ld_eye_openness(vec3 p, vec3 n) {{
+    if (u_ld_eye_env_on < 0.5) return 1.0;
+    float hidden = 0.0;
+    for (int i = 0; i < LD_EYE_ENV_VIEWS; ++i) {{
+        vec3 l = u_ld_eye_env_dir[i];
+        float c = dot(n, l);
+        vec3 sp = (u_ld_eye_env_vp[i] * vec4(p + (n - l * c) * u_ld_eye_env_offset, 1.0)).xyz * 0.5 + 0.5;
+        vec2 slope = ld_shadow_slope(sp);
+        vec2 texel = 1.0 / vec2(textureSize(u_ld_eye_env, 0));
+        vec2 uv = vec2((clamp(sp.x, texel.y, 1.0 - texel.y) + float(i)) / float(LD_EYE_ENV_VIEWS), sp.y);
+        // one bilinear compare; half a texel of the receiver's plane as its bias
+        float ref = sp.z - LD_SHADOW_BIAS - 0.5 * texel.y * (abs(slope.x) + abs(slope.y));
+        hidden += (1.0 - texture(u_ld_eye_env, vec3(uv, ref))) * max(c, 0.0);
+    }}
+    float covered = 0.5 * (1.0 + dot(n, u_ld_eye_env_axis));
+    return 1.0 - min(2.0 * hidden / (float(LD_EYE_ENV_VIEWS) * max(covered, 0.1)), 1.0);
+}}
+"""
+
+LD_OCC_LOOKUP_SRC = """
 // -- AD-040 §15.17: fill and rim occluded in a Stage-3 sample. One hard depth map per light, rendered from one
 // direction of its disc; both in one atlas (fill the left half, rim the right; one unit). The lookups are the key's
 // (LD_SHADOW_SRC: the normal offset sideways, the wrap's lift, 3 x 3 bilinear-compare fetches with the receiver-plane
@@ -1350,7 +1387,10 @@ vec2 ld_occ_visibility(int i, vec3 p, vec3 n, vec3 l) {
     vec2 vis = vec2(ld_occ_pcf(i, sp, ld_shadow_slope(sp)), ld_occ_pcf(i, spl, ld_shadow_slope(spl)));
     return mix(vec2(1.0), vis, u_ld_occ_on[i]);
 }
-// light i's (1 fill, 2 rim) highlight per unit of its colour, as this program draws it in `colour`
+"""
+
+#: The skin's `OCCLUSION` string: the lookup (shared with the eye, AD-039 §29) and the skin's own highlight term.
+LD_OCCLUSION_SRC = LD_OCC_LOOKUP_SRC + """// light i's (1 fill, 2 rim) highlight per unit of its colour, as this program draws it in `colour`
 float ld_occ_light_spec(int i, vec3 n, vec3 v, float nv, float rough, float f0) {
 #ifdef AREA_SPEC
     mat3 frame = ld_ltc_frame(n, v);

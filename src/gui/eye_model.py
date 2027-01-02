@@ -61,6 +61,7 @@ LOOK_SLIDERS = (
     ("look.wet_sclera", "Nasse Lederhaut", 0.0, 1.0, "%.2f"),
     ("look.irregularity_deg", "Unregelmäßigkeit (Grad)", 0.0, 2.0, "%.2f"),
     ("look.highlight_softness", "Key-Glanz weich", 0.0, 1.0, "%.2f"),
+    ("look.wrap", "Schattenübergang weich (LookDev)", 0.0, 1.0, "%.2f"),
     ("look.lid_shadow", "Lidschatten", 0.0, 1.0, "%.2f"),
     ("look.lid_band", "Lid in der Spiegelung", 0.0, 1.0, "%.2f"),
     ("look.sclera_roughness", "Lederhaut-Rauheit (nass)", 0.03, 0.25, "%.3f"),

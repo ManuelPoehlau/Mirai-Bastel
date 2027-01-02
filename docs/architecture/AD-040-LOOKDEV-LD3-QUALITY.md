@@ -1680,7 +1680,7 @@ einschaltest.
 |---|---|---|---|
 | O-1 | the wrap's excess past Lambert takes the point's „openness“ (the reference's rule), from one environment direction per sample: 2–3 extra depth passes | the wrap's excess takes the light's own map **at the lifted point** – the key's rule (AD-039 §16.7); **one** atlas pass per sample for both lights | the openness needs a sphere of directions: with 16 samples about 8 per hemisphere, hard maps → visible steps in the cavities, and a per-sample weight above 1 clips in the 8-bit sample. The lifted lookup closes Manu's two cases (a point inside the mouth or behind the head stays in the head's shadow when lifted). Cost: the lift lets a little wrap light through, as for the key (4–5 % of the key's light in nostril / mouth corner, experiment 2026-12-02) |
 | O-2 | — (column 3 also occludes the environment) | the environment (SH9 + cube) is **not** occluded | Manu's card names fill and rim; the environment's occlusion is the HDRI step's (the same per-sample route with an environment direction set) |
-| O-3 | — | the eyes keep fill and rim unoccluded (eye shader unchanged) | the eye socket changes ≤ 2.3 / 255 with full occlusion (experiment 2026-12-02); the eye pins stay |
+| O-3 | — | the eyes keep fill and rim unoccluded (eye shader unchanged) | the eye socket changes ≤ 2.3 / 255 with full occlusion (experiment 2026-12-02); the eye pins stay. **Superseded 2027-01-02 (AD-039 §29):** on the eye itself it is up to 116 / 255; the samples now occlude fill, rim and environment there |
 | O-4 | — | fill / rim direction k = the key's spiral index k on their own discs | deterministic, no texture; correlation with the key's direction has no visible pattern (different discs) |
 | O-6 | — | the occlusion rides on the jittered key: when the idle ceiling drops the jittered key (§15.14.6), fill and rim are unoccluded again | no own knob in `IDLE_DROPS`; the container's probe run dropped the key (llvmpipe, 106 ms > 100 ms), so its occlusion rows carry no information |
 | O-5 | — | no NumPy twin | the rule is the key's (`ld_key_shadowed`'s twin covers it); `tests/test_gl_lookdev_occlusion.py` checks it in GL against the key's shadow |
@@ -1733,7 +1733,7 @@ Praxistest (etwa 15 Minuten; LookDev, „In Ruhe verfeinern“ an, Ruhe-Qualitä
 3. **Gollum_Head_09_angry_test (Kiefer offen) oder Kiefer „Öffnen“ in deiner Szene, Dramatic und deine Einstellung mit
    Fill und Rim an:** nach „Fertig“ ist das Mundinnere (Zunge, Rachen, Innenseite der Zähne) nicht mehr von Fill und
    Rim beleuchtet. Ist das so, wie du es auf den Tafeln (Spalte 3 / 4) gemeint hast?
-4. **Augen:** unverändert (sie bekommen Fill und Rim weiter unverdeckt – sag, wenn dir das auffällt).
+4. **Augen:** unverändert (sie bekommen Fill und Rim weiter unverdeckt – sag, wenn dir das auffällt). *Überholt seit 2027-01-02: AD-039 §29.*
 5. **Vergleich ohne Verdeckung** (nur zum Vergleichen): App mit `set MIRAI_LD_NO_OCCLUSION=1` starten.
 
 #### 15.17.5 Follow-up — the jittered-key ceiling at 200 ms (2026-12-21)

@@ -127,9 +127,10 @@ def test_every_sample_draws_one_sampled_light_and_the_room_keeps_its_frame_and_m
         seen.append(("skin", id(frame), frame, shadow, None))
         return skin_draw(render_mesh, look, frame, shadow, *args, **kwargs)
 
-    def eye_spy(render_mesh, draw, light, display, lighting=None, shadow=None, area_diffuse=False, soft_centre=None):
+    def eye_spy(render_mesh, draw, light, display, lighting=None, shadow=None, area_diffuse=False, soft_centre=None,
+                occlusion=None):
         seen.append(("eye", id(lighting), lighting, shadow, soft_centre))
-        return eye_draw(render_mesh, draw, light, display, lighting, shadow, area_diffuse, soft_centre)
+        return eye_draw(render_mesh, draw, light, display, lighting, shadow, area_diffuse, soft_centre, occlusion)
 
     try:
         _working(gl_window, viewport)

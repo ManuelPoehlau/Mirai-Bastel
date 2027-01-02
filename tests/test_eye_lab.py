@@ -226,7 +226,7 @@ def test_eye_lab_look_controls(app):
     eye = app.add_eye()
     for field, _label, lo, hi, _fmt in em.LOOK_SLIDERS:
         assert field.startswith("look.") and lo <= em.value(eye.eye, field) <= hi
-    assert {row[0][5:] for row in em.LOOK_SLIDERS} | {"seed"} == set(DEFAULT_LOOK.to_dict())
+    assert {row[0][5:] for row in em.LOOK_SLIDERS} | {"seed"} == set(DEFAULT_LOOK.to_dict()) | {"wrap"}  # unset: not written
     assert em.new_pattern(app) is True and eye.eye.look.seed == DEFAULT_LOOK.seed + 1
     assert em.set_value(app, "look.irregularity_deg", 0.8) is True and em.value(eye.eye, "look.irregularity_deg") == 0.8
     assert em.reset_look(app) is True and eye.eye.look is None

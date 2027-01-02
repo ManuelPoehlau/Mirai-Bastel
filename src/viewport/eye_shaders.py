@@ -617,6 +617,13 @@ float ld_iris_vis = 1.0;  // AD-039 §27: the key's visibility where it enters t
 #endif
 #endif
 #endif
+#ifdef EYE_LIT
+// AD-039 §29: the eye's own wrap, and what this fragment's shell point sees of key, fill and rim (x, y, z) and of the
+// environment; set once in main()
+uniform vec3 u_eye_wrap;
+vec3 ld_eye_vis = vec3(1.0);
+float ld_eye_open = 1.0;
+#endif
 out vec4 out_color;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -624,6 +631,30 @@ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 vec3 to_world(vec3 n_local) { return normalize(mat3(u_model) * n_local); }
 
 #ifdef LOOKDEV
+#ifdef EYE_LIT
+vec3 eye_light_wrap(int i, vec3 n, vec3 w) {
+#ifdef AREA_DIFFUSE
+    return u_ld_light_color[i] * ld_area_wrap(dot(n, u_ld_light_dir[i]), w, u_ld_light_size[i]);
+#else
+    return u_ld_light_color[i] * ld_wrap(dot(n, u_ld_light_dir[i]), w);
+#endif
+}
+// AD-039 §29: each light's whole diffuse term, its wrap past the terminator included, under the surface lookup (the
+// eyeball casts shrunk, §25: no self-shadow in the band)
+vec3 lit(vec3 albedo, vec3 n_local) {
+    vec3 n = to_world(n_local);
+    vec3 light = ld_env_diffuse(n) * ld_eye_open;
+    for (int i = 0; i < LD_LIGHTS; ++i) light += ld_eye_vis[i] * eye_light_wrap(i, n, u_eye_wrap);
+    return srgb_decode(albedo) * light;
+}
+vec3 ld_specular_vis(vec3 n, vec3 v, float roughness, float f0) {
+    vec3 c = vec3(0.0);
+    for (int i = 0; i < LD_LIGHTS; ++i)
+        c += ld_eye_vis[i] * u_ld_light_color[i]
+           * direct_specular(n, v, u_ld_light_dir[i], ld_lobe(roughness, u_ld_light_size[i]), f0);
+    return c;
+}
+#else
 #ifdef LD_SHADOW
 // AD-039 §5: the key's terms times its visibility (`ld_key_vis`): its Lambert part (wrap 0, AD-038 I-6) here, its GGX
 // highlight in `ld_specular_vis`; ambient (SH9), fill and rim as they are
@@ -653,6 +684,7 @@ vec3 ld_specular_vis(vec3 n, vec3 v, float roughness, float f0) {
 vec3 lit(vec3 albedo, vec3 n_local) { return srgb_decode(albedo) * ld_diffuse_area(to_world(n_local), vec3(0.0)); }
 #else
 vec3 lit(vec3 albedo, vec3 n_local) { return srgb_decode(albedo) * ld_diffuse(to_world(n_local), vec3(0.0)); }
+#endif
 #endif
 #endif
 #else
@@ -704,6 +736,12 @@ vec3 iris_lit(vec3 albedo, vec3 hit, vec3 n_local) {
     k = mix(k, t.z * wrap_light(dot(n_local, d), u_key_wrap), u_iris_light) * t.w;
 #endif
 #ifdef LOOKDEV
+#ifdef EYE_OCC
+    // AD-039 §29: fill, rim and environment by what the shell point sees of them (the iris lies a few mm behind it)
+    return srgb_decode(albedo) * (ld_env_diffuse(n_world) * ld_eye_open + u_key_color * (ld_iris_vis * k)
+                                  + ld_eye_vis.y * eye_light_wrap(1, n_world, vec3(0.0))
+                                  + ld_eye_vis.z * eye_light_wrap(2, n_world, vec3(0.0)));
+#else
 #ifdef AREA_DIFFUSE
     // AD-039 §26: fill and rim as finite emitters too, each with its own size
     vec3 others = u_fill_color * ld_area_wrap(dot(n_world, u_fill_dir), vec3(u_fill_wrap), u_ld_light_size[1])
@@ -722,6 +760,7 @@ vec3 iris_lit(vec3 albedo, vec3 hit, vec3 n_local) {
     return srgb_decode(albedo) * (ld_env_diffuse(n_world) + u_key_color * k
                                   + u_fill_color * wrap_light(dot(n_world, u_fill_dir), u_fill_wrap)
                                   + u_ld_light_color[2] * max(dot(n_world, u_ld_light_dir[2]), 0.0));
+#endif
 #endif
 #endif
 #else
@@ -840,6 +879,21 @@ void main() {
     // `ld_iris_key_visibility`): the shell point over the crescent faces away from a side key and lies in the eyeball's
     // own shrunk shadow (§25). The iris seen through the sclera's band keeps the shell point's answer.
     ld_iris_vis = ld_key_vis;
+#endif
+#endif
+#ifdef EYE_LIT
+#ifdef LD_SHADOW
+    ld_eye_vis.x = ld_key_vis;
+#endif
+#ifdef EYE_OCC
+    {
+        vec3 n_shell = to_world(normalize(p));
+        if (u_ld_occ_on.x + u_ld_occ_on.y > 0.0) {  // uniform: without the atlas its sampler is not read
+            ld_eye_vis.y = ld_occ_visibility(0, v_world_pos, n_shell, u_ld_light_dir[1]).x;
+            ld_eye_vis.z = ld_occ_visibility(1, v_world_pos, n_shell, u_ld_light_dir[2]).x;
+        }
+        ld_eye_open = ld_eye_openness(v_world_pos, n_shell);
+    }
 #endif
 #endif
     vec3 dir = normalize(p - eye);
@@ -1243,7 +1297,8 @@ def _header(**defines) -> str:
 def shell_sources(locations: dict[str, int], variant: str, level: int, reflection: str, fit: bool,
                   debug_kind: bool = False, look: bool = False, iris: bool = False,
                   sclera: bool = False, lookdev: bool = False, ld_shadow: bool = False,
-                  area_diffuse: bool = False, soft_centre: bool = False) -> list[tuple[str, str]]:
+                  area_diffuse: bool = False, soft_centre: bool = False, wrap: bool = False,
+                  occlusion: bool = False) -> list[tuple[str, str]]:
     """The shell program's sources. Without `look` the fragment source is the one before phase 3, character for
     character (`test_gl_eye_pass.py` pins that), so the "fast" tier and an eye without a look draw and cost as before;
     without `iris` it is the one of phase 3. `iris` needs `look` (the iris values live in the look). Without `sclera`
@@ -1260,23 +1315,32 @@ def shell_sources(locations: dict[str, int], variant: str, level: int, reflectio
     above). With `soft_centre` (AD-040 §15.12.4, Q-LD3B-6; needs `lookdev` and `look`) the look's soft key highlight
     reads its own direction and frame (`u_soft_dir` / `u_soft_up` / `u_soft_right`) instead of the key's - the program
     of a refinement sample of the whole jittered key; without it every source is the one before, character for
-    character (all pins above)."""
+    character (all pins above). AD-039 §29: `wrap` (needs `lookdev`; define `EYE_LIT`) gives the eye's diffuse terms
+    its own wrap (`u_eye_wrap`); `occlusion` (needs `ld_shadow`; `EYE_OCC`, which implies `EYE_LIT`) is a Stage-3
+    sample's program: fill, rim and environment reach the eye only past the lids. Without both every source is the one
+    before, character for character (all pins above)."""
     iris = bool(iris and look)
     ld_shadow = bool(ld_shadow and lookdev)
     area_diffuse = bool(area_diffuse and lookdev)
     soft_centre = bool(soft_centre and lookdev and look)
+    occlusion = bool(occlusion and ld_shadow)
+    eye_lit = bool((wrap and lookdev) or occlusion)
     header = _header(VARIANT=VARIANT_IDS[variant], LIMBUS_LEVEL=int(level), REFLECTION=REFLECTIONS[reflection],
                      IRIS_FIT=1 if fit else None, DEBUG_KIND=1 if debug_kind else None, LOOK=1 if look else None,
                      IRIS=1 if iris else None, SCLERA_MAP=1 if sclera else None, LOOKDEV=1 if lookdev else None,
                      LD_SHADOW=1 if ld_shadow else None, AREA_DIFFUSE=1 if area_diffuse else None,
-                     SOFT_CENTRE=1 if soft_centre else None)
+                     SOFT_CENTRE=1 if soft_centre else None, EYE_LIT=1 if eye_lit else None,
+                     EYE_OCC=1 if occlusion else None)
     library = (EYE_LIB_SRC + (LOOK_LIB_SRC if look else "") + (IRIS_LIB_SRC if iris else "")
                + (SCLERA_LIB_SRC if sclera else ""))
     if lookdev:
-        from .lookdev_shaders import LD_AREA_SRC, LD_COMMON_SRC, LD_SHADOW_SRC
+        from .lookdev_shaders import LD_AREA_SRC, LD_COMMON_SRC, LD_EYE_ENV_SRC, LD_OCC_LOOKUP_SRC, LD_SHADOW_SRC
 
         library += LD_COMMON_SRC + (LD_AREA_SRC if area_diffuse else "") + (LD_SHADOW_SRC if ld_shadow else "")
+        library += LD_OCC_LOOKUP_SRC + LD_EYE_ENV_SRC if occlusion else ""
     body = SHELL_FRAGMENT_BODY if soft_centre else _without(SHELL_FRAGMENT_BODY, "SOFT_CENTRE")
+    body = body if occlusion else _without(body, "EYE_OCC")
+    body = body if eye_lit else _without(body, "EYE_LIT")
     body = body if iris else _without(body, "IRIS")
     body = body if area_diffuse else _without(body, "AREA_DIFFUSE")
     body = body if look else _without(body, "LOOK")

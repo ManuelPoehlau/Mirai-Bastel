@@ -142,12 +142,12 @@ def test_the_version_follows_the_content():
 
 def test_versions_2_to_14_read_without_looks_and_20_is_refused():
     plain = scene_to_dict(Scene())
-    for version in range(2, 26):
+    for version in range(2, 27):
         data = json.loads(json.dumps(plain))
         data["version"] = version
         assert all(obj.look is None for obj in scene_from_dict(data).objects.values())
     data = json.loads(json.dumps(plain))
-    data["version"] = 26  # 25: combination drivers (AD-053); 24: animation layers (AD-053); 23: gaze correctives / lid follow (AD-048); 22: morph drivers (AD-045); the first unknown (16: the maps, AD-039 §10; 17: the region materials, §9; 18: lids, AD-043;
+    data["version"] = 27  # 26: eye wrap (AD-039 §29); 25: combination drivers (AD-053); 24: animation layers (AD-053); 23: gaze correctives / lid follow (AD-048); 22: morph drivers (AD-045); the first unknown (16: the maps, AD-039 §10; 17: the region materials, §9; 18: lids, AD-043;
     # 19: jaw, AD-044)
     with pytest.raises(ValueError):
         scene_from_dict(data)

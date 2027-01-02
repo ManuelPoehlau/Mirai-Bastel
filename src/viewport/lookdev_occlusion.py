@@ -18,12 +18,18 @@ the key's S4) for fill and rim through thin parts (`OCC_THICKNESS`), where the c
 (`raw_unit_available`).
 
 Memory: 2048 x 1024 DEPTH_COMPONENT24 ≈ 8 MiB.
+
+AD-039 §29: `EyeEnvMaps` is the eyes' counterpart for the environment - a Stage-3 sample's `EYE_ENV_VIEWS` directions of
+the hemisphere the eyes look into, one hard map each, fitted to the eyeballs (every caster, only the eyes' width and
+height), read by the eye pass alone (`EYE_OCC`). Memory: 2048 x 512 ≈ 4 MiB.
 """
 
 from __future__ import annotations
 
+import numpy as np
+
 from . import lookdev_optics as lo
-from .lookdev_shaders import OCC_RAW_UNIT, OCC_UNIT
+from .lookdev_shaders import EYE_ENV_UNIT, EYE_ENV_VIEWS, OCC_RAW_UNIT, OCC_UNIT
 from .lookdev_shadow import KeyShadow
 
 _IDENTITY_4 = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
@@ -83,6 +89,81 @@ class FillRimMaps(KeyShadow):
     @staticmethod
     def unbind(unit: int = OCC_UNIT) -> None:
         KeyShadow.unbind(unit)
+
+
+#: AD-039 §29 (`PROVISIONAL`): texels per side of one environment map; it covers the eyeballs only.
+EYE_ENV_SIZE = 512
+
+
+class EyeEnvMaps(KeyShadow):
+    columns = EYE_ENV_VIEWS
+
+    def __init__(self, size: int = EYE_ENV_SIZE) -> None:
+        super().__init__(size)
+        self._vps = [list(_IDENTITY_4)] * EYE_ENV_VIEWS
+        self._dirs = ((0.0, 0.0, 1.0),) * EYE_ENV_VIEWS
+        self._axis = (0.0, 0.0, 1.0)
+        self._eye_radius = 1.0
+
+    def update_environment(self, casters, eyes, index: int, count: int) -> bool:
+        """Render the atlas for sample `index` of `count` (`lookdev_optics.eye_env_directions` around the eyes' mean
+        gaze). Re-renders only on a change of casters, eyes or directions. True = it rendered."""
+        eye_boxes = [(rm.derived.bounds_min, rm.derived.bounds_max, _model_key(rm, 1.0)) for rm in eyes]
+        drawable = self._drawable(casters, eyes)
+        if not eye_boxes or not drawable:
+            return False
+        axis = np.sum([_unit(model[8:11]) for _lo, _hi, model in eye_boxes], axis=0)
+        # eyes looking apart (two heads back to back): the first one's gaze
+        axis = _unit(axis) if np.linalg.norm(axis) > 0.1 else _unit(eye_boxes[0][2][8:11])
+        sphere = self.frustum(drawable)
+        key = (tuple((id(rm), rm.layout_revision, rm.content_revision, _model_key(rm, s)) for rm, s in drawable),
+               tuple(axis), sphere, index, count)
+        if key == self._key and self._targets:
+            return False
+        if not self._ensure():
+            return False
+        centre, radius = sphere
+        eye_centre, self._eye_radius = lo.shadow_frustum(eye_boxes)
+        dirs = lo.eye_env_directions(axis, index, count, EYE_ENV_VIEWS)
+        self._vps = [_fitted(lo.shadow_view_projection(d, centre, radius), eye_centre, radius / self._eye_radius)
+                     for d in dirs]
+        self._dirs = tuple(tuple(float(c) for c in d) for d in dirs)
+        self._axis = tuple(float(c) for c in axis)
+        self._resolution = self.size
+        self._render(drawable, self._targets[0][1], [(i * self.size, vp) for i, vp in enumerate(self._vps)])
+        self._key = key
+        return True
+
+    def update(self, *args, **kwargs) -> bool:  # the key map's update has no meaning here
+        raise TypeError("EyeEnvMaps: use update_environment")
+
+    def uniforms(self) -> dict:
+        """`LD_EYE_ENV_SRC`'s uniforms (the sampler on `EYE_ENV_UNIT`)."""
+        return {"u_ld_eye_env": EYE_ENV_UNIT, "u_ld_eye_env_vp": [tuple(vp) for vp in self._vps],
+                "u_ld_eye_env_dir": list(self._dirs), "u_ld_eye_env_axis": self._axis, "u_ld_eye_env_on": 1.0,
+                "u_ld_eye_env_offset": lo.SHADOW_NORMAL_OFFSET_TEXELS * 2.0 * self._eye_radius / self.size}
+
+    def bind(self, unit: int = EYE_ENV_UNIT) -> None:
+        super().bind(unit)
+
+    @staticmethod
+    def unbind(unit: int = EYE_ENV_UNIT) -> None:
+        KeyShadow.unbind(unit)
+
+
+def _unit(v) -> np.ndarray:
+    v = np.asarray(v, dtype=np.float64)
+    return v / max(float(np.linalg.norm(v)), 1e-12)
+
+
+def _fitted(view_projection, centre, zoom: float) -> list[float]:
+    """`view_projection` (column-major, orthographic) with its width and height zoomed onto `centre`; the depth range
+    stays, so a caster anywhere in front of the eyes still covers them."""
+    m = np.asarray(view_projection, dtype=np.float64).reshape(4, 4).T
+    at = m @ np.append(np.asarray(centre, dtype=np.float64), 1.0)
+    m[:2, 3] -= at[:2]
+    m[:2] *= zoom
+    return [float(v) for v in m.T.reshape(-1)]
 
 
 _RAW_UNIT_OK = None

@@ -390,12 +390,12 @@ def test_the_gollum_scene_with_a_jaw_control_is_v19_and_keeps_everything_else():
 # -- older versions --------------------------------------------------------------------------------------------------
 
 
-def test_versions_2_to_25_read_without_jaw_controls_and_26_is_refused():
+def test_versions_2_to_26_read_without_jaw_controls_and_27_is_refused():
     data = json.loads(scene_to_json(_scene(_rig())))
-    for version in range(2, 26):
+    for version in range(2, 27):
         data["version"] = version
         assert scene_from_dict(data).rig.jaw_controls == ()
-    data["version"] = 26  # 25: combination drivers (AD-053); 24: animation layers (AD-053); 23: gaze correctives / lid follow (AD-048); 22: morph drivers (AD-045)
+    data["version"] = 27  # 26: eye wrap (AD-039 §29); 25: combination drivers (AD-053); 24: animation layers (AD-053); 23: gaze correctives / lid follow (AD-048); 22: morph drivers (AD-045)
     with pytest.raises(ValueError):
         scene_from_dict(data)
 

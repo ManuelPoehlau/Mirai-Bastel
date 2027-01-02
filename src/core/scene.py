@@ -241,7 +241,9 @@ class EyeLook:
     the other values only shape a term whose amount is above 0. Heights are eye-local in the eye's rest frame (1 = the
     sclera radius, +Y up), `*_mm` millimetres at the reference eye (sclera radius 12 mm). `seed` picks the irregularity
     pattern (the app mixes it with the object, so two eyes never share one). `iris` (Eye LookDev phase 4, scene format
-    v11) is the optional `EyeIris`; `None` = neutral, the iris as before phase 4."""
+    v11) is the optional `EyeIris`; `None` = neutral, the iris as before phase 4. `wrap` (AD-039 §29, scene format v26)
+    is how far the lights' diffuse light reaches past the eyeball's terminator, 0..1 (0 = Lambert); `None` = not set by
+    the artist, the app's start value (`viewport.eye_optics.EYE_WRAP_START`) applies and nothing is written."""
 
     wet_sclera: float
     sclera_roughness: float
@@ -255,11 +257,16 @@ class EyeLook:
     lid_upper: float
     lid_lower: float
     iris: EyeIris | None = None
+    wrap: float | None = None
 
     def __post_init__(self) -> None:
         put = lambda name, value: object.__setattr__(self, name, value)  # noqa: E731
         if self.iris is not None and not isinstance(self.iris, EyeIris):
             raise ValueError(f"iris: expected an EyeIris or None, got {self.iris!r}")
+        if self.wrap is not None:
+            put("wrap", _finite(self.wrap, "wrap"))
+            if not 0.0 <= self.wrap <= 1.0:
+                raise ValueError(f"wrap: needs 0 <= w <= 1, got {self.wrap}")
         for name in ("wet_sclera", "sclera_roughness", "irregularity_deg", "irregularity_mm", "highlight_softness",
                      "lid_shadow", "lid_shadow_mm", "lid_band", "lid_upper", "lid_lower"):
             put(name, _finite(getattr(self, name), name))
@@ -278,20 +285,22 @@ class EyeLook:
             raise ValueError(f"lid_lower / lid_upper: need -1 < lower < upper < 1, got {self.lid_lower}, {self.lid_upper}")
 
     def to_dict(self) -> dict:
-        out = {f.name: getattr(self, f.name) for f in fields(self) if f.name != "iris"}
-        return out | ({} if self.iris is None else {"iris": self.iris.to_dict()})  # absent = neutral: v10 looks stay
+        out = {f.name: getattr(self, f.name) for f in fields(self) if f.name not in ("iris", "wrap")}
+        out |= {} if self.iris is None else {"iris": self.iris.to_dict()}  # absent = neutral: v10 looks stay
+        return out | ({} if self.wrap is None else {"wrap": self.wrap})  # absent = the app's start value
 
     @classmethod
     def from_dict(cls, raw: dict) -> "EyeLook":
         if not isinstance(raw, dict):
             raise ValueError(f"eye look: expected an object, got {raw!r}")
-        names = [f.name for f in fields(cls) if f.name != "iris"]
+        names = [f.name for f in fields(cls) if f.name not in ("iris", "wrap")]
         missing = [n for n in names if n not in raw]
-        unknown = sorted(set(raw) - set(names) - {"iris"})
+        unknown = sorted(set(raw) - set(names) - {"iris", "wrap"})
         if missing or unknown:
             raise ValueError(f"eye look: missing {missing}, unknown {unknown}")
         iris = raw.get("iris")
-        return cls(**{n: raw[n] for n in names}, iris=None if iris is None else EyeIris.from_dict(iris))
+        return cls(**{n: raw[n] for n in names}, iris=None if iris is None else EyeIris.from_dict(iris),
+                   wrap=raw.get("wrap"))
 
 
 @dataclass(frozen=True)
