@@ -5,6 +5,7 @@
     python tracker.py --video clip.mp4     # a video file instead of the webcam
     python tracker.py --phone              # phone camera via the Darts capture service (session already running)
     python tracker.py --phone --phone-start --facing front --size 640x480   # tracker starts service + session
+    python tracker.py --mirai --mode live_stream   # also sends every result to a running Mirai („Live-Vorschau“)
 
 Tasten / keys (window must have focus):
     SPACE  Tracking an/aus (start/stop)      1/2/3/4  640x480 / 480x360 / 320x240 / 1280x720 (nicht bei --phone)
@@ -31,6 +32,7 @@ import common
 import export
 import face_mesh_export
 import gaze
+import mirai_link
 import overlay
 import phone_source
 from pipeline import FacePipeline
@@ -171,6 +173,10 @@ def main() -> int:
                     help="seconds kept for the look-back (key B); 0 = off")
     ap.add_argument("--left-means", default="subject", choices=["subject", "viewer"],
                     help="which eye MediaPipe's '...Left' blendshapes describe (eye_test.py measures it)")
+    ap.add_argument("--mirai", action="store_true",
+                    help="send every result to Mirai on this computer (panel Live-Vorschau); the picture here is then "
+                         "redrawn only a few times per second, and without --calib the newest calibration is used")
+    ap.add_argument("--mirai-port", type=int, default=mirai_link.PORT)
     phone_source.add_phone_args(ap)
     ap.add_argument("--save-canvas", default=None, help=argparse.SUPPRESS)  # testing: write the window image
     ap.add_argument("--exit-after", type=int, default=0, help=argparse.SUPPRESS)  # testing: stop after N frames
@@ -185,9 +191,17 @@ def main() -> int:
     if a.phone and not sys.platform.startswith("win"):
         ap.error("--phone gibt es nur unter Windows (rbe_capture_service.exe)")
 
+    if a.mirai and a.calib is None:
+        from analyze_video import newest_calibration  # the same one „Video analysieren“ takes
+        a.calib = newest_calibration()
+        print("Kalibrierung:", a.calib or "keine")
     calib = gaze.Calibration.load(a.calib) if a.calib else gaze.Calibration.default()
     _, _, _, t_import = common.import_mediapipe()
     pipe = FacePipeline(a.mode, calib, a.left_means)
+    link = None
+    if a.mirai:
+        link = mirai_link.Sender(a.mirai_port)
+        pipe.listener = link.send
     session = None
     if a.phone:
         session, src = phone_source.open_phone(a, ap)
@@ -224,6 +238,7 @@ def main() -> int:
     hinted = False
     shown_wait = ""
     canvas = None
+    last_draw = 0.0
 
     def finish_recording(w):
         if a.phone:
@@ -304,6 +319,17 @@ def main() -> int:
         else:
             values = None
 
+        if link is not None and not a.exit_after and now - last_draw < mirai_link.PREVIEW_S and canvas is not None \
+                and not review.active:
+            # sending to Mirai: the picture here costs time the two programs need, so it is refreshed only now and then
+            key_ex = cv2.waitKeyEx(1)
+            if window_closed(win):
+                break
+            if key_ex == -1:
+                continue
+        else:
+            key_ex = None
+        last_draw = now
         t_draw0 = time.perf_counter()
         scale = 480.0 / frame.shape[0] if frame.shape[0] < 480 else \
             (MAX_DISPLAY_H / frame.shape[0] if frame.shape[0] > MAX_DISPLAY_H else 1.0)
@@ -334,6 +360,9 @@ def main() -> int:
         if a.phone:
             lines.append((f"Handy: Alter {src.last_age_ms:4.1f} ms  verworfen {src.skipped}  "
                           f"Warten {src.timeouts}", overlay.WHITE))
+        if link is not None:
+            lines.append((f"An Mirai: {link.sent} Ergebnisse" + (f"  ({link.failed} nicht gesendet)" if link.failed else ""),
+                          overlay.GREEN))
         if writer:
             lines.append((f"AUFNAHME {writer.frames} Bilder", overlay.RED))
         if time.time() < status_until:
@@ -346,7 +375,8 @@ def main() -> int:
         canvas[:panel.shape[0], disp.shape[1]:] = panel
         review.add(now, frame_id, canvas)
         cv2.imshow(win, review.view() if review.active else canvas)
-        key_ex = cv2.waitKeyEx(1)
+        pressed = cv2.waitKeyEx(1)
+        key_ex = pressed if key_ex in (None, -1) else key_ex  # a key pressed while the picture was not redrawn
         key = key_ex & 0xFF
         if frame_no in auto_keys:
             key = ord(auto_keys[frame_no])
@@ -412,6 +442,9 @@ def main() -> int:
         finish_recording(writer)
         print("Gespeichert:", writer.csv_path)
     pipe.close()
+    if link is not None:
+        link.close()
+        print(f"An Mirai gesendet: {link.sent} Ergebnisse")
     if a.phone:
         src.release()
         print(f"Handy: {src.frames} Bilder verarbeitet, {src.skipped} verworfen, {src.timeouts} mal gewartet")

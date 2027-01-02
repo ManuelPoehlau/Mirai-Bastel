@@ -5,13 +5,14 @@ built 2026-12-26** (implementation note §18); its Praxistest §14.1 is open. **
 §14.2 open. **Slice 3 built 2026-12-28** (§20: Core layers, format 24, import, video sync), Praxistest §14.3 open.
 **Repairs to slices 1-3 built 2026-12-29** (§21: wrong frames, out-of-date targets, protected targets), Praxistest
 §14.3b open. **Slice 4 built 2026-12-30** (§22: combination correctives, format 25), Praxistest §14.4 open.
-**Transfer accuracy, head and curve tools built 2027-01-02** (§23), Praxistest §14.6 open; slice 5 not built. Proposed 2026-12-25. Second opinion
+**Transfer accuracy, head and curve tools built 2027-01-02** (§23), Praxistest §14.6 open; **live
+preview as a trial 2027-01-02** (§24), Praxistest §14.7 open; slice 5 not built. Proposed 2026-12-25. Second opinion
 [DEVCHAT-001](../archive/performance_capture/reviews/AD-053_REVIEW_DEVCHAT_001.md) (planning project "Mirai Bastel",
 2026-12-25): ACCEPT WITH CHANGES; every required change is accepted and worked in (disposition §15).
 **Baseline:** `main` @ `f77a3148`. **Type:** C, Architecture Gate, docs only (M5: Discovery → Production after Manu).
 **Scope of the decision:** the long-term path from a recorded facial performance (MediaPipe take) to hand-editable
 Gollum animation: performer set, per-frame solve, character set, animation layers, combination correctives, gap view,
-optional residual. Full-body capture, speech/phoneme systems and live puppeteering are out (§17).
+optional residual. Full-body capture and speech/phoneme systems are out (§17); live puppeteering is a trial (§24).
 
 Tags: `[V]` verified in code at the baseline · `[M]` measured (container, synthetic or Git data, never Manu's face) ·
 `[L]` literature or vendor documentation, read · `[H]` hypothesis or estimate · `[R]` recommendation · `[O]` open for
@@ -957,6 +958,31 @@ Bewegungs-Aufnahme (ROM) und eine Sprech- oder Spielaufnahme.
 
 **Was ich wissen möchte:** Welcher Schritt hält dich noch am meisten auf? Ist das Glätten zu schwach oder zu stark?
 
+### 14.7 „Folgt Gollum deinem Gesicht live schnell genug?“ (ca. 15 Minuten, 2027-01-02, Versuch)
+
+**Vorher:** Branch `claude/project-thread-awdr5k` holen, Mirai starten, die Szene mit deinen Gollum-Zielen laden
+(„Gesicht zuordnen“ fertig) und im Abschnitt „Darsteller“ dein Profil laden. SubD aus, normale Ansicht (nicht LookDev).
+Handy per USB dran wie beim Live-Tracker.
+
+1. **Einschalten (3 min).** Bereich **Animation**, Abschnitt **„Live-Vorschau (Versuch)“**, Haken **„Live“**. Dann
+   `start\Live auf Gollum.bat` doppelklicken und eine Sekunde ruhig und neutral auf den Bildschirm schauen.
+2. **Ausprobieren (5 min).** Mund auf und zu, blinzeln, ein Auge, Blick in alle Richtungen, Lächeln, Brauen, Kopf drehen
+   (nur mit „Kopf vorbereiten“). Stimmen Seite und Stärke? Schaut Gollum schief, **„Neutral neu“** drücken.
+3. **Glätten (2 min).** „aus“, „leicht“ und „stark“ vergleichen: Was stört mehr, das Zittern oder das Nachziehen?
+4. **Zahlen (2 min).** Etwa eine Minute laufen lassen, dann **„Messbericht“**. Er liegt in `performers\reports\` und enthält
+   nur Zahlen, kein Gesicht.
+5. **Ausschalten (1 min).** Haken raus. Steht Gollum wieder wie vorher? Der Tracker endet mit `Q`.
+
+| Punkt | Urteil |
+|---|---|
+| Verzögerung: brauchbar zum Spielen? | |
+| Bildrate | |
+| Kiefer, Lider, Blick | |
+| Ausdrücke | |
+| Glätten: welche Stufe | |
+
+**Was ich wissen möchte:** Würdest du das vor einer Aufnahme wirklich benutzen? Und schick mir den Messbericht.
+
 ## 15. Independent second opinion (record and disposition)
 
 **Request:** 2026-12-25, to the planning project "Mirai Bastel" (handoff stop point: every `src/core` change, format
@@ -1024,7 +1050,7 @@ die Technik darunter an mehreren Stellen genauer gemacht (§15).
 performance, slices, Praxistests, second-opinion record, decision table) and cross-link lines.
 
 **Not in scope:** any code, any key binding, changes to existing ADs beyond a cross-link line; full-body capture;
-speech / phoneme systems; real-time live puppeteering; head / neck rotation, lateral jaw, tongue (named gaps).
+speech / phoneme systems; real-time live puppeteering (since 2027-01-02 a trial, §24); head / neck rotation, lateral jaw, tongue (named gaps).
 
 **Stop points:**
 - Before building any slice: Manu's decisions §16 (given 2026-12-26: all as recommended).
@@ -1658,6 +1684,49 @@ window `test_gui_areas_window`, `test_gui_timeline_window`. Container, software 
 **Not tested:** Head_14 (not in Git), Manu's own takes, the reference PC. All tuning rests on one person.
 
 **Not built, a separate idea:** turning a whole capture into a few editable keys.
+
+## 24. Live preview, trial (built 2027-01-02)
+
+Manu, 2027-01-02, asked whether live tracking shown directly on Gollum is realistic on the reference PC, and on the offer of
+a small trial without saving: „Ja, lass uns das ausprobieren“. §17 had left live puppeteering out. This is a **trial to
+replace estimates with numbers**, not an accepted feature; everything is `PROVISIONAL`. Praxistest §14.7. No Core, file-format
+or key-binding change.
+
+### 24.1 What was built
+
+- **Sender**: `tracker.py --mirai` (`mirai_link.py`) sends each result as one UDP packet to 127.0.0.1 (port 47853): times, eye
+  values, head matrix, 478 landmarks. Two processes stay two Python environments. `start/Live auf Gollum.bat` starts it with the
+  phone in `live_stream` mode. While sending, the tracker draws its own picture only four times a second.
+- **Receiver** (`capture/live_link.py`): once per tick the newest packet, older ones are dropped and counted. No queue, so a slow
+  picture never builds up a delay.
+- **Values** (`capture/live.py`): the import's own steps (prep, solver, lid range, gaze rules), so a live expression lands on the
+  same target with the same strength as in a take. Different, because a live frame knows only the past: a One-Euro filter in one
+  direction (three levels), and neutral = one second after the start or „Neutral neu“, looking at the screen.
+- **Controller** (`controllers/live_face.py`): view state only through the animation controller (`show_live` / `end_live`); no
+  History, no keys. Ends by itself on play, save, a new scene, the morph view or another interaction, and puts back the controls.
+- **Panel** (`gui/live_panel.py`): section „Live-Vorschau (Versuch)“ with frame rate, delay and „Messbericht“.
+- **Shared speedups**, which playback also gets: head, jaw and lids are one pose update per frame (`SkeletonController.one_pose`); a
+  target that passes through 0 % keeps its offsets while the timeline or the live link drives it (`MixSurface.keep`);
+  `jaw.participation` skips work its caller did not ask for.
+
+### 24.2 Measured [M] (container, software GL, Multiface ROM, one person)
+
+- Against the import of the same take (1689 frames): correlation jaw 0.999, lids 1.000, expressions 0.985, head above 0.99,
+  0 to 33 ms behind. Gaze more than 5° off in 0.8 % (sideways) and 4.7 % (height) of the frames, mostly around blinks.
+- The whole way (real tracker on a video, UDP, real window): tracking 20 ms, wait 19, solve 3, controls 7, picture on screen 131 ms
+  after it reached the computer, 11 pictures per second. Drawing in software takes most of that.
+- **These times say nothing about the reference PC.** There the tracker alone took about 43 ms per picture (2026-12-17), the phone
+  adds about 156 ms. The report from §14.7 is the result of this trial.
+
+### 24.3 Limits
+
+Not run: the phone path with `--mirai`, the `.bat`, Windows, the reference PC. „MediaPipe-Hilfe“ and a capture layer's region or
+expression strengths are not applied. The phone's own delay cannot be seen by Mirai and is added as a fixed number.
+
+### 24.4 Tests
+
+`test_capture_live`, `test_gui_live_window`, `experiments/face_tracking_mediapipe/tests/test_mirai_link.py` (both files state the same
+packet).
 
 ## References
 

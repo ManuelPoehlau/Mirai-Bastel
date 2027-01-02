@@ -40,6 +40,7 @@ import dataclasses
 import math
 import re
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import Optional
 
 from core import Bone, BoneId, ObjectState, PointLayerInfo, SelectionMode
@@ -847,6 +848,7 @@ class SkeletonController:
         self._head_cache: tuple | None = None  # (rig, values, channels)
         self._head_weights: dict = {}  # id(mesh) -> [mesh, watch, rig, placement, carried] (`head_ready`)
         self.current: Optional[BoneId] = None
+        self._one_pose: bool | None = None  # inside `one_pose`: whether `show_pose` was asked for
         self.pose_mode = False
         #: the chain tool snaps to object pivots and bone ends (view state, not saved; the panel's checkbox)
         self.chain_snap = True
@@ -1006,8 +1008,26 @@ class SkeletonController:
     def show_pose(self) -> None:
         """AD-036 §5.2: hand the shown pose (the user's, the gaze-driven eye bones replaced) to the skin stage and the
         links. Also after a gaze or link change, which can change the shown pose without a pose step."""
+        if self._one_pose is not None:
+            self._one_pose = True
+            return
         self.services.skin.provider.set_pose(self.pose_filter(self.pose))
         self.on_pose_shown()
+
+    @contextmanager
+    def one_pose(self):
+        """Several control values of one animation frame (head, jaw, lids) in one pose update: inside, `show_pose` only
+        notes that it was asked for."""
+        if self._one_pose is not None:
+            yield
+            return
+        self._one_pose = False
+        try:
+            yield
+        finally:
+            asked, self._one_pose = self._one_pose, None
+            if asked:
+                self.show_pose()
 
     def reset(self) -> None:
         """A new scene: rest pose, no current bone, pose mode off (the pose is not saved, §6)."""

@@ -298,6 +298,7 @@ neu erzeugen mit `python make_sample_face_mesh.py`). Die Tiefe ist MediaPipes Sc
 | `export.py` | the proposed `mirai-face-track/0` CSV + `.meta.json` format, writer and reader |
 | `face_mesh_export.py` | AD-050: the `mirai-face-mesh/1` geometry export (`.facemesh.npz`: all 478 landmarks per frame, times, face flag, optional matrices, MediaPipe's tessellation once); streams to `.part`, packs on close |
 | `make_sample_face_mesh.py` | writes the synthetic sample `example/synthetic_face_mesh.facemesh.npz` (MediaPipe's canonical face from the model bundle, animated and projected; 60 frames, 5 without a face, a dropped stretch, a burst) |
+| `mirai_link.py` | `tracker.py --mirai`: each result as one UDP packet to a running Mirai on this computer (AD-053 §24, trial) |
 | `pipeline.py` | one frame → timed values for all three MediaPipe running modes |
 | `common.py`, `overlay.py` | model download (pinned, SHA-256 checked), camera, meters, statistics; drawing |
 | `example/` | `synthetic_face_mesh.facemesh.npz` (AD-050 sample, synthetic) and an example export (90 frames of a synthetic clip of MediaPipe's test portrait: eyes do not move, uncalibrated – format example only) |
@@ -305,6 +306,7 @@ neu erzeugen mit `python make_sample_face_mesh.py`). Die Tiefe ist MediaPipes Sc
 | `tests/test_gaze_export.py` | conventions, resolution/roll invariance, calibration, head-angle round trip, export round trip (no MediaPipe) |
 | `tests/test_video_timing.py` | `analyze_video.py` frame times on a variable-rate MKV built like the Darts `session.mkv` (`tests/data/vfr_gaps.mkv`, 6 KB; needs OpenCV) |
 | `tests/test_validation.py` | Phase 4 tools: flash latency, frame grabber, portrait-aware sizes, phone drops in the benchmark, eye-test metrics (jumping-target delay, repeatability, per-eye signs, lid coupling, wink cross-talk, degrees per unit) on synthetic data |
+| `tests/test_mirai_link.py` | the packet: `mirai_link.py` and Mirai's `capture/live_link.py` agree, newest only, nobody listening |
 | `tests/test_phone_source.py` | frame-pipe protocol (64-byte header, partial reads, padded stride, timeouts), skip/size counting, CONFIGURE line, tracker source (times, seq, timeouts, reconnect), session STOP only when it started one – against an in-process fake server |
 
 `models/`, `results/`, `recordings/` are git-ignored. Tests: `pytest experiments/face_tracking_mediapipe/tests -q`

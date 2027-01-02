@@ -114,6 +114,8 @@ class AnimationController:
         #: the layer the panel chose for keys (view state, never History): a layer id, `BASE`, or None = the rule in
         #: the module docstring
         self.active_layer_id: Optional[int] = None
+        #: AD-053 §24 (trial): the controls a live performer moves now -> the value each had before; None = not live
+        self.live_before: Optional[dict] = None
         self._origin = self.frame
         self._elapsed = 0.0
 
@@ -240,14 +242,18 @@ class AnimationController:
 
     def live_morph_objects(self) -> frozenset:
         """The objects with a live morph channel (their mix is held while the timeline drives the frame)."""
-        return frozenset(channel.object for channel in lay.channels(self.animation)
+        return frozenset(channel.object for channel in self._moving_channels()
                          if channel.kind == kinds.MORPH and kinds.is_live(channel, self.targets))
 
     def live_posing(self) -> bool:
         targets = self.targets
         return any(channel.kind in POSING_KINDS and kinds.is_live(channel, targets)
                    and kinds.kind_of(channel).posing(channel, targets)
-                   for channel in lay.channels(self.animation))
+                   for channel in self._moving_channels())
+
+    def _moving_channels(self) -> tuple:
+        """The animated channels and those a live performer moves (what the C1 hold asks for)."""
+        return lay.channels(self.animation) + tuple(self.live_before or ())
 
     # -- frame and playback (view state, never History) ----------------------------------------------------------------
 
@@ -352,16 +358,65 @@ class AnimationController:
             if (only is None or channel in only) and kinds.is_live(channel, targets):
                 grouped.setdefault(channel.kind, []).append(
                     (channel, lay.value_at(animation, channel, self.frame, self._rest(channel))))
+        self._apply(grouped)
+
+    def _apply(self, grouped: dict) -> None:
+        """Sets `{kind name: [(channel, value)]}`; never counts as a manual edit (D2)."""
         if not grouped:
             return
+        targets = self.targets
         self.evaluating = True
         try:
-            for name in kinds.ORDER:  # one call per kind: the gaze's two axes together, one pose / mix update
-                items = grouped.get(name)
-                if items:
-                    kinds.KINDS[name].apply_all(items, targets)
+            with targets.one_pose():  # head, jaw and lids: one pose update (the gaze after it reads the turned head)
+                for name in (kinds.HEAD, kinds.JAW_OPEN, kinds.LID):
+                    if name in grouped:
+                        kinds.KINDS[name].apply_all(grouped[name], targets)
+            for name in kinds.ORDER:  # one call per kind: the gaze's two axes together, one mix update
+                if name in grouped and name not in (kinds.HEAD, kinds.JAW_OPEN, kinds.LID):
+                    kinds.KINDS[name].apply_all(grouped[name], targets)
         finally:
             self.evaluating = False
+
+    # -- a live performer (AD-053 §24, trial; view state, never History) -------------------------------------------------
+
+    def show_live(self, values: dict) -> None:
+        """The live values (`{channel: value}`) on the controls, over whatever the timeline shows. The value a control had
+        before is kept the first time it is moved."""
+        targets = self.targets
+        if self.live_before is None:
+            self.live_before = {}
+            self.playing = False
+        grouped: dict[str, list] = {}
+        fresh = False
+        for channel, value in values.items():
+            if not kinds.is_live(channel, targets):
+                continue
+            if channel not in self.live_before:
+                self.live_before[channel] = kinds.kind_of(channel).read(channel, targets)
+                fresh = True
+            grouped.setdefault(channel.kind, []).append((channel, value))
+        if fresh or not self.held:
+            self.held = True
+            self._apply_hold()
+        self._apply(grouped)
+
+    def end_live(self, restore: bool = True) -> None:
+        """The controls go back to what they showed before (the timeline's curves at the current frame win)."""
+        before, self.live_before = self.live_before, None
+        if before is None:
+            return
+        if restore:
+            grouped: dict[str, list] = {}
+            for channel, value in before.items():
+                if value is not None and kinds.is_live(channel, self.targets):
+                    grouped.setdefault(channel.kind, []).append((channel, value))
+            self._apply(grouped)
+            self.evaluate()
+        if self.held:
+            if self.live_posing() or self.live_morph_objects():
+                self._apply_hold()
+            else:
+                self.release_hold()
 
     def manual_edit(self, channel: Channel) -> None:
         """A control value is about to be set from outside the evaluator (the panel, the API): an animated control
@@ -673,6 +728,7 @@ class AnimationController:
         """A new or loaded scene: stopped at its start frame, no hold; the curves are shown (a load's view section may
         set the saved frame afterwards, `view_state`)."""
         self.playing = False
+        self.live_before = None
         self.release_hold()
         self.active_layer_id = None
         self.frame = self.settings().start

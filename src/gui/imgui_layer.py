@@ -301,6 +301,9 @@ class ImguiLayer:
         from .capture_panel import CapturePanel
 
         self.capture = CapturePanel(imgui, self.app, self)
+        from .live_panel import LivePanel
+
+        self.live = LivePanel(imgui, self.app, self)
         from .brush_panel import BrushPanel
 
         self.brush = BrushPanel(imgui, self.app, self)

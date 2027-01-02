@@ -51,6 +51,7 @@ NON_MODAL_FIELDS = {
     "_strain",  # deformation diagnostics 2026-12-30: stretch / compression colours, face lines (view state, no session)
     "_strain_overlays",  # their two host overlays while the lines are on (view only)
     "_capture",  # AD-053 slice 3: the capture import and the video sync (no interaction session; edits are History)
+    "_live",  # AD-053 §24 (trial): the live performer (view state, no interaction session, nothing stored)
     "_curve_edit",  # AD-046 §18: the curve tools (no state; edits are History)
     "_likeness_room",  # AD-042: the Likeness Room controller (view state, no interaction session; Application split
     # step 4, 2026-12-09 - its `.session`, the `LikenessSession`, is read directly by the camera-view code that stays)

@@ -366,6 +366,9 @@ class AreaPanel:
         else:
             self.layer.capture.draw()  # AD-053 slice 3: no room, always drawn
 
+    def _live(self) -> None:
+        self.layer.live.draw()
+
     def _strain(self) -> None:
         self.layer.strain.draw()
 

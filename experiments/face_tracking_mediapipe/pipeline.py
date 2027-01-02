@@ -32,6 +32,9 @@ class FacePipeline:
         self.submitted = 0
         self.received = 0
         self._last_ts = -1
+        #: called with every finished result, on the thread it arrives on (`mirai_link`):
+        #: (values or None, frame time ms, perf_counter s when the frame was handed in, (width, height))
+        self.listener = None
         t0 = time.perf_counter()
         self.landmarker = common.create_landmarker(mode, model, callback=self._on_result, blendshapes=blendshapes)
         self.create_s = time.perf_counter() - t0
@@ -46,6 +49,8 @@ class FacePipeline:
             self.received += 1
             values = self._values(result, *size)
             self._latest = (values, ts_ms, (now - t_sub) * 1000.0, size)
+        if self.listener is not None:
+            self.listener(values, ts_ms, t_sub, size)
 
     def _values(self, result, w, h):
         if not result.face_landmarks:
@@ -74,7 +79,7 @@ class FacePipeline:
         out = dict(convert_ms=(t1 - t0) * 1000.0, latency_ms=None, result_ts=ts_ms)
         if self.mode == "live_stream":
             with self._lock:
-                self._pending[ts_ms] = (t1, (w, h))
+                self._pending[ts_ms] = (t0, (w, h))
             self.submitted += 1
             self.landmarker.detect_async(img, ts_ms)
             t2 = time.perf_counter()
@@ -95,6 +100,8 @@ class FacePipeline:
         t3 = time.perf_counter()
         out.update(values=values, infer_ms=(t2 - t1) * 1000.0, post_ms=(t3 - t2) * 1000.0,
                    latency_ms=(t3 - t0) * 1000.0)
+        if self.listener is not None:
+            self.listener(values, ts_ms, t0, (w, h))
         return out
 
     def close(self):

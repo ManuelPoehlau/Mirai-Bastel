@@ -190,13 +190,13 @@ def head_angles(matrices: np.ndarray, face: np.ndarray) -> np.ndarray | None:
     if not good.any():
         return None
     rot = m[good] / np.linalg.norm(m[good], axis=1, keepdims=True)
-    rest = np.array(head_controls.matrix(*np.median(_angles(rot), axis=0)))
+    rest = np.array(head_controls.matrix(*np.median(rotation_angles(rot), axis=0)))
     out = np.full((len(m), 3), np.nan)
-    out[good] = _angles(rot @ rest.T)
+    out[good] = rotation_angles(rot @ rest.T)
     return out
 
 
-def _angles(rot: np.ndarray) -> np.ndarray:
+def rotation_angles(rot: np.ndarray) -> np.ndarray:
     """yaw, pitch, roll in degrees of rotations `Ry(yaw)·Rx(-pitch)·Rz(roll)`."""
     return np.degrees(np.stack([np.arctan2(rot[:, 0, 2], rot[:, 2, 2]), np.arcsin(np.clip(rot[:, 1, 2], -1.0, 1.0)),
                                 np.arctan2(rot[:, 1, 0], rot[:, 1, 1])], axis=1))

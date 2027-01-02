@@ -168,11 +168,11 @@ def text(rows: np.ndarray, weights: np.ndarray, gaps: np.ndarray, names, t_ms: n
     return "\n".join(L) + "\n"
 
 
-def write(folder: Path, take_name: str, content: str) -> Path:
+def write(folder: Path, take_name: str, content: str, what: str = "Luecken") -> Path:
     folder = Path(folder) / REPORT_DIR
     folder.mkdir(parents=True, exist_ok=True)
     stem = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in Path(take_name).name.split(".")[0])[:60]
-    path = folder / f"{stem or 'Aufnahme'}_Luecken_{time.strftime('%Y-%m-%d_%H-%M-%S')}.txt"
+    path = folder / f"{stem or 'Aufnahme'}_{what}_{time.strftime('%Y-%m-%d_%H-%M-%S')}.txt"
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(content, encoding="utf-8")
     tmp.replace(path)

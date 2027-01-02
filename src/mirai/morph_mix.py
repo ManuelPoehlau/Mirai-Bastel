@@ -132,6 +132,9 @@ class MixSurface:
         self.weights: dict = {}
         #: True right after an `update` that patched the topology of `mesh` in place (H7)
         self.topology_changed = False
+        #: while the timeline or a live performer drives the weights: a target at 0 % keeps its offsets, so an expression
+        #: that comes and goes is not read from the layer again each time
+        self.keep = False
         # LayerId -> `_Offsets` of every shown target (a cache of the base's layer on the table's slots, kept in step
         # through the journal); dropped when the target's weight goes to 0 (memory bounded by the mix)
         self._offsets: dict = {}
@@ -246,7 +249,7 @@ class MixSurface:
                 if old == new_weight:
                     continue
                 if new_weight is None:  # weight 0: its points go back to the other targets' mix
-                    cache = offsets.pop(lid, None)
+                    cache = offsets.get(lid)
                     if cache is not None:
                         candidates.append(cache.slots())
                     continue
@@ -254,6 +257,9 @@ class MixSurface:
                     offsets[lid] = self._load(lid)
                 candidates.append(offsets[lid].slots())
             self.weights = weights
+        if not self.keep and len(offsets) > len(weights):
+            for lid in [lid for lid in offsets if lid not in weights]:
+                del offsets[lid]
         self._set_terms()
         if new_slots is not None:
             candidates.append(new_slots)

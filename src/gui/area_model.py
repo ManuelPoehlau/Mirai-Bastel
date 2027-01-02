@@ -37,6 +37,7 @@ SECTIONS: dict[str, tuple[Section, ...]] = {
     # the order of work (face system review 2026-12-29, package 2): the four steps, then what refines them
     ANIMATION: (Section("video", "Video und Face Mesh", False, 1), Section("performer", "Darsteller", False, 2),
                 Section("face_map", "Gesicht zuordnen", False, 3), Section("capture", "Aufnahme", False, 4),
+                Section("live", "Live-Vorschau (Versuch)", False),  # AD-053 §24
                 Section("head", "Kopf", False, group=_REFINE), Section("jaw", "Kiefer", group=_REFINE), Section("lids", "Lider", group=_REFINE),
                 Section("gaze", "Blick", group=_REFINE), Section("morph_weights", "Morph-Gewichte", group=_REFINE),
                 _STRAIN, _CAMERAS),

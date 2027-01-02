@@ -168,22 +168,24 @@ class Solver:
     def K(self) -> int:
         return len(self.names)
 
-    def _box(self, H: np.ndarray, C: np.ndarray) -> np.ndarray:
+    def _box(self, H: np.ndarray, C: np.ndarray, start: np.ndarray | None = None) -> np.ndarray:
         """`box_qp` for every row of C, each frame warm-started from the one before (a take's neighbours share most
         of their active set)."""
         lo, hi = self.settings.lo, self.settings.hi
         W = np.zeros_like(C)
-        prev = None
+        prev = start
         for i, c in enumerate(C):
             prev = W[i] = box_qp(H, c, lo, hi, prev)
         return W
 
-    def solve(self, residuals: np.ndarray, prior: np.ndarray | None = None) -> np.ndarray:
+    def solve(self, residuals: np.ndarray, prior: np.ndarray | None = None,
+              start: np.ndarray | None = None) -> np.ndarray:
         """(F, K) weights for `residuals` ((F, 468, 3) jaw-removed frames, or (468, 3)); `prior` (F, K) scores, NaN =
-        none for that frame."""
-        return self.fit(residuals, prior)[0]
+        none for that frame; `start` (K,): the frame before, only faster (the minimum is unique)."""
+        return self.fit(residuals, prior, start)[0]
 
-    def fit(self, residuals: np.ndarray, prior: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    def fit(self, residuals: np.ndarray, prior: np.ndarray | None = None,
+            start: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
         """(weights (F, K), rebuilt (F, 468, 3)) - the rebuilt face includes the head terms of „Kopf nachführen“; both
         without the leading F for a single (468, 3) frame."""
         X = np.asarray(residuals, dtype=np.float64)
@@ -215,7 +217,7 @@ class Solver:
             for rows, H, C in groups:
                 if not len(rows):
                     continue
-                W[rows] = self._box(H, C) if self.settings.bounded else np.linalg.solve(H, C.T).T
+                W[rows] = self._box(H, C, start) if self.settings.bounded else np.linalg.solve(H, C.T).T
         rebuilt = self.rebuild(W)
         if Bp is not None:
             theta = np.linalg.solve(self.Gpp, (Bp - W @ self.Gdp).T).T  # (F, 8)

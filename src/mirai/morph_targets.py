@@ -813,6 +813,7 @@ class MorphSurfaceProvider:
             surface = self._surfaces.get(oid)
             if surface is None:
                 surface = self._surfaces[oid] = MixSurface(obj.mesh)
+            surface.keep = oid in self.held
             rebuilt, changed = surface.update(weights)
             changed_total += len(changed)
             if obj.mesh is mesh:

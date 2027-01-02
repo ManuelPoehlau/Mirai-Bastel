@@ -150,6 +150,7 @@ from .animation.channels import gaze_channels, head_channel, jaw_channel, lid_ch
 from .controllers.curve_edit import CurveEdit
 from .controllers.animation import BASE as ANIMATION_BASE, TEXT_MORPH_VIEW, AnimationController
 from .controllers.capture import CaptureController, CaptureHost, SolveSource
+from .controllers.live_face import LiveFace, LiveHost
 from .controllers.services import AppServices
 from .controllers.gestures import (
     CONSTRAINT_ONE_SHOT,
@@ -490,6 +491,9 @@ class _AnimationTargets:
 
     def set_gaze_angles(self, yaw: float, pitch: float) -> bool:
         return self._app.set_eye_gaze_angles(yaw, pitch)
+
+    def one_pose(self):
+        return self._app._skeleton.one_pose()
 
     def _object(self, object_id):
         return self._app.scene.objects.get(object_id)
@@ -849,6 +853,17 @@ class Application:
             resume_clock=self._animation.play,
             blocked=lambda: TEXT_MORPH_VIEW if self._morph.view is not None else None,
             load_take=self._capture_load_take, head_ready=self._skeleton.head_ready))
+        # AD-053 §24 (trial): the live tracker's results on the head's controls; view state, nothing stored
+        self._live = LiveFace(self._services, LiveHost(
+            solve_source=self._capture_solve_source, solve_settings=self._performer.settings,
+            bindings=self._face_map.capture_bindings, rig=lambda: self.scene.rig,
+            has_eyes=lambda: self._objects.gaze_frame() is not None, head_ready=self._skeleton.head_ready,
+            show=self._animation.show_live, end=self._animation.end_live,
+            playing=lambda: self._animation.playing or self._capture.driving, pause=lambda: self.pause_animation(),
+            blocked=lambda: TEXT_MORPH_VIEW if self._morph.view is not None else None,
+            gaze=lambda: self.display.eye_gaze,
+            restore_gaze=lambda g: self._eyes.set_gaze(mode=g.mode, focus=g.focus, target=g.target),
+            view=self._live_view_text))
         # AD-046 §17: the playblast (the range recorded as pictures and played back; its session runs in the slot)
         self._playblast = PlayblastController(self._services, PlayblastHost(
             settings=self._animation.settings, has_animation=self._has_animation,
@@ -1091,6 +1106,7 @@ class Application:
         self.skin.attach(self.viewport)  # a load starts at rest (the pose is not saved, AD-028 §6)
         self._skeleton.reset()
         self._animation.reset()  # AD-046: stopped at the scene's start frame, its curves shown (a view section may move it)
+        self._live.reset()
         self._face_refresh.reset()
         self._capture.reset()  # AD-053 slice 3: no running import, the video drives nothing yet
         self._weight_view_follow()  # the view stays on across a load; the new scene's current bone is shown
@@ -1979,6 +1995,16 @@ class Application:
     def face_refresh(self) -> FaceRefresh:
         """„Alles auffrischen“ (AD-053 §21.2): what is out of date and whether it runs - read by the panels."""
         return self._face_refresh
+
+    @property
+    def live_face(self) -> LiveFace:
+        """The live performer (AD-053 §24, trial; the panel „Live-Vorschau“ reads and drives it)."""
+        return self._live
+
+    def _live_view_text(self) -> str:
+        shading = self.viewport.shading if self.viewport is not None else "-"
+        return (f"{'LookDev' if self._lookdev.open else shading}, SubD {'an' if self.subdivision.enabled else 'aus'}, "
+                f"Fenster {self.viewport_width}x{self.viewport_height}")
 
     def capture_action(self, name: str, *args) -> bool:
         """The panel „Aufnahme“'s buttons, one call each: ``import`` ([start frame]: „Aufnahme importieren“),
@@ -4132,6 +4158,7 @@ class Application:
         if owner is not None:
             self._set_status(f"Save scene: not while the {owner} interaction runs")
             return False
+        self._live.stop("die Szene wird gespeichert")  # AD-053 §24: a live pose is never saved
         path = Path(os.path.abspath(path))
         document = self._morph.document_scene()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -8868,6 +8895,7 @@ class Application:
             self._playblast.before_sync(delta_t)  # AD-046 §17: the next frame to record, or the shown picture
             if self._playblast.showing:
                 return  # the window draws a stored picture: nothing of the scene is brought up to date for it
+            self._live.frame()  # AD-053 §24: the newest live result; off = one check
             self._animation.tick(delta_t)  # AD-046 §12.2: playback (one bool check when idle), before the gaze
             self._objects.sync_gaze()
             self._push_region_tints()
@@ -8905,6 +8933,7 @@ class Application:
         self._strain_detach()
         self._strain.shutdown()
         self._performer.shutdown()
+        self._live.stop()
         self._capture.shutdown()
         chain = self._skeleton.chain
         if chain is not None:

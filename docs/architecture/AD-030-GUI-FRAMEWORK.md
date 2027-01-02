@@ -390,6 +390,7 @@ Kein neuer Bereich und keine neue Taste; „Nur sortieren“ vom 2026-12-22 gilt
   Kiefer, Lider, Blick, Morph-Gewichte). `gui/area_model.py` hält Nummer und Gruppe je Abschnitt.
 - **Zustand** rechts im Kopf jedes Schritts („fertig“, „fehlt“, „veraltet“, „rechnet“), oben „Als Nächstes“ mit „Dorthin“.
   `gui/face_steps.py` liest nur, was die App schon weiß.
+- **„Live-Vorschau (Versuch)“** steht ohne Nummer nach der Aufnahme (AD-053 §24), zugeklappt.
 - **Morph-Gewichte:** zweizeilig (deutscher Name und Ziel), nach Gesichtsregion gruppiert, Suchfeld ab neun Zielen.
 - **Darsteller:** „nur offene“ Ausdrücke zeigen, Rechnung und Ansicht einklappbar. **Gesicht zuordnen:** „Raum schließen“ oben.
 - Die Animations-Spalte bricht Text um und scrollt nicht mehr seitlich.

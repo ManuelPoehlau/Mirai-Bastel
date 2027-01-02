@@ -11,6 +11,7 @@ Mirais Umgebung.
 | `Video analysieren.bat` | Video daraufziehen (Doppelklick = neueste Darts-`session.mkv`): macht die Arbeitskopie für Mirai (`<video>_ref.mp4`, 720 Zeilen, 30 Bilder/s) und analysiert genau diese (`recordings\<video>.csv` + `.facemesh.npz`). Am Ende stehen die Pfade zum Laden in Mirai da. | `.venv-mp` |
 | `Keys schreiben.bat` | gespeicherte Szene daraufziehen: schreibt `<Szene>_tracked.mirai.json` aus `recordings\session.csv` | `.venv312` |
 | `Live-Tracker Handy.bat` | Live-Tracker mit deinem Handy (Frontkamera hochkant), `Q` beendet | `.venv-mp` |
+| `Live auf Gollum.bat` | wie der Live-Tracker, schickt aber jedes Ergebnis an das laufende Mirai (Animation, Abschnitt „Live-Vorschau“, Haken „Live“), `Q` beendet | `.venv-mp` |
 
 Bequem: Rechtsklick auf ein Skript → „Senden an“ → „Desktop (Verknüpfung erstellen)“. In den Eigenschaften der
 Verknüpfung kann man hinten am „Ziel“ weitere Schalter anhängen, z. B. beim Live-Tracker

@@ -61,6 +61,8 @@ def participation(S0: np.ndarray, S1: np.ndarray, R: np.ndarray, t: np.ndarray, 
     w = np.where(jj > 1e-4 * jj.max(), (d * j).sum(1) / np.maximum(jj, 1e-30), 0.0)
     w = np.clip(w, 0.0, 1.0)
     w[S0[:, 1] > S0[mf.SUBNASALE, 1]] = 0.0
+    if smooth_steps <= 0:
+        return w  # the edge table below costs more than the rest of a frame
     E = np.unique(np.sort(np.concatenate([T_mp[:, [0, 1]], T_mp[:, [1, 2]], T_mp[:, [2, 0]]]), 1), axis=0)
     deg = np.bincount(E.ravel(), minlength=len(w)).astype(float)
     for _ in range(smooth_steps):
