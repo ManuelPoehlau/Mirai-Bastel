@@ -33,9 +33,18 @@ class _Index:
         self.layers = []
         for layer in animation.layers:
             held = {t.channel: t for t in layer.tracks}
-            held.update({s.channel: s for s in layer.samples})
+            held.update(_edited(layer))
             weights = dict(layer.channel_weights)
             self.layers.append((layer, held, weights, gains_of(layer)))
+
+
+def _edited(layer: AnimationLayer) -> dict:
+    """{channel: samples} with the artist's corrections (AD-053 §23.4)."""
+    if not layer.samples:
+        return {}
+    from ..capture import edits
+
+    return edits.edited(layer)
 
 
 def gains_of(layer: AnimationLayer) -> dict:
@@ -110,7 +119,7 @@ def layer_value(layer: AnimationLayer, channel: Channel, frame: float) -> float 
     track = layer.track(channel)
     if track is not None:
         return curves.evaluate(track.keys, frame)
-    sample = layer.sample(channel)
+    sample = _edited(layer).get(channel)
     if sample is not None:
         value = sample_at(sample, frame, layer.outside)
         return None if value is None else value * gains_of(layer).get(channel, 1.0)

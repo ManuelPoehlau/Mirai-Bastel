@@ -4,11 +4,13 @@
 |< < Play > >|  Bild [n]  [Spuren]  [Playblast]  [Scrub-Regler Start…Ende mit Key-Marken]  FPS [24]  Start [1]  Ende [48]  [x] Loop  (tote Spuren)
 
 „Spuren“ klappt darüber die Spurenliste auf (§16), je Ebene:  Name | [Leiste mit Key-Marken] | n Keys | Key löschen | Spur löschen
+Ein Klick auf einen Namen zeigt über der Liste die Kurve (§18, `curve_panel`).
 """
 
 from __future__ import annotations
 
 from . import timeline_model as tm
+from .curve_panel import CurvePanel
 
 
 class TimelinePanel:
@@ -16,6 +18,7 @@ class TimelinePanel:
         """`layer` (`ImguiLayer`): `_remember` (Rechtecke für Tests) und `last_note`."""
         self.imgui, self.app, self.layer = imgui, app, layer
         self.tracks_open = False  # die Spurenliste (Ansicht, Standard zu)
+        self.curve = CurvePanel(imgui, app, layer)
         self._groups: tuple = ()  # was sie in diesem Bild zeigt (`tracks_height` liest es, `draw_tracks` zeichnet es)
         self.buf: dict = {}  # Eingabepuffer FPS / Start / Ende, nur während der Eingabe
 
@@ -145,7 +148,9 @@ class TimelinePanel:
     def tracks_height(self, window_h: float) -> float:
         """Die Höhe der Spurenliste in diesem Bild, 0 solange sie zu ist."""
         self._groups = tm.track_groups(self.app) if self.tracks_open else ()
-        return tm.tracks_height(self._groups, window_h) if self.tracks_open else 0.0
+        if not self.tracks_open:
+            return 0.0
+        return tm.tracks_height(self._groups, window_h, self.curve.find(self._groups) is not None)
 
     def _delete(self, lines, frame: int | None = None) -> None:
         self.app.delete_stored_tracks([line.stored for line in lines], frame)
@@ -168,6 +173,7 @@ class TimelinePanel:
             imgui.text_disabled(tm.NO_TRACKS)
             return
         lo, hi = tm.lane_range(groups, st.start, st.end)
+        self.curve.draw(st, groups, lo, hi)
         if imgui.begin_child("##tl_track_rows"):
             flags = imgui.TableFlags_.sizing_fixed_fit
             if imgui.begin_table("##tl_track_table", 5, flags):
@@ -178,7 +184,7 @@ class TimelinePanel:
                     self._group_row(st, group)
                     for index, line in enumerate(group.lines):
                         imgui.push_id(f"tl_track_{group.layer_id}_{index}")
-                        self._track_row(st, line, (group.layer_id, index), lo, hi)
+                        self._track_row(st, group, line, (group.layer_id, index), lo, hi)
                         imgui.pop_id()
                 imgui.end_table()
         imgui.end_child()
@@ -201,14 +207,23 @@ class TimelinePanel:
         if pressed:
             self._delete(group.lines)
 
-    def _track_row(self, st: tm.TimelineState, line: tm.TrackLine, key: tuple, lo: int, hi: int) -> None:
+    def _track_row(self, st: tm.TimelineState, group: tm.TrackGroup, line: tm.TrackLine, key: tuple, lo: int,
+                   hi: int) -> None:
         imgui, layer = self.imgui, self.layer
         imgui.table_next_row()
         imgui.table_next_column()
-        if line.live or line.waiting:
-            imgui.text(line.label)
-        else:
-            imgui.text_colored(imgui.ImVec4(*tm.DIAMONDS[tm.DEAD].color), line.label)
+        dead = not (line.live or line.waiting)
+        if dead:
+            imgui.push_style_color(imgui.Col_.text, imgui.ImVec4(*tm.DIAMONDS[tm.DEAD].color))
+        width = imgui.calc_text_size(line.label).x
+        clicked, _on = imgui.selectable(f"{line.label}##name", self.curve.shows(group, line), 0, imgui.ImVec2(width, 0.0))
+        if dead:
+            imgui.pop_style_color()
+        layer._remember("tl_track_name", key)
+        if imgui.is_item_hovered():
+            imgui.set_tooltip(tm.NAME_HINT)
+        if clicked:
+            self.curve.toggle(group, line)
         imgui.table_next_column()
         self._lane(st, line, key, lo, hi)
         imgui.table_next_column()

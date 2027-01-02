@@ -8,7 +8,9 @@ unbekannt“ and never stops evaluation (DEVCHAT-001 SO-1): `parse` returns None
   then no longer match the video, and the panel says so), the performer profile's content hash and name, the
   vocabulary, the solve settings, the video it was imported beside (name and size: a cheap identity, `PROVISIONAL`),
   which expression each morph channel carries (`expressions`, LayerId -> name: the region of a channel, AD-053 §5.4
-  region mute) and the strength a muted region goes back to (`muted_regions`, optional), and the strength per expression (`gains`, optional). No ObjectIds: the file renumbers objects on load and this text is not remapped.
+  region mute) and the strength a muted region goes back to (`muted_regions`, optional), the strength
+  per expression (`gains`, optional) and the corrections on its curves (`edits`, optional, `capture.edits`). No
+  ObjectIds: the file renumbers objects on load and this text is not remapped.
 - **Hand layer:** the capture layer it sits on (by layer id) and the take its keys were made on. A hand layer whose
   capture layer now holds another take is „aus früherer Aufnahme“ (P-7): kept, shown, no new keys.
 """
@@ -41,6 +43,7 @@ class CaptureSource:
     expressions: dict = field(default_factory=dict)  # int LayerId -> expression name
     muted_regions: dict = field(default_factory=dict)  # region key -> its strength (0…1) before „stumm“
     gains: dict = field(default_factory=dict)  # `regions.gain_key` -> factor 0…`MAX_GAIN` on the samples (§23.2)
+    edits: tuple = ()  # ((`edits.key_of`, op, first frame, last frame, amount), …) in their order (§23.4)
 
     role = CAPTURE
 
@@ -54,6 +57,8 @@ class CaptureSource:
             raw["muted_regions"] = {str(k): float(v) for k, v in sorted(self.muted_regions.items())}
         if self.gains:
             raw["gains"] = {str(k): round(float(v), 3) for k, v in sorted(self.gains.items())}
+        if self.edits:
+            raw["edits"] = [list(e) for e in self.edits]
         return json.dumps(raw, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
@@ -96,13 +101,15 @@ def _parse(text: str):
         settings = raw.get("settings") or {}
         muted = {str(k): min(max(float(v), 0.0), 1.0) for k, v in (raw.get("muted_regions") or {}).items()}
         gains = {str(k): min(max(float(v), 0.0), MAX_GAIN) for k, v in (raw.get("gains") or {}).items()}
+        edits = tuple((str(k), str(op), int(a), int(b), float(amount)) for k, op, a, b, amount in raw.get("edits") or ()
+                      if op in ("bridge", "smooth", "raw"))
         return CaptureSource(
             take_name=str(take.get("name", "")), take_sha256=str(take.get("sha256", "")), fps=float(raw["fps"]),
             start=int(raw["start"]), frames=int(raw.get("frames", 0)), offset_s=float(raw.get("offset_s", 0.0)),
             profile_name=str(profile.get("name", "")), profile_sha256=str(profile.get("sha256", "")),
             vocabulary=str(raw.get("vocabulary", "")), settings=dict(settings) if isinstance(settings, dict) else {},
             video_name=str(video.get("name", "")), video_bytes=int(video.get("bytes", 0)), expressions=expressions,
-            muted_regions=muted, gains=gains)
+            muted_regions=muted, gains=gains, edits=edits)
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
 

@@ -141,11 +141,11 @@ def gaze_click(app, shift: bool) -> bool:
 TRACKS_BUTTON = "Spuren"
 PLAYBLAST_HINT = ("Start bis Ende einmal Bild für Bild aufnehmen (SubD an, ohne Linien und Gizmo) und dann flüssig in "
                   "Echtzeit abspielen; im Viewport oder in LookDev, was gerade zu sehen ist. Esc bricht ab / schließt")
-TRACKS_HINT = "Alle Spuren zeigen: einzelne Keys oder ganze Spuren löschen"
+TRACKS_HINT = "Alle Spuren zeigen: Kurven ansehen und glätten, Bildbereiche, Keys oder ganze Spuren löschen"
 NO_TRACKS = "Noch keine Spuren: ein Klick auf eine Raute neben einem Regler setzt den ersten Key"
 LANE_HINT = "Klick auf eine Marke = zu diesem Bild springen; Shift+Klick = diesen Key löschen"
-SAMPLED_HINT = ("Kurve der Aufnahme: ein Wert pro Bild, keine einzelnen Keys. Ganze Spur löschen geht; "
-                '"Neu rechnen" holt sie zurück')
+SAMPLED_HINT = ("Kurve der Aufnahme: ein Wert pro Bild, keine einzelnen Keys. Klick auf den Namen zeigt die Kurve. "
+                'Ganze Spur löschen geht; "Neu rechnen" holt sie zurück')
 #: Zeilenhöhe, Kopf, höchster Anteil am Fenster, Fangweite einer Marke in Pixeln (`PROVISIONAL`)
 TRACK_ROW, TRACKS_HEADER, TRACKS_MAX_PART, MARK_REACH = 20.0, 44.0, 0.35, 6.0
 
@@ -203,8 +203,45 @@ def mark_at(x: float, frames, lo: int, hi: int, width: float) -> int | None:
     return nearest if abs((nearest - lo) * scale - x) <= MARK_REACH else None
 
 
-def tracks_height(groups, window_h: float) -> float:
-    """So hoch wie der Inhalt, höchstens `TRACKS_MAX_PART` des Fensters (darüber rollt die Liste)."""
+# -- die Kurve einer Spur (AD-046 §18) -------------------------------------------------------------------------------------
+
+#: Höhe des Kurvenfelds samt Knopfzeile, kleinster Ausschnitt in Bildern, Zoom je Radschritt, Zug ab dem ein Klick ein
+#: Bereich ist (`PROVISIONAL`)
+CURVE_HEIGHT, CURVE_LEAST, CURVE_ZOOM, CURVE_DRAG = 196.0, 10, 0.8, 4.0
+CURVE_HINT = ("Ziehen = Bildbereich wählen; Klick = zu diesem Bild; Mausrad = vergrößern")
+NAME_HINT = "Klick = Kurve dieser Spur zeigen"
+
+
+def zoomed(view: tuple[int, int], at: float, wheel: float, lo: int, hi: int) -> tuple[int, int]:
+    """Der Ausschnitt nach `wheel` Radschritten; das Bild `at` bleibt unter dem Zeiger."""
+    a, b = view
+    width = (b - a) * CURVE_ZOOM ** wheel
+    width = min(max(width, CURVE_LEAST), max(hi - lo, 1))
+    part = 0.5 if b == a else (at - a) / (b - a)
+    first = min(max(at - part * width, lo), max(hi - width, lo))
+    return int(round(first)), min(int(round(first + width)), max(hi, lo + 1))
+
+
+def curve_frames(view: tuple[int, int], width: float) -> list[list[int]]:
+    """Die Bilder des Ausschnitts, je Pixelspalte eine Gruppe (so fehlt auch bei 2000 Bildern keine kurze Spitze)."""
+    a, b = view
+    per = max(1, int((b - a + 1) / max(width, 1.0)) + 1)
+    return [list(range(f, min(f + per, b + 1))) for f in range(a, b + 1, per)]
+
+
+def value_range(values) -> tuple[float, float]:
+    """Unten und oben im Kurvenfeld: alle Werte und die 0, mit etwas Luft."""
+    found = [v for v in values if v is not None] + [0.0]
+    lo, hi = min(found), max(found)
+    air = max((hi - lo) * 0.06, 0.5 if hi == lo else 0.0)
+    return lo - air, hi + air
+
+
+def tracks_height(groups, window_h: float, curve: bool = False) -> float:
+    """So hoch wie der Inhalt, höchstens `TRACKS_MAX_PART` des Fensters (darüber rollt die Liste), dazu das
+    Kurvenfeld."""
+    if curve:
+        return tracks_height(groups, window_h * 0.6) + CURVE_HEIGHT
     rows = sum(1 + len(group.lines) for group in groups) or 1
     return min(TRACKS_HEADER + rows * TRACK_ROW, max(TRACKS_HEADER + 2 * TRACK_ROW, window_h * TRACKS_MAX_PART))
 

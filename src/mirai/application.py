@@ -147,6 +147,7 @@ from .symmetry import mirrored_selection
 from .symmetry_display import SymmetryDisplay
 from .resymmetrize import ResymPlan
 from .animation.channels import gaze_channels, head_channel, jaw_channel, lid_channel, morph_channel
+from .controllers.curve_edit import CurveEdit
 from .controllers.animation import BASE as ANIMATION_BASE, TEXT_MORPH_VIEW, AnimationController
 from .controllers.capture import CaptureController, CaptureHost, SolveSource
 from .controllers.services import AppServices
@@ -777,6 +778,7 @@ class Application:
         # AD-046 §12.2: keys on control values - the current frame, playback and key edits (Undo); the C1 surface hold
         # keeps the skin stage's posed set while the timeline drives a posing track
         self._animation = AnimationController(self._services, _AnimationTargets(self))
+        self._curve_edit = CurveEdit(self._animation)
         self._animation.hold_surfaces = self.skin.provider.set_hold
         self._animation.hold_morph = self._morph.display.provider.set_hold
         self._animation.driven_objects = self._morph.display.provider.driven_objects
@@ -3812,6 +3814,19 @@ class Application:
     def delete_stored_tracks(self, rows, frame=None) -> bool:
         """The track list's delete, one Undo step: the rows' keys at `frame`, or (None) the whole tracks."""
         return self._animation.delete_stored(rows, frame)
+
+    def edit_curves(self, rows, action: str, first: int = 0, last: int = 0) -> bool:
+        """The track list's curve tools on first…last, one Undo step (`controllers.curve_edit`): ``clear`` (a capture is
+        bridged, keys go), ``smooth``, ``discard`` (a capture's corrections; no range)."""
+        return self._curve_edit.run(rows, action, first, last)
+
+    def curve_values(self, row, frames, recorded: bool = False) -> list:
+        """A stored track's own curve at `frames` (None = no value there); `recorded`: without the corrections."""
+        return self._curve_edit.values(row, frames, recorded)
+
+    def curve_corrections(self, row) -> tuple:
+        """`(first, last, op)` of the corrections on a capture's curve."""
+        return self._curve_edit.corrections(row)
 
     # -- AD-046 §14: lids, gaze and morph weights as animation channels (names `PROVISIONAL`) ---------------------
 

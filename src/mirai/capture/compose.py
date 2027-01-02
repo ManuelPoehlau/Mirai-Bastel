@@ -63,6 +63,9 @@ def replace_capture(animation: Animation, layer_id: int, plan, source: csrc.Capt
     old = csrc.of(layer)
     if isinstance(old, csrc.CaptureSource):
         source = replace(source, muted_regions=dict(old.muted_regions), gains=dict(old.gains))
+        same = ((o.take_sha256, o.fps, o.start, o.offset_s) for o in (old, source))
+        if next(same) == next(same):  # the same frames show the same pictures
+            source = replace(source, edits=old.edits)
     after = replace(layer, samples=plan.samples, source=source.to_text())
     if isinstance(old, csrc.CaptureSource):
         before = set(layer.channels())

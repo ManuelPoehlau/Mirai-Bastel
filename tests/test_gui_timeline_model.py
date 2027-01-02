@@ -114,3 +114,18 @@ def test_the_track_list_sits_on_the_strip_and_the_zones_end_above_it():
         assert rect[1] + rect[3] == below[1] - tm.LANE_GAP
         assert h - tm.zone_bottom_inset(hud, True, video, 200.0) == rect[1]
     assert tm.tracks_height((), h) < tm.tracks_height((tm.TrackGroup(0, "Basis", (None,) * 99),), h) == h * 0.35
+
+
+def test_the_curve_view_zooms_around_the_mouse_and_keeps_every_peak():
+    """AD-046 §18."""
+    view = tm.zoomed((1, 1001), 251.0, 1.0, 1, 1001)
+    assert view == (51, 851) and (251 - view[0]) / 800 == 0.25
+    assert tm.zoomed(view, 251.0, -50.0, 1, 1001) == (1, 1001)
+    a, b = tm.zoomed((1, 1001), 1.0, 99.0, 1, 1001)
+    assert (a, b) == (1, 1 + tm.CURVE_LEAST)
+    groups = tm.curve_frames((1, 2000), 600.0)
+    assert len(groups) <= 600 and [f for g in groups for f in g] == list(range(1, 2001))
+    assert tm.value_range([None]) == (-0.5, 0.5)
+    low, high = tm.value_range([10.0, 90.0])
+    assert low < 0 and high > 90
+    assert tm.tracks_height((), 900.0, True) > tm.CURVE_HEIGHT

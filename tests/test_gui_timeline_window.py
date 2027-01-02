@@ -31,7 +31,7 @@ from mirai.animation.channels import jaw_channel  # noqa: E402
 from mirai.skinning import BonePose  # noqa: E402
 from pyglet.window import key  # noqa: E402
 
-from tests.test_gui_bone_panel_window import _reveal  # noqa: E402
+from tests.test_gui_bone_panel_window import _drag, _reveal  # noqa: E402
 from tests.test_gui_imgui_window import _center, _click, _frame, run  # noqa: E402
 
 SCENE = Path(__file__).resolve().parents[1] / "scenes" / "Gollum_Head_09_rigging_02.mirai.json"
@@ -170,3 +170,36 @@ def test_the_track_list_deletes_keys_and_tracks(env):
     assert len(app.scene.animation.tracks) == 1 + bool(lids)
     _click(window, _center(rects[("tl_track_delete", row)]))
     assert app.scene.animation.track(channel) is None, app.status_message
+
+
+def test_a_track_shows_its_curve_and_a_dragged_range_is_edited(env):
+    """AD-046 §18: a click on the name opens the curve, dragging in it picks frames, the buttons work on them."""
+    window, app, layer, jaw = env
+    rects, channel = layer.item_rects, jaw_channel(jaw)
+    for frame, value in ((1, 0), (20, 70), (24, 0), (48, 20)):
+        app.set_animation_frame(frame)
+        app.set_jaw_value(jaw, value)
+        assert app.key_jaw_open(jaw)
+    _click(window, _center(rects[("tl_tracks", 0)]))
+    _frame(window, 2)
+    _click(window, _center(rects[("tl_track_name", (0, 0))]))
+    _frame(window, 2)
+    x, y, w, h = rects[("tl_curve", 0)]
+    at = lambda f: (x + tm.MARK_REACH + (w - 2 * tm.MARK_REACH) * (f - 1) / 47, y + h / 2)  # noqa: E731
+    _click(window, at(12))  # a click goes to the frame
+    _frame(window, 1)
+    assert app.animation_frame == 12 and layer.timeline.curve.range is None
+    _drag(window, at(18), at(26))
+    assert layer.timeline.curve.range == (18, 26)
+    depth = len(app.history._undo_stack)
+    _click(window, _center(rects[("tl_curve_smooth", 0)]))
+    assert app.scene.animation.track(channel).key_at(20).value < 70, app.status_message
+    _click(window, _center(rects[("tl_curve_clear", 0)]))
+    assert app.animation_key_frames(channel) == (1, 48) and len(app.history._undo_stack) == depth + 2
+    _click(window, _center(rects[("tl_curve_zoom", 0)]))
+    assert layer.timeline.curve.view == (13, 31)
+    _click(window, _center(rects[("tl_curve_fit", 0)]))
+    assert layer.timeline.curve.view is None and layer.timeline.curve.range == (1, 48)
+    _click(window, _center(rects[("tl_curve_close", 0)]))
+    _frame(window, 2)
+    assert layer.timeline.curve.key is None
